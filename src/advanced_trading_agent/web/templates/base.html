@@ -3,258 +3,620 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>钱盾 · ETF观察池圆桌</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d2330'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-size='34' fill='white'%3E盾%3C/text%3E%3C/svg%3E">
+  <title>钱盾 · 圆桌</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=DM+Serif+Display&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body data-state="idle">
+<body data-state="idle" data-active-tab="roundtable">
+  <!-- P0-1: ErrorBoundary banner (injected by console.js on global error) -->
+  <div class="error-boundary-banner" id="errorBoundaryBanner" role="alert" hidden>
+    <span class="error-boundary-icon" aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </span>
+    <span class="error-boundary-text" id="errorBoundaryText">出错了</span>
+    <button class="error-boundary-action" type="button" id="errorBoundaryAction">刷新页面</button>
+    <button class="error-boundary-dismiss" type="button" id="errorBoundaryDismiss" aria-label="关闭">×</button>
+  </div>
+
   <div id="app" class="app">
 
-    <!-- ── 顶栏 (v2 卡片化) ── -->
+    <!-- ═══════════════════ 顶栏 ═══════════════════ -->
     <header class="topbar">
-      <a class="brand" href="#" aria-label="钱盾">
+      <a class="brand" href="/" aria-label="钱盾" data-tab-link="roundtable">
         <span class="brand-mark">盾</span>
         <span class="brand-text">
           <strong>钱盾</strong>
           <small>ETF 观察池圆桌</small>
         </span>
       </a>
-      <!-- P0-1: 常驻 disclaimer 徽章 -->
-      <span class="disclaimer-badge"
-            title="研究辅助系统，不构成交易建议">
+      <span class="disclaimer-badge" title="研究辅助系统，不构成交易建议">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         研究辅助 · 系统不下单 · 不构成交易建议
       </span>
-
       <div class="topbar-center">
-        <span class="status-pill">
+        <div class="status-cluster">
           <span class="status-dot" id="statusDot"></span>
-          <span id="statusText">已连接</span>
-        </span>
-        <span class="session-tag">
-          <span class="session-dot"></span>
-          会话 <strong id="conversationBadge">—</strong>
-        </span>
-        <span class="daily-cost-pill" id="dailyCostPill" title="今日所有运行累计花费">
+          <span id="statusText">实时 · SSE 已连接</span>
+        </div>
+        <div class="session-id">
+          <span style="color: var(--ink-3);">会话</span>
+          <strong id="conversationBadge">—</strong>
+        </div>
+        <div class="daily-cost-pill" id="dailyCostPill" title="今日所有运行累计花费">
           今日消耗 <span id="dailyCostValue">¥0.0000</span>
-        </span>
+        </div>
       </div>
-
       <div class="topbar-actions">
-        <button class="icon-btn" type="button" data-drawer-trigger="audit" aria-label="审计">审计</button>
-        <button class="icon-btn" type="button" data-drawer-trigger="memory" aria-label="记忆">记忆</button>
-        <button class="icon-btn" type="button" data-drawer-trigger="logs" aria-label="日志">日志</button>
-        <button class="icon-btn" type="button" data-drawer-trigger="settings" aria-label="设置">⚙</button>
-        <button class="icon-btn" type="button" id="themeToggleBtn" aria-label="暗色" aria-pressed="false" title="切换暗色">🌙</button>
-        <button class="icon-btn" type="button" id="newConversationBtn" aria-label="新对话" title="新对话">新对话</button>
+        <button class="icon-btn" type="button" data-drawer-trigger="audit" aria-label="审计">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+        </button>
+        <button class="icon-btn" type="button" data-drawer-trigger="memory" aria-label="记忆">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12c0 4.97-4.03 9-9 9-1.74 0-3.36-.49-4.74-1.34L3 21l1.34-4.26A8.96 8.96 0 0 1 3 12c0-4.97 4.03-9 9-9s9 4.03 9 9z"/></svg>
+        </button>
+        <button class="icon-btn" type="button" data-drawer-trigger="logs" aria-label="日志">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>
+        </button>
+        <button class="icon-btn" type="button" data-drawer-trigger="settings" aria-label="设置">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <div class="divider-v"></div>
+        <button class="icon-btn" type="button" id="themeToggleBtn" aria-label="暗色" aria-pressed="false" title="切换暗色">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button class="icon-btn" type="button" id="newConversationBtn" aria-label="新对话" title="新对话 (n)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+        </button>
       </div>
     </header>
 
+    <!-- ═══════════════════ Tab 导航 ═══════════════════ -->
+    <nav class="tab-nav" aria-label="主导航">
+      <a class="tab-link is-active" data-tab-link="roundtable" href="/">
+        <span class="tab-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </span>
+        <span class="tab-label">圆桌</span>
+        <span class="tab-num" id="roundtableCount"></span>
+        <span class="tab-shortcut" aria-hidden="true">r</span>
+      </a>
+      <a class="tab-link" data-tab-link="account" href="/console/account">
+        <span class="tab-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+        </span>
+        <span class="tab-label">账户</span>
+        <span class="tab-num" id="accountCount"></span>
+      </a>
+      <a class="tab-link" data-tab-link="risk" href="/console/risk">
+        <span class="tab-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </span>
+        <span class="tab-label">风控</span>
+      </a>
+      <a class="tab-link" data-tab-link="data" href="/console/data">
+        <span class="tab-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        </span>
+        <span class="tab-label">数据</span>
+      </a>
+      <a class="tab-link" data-tab-link="review" href="/console/review">
+        <span class="tab-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+        </span>
+        <span class="tab-label">复盘</span>
+      </a>
+    </nav>
+
     <main class="workspace">
 
-      <!-- ── 路线 + 5 步进度 (v2 卡片) ── -->
-      <section class="route-bar">
-        <div class="route-summary">
-          <span class="eyebrow">路线判定</span>
-          <strong id="stageTitle">等待问题</strong>
-          <span class="route-divider">·</span>
-          <span class="route-detail" id="sessionSummary">点击下方快捷按钮或在底部输入问题，按 Enter 启动圆桌</span>
-        </div>
-        <div class="phase-track">
-          <div class="phase-step" data-phase="context"><span>01</span><strong>上下文</strong></div>
-          <div class="phase-step" data-phase="data"><span>02</span><strong>数据</strong></div>
-          <div class="phase-step" data-phase="discussion"><span>03</span><strong>圆桌</strong></div>
-          <div class="phase-step" data-phase="risk"><span>04</span><strong>风控</strong></div>
-          <div class="phase-step" data-phase="verdict"><span>05</span><strong>裁定</strong></div>
-        </div>
-      </section>
+      <!-- ═══════════════════ Tab: 圆桌 ═══════════════════ -->
+      <section class="tab-panel" data-tab-panel="roundtable">
 
-      <!-- ── 实时状态 (Live status) ── -->
-      <section class="live-status-panel" id="liveStatusPanel">
-        <div class="live-status-head">
-          <span class="eyebrow">实时状态</span>
-          <div class="status-pill"><span class="status-dot"></span><span id="meetingStatus">准备启动</span></div>
-        </div>
-        <h3 class="live-status-title" id="liveStatusTitle">等待任务</h3>
-        <p class="live-status-detail" id="liveStatusDetail">选择快捷任务或在底部输入问题后开始。</p>
-      </section>
-
-      <!-- ── 主舞台: 数据 + 圆桌 + 对话 ── -->
-      <section class="roundtable-stage">
-
-        <!-- 数据面板 (audit 模式或运行时展示) -->
-        <div class="dataops-panel">
-          <header class="dataops-head">
-            <div>
-              <span class="eyebrow">证据看板</span>
-              <h3>本次回执 <span id="evidenceStatus" class="badge">待采集</span></h3>
+        <!-- 路线判定 + 5 步进度 (v4 卡片) -->
+        <section class="route-bar">
+          <div class="route-summary">
+            <div class="route-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
             </div>
-            <button class="ghost-btn" type="button" id="fetchDataBtn">
-              <span class="audit-label">审计数据源</span>
-            </button>
-          </header>
-          <div class="evidence-board" id="evidenceBoard">
-            <div class="discussion-empty compact">数据开始后展示板块、涨停、资金、新闻和供应商状态。</div>
-          </div>
-          <div class="data-strip">
-            <div class="rt-data" id="rtData"></div>
-          </div>
-        </div>
-
-        <!-- 圆桌视图 (roundtable map + speaker grid) -->
-        <div class="meeting-board">
-          <header class="meeting-board-head">
-            <div>
-              <span class="eyebrow">圆桌</span>
-              <h3>席位发言 <span class="badge" id="activeSpeaker">等待开会</span></h3>
-            </div>
-            <span class="clock" id="meetingClock">--</span>
-          </header>
-
-          <div class="roundtable-map" id="roundtableMap">
-            <div class="table-core"><span>Roundtable</span><strong>等待问题</strong></div>
-          </div>
-
-          <div class="speaker-grid" id="speakerGrid">
-            <div class="discussion-empty compact">等待主持人点名。</div>
-          </div>
-        </div>
-
-        <!-- 路线 + 因子进度 (intent panel) -->
-        <div class="intent-panel is-empty" id="intentPanel">
-          <div>
-            <span>路线判定</span>
-            <strong>点击快捷按钮</strong>
-            <small>点击上方快捷按钮或输入问题后按 Enter 自动判断分析路线。</small>
-          </div>
-        </div>
-
-        <!-- 进度步骤 (process-step) -->
-        <div class="process-track" aria-label="执行步骤">
-          <div class="process-step" data-phase="context"><span>01</span><strong>上下文</strong></div>
-          <div class="process-step" data-phase="data"><span>02</span><strong>数据</strong></div>
-          <div class="process-step" data-phase="discussion"><span>03</span><strong>讨论</strong></div>
-          <div class="process-step" data-phase="risk"><span>04</span><strong>风控</strong></div>
-          <div class="process-step" data-phase="verdict"><span>05</span><strong>裁定</strong></div>
-        </div>
-
-        <!-- 路线进度 (run step 元数据) -->
-        <div class="run-progress" id="sourcePlan">
-          <div class="empty-note">点击审计或正式分析后，实时显示正在搜集什么数据、新闻和因子。</div>
-        </div>
-
-        <!-- 对话气泡流 -->
-        <div class="discussion-suite">
-          <header class="discussion-panel-head">
-            <div>
-              <span class="eyebrow">圆桌讨论</span>
-              <h3>圆桌发言 <span class="badge" id="turnCounter">0 条记录</span></h3>
-            </div>
-          </header>
-          <div class="rt-flow" id="rtFlow">
-            <div class="discussion-empty" id="discussionEmpty">
-              <div class="empty-icon" aria-hidden="true">○</div>
-              <h3>圆桌还没开</h3>
-              <p>选择下方快捷任务，或在输入框里写一个问题。<br>
-                未勾选"允许真实采集"时，只做低成本 <strong>预检模式</strong>，不会调用供应商或 LLM；
-                勾选后才进入 <strong>正式分析</strong>。</p>
-              <p class="empty-disclaimer">
-                ⚠ 本结论仅为研究输出, 不构成交易建议; 系统不下单, 不接券商接口。
-              </p>
+            <div class="route-info">
+              <span class="eyebrow">路线判定</span>
+              <strong id="stageTitle">等待问题</strong>
+              <small id="sessionSummary">点击下方快捷按钮或在底部输入问题，按 Enter 启动圆桌</small>
             </div>
           </div>
-        </div>
-
-        <!-- 记忆上下文 -->
-        <div class="memory-panel">
-          <header class="panel-head">
-            <div>
-              <span class="eyebrow">对话记忆</span>
-              <h3>当前会话上下文</h3>
-            </div>
-            <div class="memory-meta">
-              <span class="memory-tag">记忆条目 <strong id="memoryConversations">-</strong></span>
-              <span class="memory-tag">交易日 <strong id="activeTradeDate">-</strong></span>
-            </div>
-          </header>
-          <p class="memory-context" id="memoryContext">记忆仅用于延续对话表达，不参与路线判定、候选排序或交易裁定。</p>
-        </div>
-
-        <!-- 运行日志 -->
-        <div class="run-log">
-          <header class="panel-head">
-            <div>
-              <span class="eyebrow">运行日志</span>
-              <h3>系统记录 <span class="badge" id="logCounter">0 条日志</span></h3>
-            </div>
-          </header>
-          <div class="run-log-list" id="runLogList">
-            <div class="discussion-empty compact" id="runLogEmpty">运行开始后展示系统日志。</div>
-          </div>
-        </div>
-
-        <!-- 裁定 -->
-        <div class="rt-verdict" id="rtVerdict"></div>
-
-        <!-- ETF 推荐 (市场热点圆桌输出) -->
-        <section class="etf-reco-panel" id="etfRecommendationPanel"
-                 aria-label="ETF 推荐" hidden>
-          <div class="etf-reco-empty">
-            <strong>ETF 推荐</strong>
-            <small>市场热点圆桌会在这里输出 1-3 只 ETF 代码, 并附「不构成交易建议」声明。</small>
+          <div class="phase-track">
+            <div class="phase-step" data-phase="context"><span>01</span><strong>上下文</strong></div>
+            <div class="phase-step" data-phase="data"><span>02</span><strong>数据</strong></div>
+            <div class="phase-step" data-phase="discussion"><span>03</span><strong>圆桌</strong></div>
+            <div class="phase-step" data-phase="risk"><span>04</span><strong>风控</strong></div>
+            <div class="phase-step" data-phase="verdict"><span>05</span><strong>裁定</strong></div>
           </div>
         </section>
 
-        <!-- 质量/覆盖评分 -->
-        <div class="quality-panel is-empty" id="qualityPanel">等待数据源覆盖评分。</div>
+        <!-- 实时状态 -->
+        <section class="live-status-panel" id="liveStatusPanel">
+          <div class="live-status-head">
+            <span class="eyebrow">实时状态</span>
+            <div class="status-pill">
+              <span class="status-dot"></span>
+              <span id="meetingStatus">准备启动</span>
+            </div>
+          </div>
+          <h3 class="live-status-title" id="liveStatusTitle">等待任务</h3>
+          <p class="live-status-detail" id="liveStatusDetail">选择快捷任务或在底部输入问题后开始。</p>
+        </section>
+
+        <!-- 主舞台 -->
+        <section class="roundtable-stage">
+
+          <!-- 证据看板 -->
+          <article class="dataops-panel">
+            <header class="dataops-head">
+              <div>
+                <span class="eyebrow">证据看板</span>
+                <h3>本次回执 <span id="evidenceStatus" class="badge">待采集</span></h3>
+              </div>
+              <button class="ghost-btn" type="button" id="fetchDataBtn">
+                <span class="audit-label">审计数据源</span>
+              </button>
+            </header>
+            <div class="evidence-board" id="evidenceBoard">
+              <div class="discussion-empty compact">数据开始后展示板块、涨停、资金、新闻和供应商状态。</div>
+            </div>
+            <div class="data-strip">
+              <div class="rt-data" id="rtData"></div>
+            </div>
+          </article>
+
+          <!-- 圆桌视图 -->
+          <article class="meeting-board">
+            <header class="meeting-board-head">
+              <div>
+                <span class="eyebrow">圆桌</span>
+                <h3>席位发言 <span class="badge" id="activeSpeaker">等待开会</span></h3>
+              </div>
+              <span class="clock" id="meetingClock">--</span>
+            </header>
+            <div class="roundtable-map" id="roundtableMap">
+              <div class="table-core"><span>Roundtable</span><strong>等待问题</strong></div>
+            </div>
+            <div class="speaker-grid" id="speakerGrid">
+              <div class="discussion-empty compact">等待主持人点名。</div>
+            </div>
+          </article>
+
+          <!-- 路线判定面板 -->
+          <div class="intent-panel is-empty" id="intentPanel">
+            <div>
+              <span>路线判定</span>
+              <strong>点击快捷按钮</strong>
+              <small>点击上方快捷按钮或输入问题后按 Enter 自动判断分析路线。</small>
+            </div>
+          </div>
+
+          <!-- 进度步骤 (process-step) -->
+          <div class="process-track" aria-label="执行步骤">
+            <div class="process-step" data-phase="context"><span>01</span><strong>上下文</strong></div>
+            <div class="process-step" data-phase="data"><span>02</span><strong>数据</strong></div>
+            <div class="process-step" data-phase="discussion"><span>03</span><strong>讨论</strong></div>
+            <div class="process-step" data-phase="risk"><span>04</span><strong>风控</strong></div>
+            <div class="process-step" data-phase="verdict"><span>05</span><strong>裁定</strong></div>
+          </div>
+
+          <!-- 路线进度 (run step 元数据) -->
+          <div class="run-progress" id="sourcePlan">
+            <div class="empty-note">点击审计或正式分析后，实时显示正在搜集什么数据、新闻和因子。</div>
+          </div>
+
+          <!-- 对话气泡流 -->
+          <article class="discussion-suite">
+            <header class="discussion-panel-head">
+              <div>
+                <span class="eyebrow">圆桌讨论</span>
+                <h3>圆桌发言 <span class="badge" id="turnCounter">0 条记录</span></h3>
+              </div>
+            </header>
+            <div class="rt-flow" id="rtFlow">
+              <div class="discussion-empty" id="discussionEmpty">
+                <div class="empty-icon" aria-hidden="true">
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+                </div>
+                <h3>圆桌还没开</h3>
+                <p>选择下方快捷任务，或在输入框里写一个问题。<br>
+                  未勾选"允许真实采集"时，只做低成本 <strong>预检模式</strong>，不会调用供应商或 LLM；
+                  勾选后才进入 <strong>正式分析</strong>。</p>
+                <p class="empty-disclaimer">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px;"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  本结论仅为研究输出, 不构成交易建议; 系统不下单, 不接券商接口。
+                </p>
+              </div>
+            </div>
+          </article>
+
+          <!-- 记忆上下文 -->
+          <article class="memory-panel">
+            <header class="panel-head">
+              <div>
+                <span class="eyebrow">对话记忆</span>
+                <h3>当前会话上下文</h3>
+              </div>
+              <div class="memory-meta">
+                <span class="memory-tag">记忆条目 <strong id="memoryConversations">-</strong></span>
+                <span class="memory-tag">交易日 <strong id="activeTradeDate">-</strong></span>
+              </div>
+            </header>
+            <p class="memory-context" id="memoryContext">记忆仅用于延续对话表达，不参与路线判定、候选排序或交易裁定。</p>
+          </article>
+
+          <!-- 运行日志 -->
+          <article class="run-log">
+            <header class="panel-head">
+              <div>
+                <span class="eyebrow">运行日志</span>
+                <h3>系统记录 <span class="badge" id="logCounter">0 条日志</span></h3>
+              </div>
+            </header>
+            <div class="run-log-list" id="runLogList">
+              <div class="discussion-empty compact" id="runLogEmpty">运行开始后展示系统日志。</div>
+            </div>
+          </article>
+
+          <!-- 裁定 -->
+          <div class="rt-verdict" id="rtVerdict"></div>
+
+          <!-- ETF 推荐 -->
+          <section class="etf-reco-panel" id="etfRecommendationPanel" aria-label="ETF 推荐" hidden>
+            <div class="etf-reco-empty">
+              <strong>ETF 推荐</strong>
+              <small>市场热点圆桌会在这里输出 1-3 只 ETF 代码, 并附「不构成交易建议」声明。</small>
+            </div>
+          </section>
+
+          <!-- 质量/覆盖评分 -->
+          <div class="quality-panel is-empty" id="qualityPanel">等待数据源覆盖评分。</div>
+        </section>
+      </section>
+
+      <!-- ═══════════════════ Tab: 账户 ═══════════════════ -->
+      <section class="tab-panel" data-tab-panel="account" hidden>
+        <section class="route-bar">
+          <div class="route-summary">
+            <div class="route-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+            </div>
+            <div class="route-info">
+              <span class="eyebrow">账户</span>
+              <strong>纸面账户概览</strong>
+              <small>现金 / 持仓 / 委托 / 盈亏，全部为纸面交易, 不接实盘。</small>
+            </div>
+          </div>
+        </section>
+        <section class="account-grid">
+          <article class="account-card" data-account="summary">
+            <header class="panel-head">
+              <span class="eyebrow">账户摘要</span>
+              <h3>现金 / 净值</h3>
+            </header>
+            <div class="account-card-body" id="accountSummaryBody" data-endpoint="/api/v1/portfolio/account">
+              <div class="skeleton skeleton-card">
+                <div class="skeleton-row skeleton-row-60"></div>
+                <div class="skeleton-row skeleton-row-40"></div>
+                <div class="skeleton-row skeleton-row-80"></div>
+              </div>
+            </div>
+          </article>
+          <article class="account-card" data-account="positions">
+            <header class="panel-head">
+              <span class="eyebrow">持仓</span>
+              <h3>当前持仓</h3>
+            </header>
+            <div class="account-card-body" id="accountPositionsBody" data-endpoint="/api/v1/portfolio/positions">
+              <div class="skeleton skeleton-card">
+                <div class="skeleton-row skeleton-row-80"></div>
+                <div class="skeleton-row skeleton-row-50"></div>
+                <div class="skeleton-row skeleton-row-70"></div>
+                <div class="skeleton-row skeleton-row-40"></div>
+              </div>
+            </div>
+          </article>
+          <article class="account-card" data-account="orders">
+            <header class="panel-head">
+              <span class="eyebrow">委托</span>
+              <h3>未完成 / 历史委托</h3>
+            </header>
+            <div class="account-card-body" id="accountOrdersBody" data-endpoint="/api/v1/portfolio/orders">
+              <div class="skeleton skeleton-card">
+                <div class="skeleton-row skeleton-row-50"></div>
+                <div class="skeleton-row skeleton-row-60"></div>
+              </div>
+            </div>
+          </article>
+          <article class="account-card" data-account="pnl">
+            <header class="panel-head">
+              <span class="eyebrow">盈亏</span>
+              <h3>累计盈亏</h3>
+            </header>
+            <div class="account-card-body" id="accountPnlBody" data-endpoint="/api/v1/portfolio/pnl">
+              <div class="skeleton skeleton-card">
+                <div class="skeleton-row skeleton-row-70"></div>
+                <div class="skeleton-row skeleton-row-50"></div>
+                <div class="skeleton-row skeleton-row-30"></div>
+              </div>
+            </div>
+          </article>
+        </section>
+      </section>
+
+      <!-- ═══════════════════ Tab: 风控 ═══════════════════ -->
+      <section class="tab-panel" data-tab-panel="risk" hidden>
+        <section class="route-bar">
+          <div class="route-summary">
+            <div class="route-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <div class="route-info">
+              <span class="eyebrow">风控</span>
+              <strong>硬风控 + 软风控</strong>
+              <small>硬风控为代码层单一事实源; LLM 不可覆写; 仅展示当前运行状态。</small>
+            </div>
+          </div>
+        </section>
+        <section class="risk-grid">
+          <article class="risk-card">
+            <header class="panel-head">
+              <span class="eyebrow">当前风控</span>
+              <h3>实时风控状态</h3>
+            </header>
+            <div class="risk-card-body" id="riskCurrentBody" data-endpoint="/api/v1/risk/current">
+              <div class="skeleton skeleton-card">
+                <div class="skeleton-row skeleton-row-60"></div>
+                <div class="skeleton-row skeleton-row-80"></div>
+                <div class="skeleton-row skeleton-row-40"></div>
+              </div>
+            </div>
+          </article>
+          <article class="risk-card">
+            <header class="panel-head">
+              <span class="eyebrow">数据源健康</span>
+              <h3>供应商覆盖评分</h3>
+            </header>
+            <div class="risk-card-body" id="riskDataHealthBody" data-endpoint="/api/v1/data/health">
+              <div class="skeleton skeleton-card">
+                <div class="skeleton-row skeleton-row-50"></div>
+                <div class="skeleton-row skeleton-row-70"></div>
+                <div class="skeleton-row skeleton-row-30"></div>
+              </div>
+            </div>
+          </article>
+          <article class="risk-card risk-card-note">
+            <header class="panel-head">
+              <span class="eyebrow">不可覆盖</span>
+              <h3>硬风控规约</h3>
+            </header>
+            <div class="risk-card-body">
+              <p>硬风控 (<code>risk/hard_risk.py</code>) 是单一事实源，LLM 不得覆写。改硬风控逻辑必须写 ADR。</p>
+              <p>三层硬风控：</p>
+              <ol>
+                <li>持仓 / 委托级单票上限</li>
+                <li>组合级行业 / 板块集中度</li>
+                <li>账户级回撤熔断</li>
+              </ol>
+            </div>
+          </article>
+        </section>
+      </section>
+
+      <!-- ═══════════════════ Tab: 数据 (实时扫描) ═══════════════════ -->
+      <section class="tab-panel" data-tab-panel="data" hidden>
+        <section class="route-bar">
+          <div class="route-summary">
+            <div class="route-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            </div>
+            <div class="route-info">
+              <span class="eyebrow">数据</span>
+              <strong>实时扫描 + 缓存健康</strong>
+              <small>SSE 实时进度, 5 步扫描 (start → scan → shared → per-ticker → end)。</small>
+            </div>
+          </div>
+        </section>
+
+        <article class="scan-card" id="scanCard" aria-label="实时扫描">
+          <header class="scan-card-head">
+            <div>
+              <span class="eyebrow">实时扫描</span>
+              <h3>Scan Stream <span class="badge" id="scanStreamStatus">空闲</span></h3>
+            </div>
+            <div class="scan-card-actions">
+              <input type="date" id="scanStreamDate" class="text-input scan-date-input" aria-label="扫描交易日" />
+              <input type="number" id="scanStreamTopN" class="text-input scan-topn-input" value="10" min="1" max="50" aria-label="Top N 候选" />
+              <button class="primary-btn" type="button" id="scanStreamStartBtn">开始扫描</button>
+              <button class="ghost-btn" type="button" id="scanStreamStopBtn" disabled>停止</button>
+            </div>
+          </header>
+
+          <div class="scan-progress">
+            <div class="scan-step" data-scan-step="start">
+              <span class="scan-step-num">01</span>
+              <strong>启动</strong>
+              <small>解析交易日</small>
+            </div>
+            <div class="scan-step" data-scan-step="scan">
+              <span class="scan-step-num">02</span>
+              <strong>扫描</strong>
+              <small>5 通道</small>
+            </div>
+            <div class="scan-step" data-scan-step="collect_shared">
+              <span class="scan-step-num">03</span>
+              <strong>共享数据</strong>
+              <small>行情/板块/资金</small>
+            </div>
+            <div class="scan-step" data-scan-step="collect_tickers">
+              <span class="scan-step-num">04</span>
+              <strong>逐票采集</strong>
+              <small><span id="scanTickerProgress">0/0</span></small>
+            </div>
+            <div class="scan-step" data-scan-step="end">
+              <span class="scan-step-num">05</span>
+              <strong>完成</strong>
+              <small><span id="scanElapsed">--</span></small>
+            </div>
+          </div>
+
+          <div class="scan-status-row">
+            <span class="scan-status-channel" id="scanCurrentChannel">等待启动</span>
+            <span class="scan-status-counter">
+              已扫 <strong id="scanCollectedCount">0</strong> / <span id="scanTotalCount">--</span>
+            </span>
+            <span class="scan-status-elapsed">耗时 <strong id="scanElapsedLive">0.0</strong>s</span>
+          </div>
+
+          <div class="scan-event-log" id="scanEventLog" aria-live="polite">
+            <div class="scan-event-empty">点击"开始扫描"启动 SSE 实时进度, 事件流会按时间顺序显示在下方。</div>
+          </div>
+
+          <div class="scan-result-table-wrap" id="scanResultTableWrap" hidden>
+            <header class="panel-head">
+              <span class="eyebrow">扫描候选</span>
+              <h3>Top <span id="scanResultCount">0</span> 只</h3>
+            </header>
+            <div class="scan-result-table" id="scanResultTable"></div>
+          </div>
+        </article>
+
+        <article class="risk-card">
+          <header class="panel-head">
+            <span class="eyebrow">缓存健康</span>
+            <h3>供应商覆盖评分</h3>
+            <button class="ghost-btn" type="button" id="dataHealthRefreshBtn">刷新</button>
+          </header>
+          <div class="risk-card-body" id="dataHealthBody" data-endpoint="/api/v1/data/health">
+            <div class="skeleton skeleton-card">
+              <div class="skeleton-row skeleton-row-50"></div>
+              <div class="skeleton-row skeleton-row-70"></div>
+              <div class="skeleton-row skeleton-row-30"></div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- ═══════════════════ Tab: 复盘 ═══════════════════ -->
+      <section class="tab-panel" data-tab-panel="review" hidden>
+        <section class="route-bar">
+          <div class="route-summary">
+            <div class="route-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+            </div>
+            <div class="route-info">
+              <span class="eyebrow">复盘</span>
+              <strong>记忆 + 历史裁定</strong>
+              <small>仅用于回顾历史圆桌输出, 不参与交易决策。</small>
+            </div>
+          </div>
+        </section>
+        <section class="review-grid">
+          <article class="review-card">
+            <header class="panel-head">
+              <span class="eyebrow">记忆</span>
+              <h3>近期裁定</h3>
+            </header>
+            <div class="review-card-body" id="reviewDecisionsBody" data-endpoint="/api/v1/memory/decisions">
+              <div class="skeleton skeleton-card">
+                <div class="skeleton-row skeleton-row-80"></div>
+                <div class="skeleton-row skeleton-row-50"></div>
+                <div class="skeleton-row skeleton-row-70"></div>
+              </div>
+            </div>
+          </article>
+          <article class="review-card">
+            <header class="panel-head">
+              <span class="eyebrow">对话</span>
+              <h3>近期会话</h3>
+            </header>
+            <div class="review-card-body" id="reviewConversationsBody" data-endpoint="/api/v1/memory/conversations">
+              <div class="skeleton skeleton-card">
+                <div class="skeleton-row skeleton-row-60"></div>
+                <div class="skeleton-row skeleton-row-40"></div>
+                <div class="skeleton-row skeleton-row-50"></div>
+              </div>
+            </div>
+          </article>
+        </section>
       </section>
 
     </main>
 
-    <!-- ── 成本护栏 (cost-guard 卡片) ── -->
-    <footer class="input-bar" id="inputBar">
-      <div class="cost-guard" id="costGuard">
-        <label class="cost-toggle">
-          <input type="checkbox" id="liveArm" />
-          <span class="toggle-track"><span class="toggle-knob"></span></span>
-          <span class="cost-label">
-            <strong>允许真实采集 (Live Mode)</strong>
-            <small>勾选后，正式分析会调用供应商和 LLM，可能产生费用</small>
-          </span>
-        </label>
-        <div class="quick-actions" aria-label="快速提问">
-          <button class="chip" data-example="今天 ETF 板块最热的板块" data-quick="preview" type="button">热门 ETF <span class="chip-cost">¥0.5</span></button>
-          <button class="chip" data-example="今天市场热点" data-quick="preview" type="button">今日热点 <span class="chip-cost">¥0.05</span></button>
-          <button class="chip" data-example="扫描一下板块" data-quick="preview" type="button">板块扫描 <span class="chip-cost">¥0.1</span></button>
-          <button class="chip" data-example="数据健康" data-quick="audit" type="button">数据健康 <span class="chip-cost is-free">¥0</span></button>
+    <!-- ═══════════════════ 输入栏 (fixed bottom) ═══════════════════ -->
+    <footer class="input-bar" id="inputBar" data-tab-only="roundtable">
+      <div class="input-bar-inner">
+        <div class="cost-guard" id="costGuard">
+          <label class="cost-toggle">
+            <input type="checkbox" id="liveArm" />
+            <span class="toggle-track"><span class="toggle-knob"></span></span>
+            <span class="cost-label">
+              <strong>允许真实采集 (Live Mode)</strong>
+              <small>勾选后，正式分析会调用供应商和 LLM，可能产生费用</small>
+            </span>
+          </label>
+          <div class="quick-actions" aria-label="快速提问">
+            <button class="chip" data-example="今天 ETF 板块最热的板块" data-quick="preview" type="button">
+              <span class="chip-name">热门 ETF</span><span class="chip-cost">¥0.5</span>
+            </button>
+            <button class="chip" data-example="今天市场热点" data-quick="preview" type="button">
+              <span class="chip-name">今日热点</span><span class="chip-cost">¥0.05</span>
+            </button>
+            <button class="chip" data-example="扫描一下板块" data-quick="preview" type="button">
+              <span class="chip-name">板块扫描</span><span class="chip-cost">¥0.1</span>
+            </button>
+            <button class="chip" data-example="数据健康" data-quick="audit" type="button">
+              <span class="chip-name">数据健康</span><span class="chip-cost is-free">¥0</span>
+            </button>
+          </div>
         </div>
-      </div>
-      <div class="input-wrap">
-        <textarea id="input" class="chat-input" rows="1" placeholder="输入问题, 启动圆桌会议..."></textarea>
-        <div class="input-actions">
-          <button class="ghost-btn" type="button" id="previewBtn" disabled>预检</button>
-          <button class="primary-btn" type="button" id="sendBtn" disabled>发送</button>
+        <div class="input-wrap">
+          <div class="input-row">
+            <textarea id="input" class="chat-input" rows="1" placeholder="输入问题, 启动圆桌会议... (按 / 聚焦)"></textarea>
+            <div class="input-actions">
+              <button class="ghost-btn" type="button" id="previewBtn" disabled>预检</button>
+              <button class="primary-btn" type="button" id="sendBtn" disabled>
+                发送
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="input-footer" id="inputFooter">
+            <span><kbd>Enter</kbd> 发送</span>
+            <span><kbd>Shift</kbd>+<kbd>Enter</kbd> 换行</span>
+            <span><kbd>/</kbd> 聚焦输入</span>
+            <span><kbd>Esc</kbd> 关闭抽屉</span>
+            <span><kbd>r</kbd> 启动圆桌</span>
+            <span><kbd>n</kbd> 新对话</span>
+            <span style="margin-left: auto; color: var(--ink-2);">成本: deepseek-chat · 本次预估 ¥0.15</span>
+          </div>
         </div>
-      </div>
-      <div class="input-footer" id="inputFooter">
-        <span class="input-hint">Enter 发送 · Shift+Enter 换行 · 例如: 今天市场热点 / 分析 000001.SZ / 半导体怎么样</span>
       </div>
     </footer>
   </div>
 
-  <!-- ── 抽屉: 记忆 (memory) ── -->
+  <!-- ═══════════════════ 抽屉: 记忆 (memory) ═══════════════════ -->
   <aside class="drawer" data-drawer="memory" aria-hidden="true">
     <div class="drawer-backdrop" data-drawer-close></div>
     <div class="drawer-panel">
       <header class="drawer-head">
-        <h2>对话记忆</h2>
+        <div>
+          <span class="drawer-eyebrow">记忆</span>
+          <h2>对话记忆</h2>
+        </div>
         <button class="icon-btn" type="button" data-drawer-close aria-label="关闭">×</button>
       </header>
       <div class="drawer-body">
         <div class="drawer-actions">
-          <button class="primary-btn" type="button" id="newConversationConfirmBtn">新建对话</button>
+          <button class="primary-btn" type="button" id="newConversationConfirmBtn">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            新建对话
+          </button>
         </div>
         <div class="conversation-list" id="conversationList">
           <div class="empty-note" id="conversationListEmpty">暂无历史对话</div>
@@ -263,12 +625,15 @@
     </div>
   </aside>
 
-  <!-- ── 抽屉: 审计 (audit) ── -->
+  <!-- ═══════════════════ 抽屉: 审计 (audit) ═══════════════════ -->
   <aside class="drawer" data-drawer="audit" aria-hidden="true">
     <div class="drawer-backdrop" data-drawer-close></div>
     <div class="drawer-panel">
       <header class="drawer-head">
-        <h2>数据源审计</h2>
+        <div>
+          <span class="drawer-eyebrow">审计</span>
+          <h2>数据源审计</h2>
+        </div>
         <button class="icon-btn" type="button" data-drawer-close aria-label="关闭">×</button>
       </header>
       <div class="drawer-body">
@@ -279,12 +644,15 @@
     </div>
   </aside>
 
-  <!-- ── 抽屉: 日志 (logs) ── -->
+  <!-- ═══════════════════ 抽屉: 日志 (logs) ═══════════════════ -->
   <aside class="drawer" data-drawer="logs" aria-hidden="true">
     <div class="drawer-backdrop" data-drawer-close></div>
     <div class="drawer-panel">
       <header class="drawer-head">
-        <h2>运行日志</h2>
+        <div>
+          <span class="drawer-eyebrow">日志</span>
+          <h2>运行日志</h2>
+        </div>
         <button class="icon-btn" type="button" data-drawer-close aria-label="关闭">×</button>
       </header>
       <div class="drawer-body">
@@ -295,12 +663,15 @@
     </div>
   </aside>
 
-  <!-- ── 抽屉: 设置 (settings) ── -->
+  <!-- ═══════════════════ 抽屉: 设置 (settings) ═══════════════════ -->
   <aside class="drawer" data-drawer="settings" aria-hidden="true">
     <div class="drawer-backdrop" data-drawer-close></div>
     <div class="drawer-panel">
       <header class="drawer-head">
-        <h2>LLM 配置</h2>
+        <div>
+          <span class="drawer-eyebrow">设置</span>
+          <h2>LLM 配置</h2>
+        </div>
         <button class="icon-btn" type="button" data-drawer-close aria-label="关闭">×</button>
       </header>
       <div class="drawer-body">
@@ -325,10 +696,14 @@
             <div class="api-key-wrap">
               <input id="llmApiKey" class="text-input" type="password"
                      placeholder="sk-... (仅本次会话, 存于 sessionStorage, 不写 localStorage)" />
-              <button type="button" class="api-key-toggle" id="apiKeyToggle"
-                      title="显示/隐藏">👁</button>
+              <button type="button" class="api-key-toggle" id="apiKeyToggle" title="显示/隐藏">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
             </div>
-            <div class="api-key-hint">只写 sessionStorage, 关 tab 即清; 永远不写 localStorage。</div>
+            <div class="api-key-hint">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              sessionStorage · 关 tab 即清 · 永不写 localStorage
+            </div>
           </div>
           <div class="settings-row">
             <label>交易日</label>
@@ -339,11 +714,14 @@
     </div>
   </aside>
 
-  <!-- ── 5 步 onboarding 浮层 ── -->
+  <!-- ═══════════════════ 5 步 onboarding 浮层 ═══════════════════ -->
   <aside class="onboarding-backdrop" id="onboardingModal" hidden>
     <div class="onboarding-card" role="dialog" aria-modal="true">
       <header class="onboarding-header">
-        <h2>欢迎使用钱盾 · 圆桌会议</h2>
+        <div>
+          <span style="font-size: 10px; font-weight: 600; letter-spacing: 0.10em; text-transform: uppercase; color: var(--brand); font-family: var(--font-sans); display: block; margin-bottom: 4px;">欢迎</span>
+          <h2>钱盾 · 圆桌会议</h2>
+        </div>
         <button class="onboarding-close" id="onboardingCloseBtn">×</button>
       </header>
       <ol class="onboarding-steps">

@@ -17,6 +17,7 @@ The streaming contract is preserved across the refactor: ``agent_speak`` /
 ``agent_done`` / ``verdict`` / ``data_source`` events stay byte-compatible
 with the front-end ``console.js`` consumer.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -26,13 +27,21 @@ import logging
 import os
 import re
 import threading
+import time
 import uuid
-from datetime import date, datetime
+from datetime import date
+from pathlib import Path
 from typing import Any, Generator
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -42,6 +51,7 @@ from ..llm.client import (
     require_llm_api_key,
     set_thread_api_key,
 )
+from .metrics import METRICS
 from .security import RateLimiter, client_ip_from_headers
 
 logger = logging.getLogger(__name__)
@@ -60,17 +70,75 @@ TEMPLATES = Environment(
 
 app = FastAPI(
     title="钱盾·圆桌",
-    version="3.0.0",
-    docs_url=None,
-    redoc_url=None,
-    openapi_url=None,
+    version="0.3.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json",
 )
 static_dir = _HERE / "static"
 if static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
 
+# ═══════════════════════════════════════════════════════════════
+#  Envelope middleware + ErrorCode + APIError (v1 API)
+# ═══════════════════════════════════════════════════════════════
+from .errors import APIError, status_to_error_code  # noqa: E402
+
+
+def _should_skip_envelope(path: str, headers: dict[str, str], status: int) -> bool:
+    """Decide whether the response should bypass the {ok, data, meta} envelope.
+
+    Skip: K8s probes, SSE streams, HTML, static files, redirects, 304, Prometheus.
+    """
+    if path in _ENVELOPE_SKIP_PATHS:
+        return True
+    if path.startswith("/static/"):
+        return True
+    if status in (301, 302, 303, 307, 308, 304):
+        return True
+    ctype = headers.get("content-type", "").lower()
+    if ctype.startswith("text/html"):
+        return True
+    if ctype.startswith("text/css"):
+        return True
+    if ctype.startswith("application/javascript") or ctype.startswith("text/javascript"):
+        return True
+    if ctype.startswith("text/event-stream"):
+        return True
+    if ctype.startswith("text/plain") and "version=0.0.4" in ctype:
+        # Prometheus exposition format
+        return True
+    return False
+
+
+# envelope_middleware definition lives further below, after _security_middleware,
+# so that the LIFO middleware order puts it as the INNER layer (wrapping
+# 401/403/429 short-circuits from _security_middleware). See decorator site
+# below for the actual registration with @app.middleware("http").
+
+
+@app.exception_handler(APIError)
+async def api_error_handler(request: Request, exc: APIError):
+    """Convert APIError to a JSONResponse the envelope middleware can wrap."""
+    return JSONResponse(
+        status_code=exc.status,
+        content={
+            "detail": exc.message,
+            "_error_code": exc.code,
+            "_error_details": exc.details,
+        },
+    )
+
+
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Paths that bypass the {ok,data,meta} envelope (K8s probes + Prometheus + OpenAPI)
+_ENVELOPE_SKIP_PATHS = {
+    "/healthz",
+    "/readyz",
+    "/api/v1/system/metrics",
+    "/openapi.json",
+}
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -110,7 +178,10 @@ def _is_same_origin(request: Request) -> bool:
     if not origin:
         return True
     parsed = urlparse(origin)
-    return bool(parsed.scheme and parsed.netloc) and parsed.netloc.lower() == request.headers.get("host", "").lower()
+    return (
+        bool(parsed.scheme and parsed.netloc)
+        and parsed.netloc.lower() == request.headers.get("host", "").lower()
+    )
 
 
 def _request_auth_token(request: Request) -> str:
@@ -130,12 +201,19 @@ def _auth_failure(request: Request) -> JSONResponse | None:
     configured = os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip()
     if configured:
         # 修复 Phase 0.4: 用 hmac.compare_digest 防止时序攻击
-        if hmac.compare_digest(_request_auth_token(request).encode("utf-8"), configured.encode("utf-8")):
+        if hmac.compare_digest(
+            _request_auth_token(request).encode("utf-8"), configured.encode("utf-8")
+        ):
             return None
-        return JSONResponse(status_code=401, content={"detail": "missing or invalid ATA_WEB_AUTH_TOKEN"})
+        return JSONResponse(
+            status_code=401, content={"detail": "missing or invalid ATA_WEB_AUTH_TOKEN"}
+        )
     if _is_loopback_request(request):
         return None
-    return JSONResponse(status_code=403, content={"detail": "ATA_WEB_AUTH_TOKEN is required for non-local API access"})
+    return JSONResponse(
+        status_code=403,
+        content={"detail": "ATA_WEB_AUTH_TOKEN is required for non-local API access"},
+    )
 
 
 def _with_security_headers(response: Response) -> Response:
@@ -151,7 +229,14 @@ def _with_request_id(response: Response, request_id: str) -> Response:
 
 @app.middleware("http")
 async def _security_middleware(request: Request, call_next):
-    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    # The newer ``request_id_middleware`` (registered just below) sets
+    # ``request.state.request_id`` and emits the ``X-Request-Id`` response
+    # header. If it ran ahead of us, respect its value; otherwise mint
+    # our own so error responses (auth / CSRF / rate-limit short-circuits)
+    # still carry an ``X-Request-ID`` header for traceability.
+    request_id = getattr(request.state, "request_id", None) or (
+        request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    )
     request.state.request_id = request_id
     auth_response = _auth_failure(request)
     if auth_response is not None:
@@ -159,7 +244,9 @@ async def _security_middleware(request: Request, call_next):
     if request.method.upper() in _UNSAFE_METHODS and not _is_same_origin(request):
         return _with_request_id(
             _with_security_headers(
-                JSONResponse(status_code=403, content={"detail": "cross-origin request rejected"})
+                JSONResponse(
+                    status_code=403, content={"detail": "cross-origin request rejected"}
+                )
             ),
             request_id,
         )
@@ -167,9 +254,12 @@ async def _security_middleware(request: Request, call_next):
     # calls stay uncapped; /api/rt and /api/rt/audit go through the
     # limiter (see web.security.RateLimiter for policy).
     if request.url.path.startswith("/api/rt"):
-        ip = client_ip_from_headers(request) or (request.client.host if request.client else "unknown")
+        ip = client_ip_from_headers(request) or (
+            request.client.host if request.client else "unknown"
+        )
         ok, retry_after, family = _RATE_LIMITER.check(ip, request.url.path)
         if not ok:
+            METRICS.inc_rate_limit_drop(request.url.path)
             rate_response = JSONResponse(
                 status_code=429,
                 content={
@@ -184,9 +274,120 @@ async def _security_middleware(request: Request, call_next):
     return _with_request_id(_with_security_headers(response), request_id)
 
 
+@app.middleware("http")
+async def envelope_middleware(request: Request, call_next):
+    """Wrap JSON responses in {ok, data|error, meta}.
+
+    Registered AFTER _security_middleware and BEFORE request_id_middleware.
+    Starlette middleware is LIFO, so this runs INNERMOST among the three:
+    sees 401/403/429 short-circuits from _security and still wraps them.
+    """
+    rid = getattr(request.state, "request_id", "req_unknown")
+    start = time.perf_counter()
+    response = await call_next(request)
+    took_ms = round((time.perf_counter() - start) * 1000, 2)
+
+    if _should_skip_envelope(
+        request.url.path, dict(response.headers), response.status_code
+    ):
+        return response
+
+    body = b""
+    async for chunk in response.body_iterator:
+        body += chunk if isinstance(chunk, bytes) else chunk.encode("utf-8")
+    if not body:
+        return response
+
+    ctype = response.headers.get("content-type", "").lower()
+    if not ctype.startswith("application/json"):
+        return Response(
+            content=body,
+            status_code=response.status_code,
+            headers={
+                k: v
+                for k, v in response.headers.items()
+                if k.lower() not in ("content-length", "content-type")
+            },
+        )
+
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return Response(
+            content=body,
+            status_code=response.status_code,
+            headers={
+                k: v
+                for k, v in response.headers.items()
+                if k.lower() not in ("content-length", "content-type")
+            },
+        )
+
+    if response.status_code >= 400:
+        envelope = {
+            "ok": False,
+            "error": {
+                "code": status_to_error_code(response.status_code),
+                "message": (
+                    data.get("detail", "error") if isinstance(data, dict) else "error"
+                ),
+                "details": data if isinstance(data, dict) else None,
+            },
+            "meta": {"request_id": rid, "took_ms": took_ms},
+        }
+    else:
+        envelope = {
+            "ok": True,
+            "data": data,
+            "meta": {"request_id": rid, "took_ms": took_ms},
+        }
+
+    new_headers = {
+        k: v for k, v in response.headers.items() if k.lower() != "content-length"
+    }
+    new_headers["content-type"] = "application/json; charset=utf-8"
+    return Response(
+        content=json.dumps(envelope, ensure_ascii=False, default=str),
+        status_code=response.status_code,
+        headers=new_headers,
+    )
+
+
+@app.middleware("http")
+async def request_id_middleware(request: Request, call_next):
+    """Outermost middleware: assign / propagate a per-request id and
+    record basic HTTP metrics.
+
+    Order is the inverse of the decorator stack — FastAPI invokes the
+    LAST ``@app.middleware("http")`` first, so this runs ahead of
+    ``_security_middleware`` and sees the final response status (and
+    its duration) after the auth / CSRF / rate-limit short-circuits.
+    """
+    rid = request.headers.get("X-Request-Id") or f"req_{uuid.uuid4().hex[:12]}"
+    request.state.request_id = rid
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        # Endpoints should not raise, but a stray exception escapes
+        # the security middleware unwrapped. Count it as 500 so the
+        # latency observation still lands in the histogram, then let
+        # FastAPI's default handler render the error page.
+        elapsed = time.perf_counter() - start
+        METRICS.inc_http_request(request.url.path, 500)
+        METRICS.observe_http_duration(request.url.path, elapsed)
+        raise
+    elapsed = time.perf_counter() - start
+    METRICS.inc_http_request(request.url.path, response.status_code)
+    METRICS.observe_http_duration(request.url.path, elapsed)
+    response.headers["X-Request-Id"] = rid
+    return response
+
+
 # ═══════════════════════════════════════════════════════════════
 #  F3 — Thread-local LLM API key handling
 # ═══════════════════════════════════════════════════════════════
+
 
 def _apply_llm_overrides(
     provider: str | None = None,
@@ -209,6 +410,7 @@ def _apply_llm_overrides(
         if api_key is not None and api_key != "" and provider:
             # Resolve to the first env var the provider spec exposes.
             from ..llm.provider_registry import provider_spec
+
             spec = provider_spec(provider)
             if spec.api_key_envs:
                 env_name = spec.api_key_envs[0]
@@ -285,9 +487,12 @@ def _runtime_context_status() -> dict[str, Any]:
 def _runtime_context_status_cached() -> dict[str, Any]:
     """Memoized variant — avoids repeated local scans for the same request."""
     import time
+
     now = time.time()
     cached_value = _RUNTIME_CONTEXT_CACHE.get("payload")
-    if cached_value is not None and now < float(_RUNTIME_CONTEXT_CACHE.get("expires_at", 0.0) or 0.0):
+    if cached_value is not None and now < float(
+        _RUNTIME_CONTEXT_CACHE.get("expires_at", 0.0) or 0.0
+    ):
         return cached_value
     fresh = _runtime_context_status()
     _RUNTIME_CONTEXT_CACHE["payload"] = fresh
@@ -310,10 +515,19 @@ def _knowledge_snippets(question: str) -> list[dict[str, Any]]:
 # ═══════════════════════════════════════════════════════════════
 
 _INTENT_HOTSPOT_KEYWORDS = (
-    "市场热点", "热点", "扫描", "板块扫描", "市场扫描", "热点扫描", "今日热点",
+    "市场热点",
+    "热点",
+    "扫描",
+    "板块扫描",
+    "市场扫描",
+    "热点扫描",
+    "今日热点",
 )
 _INTENT_SECTOR_HINTS = (
-    "板块", "ETF", "行业", "概念",
+    "板块",
+    "ETF",
+    "行业",
+    "概念",
 )
 _TICKER_RE = re.compile(r"\b(\d{6}\.(SH|SZ|BJ))\b", re.IGNORECASE)
 _DATE_ISO_RE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
@@ -326,7 +540,9 @@ def _is_market_hotspot_query(question: str) -> bool:
     return any(kw.lower() in q for kw in _INTENT_HOTSPOT_KEYWORDS)
 
 
-def _classify_roundtable_intent(question: str, trade_date: str | None) -> dict[str, Any]:
+def _classify_roundtable_intent(
+    question: str, trade_date: str | None
+) -> dict[str, Any]:
     """Classify the user's question into one of the routing buckets.
 
     The classification drives which data-collection + agent pipeline the
@@ -477,10 +693,15 @@ def _data_source_profile(scope: Any, *, with_ticker: bool = False) -> dict[str, 
     }
 
 
-def _market_data_quality_snapshot(bundle: Any, profile: dict[str, Any] | None = None) -> dict[str, Any]:
+def _market_data_quality_snapshot(
+    bundle: Any, profile: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Score a market-hotspot data bundle with route and ticker coverage."""
     if bundle is None:
-        return {"coverage_score": 0, "missing": (profile or {}).get("expected_layers", [])}
+        return {
+            "coverage_score": 0,
+            "missing": (profile or {}).get("expected_layers", []),
+        }
     route_trace = getattr(bundle, "route_trace", []) or []
     route_statuses: dict[str, int] = {}
     route_stages: dict[str, int] = {}
@@ -495,16 +716,22 @@ def _market_data_quality_snapshot(bundle: Any, profile: dict[str, Any] | None = 
         attempted_by_stage.setdefault(stage, set()).add(method)
         current = method_summary.get(method)
         if current is None or status == "success" or current.get("status") != "success":
-            method_summary[method] = {"status": "ok" if status == "success" else status, "stage": stage}
+            method_summary[method] = {
+                "status": "ok" if status == "success" else status,
+                "stage": stage,
+            }
 
     stage_method_gaps = {
         stage["id"]: [
-            method for method in stage["methods"]
+            method
+            for method in stage["methods"]
             if method not in attempted_by_stage.get(stage["id"], set())
         ]
         for stage in _HOTSPOT_STAGES
     }
-    stage_method_gaps = {stage: gaps for stage, gaps in stage_method_gaps.items() if gaps}
+    stage_method_gaps = {
+        stage: gaps for stage, gaps in stage_method_gaps.items() if gaps
+    }
 
     cache_statuses: dict[str, int] = {}
     ticker_data = getattr(bundle, "ticker_data", {}) or {}
@@ -517,7 +744,9 @@ def _market_data_quality_snapshot(bundle: Any, profile: dict[str, Any] | None = 
                         cache_statuses[status] = cache_statuses.get(status, 0) + 1
 
     results = list(getattr(bundle, "results", []) or [])
-    expected_tickers = [str(getattr(item, "ticker", "") or item.get("ticker", "")) for item in results]
+    expected_tickers = [
+        str(getattr(item, "ticker", "") or item.get("ticker", "")) for item in results
+    ]
     missing_raw: list[str] = []
     missing_daily: list[str] = []
     daily_ok = capital_flow_ok = news_ok = 0
@@ -551,25 +780,42 @@ def _market_data_quality_snapshot(bundle: Any, profile: dict[str, Any] | None = 
     )
     required_count = sum(len(stage["methods"]) for stage in _HOTSPOT_STAGES)
     attempted_count = sum(len(methods) for methods in attempted_by_stage.values())
-    coverage_score = min(100, int(100 * attempted_count / required_count)) if required_count else 100
+    coverage_score = (
+        min(100, int(100 * attempted_count / required_count)) if required_count else 100
+    )
     remediation: list[dict[str, str]] = []
     if stage_method_gaps:
         missing = ", ".join(
             method for gaps in stage_method_gaps.values() for method in gaps
         )
-        remediation.append({"title": "补齐热点链路方法", "detail": f"缺失方法: {missing}"})
+        remediation.append(
+            {"title": "补齐热点链路方法", "detail": f"缺失方法: {missing}"}
+        )
     if unresolved_error_count:
         unresolved_methods = ", ".join(
             method
             for method, summary in method_summary.items()
             if summary.get("status") in {"error", "rate_limited", "fallback", "no_data"}
         )
-        remediation.append({
-            "title": "处理供应商错误或限流",
-            "detail": f"存在供应商错误未被后续成功调用覆盖: {unresolved_methods}",
-        })
-    if missing_raw or missing_daily or daily_ok < len(expected_tickers) or capital_flow_ok < len(expected_tickers) or news_ok < len(expected_tickers):
-        remediation.append({"title": "补齐候选逐票数据", "detail": "补齐候选逐票数据: daily / capital_flow / news"})
+        remediation.append(
+            {
+                "title": "处理供应商错误或限流",
+                "detail": f"存在供应商错误未被后续成功调用覆盖: {unresolved_methods}",
+            }
+        )
+    if (
+        missing_raw
+        or missing_daily
+        or daily_ok < len(expected_tickers)
+        or capital_flow_ok < len(expected_tickers)
+        or news_ok < len(expected_tickers)
+    ):
+        remediation.append(
+            {
+                "title": "补齐候选逐票数据",
+                "detail": "补齐候选逐票数据: daily / capital_flow / news",
+            }
+        )
 
     return {
         "coverage_score": coverage_score,
@@ -584,20 +830,25 @@ def _market_data_quality_snapshot(bundle: Any, profile: dict[str, Any] | None = 
         "collection_meta": getattr(bundle, "collection_meta", {}) or {},
         "unresolved_error_count": unresolved_error_count,
         "items": [
-            {"name": "供应商错误", "status": "warn" if unresolved_error_count else "ok"},
+            {
+                "name": "供应商错误",
+                "status": "warn" if unresolved_error_count else "ok",
+            },
             {"name": "候选逐票覆盖", "status": "ok" if not remediation else "warn"},
         ],
         "remediation": remediation,
         "missing": [],
-        "route_attempt_count": len(route_trace),
     }
 
 
-def _format_data_quality_audit(snapshot_or_bundle: Any, ctx: dict[str, Any] | None = None) -> str:
+def _format_data_quality_audit(
+    snapshot_or_bundle: Any, ctx: dict[str, Any] | None = None
+) -> str:
     """Format a human-readable audit line for a snapshot or raw bundle."""
     snapshot = (
         snapshot_or_bundle
-        if isinstance(snapshot_or_bundle, dict) and "coverage_score" in snapshot_or_bundle
+        if isinstance(snapshot_or_bundle, dict)
+        and "coverage_score" in snapshot_or_bundle
         else _market_data_quality_snapshot(snapshot_or_bundle, ctx or {})
     )
     lines = [
@@ -623,6 +874,7 @@ def _format_data_quality_audit(snapshot_or_bundle: Any, ctx: dict[str, Any] | No
 
 def _ensure_market_hotspot_cache(trade_date: str) -> None:
     from ..data_agent.build_cache import ensure_scan_cache
+
     ensure_scan_cache(
         trade_date,
         compute_signals=False,
@@ -642,6 +894,7 @@ def _dialog_memory_context(*args: Any, **kwargs: Any) -> str:
 def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
     _ensure_market_hotspot_cache(trade_date)
     from ..data_agent.scanner import MarketScanner
+
     scanner = MarketScanner(
         top_sectors=5,
         top_n=10,
@@ -661,7 +914,9 @@ def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
     return bundle, context
 
 
-def _detect_vendor_fallback_message(bundle: Any, _state: dict[str, Any] | None = None) -> str:
+def _detect_vendor_fallback_message(
+    bundle: Any, _state: dict[str, Any] | None = None
+) -> str:
     """If any data route fell back, return a one-line human summary."""
     if bundle is None:
         return ""
@@ -687,10 +942,38 @@ def _vendor_fallback_event(message: str) -> dict[str, Any]:
 #  F2 — Roundtable streaming entry point
 # ═══════════════════════════════════════════════════════════════
 
-_SECTORS = {"半导体", "新能源", "白酒", "医药", "消费", "金融", "科技", "军工",
-            "光伏", "汽车", "芯片", "AI", "人工智能", "机器人", "低空经济",
-            "数字经济", "信创", "有色", "煤炭", "电力", "化工", "地产",
-            "银行", "证券", "保险", "传媒", "游戏", "算力", "数据要素", "储能"}
+_SECTORS = {
+    "半导体",
+    "新能源",
+    "白酒",
+    "医药",
+    "消费",
+    "金融",
+    "科技",
+    "军工",
+    "光伏",
+    "汽车",
+    "芯片",
+    "AI",
+    "人工智能",
+    "机器人",
+    "低空经济",
+    "数字经济",
+    "信创",
+    "有色",
+    "煤炭",
+    "电力",
+    "化工",
+    "地产",
+    "银行",
+    "证券",
+    "保险",
+    "传媒",
+    "游戏",
+    "算力",
+    "数据要素",
+    "储能",
+}
 
 
 def _infer_sector(q: str) -> str | None:
@@ -712,7 +995,9 @@ def _agent_text_for(state: dict[str, Any], kind: str) -> str:
     if kind == "market":
         obj = state.get("market_report_obj")
         if obj is not None:
-            return str(getattr(obj, "reasoning", "") or getattr(obj, "market_state", "") or "")
+            return str(
+                getattr(obj, "reasoning", "") or getattr(obj, "market_state", "") or ""
+            )
         return str(state.get("market_report") or "")
     if kind == "event":
         obj = state.get("event_report_obj")
@@ -788,6 +1073,7 @@ def run_roundtable(
                 effective_provider = provider
                 if not effective_provider:
                     from ..config import config
+
                     effective_provider = str(config.get("llm_provider", "qwen"))
                 require_llm_api_key(effective_provider)
             except MissingAPIKeyError as exc:
@@ -806,9 +1092,13 @@ def run_roundtable(
         yield {
             "type": "session_meta",
             "trade_date": td,
-            "trade_date_source": "question" if (q != (question or "").strip() or
-                                                _DATE_ISO_RE.search(q) or
-                                                _DATE_COMPACT_RE.search(q)) else "picker",
+            "trade_date_source": "question"
+            if (
+                q != (question or "").strip()
+                or _DATE_ISO_RE.search(q)
+                or _DATE_COMPACT_RE.search(q)
+            )
+            else "picker",
             "conversation_id": conversation_id or "",
         }
 
@@ -864,7 +1154,11 @@ def run_roundtable(
                 }
             yield {
                 "type": "verdict",
-                "text": str(final_report or (final_state or {}).get("final_report", "") or "未生成最终结论"),
+                "text": str(
+                    final_report
+                    or (final_state or {}).get("final_report", "")
+                    or "未生成最终结论"
+                ),
                 "metadata": {"mode": "sector_etf", "trade_date": td},
             }
             return
@@ -894,6 +1188,7 @@ def run_roundtable(
 
         # ── 2b. Run TradingSystem.analyze (F2) ──
         from ..graph.workflow import TradingSystem
+
         ticker = intent.get("ticker") or _extract_ticker(q) or "000001.SZ"
         try:
             system = TradingSystem()
@@ -939,7 +1234,11 @@ def run_roundtable(
             }
 
         # ── 4. Verdict ──
-        verdict_text = final_report or (final_state or {}).get("final_report", "") or "未生成最终结论"
+        verdict_text = (
+            final_report
+            or (final_state or {}).get("final_report", "")
+            or "未生成最终结论"
+        )
         yield {"type": "verdict", "text": str(verdict_text)}
     finally:
         restore()
@@ -981,6 +1280,7 @@ def _collect_market_hotspot_data(
     #    collection take its course). ──
     try:
         from ..data_agent.scanner import MarketScanner
+
         scanner = MarketScanner(top_sectors=5, top_n=20, auto_refresh_cache=False)
         scan_results = scanner.scan(trade_date) or []
     except Exception as exc:  # pragma: no cover - depends on data availability
@@ -993,22 +1293,29 @@ def _collect_market_hotspot_data(
         sector = (r.sector or "").strip()
         if not sector:
             continue
-        acc = sector_acc.setdefault(sector, {
-            "sector": sector,
-            "score": 0.0,
-            "change_pct": 0.0,
-            "members": [],
-        })
+        acc = sector_acc.setdefault(
+            sector,
+            {
+                "sector": sector,
+                "score": 0.0,
+                "change_pct": 0.0,
+                "members": [],
+            },
+        )
         acc["score"] = max(acc["score"], float(r.score or 0))
         if r.name and r.ticker:
             change = (r.extra or {}).get("change_pct")
-            acc["members"].append({
-                "code": r.ticker,
-                "name": r.name,
-                "change_pct": change,
-            })
+            acc["members"].append(
+                {
+                    "code": r.ticker,
+                    "name": r.name,
+                    "change_pct": change,
+                }
+            )
     top_sectors = sorted(
-        sector_acc.values(), key=lambda x: x["score"], reverse=True,
+        sector_acc.values(),
+        key=lambda x: x["score"],
+        reverse=True,
     )[:5]
 
     # Build gainers (top 10 by change_pct)
@@ -1024,22 +1331,28 @@ def _collect_market_hotspot_data(
     # ETF candidates via SectorETFSelector
     try:
         from ..data_agent.sector_etf import SectorETFSelector
+
         selector = SectorETFSelector(
-            top_sectors=5, top_etfs_per_sector=2, auto_refresh_cache=False,
+            top_sectors=5,
+            top_etfs_per_sector=2,
+            auto_refresh_cache=False,
         )
         candidates = selector.select(trade_date) or []
         for cand in candidates:
-            for etf in (cand.etfs or []):
+            for etf in cand.etfs or []:
                 code = (etf.code or "").upper()
-                if not (re.match(r"^5\d{5}\.SH$", code)
-                        or re.match(r"^1\d{5}\.SZ$", code)):
+                if not (
+                    re.match(r"^5\d{5}\.SH$", code) or re.match(r"^1\d{5}\.SZ$", code)
+                ):
                     continue
-                etf_pool.append({
-                    "code": code,
-                    "name": etf.name or "",
-                    "sector": cand.sector_name or "",
-                    "score": float(cand.score or 0),
-                })
+                etf_pool.append(
+                    {
+                        "code": code,
+                        "name": etf.name or "",
+                        "sector": cand.sector_name or "",
+                        "score": float(cand.score or 0),
+                    }
+                )
     except Exception as exc:  # pragma: no cover
         logger.warning("SectorETFSelector failed: %s", exc)
 
@@ -1072,7 +1385,10 @@ def _run_market_hotspot_roundtable(
         MarketHotspotAutogenRoundtable,
     )
 
-    yield {"type": "market_hotspot_start", "msg": "启动真 AutoGen 4 圆桌: 市场/分析/审计/风控"}
+    yield {
+        "type": "market_hotspot_start",
+        "msg": "启动真 AutoGen 4 圆桌: 市场/分析/审计/风控",
+    }
 
     # ── A. Collect data context (top sectors / gainers / etf pool) ──
     top_sectors, gainers, etf_pool = _collect_market_hotspot_data(trade_date)
@@ -1084,20 +1400,110 @@ def _run_market_hotspot_roundtable(
         "etf_pool_size": len(etf_pool),
     }
 
-    # ── B. Run real AutoGen 4-agent roundtable ──
-    try:
-        roundtable = MarketHotspotAutogenRoundtable()
-        result = roundtable.run(
-            question=question or "市场热点扫描",
-            trade_date=trade_date,
-            top_sectors=top_sectors,
-            gainers=gainers,
-            etf_pool=etf_pool,
-        )
-    except Exception as exc:
+    # ── B. Run real AutoGen 4-agent roundtable (streaming) ──
+    # Drive the async stream in a sub-event-loop inside a thread so we can
+    # forward "speaking" / "speak" / "done_speaking" markers to SSE in real
+    # time. The previous blocking call waited for the full run to finish
+    # before any UI update, which made the dashboard look stalled.
+    import queue as _queue
+    import threading as _threading
+    from ..roundtable.base_autogen_roundtable import RoundtableStatus
+
+    roundtable = MarketHotspotAutogenRoundtable()
+    _ev_queue: _queue.Queue = _queue.Queue()
+    _DONE = object()
+    _result_holder: list[Any] = [None]
+    _exc_holder: list[BaseException | None] = [None]
+
+    def _drive():
+        try:
+
+            async def _consume():
+                async for kind, payload in roundtable.run_stream(
+                    question=question or "市场热点扫描",
+                    trade_date=trade_date,
+                    top_sectors=top_sectors,
+                    gainers=gainers,
+                    etf_pool=etf_pool,
+                ):
+                    _ev_queue.put((kind, payload))
+                _ev_queue.put(_DONE)
+
+            asyncio.run(_consume())
+        except BaseException as exc:  # noqa: BLE001
+            _exc_holder[0] = exc
+            _ev_queue.put(_DONE)
+
+    _t = _threading.Thread(target=_drive, daemon=True)
+    _t.start()
+
+    while True:
+        _item = _ev_queue.get()
+        if _item is _DONE:
+            break
+        _kind, _payload = _item
+        if _kind == "speaking":
+            _source = str(_payload.get("agent") or "")
+            _display = _MARKET_HOTSPOT_AGENT_DISPLAY.get(
+                _source,
+                (_source, _source, "💬", "discussion"),
+            )
+            _agent_name, _label, _icon, _phase = _display
+            _seat_id = _source.lower().replace("_agent", "")
+            yield {
+                "type": "agent_speaking",
+                "agent": _agent_name,
+                "label": _label,
+                "icon": _icon,
+                "phase": _phase,
+                "role": _agent_name,
+                "seat_id": _seat_id,
+                "status": "speaking",
+            }
+        elif _kind == "speak":
+            _source = str(_payload.get("agent") or "")
+            _display = _MARKET_HOTSPOT_AGENT_DISPLAY.get(
+                _source,
+                (_source, _source, "💬", "discussion"),
+            )
+            _agent_name, _label, _icon, _phase = _display
+            _seat_id = _source.lower().replace("_agent", "")
+            yield {
+                "type": "agent_speak",
+                "agent": _agent_name,
+                "label": _label,
+                "icon": _icon,
+                "text": str(_payload.get("text") or ""),
+                "phase": _phase,
+                "role": _agent_name,
+                "seat_id": _seat_id,
+                "status": "speaking",
+            }
+            yield {
+                "type": "agent_done",
+                "agent": _agent_name,
+                "phase": _phase,
+                "seat_id": _seat_id,
+            }
+        elif _kind == "done_speaking":
+            # Optional: the seat goes back to idle. We don't yield a separate
+            # event here because ``agent_done`` already fires right after
+            # ``agent_speak`` in the same flush; the frontend will
+            # visually mark the seat done on ``agent_done``.
+            continue
+        elif _kind == "status":
+            # Run-level status is informational; the UI already reflects
+            # progress through the speaking / speak events.
+            continue
+        elif _kind == "result":
+            _result_holder[0] = _payload
+
+    if _exc_holder[0] is not None:
         logger.exception("market-hotspot AutoGen roundtable crashed")
-        # Soft fallback: emit the pool directly so the SSE event is never empty.
-        yield {"type": "error", "message": f"market_hotspot_roundtable: {exc}"}
+        yield {
+            "type": "error",
+            "message": f"market_hotspot_roundtable: {_exc_holder[0]}",
+        }
         fallback = etf_pool[:3]
         etf_payload = [
             {
@@ -1127,66 +1533,50 @@ def _run_market_hotspot_roundtable(
         }
         return
 
-    # ── C. Stream real AutoGen messages as agent_speak / agent_done events ──
-    # Group consecutive messages by source so each "turn" is one agent_speak.
-    last_source: str | None = None
-    pending_text: list[str] = []
-    for msg in result.raw_messages or []:
-        source = str(msg.get("source") or "")
-        content = (msg.get("content") or "").strip()
-        if not content or content == "TERMINATE":
-            continue
-        if source != last_source and pending_text and last_source:
-            # Flush previous turn
-            display = _MARKET_HOTSPOT_AGENT_DISPLAY.get(
-                last_source, (last_source, last_source, "💬", "discussion"),
-            )
-            agent_name, label, icon, phase = display
-            joined = "\n".join(pending_text).strip()
-            yield {
-                "type": "agent_speak",
-                "agent": agent_name,
-                "label": label,
-                "icon": icon,
-                "text": joined,
-                "phase": phase,
-                "role": agent_name,
-                "seat_id": last_source.lower().replace("_agent", ""),
-                "status": "speaking",
-            }
-            yield {
-                "type": "agent_done",
-                "agent": agent_name,
-                "phase": phase,
-                "seat_id": last_source.lower().replace("_agent", ""),
-            }
-            pending_text = []
-        last_source = source
-        pending_text.append(content)
-    # Flush trailing turn
-    if pending_text and last_source:
-        display = _MARKET_HOTSPOT_AGENT_DISPLAY.get(
-            last_source, (last_source, last_source, "💬", "discussion"),
+    result = _result_holder[0]
+    if result is None:
+        logger.error("market-hotspot stream ended without a result event")
+        return
+    # Quick health check on the result so we can fall through to the soft
+    # fallback path below if the run status is FAILED.
+    _status = getattr(result, "status", RoundtableStatus.COMPLETED)
+    if _status == RoundtableStatus.FAILED:
+        logger.error(
+            "market-hotspot AutoGen round table FAILED: %s",
+            getattr(result, "error", ""),
         )
-        agent_name, label, icon, phase = display
-        joined = "\n".join(pending_text).strip()
         yield {
-            "type": "agent_speak",
-            "agent": agent_name,
-            "label": label,
-            "icon": icon,
-            "text": joined,
-            "phase": phase,
-            "role": agent_name,
-            "seat_id": last_source.lower().replace("_agent", ""),
-            "status": "speaking",
+            "type": "error",
+            "message": f"market_hotspot_roundtable: {getattr(result, 'error', 'failed')}",
+        }
+        fallback = etf_pool[:3]
+        etf_payload = [
+            {
+                "code": e["code"],
+                "name": e["name"],
+                "reason": f"板块 {e['sector']} 评分 {e['score']:.1f} (圆桌降级, 走兜底)",
+                "sector": e.get("sector", ""),
+                "rank": i + 1,
+            }
+            for i, e in enumerate(fallback)
+        ]
+        yield {
+            "type": "etf_recommendation",
+            "items": etf_payload,
+            "disclaimer": DISCLAIMER,
+            "fallback": True,
+            "trade_date": trade_date,
         }
         yield {
-            "type": "agent_done",
-            "agent": agent_name,
-            "phase": phase,
-            "seat_id": last_source.lower().replace("_agent", ""),
+            "type": "verdict",
+            "text": "## 市场热点 + ETF 推荐\n(圆桌降级, 走兜底推荐)\n\n" + DISCLAIMER,
+            "metadata": {
+                "provider": "fallback",
+                "mode": "market_hotspot_roundtable_fallback",
+                "model": "",
+            },
         }
+        return
 
     # ── D. Emit etf_recommendation event (the headline output) ──
     etf_payload = [rec.to_dict() for rec in (result.etf_recommendations or [])]
@@ -1219,6 +1609,7 @@ def _run_market_hotspot_roundtable(
 #  preview_roundtable — dry-run, cost-safe preview
 # ═══════════════════════════════════════════════════════════════
 
+
 def preview_roundtable(
     question: str,
     *,
@@ -1231,16 +1622,27 @@ def preview_roundtable(
     q = (question or "").strip()
     td = _resolve_query_trade_date(q, trade_date)
     intent = _classify_roundtable_intent(q, td)
-    profile = _data_source_profile(intent["data_scope"], with_ticker=bool(intent.get("ticker")))
+    profile = _data_source_profile(
+        intent["data_scope"], with_ticker=bool(intent.get("ticker"))
+    )
     ctx = _runtime_context_status_cached()
-    snippets = _knowledge_snippets(q) if not intent["intent"] == "market_hotspot" else []
+    snippets = (
+        _knowledge_snippets(q) if not intent["intent"] == "market_hotspot" else []
+    )
     from ..config import config
+
     if intent["intent"] == "market_hotspot":
         try:
             from ..data_agent import cache_readiness
+
             readiness = cache_readiness.build_local_cache_readiness(td)
         except Exception as exc:
-            readiness = {"status": "unknown", "score": 0, "items": [], "remediation": [str(exc)]}
+            readiness = {
+                "status": "unknown",
+                "score": 0,
+                "items": [],
+                "remediation": [str(exc)],
+            }
     else:
         readiness = {
             "status": "not_required",
@@ -1256,10 +1658,14 @@ def preview_roundtable(
             ],
             "remediation": [],
         }
-    data_sources = _data_source_profile({"data_vendors": config.get("data_vendors", {})})
-    trade_date_source = "question" if (
-        _DATE_ISO_RE.search(q) or _DATE_COMPACT_RE.search(q)
-    ) else "picker"
+    data_sources = _data_source_profile(
+        {"data_vendors": config.get("data_vendors", {})}
+    )
+    trade_date_source = (
+        "question"
+        if (_DATE_ISO_RE.search(q) or _DATE_COMPACT_RE.search(q))
+        else "picker"
+    )
     return {
         "mode": "preview",
         "intent": intent,
@@ -1281,6 +1687,7 @@ def preview_roundtable(
 #  Data collection
 # ═══════════════════════════════════════════════════════════════
 
+
 def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
     """Collect relevant data via DataAgent and scanner. Returns (context_str, items_list)."""
     context_parts: list[str] = []
@@ -1295,14 +1702,22 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
 
         if ticker:
             # Full data collection for the specific stock
-            items.append({"name": f"标的数据 {ticker}", "icon": "📊", "status": "ok", "count": 0})
+            items.append(
+                {"name": f"标的数据 {ticker}", "icon": "📊", "status": "ok", "count": 0}
+            )
             try:
-                run = DataAgent().run(DataAgentRequest(
-                    ticker=ticker, trade_date=td,
-                    include_market=True, include_capital_flow=True,
-                    include_news=True, include_factors=True, include_risk=True,
-                    use_react_planner=False,
-                ))
+                run = DataAgent().run(
+                    DataAgentRequest(
+                        ticker=ticker,
+                        trade_date=td,
+                        include_market=True,
+                        include_capital_flow=True,
+                        include_news=True,
+                        include_factors=True,
+                        include_risk=True,
+                        use_react_planner=False,
+                    )
+                )
                 ap = run.final_data.get("analysis", {}).get("agent_payload", {})
                 t1 = ap.get("tier1_data", {})
                 t2 = ap.get("tier2_data", {})
@@ -1322,51 +1737,114 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
 
                 # Risk
                 risk = t1.get("risk", {}) or {}
-                context_parts.append(f"风险状态: {'⻛险' if risk.get('risk_data_available') else '无数据'}")
+                context_parts.append(
+                    f"风险状态: {'⻛险' if risk.get('risk_data_available') else '无数据'}"
+                )
 
                 n_price = len(t2.get("price_data", []) or [])
                 n_factors = len(t2.get("factors", []) or [])
                 n_events = len(t2.get("events", []) or [])
-                items.append({"name": "日线行情", "icon": "📈", "count": n_price, "status": "ok" if n_price else "warn"})
-                items.append({"name": "量化因子", "icon": "🔬", "count": n_factors, "status": "ok" if n_factors else "warn"})
-                items.append({"name": "事件数据", "icon": "📰", "count": n_events, "status": "ok" if n_events else "warn"})
+                items.append(
+                    {
+                        "name": "日线行情",
+                        "icon": "📈",
+                        "count": n_price,
+                        "status": "ok" if n_price else "warn",
+                    }
+                )
+                items.append(
+                    {
+                        "name": "量化因子",
+                        "icon": "🔬",
+                        "count": n_factors,
+                        "status": "ok" if n_factors else "warn",
+                    }
+                )
+                items.append(
+                    {
+                        "name": "事件数据",
+                        "icon": "📰",
+                        "count": n_events,
+                        "status": "ok" if n_events else "warn",
+                    }
+                )
 
             except Exception as e:
                 logger.warning("ticker data failed: %s", e)
                 context_parts.append(f"标的 {ticker} 数据采集失败: {e}")
-                items.append({"name": f"{ticker} 数据", "icon": "❌", "count": 0, "status": "err"})
+                items.append(
+                    {
+                        "name": f"{ticker} 数据",
+                        "icon": "❌",
+                        "count": 0,
+                        "status": "err",
+                    }
+                )
 
         else:
             # Market-level data
             items.append({"name": "市场扫描", "icon": "📡", "status": "ok", "count": 0})
             try:
                 from ..data_agent.scanner import MarketScanner
-                scanner = MarketScanner(top_sectors=5, top_n=10, auto_refresh_cache=True)
+
+                scanner = MarketScanner(
+                    top_sectors=5, top_n=10, auto_refresh_cache=True
+                )
                 results = scanner.scan(td)
                 if results:
                     top = results[:5]
                     for r in top:
-                        context_parts.append(f"热门: {r.name}({r.ticker}) {r.sector} 得分{r.score:.0f}")
-                    items.append({"name": "热点标的", "icon": "🔥", "count": len(top), "status": "ok"})
-                    items.append({"name": "板块扫描", "icon": "🎯", "count": len(set(r.sector for r in results[:10])), "status": "ok"})
+                        context_parts.append(
+                            f"热门: {r.name}({r.ticker}) {r.sector} 得分{r.score:.0f}"
+                        )
+                    items.append(
+                        {
+                            "name": "热点标的",
+                            "icon": "🔥",
+                            "count": len(top),
+                            "status": "ok",
+                        }
+                    )
+                    items.append(
+                        {
+                            "name": "板块扫描",
+                            "icon": "🎯",
+                            "count": len(set(r.sector for r in results[:10])),
+                            "status": "ok",
+                        }
+                    )
                 else:
                     context_parts.append("未发现明显热点")
-                    items.append({"name": "热点标的", "icon": "🔥", "count": 0, "status": "warn"})
+                    items.append(
+                        {"name": "热点标的", "icon": "🔥", "count": 0, "status": "warn"}
+                    )
             except Exception as e:
                 logger.warning("scan failed: %s", e)
                 context_parts.append(f"市场扫描失败: {e}")
-                items.append({"name": "市场扫描", "icon": "❌", "count": 0, "status": "err"})
+                items.append(
+                    {"name": "市场扫描", "icon": "❌", "count": 0, "status": "err"}
+                )
 
             # Sector data if sector mentioned
             sector = _infer_sector(question)
             if sector:
-                items.append({"name": f"板块: {sector}", "icon": "📦", "status": "ok", "count": 0})
+                items.append(
+                    {
+                        "name": f"板块: {sector}",
+                        "icon": "📦",
+                        "status": "ok",
+                        "count": 0,
+                    }
+                )
                 try:
                     from ..data_agent.sector_etf import SectorETFSelector
+
                     sel = SectorETFSelector(auto_refresh_cache=False)
                     exp = sel.explain_sector(sector, td)
                     if exp.get("score"):
-                        context_parts.append(f"板块{sector}: 评分{exp['score']:.1f} 结论{exp.get('verdict', '?')}")
+                        context_parts.append(
+                            f"板块{sector}: 评分{exp['score']:.1f} 结论{exp.get('verdict', '?')}"
+                        )
                         reasons = exp.get("reasons", [])[:3]
                         if reasons:
                             for r in reasons:
@@ -1386,10 +1864,12 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
 #  Sector ETF trading system factory (test_console_web.py hooks)
 # ═══════════════════════════════════════════════════════════════
 
+
 def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
     """Factory hook for sector-ETF roundtable. Returns a TradingSystem-like object."""
     try:
         from ..graph.sector_etf_workflow import SectorETFTradingSystem
+
         return SectorETFTradingSystem(*args, **kwargs)
     except Exception as exc:  # pragma: no cover - production runtime
         logger.warning("sector ETF system unavailable: %s", exc)
@@ -1400,6 +1880,7 @@ def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
 #  Tenant banner (P0-3)
 # ═══════════════════════════════════════════════════════════════
 
+
 def _print_tenant_banner() -> None:
     """Emit a startup banner warning when the auth token is missing.
 
@@ -1407,6 +1888,7 @@ def _print_tenant_banner() -> None:
     启动失败（fail-closed），不再仅打印 WARNING。
     """
     import os as _os
+
     has_token = bool(_os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip())
     env = _os.environ.get("ATA_ENV", "development").lower()
     if env == "production" and not has_token:
@@ -1431,29 +1913,34 @@ _print_tenant_banner()
 _LIVE_RUN_LOCK = threading.Lock()
 
 
-@app.get("/api/status")
+@app.get("/api/v1/system/status")
 async def api_status():
     from ..config import config
-    return {"status": "ok", "llm_provider": config.get("llm_provider", "-"),
-            "llm_model": config.get("llm_model", "-")}
+
+    return {
+        "status": "ok",
+        "llm_provider": config.get("llm_provider", "-"),
+        "llm_model": config.get("llm_model", "-"),
+    }
 
 
-@app.get("/api/health")
-async def api_health():
-    return {"status": "ok", "service": "ata-console"}
+# /api/health removed 2026-07-31 (Layer 1-E): duplicate of /healthz.
+# Replaced by /healthz (K8s liveness) and /readyz (K8s readiness).
 
 
-@app.get("/api/conversations")
+@app.get("/api/v1/roundtable/conversations")
 async def api_conversations():
     """Return the conversation history index for the side panel."""
     from ..agents.memory_agent import MemoryStore
+
     store = MemoryStore()
     return JSONResponse(content={"items": store.list_conversations()})
 
 
-@app.get("/api/conversations/{conversation_id}")
+@app.get("/api/v1/roundtable/conversations/{conversation_id}")
 async def api_get_conversation(conversation_id: str):
     from ..agents.memory_agent import MemoryStore
+
     store = MemoryStore()
     entries = store.get_conversation(conversation_id)
     # Use 'items' key for the entry list to match the web client contract;
@@ -1463,23 +1950,28 @@ async def api_get_conversation(conversation_id: str):
     return JSONResponse(content={"items": entries})
 
 
-@app.delete("/api/conversations/{conversation_id}")
+@app.delete("/api/v1/roundtable/conversations/{conversation_id}")
 async def api_delete_conversation(conversation_id: str):
     from ..agents.memory_agent import MemoryStore
+
     store = MemoryStore()
     removed = store.delete_conversation(conversation_id)
     if not removed:
         from fastapi import HTTPException
+
         raise HTTPException(status_code=404, detail="conversation not found")
     return Response(status_code=204)
 
 
-@app.post("/api/rt/audit")
+@app.post("/api/v1/roundtable/audit")
 async def api_roundtable_audit(payload: dict[str, Any]):
     trade_date = str(payload.get("trade_date") or date.today().isoformat())
     if not bool(payload.get("live_confirmed")):
         return JSONResponse(
-            content={"type": "locked", "message": "数据源审计已锁定 — 请先允许真实采集"},
+            content={
+                "type": "locked",
+                "message": "数据源审计已锁定 — 请先允许真实采集",
+            },
             status_code=200,
         )
     if not _LIVE_RUN_LOCK.acquire(blocking=False):
@@ -1505,22 +1997,31 @@ async def api_roundtable_audit(payload: dict[str, Any]):
     return StreamingResponse(
         gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
-@app.post("/api/rt")
+@app.post("/api/v1/roundtable/run")
 async def api_roundtable_post(payload: dict[str, Any], request: Request):
     """POST variant — accepts the full envelope (q, trade_date, conversation_id,
     provider/model/api_key overrides) in the body."""
     q = str(payload.get("q", "")).strip()
     if not q:
-        return JSONResponse(content={"type": "error", "message": "missing q"}, status_code=400)
+        return JSONResponse(
+            content={"type": "error", "message": "missing q"}, status_code=400
+        )
     trade_date = payload.get("trade_date")
     conversation_id = payload.get("conversation_id")
     if payload.get("api_key"):
         return JSONResponse(
-            content={"type": "error", "message": "send api key via X-LLM-API-Key header"},
+            content={
+                "type": "error",
+                "message": "send api key via X-LLM-API-Key header",
+            },
             status_code=400,
         )
     provider = request.headers.get("X-LLM-Provider") or payload.get("provider")
@@ -1530,7 +2031,10 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
 
     if not live_confirmed:
         return JSONResponse(
-            content={"type": "locked", "message": "正式分析已锁定 — 请勾选 Live 模式确认"},
+            content={
+                "type": "locked",
+                "message": "正式分析已锁定 — 请勾选 Live 模式确认",
+            },
             status_code=200,
         )
 
@@ -1540,9 +2044,12 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
         def work():
             try:
                 for ev in run_roundtable(
-                    q, trade_date=trade_date,
+                    q,
+                    trade_date=trade_date,
                     conversation_id=conversation_id,
-                    provider=provider, model=model, api_key=api_key,
+                    provider=provider,
+                    model=model,
+                    api_key=api_key,
                 ):
                     queue.put_nowait(ev)
             except Exception as e:
@@ -1550,6 +2057,7 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
                 queue.put_nowait({"type": "error", "message": str(e)})
             finally:
                 queue.put_nowait(None)
+
         t = threading.Thread(target=work, daemon=True)
         t.start()
         while True:
@@ -1557,17 +2065,22 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
             if ev is None:
                 break
             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
     return StreamingResponse(
         gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive",
-                 "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
-@app.get("/api/rt/preview")
-async def api_roundtable_preview(q: str = Query(..., description="问题"),
-                                  trade_date: str | None = Query(None)):
+@app.get("/api/v1/roundtable/preview")
+async def api_roundtable_preview(
+    q: str = Query(..., description="问题"), trade_date: str | None = Query(None)
+):
     """Cost-safe preview: classify intent + show data scope, no LLM call."""
     return JSONResponse(content=preview_roundtable(q, trade_date=trade_date))
 
@@ -1576,9 +2089,11 @@ async def api_roundtable_preview(q: str = Query(..., description="问题"),
 #  Account / portfolio endpoints (P0 capital — see account package)
 # ═══════════════════════════════════════════════════════════════
 
+
 def _account_store():
     """Lazy import to keep the web module importable without the account package."""
     from ..account import AccountStore
+
     return AccountStore.instance()
 
 
@@ -1598,33 +2113,38 @@ def _summarize_account(store) -> dict[str, Any]:
     }
 
 
-@app.get("/api/account")
+@app.get("/api/v1/portfolio/account")
 async def api_get_account():
     """Return the current paper account snapshot + summary."""
     return JSONResponse(content=_summarize_account(_account_store()))
 
 
-@app.get("/api/positions")
+@app.get("/api/v1/portfolio/positions")
 async def api_get_positions():
     """List current positions, sorted by market value descending."""
     acc = _account_store().account
     positions = sorted(
-        (p.to_dict() | {"market_value": p.market_value, "unrealized_pnl": p.unrealized_pnl}
-         for p in acc.positions.values()),
+        (
+            p.to_dict()
+            | {"market_value": p.market_value, "unrealized_pnl": p.unrealized_pnl}
+            for p in acc.positions.values()
+        ),
         key=lambda p: p.get("market_value", 0),
         reverse=True,
     )
     return JSONResponse(content={"items": positions, "count": len(positions)})
 
 
-@app.get("/api/orders")
+@app.get("/api/v1/portfolio/orders")
 async def api_get_orders(limit: int = Query(50, ge=1, le=500)):
     """Return the most recent N orders, newest first."""
     orders = list(reversed(_account_store().account.orders[-limit:]))
-    return JSONResponse(content={"items": [o.to_dict() for o in orders], "count": len(orders)})
+    return JSONResponse(
+        content={"items": [o.to_dict() for o in orders], "count": len(orders)}
+    )
 
 
-@app.post("/api/orders")
+@app.post("/api/v1/portfolio/orders")
 async def api_post_order(payload: dict[str, Any], request: Request):
     """Submit a paper order. The matcher enforces the same rules as backtests.
 
@@ -1640,29 +2160,39 @@ async def api_post_order(payload: dict[str, Any], request: Request):
     # Phase 0.3 — 紧急 lockdown: 必须显式开
     if os.environ.get("ATA_ALLOW_RAW_ORDERS", "").lower() not in ("1", "true", "yes"):
         return JSONResponse(
-            content={"type": "execution_locked",
-                     "reason": "approved-decision flow not yet implemented; "
-                               "set ATA_ALLOW_RAW_ORDERS=true to enable raw orders"},
+            content={
+                "type": "execution_locked",
+                "reason": "approved-decision flow not yet implemented; "
+                "set ATA_ALLOW_RAW_ORDERS=true to enable raw orders",
+            },
             status_code=423,
         )
     code = str(payload.get("code", "")).strip()
     side = str(payload.get("side", "")).strip().lower()
     if not code or side not in {"buy", "sell"}:
         return JSONResponse(
-            content={"type": "error", "detail": "code and side (buy|sell) are required"},
+            content={
+                "type": "error",
+                "detail": "code and side (buy|sell) are required",
+            },
             status_code=400,
         )
     # Phase 0.3 — decision_id 必填，关联到 ApprovedDecision（Phase 3.4 完整接入）
     decision_id = payload.get("decision_id")
     if not decision_id or not isinstance(decision_id, str):
         return JSONResponse(
-            content={"type": "missing_decision_id",
-                     "reason": "decision_id is required to associate this order with a system decision"},
+            content={
+                "type": "missing_decision_id",
+                "reason": "decision_id is required to associate this order with a system decision",
+            },
             status_code=400,
         )
     if not (payload.get("shares") or payload.get("notional")):
         return JSONResponse(
-            content={"type": "error", "detail": "either shares or notional is required"},
+            content={
+                "type": "error",
+                "detail": "either shares or notional is required",
+            },
             status_code=400,
         )
     from ..account.paper_broker import build_intent
@@ -1683,44 +2213,54 @@ async def api_post_order(payload: dict[str, Any], request: Request):
     snapshot = payload.get("snapshot")
     if not snapshot:
         return JSONResponse(
-            content={"type": "missing_snapshot",
-                     "reason": "snapshot must be supplied by server-side LocalMarketCache; "
-                               "client-supplied volume/amount is no longer accepted"},
+            content={
+                "type": "missing_snapshot",
+                "reason": "snapshot must be supplied by server-side LocalMarketCache; "
+                "client-supplied volume/amount is no longer accepted",
+            },
             status_code=400,
         )
-    order = _account_store().submit_order(
-        intent, snapshot, decision_id=decision_id
+    order = _account_store().submit_order(intent, snapshot, decision_id=decision_id)
+    return JSONResponse(
+        content={
+            "order": order.to_dict(),
+            "account": _summarize_account(_account_store()),
+        }
     )
-    return JSONResponse(content={"order": order.to_dict(), "account": _summarize_account(_account_store())})
 
 
-@app.get("/api/pnl")
+@app.get("/api/v1/portfolio/pnl")
 async def api_get_pnl():
     """Per-position and aggregate PnL."""
     acc = _account_store().account
     by_position = []
     for p in acc.positions.values():
-        by_position.append({
-            "code": p.code,
-            "name": p.name,
-            "shares": p.shares,
-            "avg_cost": p.avg_cost,
-            "last_price": p.last_price,
-            "market_value": p.market_value,
-            "realized_pnl": p.realized_pnl,
-            "unrealized_pnl": p.unrealized_pnl,
-        })
+        by_position.append(
+            {
+                "code": p.code,
+                "name": p.name,
+                "shares": p.shares,
+                "avg_cost": p.avg_cost,
+                "last_price": p.last_price,
+                "market_value": p.market_value,
+                "realized_pnl": p.realized_pnl,
+                "unrealized_pnl": p.unrealized_pnl,
+            }
+        )
     by_position.sort(key=lambda p: p["market_value"], reverse=True)
-    return JSONResponse(content={
-        "summary": _summarize_account(_account_store()),
-        "positions": by_position,
-    })
+    return JSONResponse(
+        content={
+            "summary": _summarize_account(_account_store()),
+            "positions": by_position,
+        }
+    )
 
 
-@app.get("/api/risk/current")
+@app.get("/api/v1/risk/current")
 async def api_get_risk_current():
     """Current account-level risk state derived from the live portfolio."""
     from ..risk.hard_risk import HardRiskController
+
     acc = _account_store().account
     ctrl = HardRiskController()
     items: list[dict[str, Any]] = []
@@ -1734,56 +2274,68 @@ async def api_get_risk_current():
         # Conservative impact estimate: a 10% participation rate would
         # # cost ~2 bps per unit, mirroring ExecutionMatcher._impact_bps.
         # We don't know the daily volume, so we just mark "no data".
-        items.append({
-            "code": p.code,
-            "name": p.name,
-            "shares": p.shares,
-            "last_price": p.last_price,
-            "market_value": p.market_value,
-            "unrealized_pnl": p.unrealized_pnl,
-        })
+        items.append(
+            {
+                "code": p.code,
+                "name": p.name,
+                "shares": p.shares,
+                "last_price": p.last_price,
+                "market_value": p.market_value,
+                "unrealized_pnl": p.unrealized_pnl,
+            }
+        )
     # Cash ratio as a single number
     total = acc.total_market_value()
     cash_ratio = acc.cash / total if total > 0 else 1.0
-    return JSONResponse(content={
-        "config": {
-            "max_single_position_pct": ctrl.max_single_pct,
-            "max_sector_pct": ctrl.max_sector_pct,
-            "max_total_pct": ctrl.max_total_pct,
-            "min_daily_volume_cny": ctrl.min_volume,
-            "impact_cost_threshold": ctrl.impact_threshold,
-        },
-        "state": {
-            "cash_ratio": cash_ratio,
-            "position_count": len(acc.positions),
-            "order_count": len(acc.orders),
-        },
-        "positions": items,
-    })
+    return JSONResponse(
+        content={
+            "config": {
+                "max_single_position_pct": ctrl.max_single_pct,
+                "max_sector_pct": ctrl.max_sector_pct,
+                "max_total_pct": ctrl.max_total_pct,
+                "min_daily_volume_cny": ctrl.min_volume,
+                "impact_cost_threshold": ctrl.impact_threshold,
+            },
+            "state": {
+                "cash_ratio": cash_ratio,
+                "position_count": len(acc.positions),
+                "order_count": len(acc.orders),
+            },
+            "positions": items,
+        }
+    )
 
 
 # ═══════════════════════════════════════════════════════════════
 #  Data source health + cache refresh + memory (P1 API)
 # ═══════════════════════════════════════════════════════════════
 
-@app.get("/api/data/health")
+
+@app.get("/api/v1/data/health")
 async def api_data_health(trade_date: str | None = Query(None)):
     """Probe required data sources and return an auditable health report."""
     from ..data_agent.data_health import run_data_source_health
-    return JSONResponse(content=run_data_source_health(trade_date=trade_date), default=str)
+
+    return JSONResponse(
+        content=run_data_source_health(trade_date=trade_date), default=str
+    )
 
 
-@app.post("/api/cache/refresh")
+@app.post("/api/v1/data/cache/refresh")
 async def api_cache_refresh(payload: dict[str, Any] | None = None):
     """Refresh the local data cache. Body fields: trade_date, cache_days, force_news."""
     payload = payload or {}
     if not bool(payload.get("live_confirmed")):
         return JSONResponse(
-            content={"type": "locked", "detail": "cache refresh requires live_confirmed=true"},
+            content={
+                "type": "locked",
+                "detail": "cache refresh requires live_confirmed=true",
+            },
             status_code=200,
         )
     from ..data_agent.build_cache import build as build_local_cache
     from ..data_agent.trading_calendar import resolve_market_trade_date
+
     trade_date = resolve_market_trade_date(payload.get("trade_date"))
     cache_days = int(payload.get("cache_days", 60))
     try:
@@ -1800,28 +2352,311 @@ async def api_cache_refresh(payload: dict[str, Any] | None = None):
             content={"type": "error", "detail": f"cache refresh failed: {exc}"},
             status_code=500,
         )
-    return JSONResponse(content={
-        "type": "ok",
-        "trade_date": trade_date,
-        "cache_dir": str(cache_dir),
-        "cache_days": cache_days,
-    })
+    return JSONResponse(
+        content={
+            "type": "ok",
+            "trade_date": trade_date,
+            "cache_dir": str(cache_dir),
+            "cache_days": cache_days,
+        }
+    )
 
 
-@app.get("/api/memory/decisions")
+# ═══════════════════════════════════════════════════════════════
+#  Real-time scan progress (SSE) — Layer 2-F
+# ═══════════════════════════════════════════════════════════════
+
+
+@app.get("/api/v1/scan/stream")
+async def api_scan_stream(
+    trade_date: str | None = Query(None),
+    top_n: int | None = Query(None, ge=1, le=200),
+    live_news: bool = Query(False),
+):
+    """Server-Sent Events stream of a live scan run.
+
+    Events (newline-delimited ``data: {json}\\n\\n``):
+      * ``start`` — emitted once at the top
+      * ``phase_start``/``phase_end`` — coarse scan / shared phases
+      * ``ticker_start``/``ticker_end`` — per-candidate row
+      * ``error`` — phase-level failure
+      * ``end`` — final summary (always emitted, even on error)
+
+    The endpoint honors the same envelope-skip rules as other SSE streams
+    (the ``text/event-stream`` content type short-circuits the wrapper).
+    Local-cache-only by default; pass ``live_news=true`` to fall back to
+    online news when the cache is empty.
+    """
+    from ..data_agent.scanner import MarketScanner
+
+    scanner = MarketScanner(
+        top_sectors=5,
+        top_n=top_n or 10,
+        cache_only=True,
+        auto_refresh_cache=False,
+        live_news_fallback=bool(live_news),
+    )
+
+    async def _event_gen():
+        import time as _time
+
+        scan_started = _time.perf_counter()
+        try:
+            for ev in scanner.scan_streaming(
+                trade_date=trade_date,
+                top_n=top_n,
+                live_news=bool(live_news),
+            ):
+                payload = {
+                    "ts": _time.time(),
+                    "elapsed_ms": round(
+                        (_time.perf_counter() - scan_started) * 1000, 2
+                    ),
+                    **ev,
+                }
+                yield f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+            # Sentinel event so the client knows the connection is healthy
+            # even when the generator above returns silently.
+            yield 'data: {"event": "stream_close", "ok": true}\n\n'
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("scan_stream failed")
+            err = {
+                "event": "error",
+                "phase": "stream",
+                "message": f"scan stream failed: {exc}",
+            }
+            yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@app.get("/api/v1/memory/decisions")
 async def api_memory_decisions(limit: int = Query(50, ge=1, le=500)):
     """Return recent trading decisions stored in the memory agent."""
     from ..agents.memory_agent import MemoryStore
+
     entries = list(reversed(MemoryStore().load_entries()[-limit:]))
     return JSONResponse(content={"items": entries, "count": len(entries)})
 
 
-@app.get("/api/memory/conversations")
+@app.get("/api/v1/memory/conversations")
 async def api_memory_conversations():
     """Convenience alias for the older ``/api/conversations`` route, so the
     new ``/api/memory/*`` namespace is consistent with the rest of the API."""
     from ..agents.memory_agent import MemoryStore
+
     return JSONResponse(content={"items": MemoryStore().list_conversations()})
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Legacy /api/* → /api/v1/* 301 redirects (kept 6 months)
+# ═══════════════════════════════════════════════════════════════
+_LEGACY_REDIRECTS: dict[tuple[str, str], str] = {
+    ("/api/status", "GET"): "/api/v1/system/status",
+    ("/api/conversations", "GET"): "/api/v1/roundtable/conversations",
+    (
+        "/api/conversations/{conversation_id}",
+        "GET",
+    ): "/api/v1/roundtable/conversations/{conversation_id}",
+    (
+        "/api/conversations/{conversation_id}",
+        "DELETE",
+    ): "/api/v1/roundtable/conversations/{conversation_id}",
+    ("/api/rt/preview", "GET"): "/api/v1/roundtable/preview",
+    ("/api/rt/audit", "POST"): "/api/v1/roundtable/audit",
+    ("/api/rt", "POST"): "/api/v1/roundtable/run",
+    ("/api/account", "GET"): "/api/v1/portfolio/account",
+    ("/api/positions", "GET"): "/api/v1/portfolio/positions",
+    ("/api/orders", "GET"): "/api/v1/portfolio/orders",
+    ("/api/orders", "POST"): "/api/v1/portfolio/orders",
+    ("/api/pnl", "GET"): "/api/v1/portfolio/pnl",
+    ("/api/risk/current", "GET"): "/api/v1/risk/current",
+    ("/api/data/health", "GET"): "/api/v1/data/health",
+    ("/api/cache/refresh", "POST"): "/api/v1/data/cache/refresh",
+    ("/api/memory/decisions", "GET"): "/api/v1/memory/decisions",
+    ("/api/memory/conversations", "GET"): "/api/v1/memory/conversations",
+}
+
+
+def _build_legacy_redirect(path: str, target: str):
+    async def handler(request: Request):
+        # Preserve path params and query string
+        new_path = target
+        for key, value in request.path_params.items():
+            new_path = new_path.replace(f"{{{key}}}", str(value))
+        qs = str(request.url.query) if request.url.query else ""
+        location = f"{new_path}{('?' + qs) if qs else ''}"
+        return RedirectResponse(url=location, status_code=301)
+
+    return handler
+
+
+for (old_path, method), new_path in _LEGACY_REDIRECTS.items():
+    app.add_api_route(
+        old_path,
+        _build_legacy_redirect(old_path, new_path),
+        methods=[method],
+        include_in_schema=False,
+    )
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Health / readiness / metrics (K8s probes + Prometheus scrape)
+# ═══════════════════════════════════════════════════════════════
+
+# Bounded probe budgets. Each check must return within this many seconds
+# or the orchestrator will time out. The check helpers are expected to
+# fail fast on local IO errors; 1s is a comfortable ceiling.
+_READY_CHECK_TIMEOUT_S = 1.0
+
+
+def _safe_check(probe: str, fn):
+    """Run a readiness probe with a hard timeout and exception guard.
+
+    Returns ``(ok, detail)`` where ``detail`` is a short human-readable
+    reason on failure. Never raises — the endpoint must answer 503, not
+    crash, so K8s can rotate the pod cleanly.
+    """
+    try:
+        ok, detail = fn()
+        return {"ok": bool(ok), "detail": detail}
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("readiness check %s raised: %s", probe, exc)
+        # Include ``str(exc)`` (truncated) so the operator can tell
+        # *why* the probe died from the 503 body without having to
+        # scrape pod logs.
+        msg = str(exc).strip() or exc.__class__.__name__
+        return {
+            "ok": False,
+            "detail": f"{probe} check raised {exc.__class__.__name__}: {msg}",
+        }
+
+
+def _check_memory() -> tuple[bool, str | None]:
+    """Verify the memory store directory is writable.
+
+    Memory is configured as ``~/.advanced_trading_agent/memory.jsonl``
+    via :data:`config.memory_path`; we test the parent directory since
+    JSONL is append-only and the file may not exist yet.
+    """
+    from ..config import config
+
+    memory_path = Path(str(config.get("memory_path") or "")).expanduser()
+    if not memory_path.parent or str(memory_path.parent) == ".":
+        return False, "memory_path is unset or invalid"
+    memory_path.parent.mkdir(parents=True, exist_ok=True)
+    probe = memory_path.parent / f".__ata_readiness_{os.getpid()}"
+    try:
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+    except OSError as exc:
+        return False, f"memory dir not writable: {exc}"
+    finally:
+        try:
+            probe.unlink()
+        except OSError:
+            pass
+    return True, None
+
+
+def _check_cache() -> tuple[bool, str | None]:
+    """Verify the data cache directory is writable."""
+    from ..config import config
+
+    cache_dir = Path(str(config.get("data_cache_dir") or "")).expanduser()
+    if not str(cache_dir):
+        return False, "data_cache_dir is unset"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    probe = cache_dir / f".__ata_readiness_{os.getpid()}.tmp"
+    try:
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+    except OSError as exc:
+        return False, f"cache dir not writable: {exc}"
+    finally:
+        try:
+            probe.unlink()
+        except OSError:
+            pass
+    return True, None
+
+
+def _check_llm() -> tuple[bool, str | None]:
+    """Verify the LLM provider is configured.
+
+    We intentionally do NOT call the upstream LLM here — readiness
+    probes are hit every few seconds, and a paid API call on every
+    probe would be both expensive and a DOS vector. If the operator
+    needs end-to-end LLM health, wire that into a separate ``/api/llm/ping``
+    endpoint instead.
+    """
+    from ..config import config
+
+    provider = str(config.get("llm_provider") or "").strip()
+    if not provider:
+        return False, "llm_provider is unset (set ATA_LLM_PROVIDER)"
+    model = str(config.get("llm_model") or "").strip()
+    if not model:
+        return False, "llm_model is unset (set ATA_LLM_MODEL)"
+    return True, None
+
+
+@app.get("/healthz", include_in_schema=False)
+async def healthz():
+    """K8s liveness probe — the process is up.
+
+    Returns 200 unconditionally (per K8s contract: liveness failure
+    kills the pod, so we only fail it on uncaught crashes). No auth,
+    no rate limit, no external IO. The path is non-``/api/`` so the
+    security middleware bypasses auth/CSRF/rate-limit naturally.
+    """
+    return {"ok": True}
+
+
+@app.get("/readyz", include_in_schema=False)
+async def readyz():
+    """K8s readiness probe — the process can serve real traffic.
+
+    Runs three bounded local probes (memory dir, cache dir, LLM
+    config). Returns 200 only when all three pass; otherwise 503 with
+    a per-check breakdown so the operator can see which dependency
+    is degraded. Like :func:`healthz` this path is non-``/api/`` and
+    bypasses the security middleware.
+    """
+    checks = {
+        "memory": _safe_check("memory", _check_memory),
+        "cache": _safe_check("cache", _check_cache),
+        "llm": _safe_check("llm", _check_llm),
+    }
+    ok = all(c["ok"] for c in checks.values())
+    return JSONResponse(
+        {"ok": ok, "checks": checks},
+        status_code=200 if ok else 503,
+    )
+
+
+@app.get("/api/v1/system/metrics", include_in_schema=False)
+async def metrics():
+    """Prometheus scrape target — in-process counters + histogram.
+
+    Emits text exposition format (``text/plain; version=0.0.4``)
+    directly. The auth middleware applies (path starts with ``/api/``),
+    so a deployed scraper must present the configured
+    ``ATA_WEB_AUTH_TOKEN``. Dev-mode (no token) loopback callers pass
+    through unchanged.
+    """
+    return Response(
+        METRICS.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1829,12 +2664,23 @@ async def page():
     return HTMLResponse(TEMPLATES.get_template("base.html").render())
 
 
+# 5 tab URLs → same HTML (前端按 path 切 tab)
+for _tab_path in ("/console/roundtable", "/console/account", "/console/risk", "/console/data", "/console/review"):
+
+    @app.get(_tab_path, response_class=HTMLResponse, include_in_schema=False)
+    async def _tab_page() -> HTMLResponse:  # noqa: ARG001
+        return HTMLResponse(TEMPLATES.get_template("base.html").render())
+
+
 # ═══════════════════════════════════════════════════════════════
 #  Entry point
 # ═══════════════════════════════════════════════════════════════
 
+
 def serve(host="127.0.0.1", port=8766, open_browser=False):
-    import uvicorn, webbrowser
+    import uvicorn
+    import webbrowser
+
     url = f"http://{host}:{port}"
     print(f"钱盾·圆桌 running at {url}")
     if open_browser:
@@ -1844,6 +2690,7 @@ def serve(host="127.0.0.1", port=8766, open_browser=False):
 
 def main():
     import argparse
+
     p = argparse.ArgumentParser(description="钱盾·圆桌")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8766)

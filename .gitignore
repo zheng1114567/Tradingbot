@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.eggs/
+build/
+dist/
+*.whl
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# Test / lint caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Secrets / env
+.env
+.env.local
+
+# Runtime data (regenerated each run)
+data/cache/
+data/results/
+data/memory/
+
+# Local-only tools
+local_cache/
+.tmp_ata/
+.tmp*/
+tmp/
+tmp_full_analysis*/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Assistant / agent config
+.claude/
+
+# Phase 0.1 / 0.5 / 0.6 — test isolation & secret hygiene
+tests/_tmp_*.jsonl
+tests/_tmp_*.json
+
+# Backup patches directory (rebuilt from git history if needed)
+.git_patches/

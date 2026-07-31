@@ -32,6 +32,83 @@
   const dailyCostPill = $('dailyCostPill');
   const dailyCostValue = $('dailyCostValue');
 
+  function tradeDateValue(fallback = '') {
+    const el = $('tradeDate');
+    return el && typeof el.value === 'string' ? el.value : fallback;
+  }
+
+  function syncActiveTradeDate(value) {
+    const activeTradeDateEl = $('activeTradeDate');
+    if (activeTradeDateEl) activeTradeDateEl.textContent = value || '-';
+    const scanDateInput = $('scanStreamDate');
+    if (scanDateInput && value) scanDateInput.value = value;
+  }
+
+  function bindTradeDateInput(defaultValue = '') {
+    const el = $('tradeDate');
+    if (!el) return;
+    if (!el.value) el.value = defaultValue || todayIso();
+    syncActiveTradeDate(el.value);
+    if (el.dataset.boundTradeDate === '1') return;
+    el.dataset.boundTradeDate = '1';
+    el.addEventListener('input', () => {
+      syncActiveTradeDate(el.value || '-');
+    });
+    el.addEventListener('change', () => {
+      syncActiveTradeDate(el.value || '-');
+    });
+  }
+
+  function renderTradeDateControl(value) {
+    const dateValue = String(value || tradeDateValue(todayIso()) || todayIso()).slice(0, 10);
+    return `<div class="intent-trade-date">
+      <label for="tradeDate">交易日</label>
+      <input type="date" id="tradeDate" class="text-input" aria-label="交易日" value="${esc(dateValue)}" />
+    </div>`;
+  }
+
+  function apiHeaders(base = {}) {
+    // 自动注入 LLM provider/model/api_key 三个 X-LLM-* header：
+    //   * Provider 优先读 <select id="llmProvider"> 当前值, 兜底 localStorage.
+    //   * Model 同上。
+    //   * API Key 走"设置"抽屉里填的 key, 留空时后端会从 os.environ fallback
+    //     (DASHSCOPE_API_KEY / DEEPSEEK_API_KEY / ...), 符合"key 在环境变量"的部署习惯。
+    const headers = { ...base };
+    const providerEl = $('llmProvider');
+    const modelEl = $('llmModel');
+    const apiKeyEl = $('llmApiKey');
+    const provider = (providerEl && providerEl.value.trim())
+      || localStorage.getItem('ata.llmProvider')
+      || '';
+    const model = (modelEl && modelEl.value.trim())
+      || localStorage.getItem('ata.llmModel')
+      || '';
+    const apiKey = (apiKeyEl && apiKeyEl.value.trim())
+      || localStorage.getItem('ata.llmApiKey')
+      || '';
+    if (provider) headers['X-LLM-Provider'] = provider;
+    if (model) headers['X-LLM-Model'] = model;
+    if (apiKey) headers['X-LLM-API-Key'] = apiKey;
+    return headers;
+  }
+
+  function normalizeApiKeyInput(value) {
+    let text = String(value || '').trim();
+    for (let i = 0; i < 2; i += 1) {
+      if (text.length >= 2 && text[0] === text[text.length - 1] && ['"', "'", '`'].includes(text[0])) {
+        text = text.slice(1, -1).trim();
+        continue;
+      }
+      const parts = text.split(/\s+/, 2);
+      if (parts.length === 2 && parts[0].toLowerCase() === 'bearer') {
+        text = parts[1].trim();
+        continue;
+      }
+      break;
+    }
+    return text;
+  }
+
   /* ── 通用 auto-save helper: 实时 (input 事件 + 250ms debounce) + 退出 (change 事件) 写 localStorage ── */
   function _debounce(fn, ms) {
     let t;
@@ -289,11 +366,13 @@
     if (!list) return;
     let payload;
     try {
-      const res = await fetch(API.conversations);
+      const res = await fetch(API.conversations, {
+        headers: apiHeaders({ Accept: 'application/json' }),
+      });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       payload = await res.json();
     } catch (err) {
-      list.innerHTML = `<div class="empty-note">历史加载失败: ${esc(err.message || err)}</div>`;
+      list.innerHTML = `<div class="empty-note">${esc(friendlyNetworkError(err, '历史加载失败'))}</div>`;
       return;
     }
     const items = (payload && payload.items) || [];
@@ -345,7 +424,9 @@
   async function renderConversationDetail(convId, container) {
     container.innerHTML = `<div class="empty-note">加载中...</div>`;
     try {
-      const res = await fetch(`${API.conversations}/${encodeURIComponent(convId)}`);
+      const res = await fetch(`${API.conversations}/${encodeURIComponent(convId)}`, {
+        headers: apiHeaders({ Accept: 'application/json' }),
+      });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const payload = await res.json();
       const items = (payload && payload.items) || [];
@@ -363,7 +444,7 @@
       `).join('');
       container.dataset.loaded = '1';
     } catch (err) {
-      container.innerHTML = `<div class="empty-note">加载失败: ${esc(err.message || err)}</div>`;
+      container.innerHTML = `<div class="empty-note">${esc(friendlyNetworkError(err, '历史详情加载失败'))}</div>`;
     }
   }
 
@@ -373,7 +454,7 @@
     try {
       const res = await fetch(`${API.conversations}/${encodeURIComponent(convId)}`, {
         method: 'DELETE',
-        headers: { 'Accept': 'application/json' },
+        headers: apiHeaders({ Accept: 'application/json' }),
       });
       if (res.status === 404) {
         alert('该对话已不存在, 刷新列表。');
@@ -382,21 +463,15 @@
       }
       if (!res.ok) throw new Error('HTTP ' + res.status);
     } catch (err) {
-      alert('删除失败: ' + (err.message || err));
+      alert(friendlyNetworkError(err, '删除失败'));
       return;
     }
     await loadConversations();
   }
 
-  $('tradeDate').value = todayIso();
-  $('activeTradeDate').textContent = $('tradeDate').value;
-  $('conversationBadge').textContent = shortConversationId(conversationId);
-  const tradeDateEl = $('tradeDate');
-  if (tradeDateEl) {
-    tradeDateEl.addEventListener('input', () => {
-      $('activeTradeDate').textContent = tradeDateEl.value || '-';
-    });
-  }
+  const conversationBadgeEl = $('conversationBadge');
+  bindTradeDateInput(todayIso());
+  if (conversationBadgeEl) conversationBadgeEl.textContent = shortConversationId(conversationId);
 
   document.querySelectorAll('[data-example]').forEach(button => {
     button.addEventListener('click', () => {
@@ -807,8 +882,10 @@
     $('meetingClock').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
 
     try {
-      const params = new URLSearchParams({ q, trade_date: $('tradeDate').value, conversation_id: conversationId });
-      const res = await fetch(`${API.roundtablePreview}?${params.toString()}`);
+      const params = new URLSearchParams({ q, trade_date: tradeDateValue(), conversation_id: conversationId });
+      const res = await fetch(`${API.roundtablePreview}?${params.toString()}`, {
+        headers: apiHeaders({ Accept: 'application/json' }),
+      });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = unwrap(await res.json());
       const runtime = data.runtime_context || {};
@@ -875,16 +952,19 @@
     try {
       const payload = {
         q,
-        trade_date: $('tradeDate').value,
+        trade_date: tradeDateValue(),
         conversation_id: conversationId,
         live_confirmed: Boolean(options.liveConfirmed),
-        provider: llmProvider ? llmProvider.value : null,
-        model: llmModel ? llmModel.value : null,
+        provider: llmProvider ? llmProvider.value.trim() : null,
+        model: llmModel ? llmModel.value.trim() : null,
       };
-      const headers = { 'Content-Type': 'application/json' };
-      if (llmProvider && llmProvider.value) headers['X-LLM-Provider'] = llmProvider.value;
-      if (llmModel && llmModel.value) headers['X-LLM-Model'] = llmModel.value;
-      if (llmApiKey && llmApiKey.value) headers['X-LLM-API-Key'] = llmApiKey.value;
+      const headers = apiHeaders({ 'Content-Type': 'application/json' });
+      const providerOverride = llmProvider ? llmProvider.value.trim() : '';
+      const modelOverride = llmModel ? llmModel.value.trim() : '';
+      const apiKeyOverride = llmApiKey ? normalizeApiKeyInput(llmApiKey.value) : '';
+      if (providerOverride) headers['X-LLM-Provider'] = providerOverride;
+      if (modelOverride) headers['X-LLM-Model'] = modelOverride;
+      if (apiKeyOverride) headers['X-LLM-API-Key'] = apiKeyOverride;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers,
@@ -952,7 +1032,7 @@
     setActivePage('data');
     $('sessionSummary').textContent = '正在采集数据并审计数据源...';
     setLiveStatus('正在审计数据源', '按交易日检查行情、板块、资金、新闻、逐票覆盖和供应商缺口。', 'active');
-    updateRunStep('context', 'active', '确认交易日', $('tradeDate').value || '使用交易日历默认值');
+    updateRunStep('context', 'active', '确认交易日', tradeDateValue('使用交易日历默认值') || '使用交易日历默认值');
     updateRunStep('source', 'active', '读取供应商链', '缓存优先，缺口再尝试在线源');
     setPhase('context', 'active');
     $('meetingStatus').textContent = '建立上下文';
@@ -960,10 +1040,10 @@
     try {
       const res = await fetch(API.roundtableAudit, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: apiHeaders({ 'Content-Type': 'application/json' }),
         signal: abortCtrl.signal,
         body: JSON.stringify({
-          trade_date: $('tradeDate').value,
+          trade_date: tradeDateValue(),
           live_confirmed: true,
         }),
       });
@@ -1232,7 +1312,7 @@
       const isWatchlist = intent.data_scope === 'sector_etf_watchlist';
       target.innerHTML = `<div class="progress-list">
         ${progressRow('source', '路线', intent.label || '板块ETF', intent.route || (isWatchlist ? 'WatchlistEngine.run' : 'SectorETFTradingSystem.analyze'), 'ok')}
-        ${progressRow('market', '板块证据', plan.filter(item => /板块|宽度|因子|质量/.test(item)).join(' / ') || '板块强度和宽度', `交易日 ${intent.trade_date || $('tradeDate').value || '-'}`, 'plan')}
+        ${progressRow('market', '板块证据', plan.filter(item => /板块|宽度|因子|质量/.test(item)).join(' / ') || '板块强度和宽度', `交易日 ${intent.trade_date || tradeDateValue('-')}`, 'plan')}
         ${progressRow('factor', 'ETF映射/趋势', plan.filter(item => /ETF/.test(item)).join(' / ') || 'ETF现货与首选ETF日线', '只校验ETF自身趋势和可交易性', 'plan')}
         ${progressRow('news', isWatchlist ? 'AutoGen圆桌' : '板块新闻', plan.some(item => /AutoGen|新闻|事件/.test(item)) ? plan.filter(item => /AutoGen|新闻|事件/.test(item)).join(' / ') : '板块新闻可为空', isWatchlist ? '默认接入AutoGen；失败即返回错误' : '不做逐票个股新闻覆盖', plan.some(item => /AutoGen|新闻|事件/.test(item)) ? 'plan' : 'warn')}
         ${progressRow('audit', '研究边界', '待正式复核', '只生成观察池和研究报告，不连接券商下单', 'plan')}
@@ -1241,7 +1321,7 @@
     }
     target.innerHTML = `<div class="progress-list">
       ${progressRow('source', '路线', intent.label || '已判定', intent.route || '等待路线判定', intent.intent ? 'ok' : 'plan')}
-      ${progressRow('market', '正在搜集行情', plan.filter(item => /热点|板块|涨停|资金|市场|日线/.test(item)).join(' / ') || '等待行情任务', `交易日 ${intent.trade_date || $('tradeDate').value || '-'}`, 'plan')}
+      ${progressRow('market', '正在搜集行情', plan.filter(item => /热点|板块|涨停|资金|市场|日线/.test(item)).join(' / ') || '等待行情任务', `交易日 ${intent.trade_date || tradeDateValue('-')}`, 'plan')}
       ${progressRow('news', '正在搜集新闻', plan.some(item => /新闻|事件/.test(item)) ? '新闻/事件源已列入计划' : '本路线未单列新闻', '拿不到个股新闻时使用本地缓存或板块新闻降级展示', plan.some(item => /新闻|事件/.test(item)) ? 'plan' : 'warn')}
       ${progressRow('factor', '正在计算因子', plan.filter(item => /因子|短线|资金|日线|逐票/.test(item)).join(' / ') || '等待数据返回后计算', '因子不在预检阶段计算', 'plan')}
       ${progressRow('audit', '覆盖审计', readinessText, '正式采集后展示覆盖评分和缺口', readiness.status === 'ready' ? 'ok' : readiness.status ? 'warn' : 'plan')}
@@ -1271,11 +1351,13 @@
       : ev.intent === 'watchlist'
         ? `<div class="intent-guard"><strong>ETF观察池主路径</strong><span>统一走 WatchlistEngine；默认接入 AutoGen 圆桌，输出仅为研究观察池，不代表券商下单许可。</span></div>`
         : '';
+    const selectedTradeDate = ev.trade_date || tradeDateValue(todayIso());
     panel.innerHTML = `<div class="intent-main">
         <span>路线判定</span>
         <strong>${esc(ev.label || ev.intent || '未知路线')}</strong>
         <small>${esc(ev.reason || '')}</small>
       </div>
+      ${renderTradeDateControl(selectedTradeDate)}
       <div class="intent-meta">
         <div><span>数据范围</span><strong>${esc(scopeLabel(ev.data_scope))}</strong></div>
         <div><span>后端方法</span><strong>${esc(ev.route || '-')}</strong></div>
@@ -1283,6 +1365,7 @@
       <div class="intent-targets">${targetMeta.map(item => `<span>${esc(item)}</span>`).join('')}</div>
       <div class="intent-plan">${plan}</div>
       ${guard}`;
+    bindTradeDateInput(selectedTradeDate);
     const core = document.querySelector('.table-core strong');
     if (core) core.textContent = ev.label || ev.intent || '圆桌进行中';
     $('sessionSummary').textContent = `${ev.label || '路线判定'} · ${ev.reason || ''}`;
@@ -1370,24 +1453,32 @@
   }
 
   function setPhase(phase, state) {
-    const el = document.querySelector(`[data-phase="${phase}"]`);
-    if (!el) return;
+    // P0 fix: base.html 渲染了两条 5 步进度条（.phase-track + .process-track），
+    // 用 querySelector 只取第一个会导致下方 process-track 永远不更新。
+    const els = document.querySelectorAll(`[data-phase="${phase}"]`);
+    if (!els.length) return;
     if (state === 'active') {
-      document.querySelectorAll('.process-step.is-active').forEach(step => step.classList.remove('is-active'));
+      document
+        .querySelectorAll('.process-step.is-active, .phase-step.is-active')
+        .forEach(step => step.classList.remove('is-active'));
     }
-    el.classList.remove('is-active', 'is-done', 'is-failed');
-    if (state === 'active') el.classList.add('is-active');
-    if (state === 'done') el.classList.add('is-done');
-    if (state === 'failed') el.classList.add('is-failed');
+    els.forEach(el => {
+      el.classList.remove('is-active', 'is-done', 'is-failed');
+      if (state === 'active') el.classList.add('is-active');
+      if (state === 'done') el.classList.add('is-done');
+      if (state === 'failed') el.classList.add('is-failed');
+    });
     $('meetingStatus').textContent = phaseLabels[phase] || '圆桌进行中';
   }
 
   function setActivePhaseFailed() {
-    const active = document.querySelector('.process-step.is-active');
-    if (active) {
+    // P0 fix: 同样要清两条进度条上的 active 节点
+    const actives = document.querySelectorAll('.process-step.is-active, .phase-step.is-active');
+    if (!actives.length) return;
+    actives.forEach(active => {
       active.classList.remove('is-active');
       active.classList.add('is-failed');
-    }
+    });
     $('meetingStatus').textContent = '流程中断';
   }
 
@@ -1811,6 +1902,9 @@
     if (/Failed to fetch|NetworkError|network error|Load failed/i.test(raw)) {
       return `${prefix}: 网络连接失败。常见原因是本地后端服务已断开、浏览器中断 SSE 流，或外部新闻/行情供应商不可达；先确认服务仍在运行，再重试审计。`;
     }
+    if (/HTTP\s*40[13]/.test(raw)) {
+      return `${prefix}: 请求被后端拒绝。本地部署请确认页面与后端来自同一地址，或刷新页面后重试。`;
+    }
     if (/HTTP 5\d\d/.test(raw)) {
       return `${prefix}: 后端执行出错。请查看运行日志中的阶段，优先排查数据源、新闻供应商或因子计算错误。`;
     }
@@ -2040,14 +2134,16 @@
 
   async function loadStatus() {
     try {
-      const r = await fetch(API.status);
+      const r = await fetch(API.status, {
+        headers: apiHeaders({ Accept: 'application/json' }),
+      });
       const env = await r.json();
       // v5: envelope {ok, data, meta}; unwrap to data.
       const d = (env && env.ok && env.data) ? env.data : env;
       $('statusDot').className = 'status-dot ok';
       $('statusText').textContent = `${d.llm_provider || '-'} · ${d.llm_model || '-'}`;
       renderSessionMeta({
-        trade_date: $('tradeDate').value,
+        trade_date: tradeDateValue(),
         memory: d.memory || {},
       });
       renderSourcePlan(d.data_sources || {});
@@ -2084,9 +2180,12 @@
       etfPanel.innerHTML = '<div class="etf-reco-empty"><strong>ETF 推荐</strong><small>市场热点圆桌会在这里输出 1-3 只 ETF 代码, 并附「不构成交易建议」声明。</small></div>';
     }
     $('memoryContext').textContent = '记忆仅用于延续对话表达，不参与路线判定、候选排序或交易裁定。';
-    $('intentPanel').className = 'intent-panel is-empty';
-    $('intentPanel').innerHTML = '<div><span>路线判定</span><strong>点击快捷按钮</strong><small>点击上方快捷按钮或输入问题后按 Enter 自动判断分析路线。</small></div>';
-    document.querySelectorAll('.process-step').forEach(step => {
+    const selectedTradeDate = tradeDateValue(todayIso());
+    const intentPanel = $('intentPanel');
+    intentPanel.className = 'intent-panel is-empty';
+    intentPanel.innerHTML = `<div><span>路线判定</span><strong>点击快捷按钮</strong><small>点击上方快捷按钮或输入问题后按 Enter 自动判断分析路线。</small></div>${renderTradeDateControl(selectedTradeDate)}`;
+    bindTradeDateInput(selectedTradeDate);
+    document.querySelectorAll('.process-step, .phase-step').forEach(step => {
       step.classList.remove('is-active', 'is-done', 'is-failed');
     });
     resetRunSteps();
@@ -2210,7 +2309,9 @@
       if (cached && Date.now() - cached.ts < FETCH_TTL_MS) {
         return cached.data;
       }
-      const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+      const res = await fetch(endpoint, {
+        headers: apiHeaders({ Accept: 'application/json' }),
+      });
       if (!res.ok) {
         // Envelope unwrap: {ok:false, error:{...}} or fallback
         let detail = `HTTP ${res.status}`;
@@ -2442,7 +2543,6 @@
       if (dateInput && dateInput.value) params.set('trade_date', dateInput.value);
       if (topnInput && topnInput.value) params.set('top_n', topnInput.value);
       const url = '/api/v1/scan/stream' + (params.toString() ? '?' + params.toString() : '');
-
       setScanStatusBadge('连接中…', 'is-active');
       setScanChannel('正在连接 SSE…');
       setScanRunning(true);
@@ -2456,6 +2556,12 @@
         setScanStep('start', 'is-active');
       };
       es.onerror = () => {
+        // P0 fix: EventSource 在流正常结束 (server side close) 时也会触发 onerror，
+        // 且 readyState=2 (CLOSED)。只有未主动关闭且 readyState!=2 才算真错误。
+        if (es.readyState === EventSource.CLOSED) {
+          // 流已结束, 状态由 onmessage 中的 stream_close 事件决定, 不在这里覆盖 badge
+          return;
+        }
         setScanStatusBadge('连接异常', 'is-err');
         setScanChannel('SSE 连接错误 (查看事件日志)');
         setScanStep('end', 'is-error');
@@ -2598,7 +2704,8 @@
     const roundtableDate = $('tradeDate');
     if (roundtableDate && scanDateInput) {
       const sync = () => {
-        if (roundtableDate.value) scanDateInput.value = roundtableDate.value;
+        const value = roundtableDate && typeof roundtableDate.value === 'string' ? roundtableDate.value : '';
+        if (value) scanDateInput.value = value;
       };
       roundtableDate.addEventListener('change', sync);
       sync();
@@ -2795,7 +2902,9 @@
   /* v5: 加载风控仪表盘 */
   async function loadRiskSnapshot() {
     try {
-      const r = await fetch('/api/v1/risk/snapshot');
+      const r = await fetch('/api/v1/risk/snapshot', {
+        headers: apiHeaders({ Accept: 'application/json' }),
+      });
       if (!r.ok) return;
       const data = await r.json();
       renderRiskSnapshot(data);
@@ -2805,7 +2914,9 @@
   /* v5: 加载数据源列表 */
   async function loadDataSourceList() {
     try {
-      const r = await fetch('/api/v1/data/health');
+      const r = await fetch('/api/v1/data/health', {
+        headers: apiHeaders({ Accept: 'application/json' }),
+      });
       if (!r.ok) return;
       const data = await r.json();
       renderDataSourceList(data);

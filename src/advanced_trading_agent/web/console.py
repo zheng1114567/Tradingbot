@@ -21,7 +21,6 @@ with the front-end ``console.js`` consumer.
 from __future__ import annotations
 
 import asyncio
-import hmac
 import json
 import logging
 import os
@@ -49,8 +48,10 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from ..llm.client import (
     MissingAPIKeyError,
     clear_thread_api_key,
+    clear_thread_llm_overrides,
     require_llm_api_key,
     set_thread_api_key,
+    set_thread_llm_overrides,
 )
 from .metrics import METRICS
 from .security import RateLimiter, client_ip_from_headers
@@ -142,7 +143,6 @@ _ENVELOPE_SKIP_PATHS = {
     "/api/v1/system/metrics",
     "/openapi.json",
 }
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -160,22 +160,6 @@ _SECURITY_HEADERS = {
 }
 
 
-def _request_host(request: Request) -> str:
-    host = request.headers.get("host", "")
-    return host.rsplit(":", 1)[0].strip("[]").lower()
-
-
-def _is_loopback_request(request: Request) -> bool:
-    """基于 socket peer 判断本机访问，不受 Host 头欺骗。
-
-    修复 Phase 0.4: 旧实现读 Host 头，攻击者 curl 加 ``Host: localhost`` 即可
-    绕过所有 IP 限制 / 鉴权。改用 ``request.client.host`` 是 transport 层真实对端。
-    """
-    if not request.client or not request.client.host:
-        return False
-    return request.client.host in _LOOPBACK_HOSTS
-
-
 def _is_same_origin(request: Request) -> bool:
     origin = request.headers.get("origin")
     if not origin:
@@ -185,39 +169,6 @@ def _is_same_origin(request: Request) -> bool:
         bool(parsed.scheme and parsed.netloc)
         and parsed.netloc.lower() == request.headers.get("host", "").lower()
     )
-
-
-def _request_auth_token(request: Request) -> str:
-    auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return (
-        request.headers.get("X-ATA-Web-Auth-Token")
-        or request.cookies.get("ata_web_auth_token")
-        or ""
-    )
-
-
-def _auth_failure(request: Request) -> JSONResponse | None:
-    if not request.url.path.startswith("/api/"):
-        return None
-    configured = os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip()
-    if configured:
-        # 修复 Phase 0.4: 用 hmac.compare_digest 防止时序攻击
-        if hmac.compare_digest(
-            _request_auth_token(request).encode("utf-8"), configured.encode("utf-8")
-        ):
-            return None
-        return JSONResponse(
-            status_code=401, content={"detail": "missing or invalid ATA_WEB_AUTH_TOKEN"}
-        )
-    if _is_loopback_request(request):
-        return None
-    return JSONResponse(
-        status_code=403,
-        content={"detail": "ATA_WEB_AUTH_TOKEN is required for non-local API access"},
-    )
-
 
 def _with_security_headers(response: Response) -> Response:
     for key, value in _SECURITY_HEADERS.items():
@@ -235,15 +186,12 @@ async def _security_middleware(request: Request, call_next):
     # The newer ``request_id_middleware`` (registered just below) sets
     # ``request.state.request_id`` and emits the ``X-Request-Id`` response
     # header. If it ran ahead of us, respect its value; otherwise mint
-    # our own so error responses (auth / CSRF / rate-limit short-circuits)
+    # our own so error responses (CSRF / rate-limit short-circuits)
     # still carry an ``X-Request-ID`` header for traceability.
     request_id = getattr(request.state, "request_id", None) or (
         request.headers.get("X-Request-ID") or uuid.uuid4().hex
     )
     request.state.request_id = request_id
-    auth_response = _auth_failure(request)
-    if auth_response is not None:
-        return _with_request_id(_with_security_headers(auth_response), request_id)
     if request.method.upper() in _UNSAFE_METHODS and not _is_same_origin(request):
         return _with_request_id(
             _with_security_headers(
@@ -364,7 +312,7 @@ async def request_id_middleware(request: Request, call_next):
     Order is the inverse of the decorator stack — FastAPI invokes the
     LAST ``@app.middleware("http")`` first, so this runs ahead of
     ``_security_middleware`` and sees the final response status (and
-    its duration) after the auth / CSRF / rate-limit short-circuits.
+    its duration) after the CSRF / rate-limit short-circuits.
     """
     rid = request.headers.get("X-Request-Id") or f"req_{uuid.uuid4().hex[:12]}"
     request.state.request_id = rid
@@ -407,9 +355,12 @@ def _apply_llm_overrides(
     invoke ``restore()`` in a ``finally`` block so cleanup happens even on
     exception.
     """
-    applied: list[tuple[str, str]] = []  # (kind, name) — kind in {"env", "model"}
-    model_store: list[tuple[str, Any]] = []
+    applied: list[tuple[str, str]] = []
+    llm_overrides_applied = False
     try:
+        if provider or model:
+            set_thread_llm_overrides(provider=provider, model=model)
+            llm_overrides_applied = True
         if api_key is not None and api_key != "" and provider:
             # Resolve to the first env var the provider spec exposes.
             from ..llm.provider_registry import provider_spec
@@ -419,53 +370,23 @@ def _apply_llm_overrides(
                 env_name = spec.api_key_envs[0]
                 set_thread_api_key(env_name, api_key)
                 applied.append(("env", env_name))
-        if model is not None and model != "":
-            # Persist the model selection in the thread-local model slot
-            # so LLMClient created in this request picks it up. We don't
-            # touch os.environ.
-            _set_thread_model(provider, model)
-            model_store.append((provider or "_default", model))
     except Exception:
         # On partial-apply failure, undo everything before re-raising.
         for kind, name in reversed(applied):
             if kind == "env":
                 clear_thread_api_key(name)
-        for prov, _ in model_store:
-            _clear_thread_model(prov)
+        if llm_overrides_applied:
+            clear_thread_llm_overrides()
         raise
 
     def _restore() -> None:
         for kind, name in reversed(applied):
             if kind == "env":
                 clear_thread_api_key(name)
-        for prov, _ in model_store:
-            _clear_thread_model(prov)
+        if llm_overrides_applied:
+            clear_thread_llm_overrides()
 
     return _restore
-
-
-_thread_model_storage = threading.local()
-
-
-def _set_thread_model(provider: str, model: str) -> None:
-    store = getattr(_thread_model_storage, "models", None)
-    if store is None:
-        store = {}
-        _thread_model_storage.models = store
-    store[provider or "_default"] = model
-
-
-def _clear_thread_model(provider: str) -> None:
-    store = getattr(_thread_model_storage, "models", None)
-    if store is not None:
-        store.pop(provider or "_default", None)
-
-
-def get_thread_model(provider: str | None = None) -> str | None:
-    store = getattr(_thread_model_storage, "models", None)
-    if store is None:
-        return None
-    return store.get(provider or "_default")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -568,11 +489,22 @@ def _classify_roundtable_intent(
         data_scope = "sector_etf"
         reason_parts.append(f"板块关键词命中: {sector}")
         route = "SectorETFTradingSystem.analyze"
+    elif _is_etf_ticker(ticker):
+        # ETF 6 位代码 → 走 sector ETF 链路 (SectorETFTradingSystem 按代码读日线/成分股)
+        intent = "sector"
+        data_scope = "sector_etf"
+        reason_parts.append(f"ETF 代码命中: {ticker}")
+        route = "SectorETFTradingSystem.analyze"
+        sector = ticker
     elif ticker:
-        intent = "ticker"
-        data_scope = "ticker"
-        reason_parts.append(f"标的代码命中: {ticker}")
-        route = "DataAgent.run"
+        # 6 位代码是股票 (60x/688x/000-002x/300x 等) → 项目只 ETF/板块/热点。
+        # 不要静默 fallback 跑个股分析: 让上层 yield 友好错误, 避免之前误跑 000001.SZ 那种坑。
+        intent = "open"
+        data_scope = "open"
+        reason_parts.append(
+            f"{ticker} 是股票代码；本项目只分析 ETF / 板块 / 热点，请改成 ETF 代码（51/56/58/159/16/18 开头）或板块名"
+        )
+        route = "LLM-only"
     else:
         intent = "open"
         data_scope = "open"
@@ -1124,6 +1056,32 @@ def _extract_ticker(question: str) -> str | None:
     return m.group(1).upper() if m else None
 
 
+# A 股 ETF 代码前缀白名单（沪市 5 / 深市 159/16/18 + 部分跨市场）
+# 项目只分析 ETF/板块/热点：6 位代码落在这些前缀里 → 当作 ETF sector 处理；
+# 落在 60x/688x/000-002x/300x → 股票代码 → 显式拒绝。
+_ETF_PREFIXES_SH: tuple[str, ...] = (
+    "510", "511", "512", "513", "514", "515", "516", "517", "518",
+    "560", "561", "562", "563", "588",
+)
+_ETF_PREFIXES_SZ: tuple[str, ...] = (
+    "159", "160", "161", "162", "163", "164", "165", "166", "167", "168", "169",
+    "184", "185", "186", "187", "188", "189",
+)
+
+
+def _is_etf_ticker(ticker: str | None) -> bool:
+    if not ticker or "." not in ticker:
+        return False
+    code, _, suffix = ticker.upper().rpartition(".")
+    if not code.isdigit() or len(code) != 6:
+        return False
+    if suffix == "SH":
+        return any(code.startswith(p) for p in _ETF_PREFIXES_SH)
+    if suffix == "SZ":
+        return any(code.startswith(p) for p in _ETF_PREFIXES_SZ)
+    return False
+
+
 def _agent_text_for(state: dict[str, Any], kind: str) -> str:
     """Pull a human-readable text snippet for the given agent from a final state."""
     if not isinstance(state, dict):
@@ -1406,6 +1364,9 @@ def run_roundtable(
                     trade_date=td,
                     data_context=data_context,
                     data_items=data_items,
+                    provider=provider,
+                    model=model,
+                    api_key=api_key,
                 ):
                     if ev.get("type") == "verdict" and not persisted_verdict:
                         _persist_conversation_history(
@@ -1420,6 +1381,21 @@ def run_roundtable(
             except Exception as exc:
                 logger.exception("market hotspot roundtable failed")
                 yield {"type": "error", "message": f"market_hotspot failed: {exc}"}
+            return
+
+        # Open intent: 项目只分析 ETF / 板块 / 热点。reason 已解释为什么没匹配。
+        # 直接 yield 错误并 return，不再静默走 TradingSystem.analyze（个股路径）。
+        if intent.get("intent") == "open":
+            reason = intent.get("reason") or "默认开放意图"
+            yield {
+                "type": "error",
+                "message": (
+                    "未匹配到本项目支持的意图（板块关键词 / ETF 代码 / 市场热点关键词）。"
+                    f"原因: {reason}。"
+                    "请改成 ETF 代码（51/56/58/159/16/18 开头）、板块名（半导体/新能源/...）"
+                    "或市场热点类问题。"
+                ),
+            }
             return
 
         try:
@@ -1437,7 +1413,20 @@ def run_roundtable(
         # ── 2b. Run TradingSystem.analyze (F2) ──
         from ..graph.workflow import TradingSystem
 
-        ticker = intent.get("ticker") or _extract_ticker(q) or "000001.SZ"
+        # 不要静默 fallback 到 000001.SZ：意图是单股时必须由用户提供
+        # 6 位代码（带 .SH/.SZ/.BJ 后缀）。没识别到 ticker 时走 NEUTRAL
+        # 数据不足语义（ADR-0011），让用户重新问或选 ticker。
+        ticker = intent.get("ticker") or _extract_ticker(q)
+        if not ticker:
+            yield {
+                "type": "error",
+                "message": (
+                    "未识别到具体标的代码（6 位 + .SH/.SZ/.BJ）。"
+                    "若想分析单只票，请明确写 6 位代码（例：分析 600519.SH）。"
+                    "若是问板块 / 市场热点，请改写问题。"
+                ),
+            }
+            return
         try:
             system = TradingSystem()
             final_state, final_report = system.analyze(
@@ -1620,6 +1609,9 @@ def _run_market_hotspot_roundtable(
     trade_date: str,
     data_context: str = "",
     data_items: list[dict[str, Any]] | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
 ) -> Generator[dict, None, None]:
     """Real AutoGen 4-agent roundtable for market hotspot + ETF recommendations.
 
@@ -1664,13 +1656,19 @@ def _run_market_hotspot_roundtable(
     import threading as _threading
     from ..roundtable.base_autogen_roundtable import RoundtableStatus
 
-    roundtable = MarketHotspotAutogenRoundtable()
+    roundtable_kwargs: dict[str, str] = {}
+    if provider:
+        roundtable_kwargs["provider"] = provider
+    if model:
+        roundtable_kwargs["model"] = model
+    roundtable = MarketHotspotAutogenRoundtable(**roundtable_kwargs)
     _ev_queue: _queue.Queue = _queue.Queue()
     _DONE = object()
     _result_holder: list[Any] = [None]
     _exc_holder: list[BaseException | None] = [None]
 
     def _drive():
+        restore = _apply_llm_overrides(provider=provider, model=model, api_key=api_key)
         try:
 
             async def _consume():
@@ -1688,6 +1686,8 @@ def _run_market_hotspot_roundtable(
         except BaseException as exc:  # noqa: BLE001
             _exc_holder[0] = exc
             _ev_queue.put(_DONE)
+        finally:
+            restore()
 
     _t = _threading.Thread(target=_drive, daemon=True)
     _t.start()
@@ -2133,36 +2133,6 @@ def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
     except Exception as exc:  # pragma: no cover - production runtime
         logger.warning("sector ETF system unavailable: %s", exc)
         return None
-
-
-# ═══════════════════════════════════════════════════════════════
-#  Tenant banner (P0-3)
-# ═══════════════════════════════════════════════════════════════
-
-
-def _print_tenant_banner() -> None:
-    """Emit a startup banner warning when the auth token is missing.
-
-    修复 Phase 0.4: 当 ``ATA_ENV=production`` 且 ``ATA_WEB_AUTH_TOKEN`` 未设置时
-    启动失败（fail-closed），不再仅打印 WARNING。
-    """
-    import os as _os
-
-    has_token = bool(_os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip())
-    env = _os.environ.get("ATA_ENV", "development").lower()
-    if env == "production" and not has_token:
-        logger.error(
-            "FATAL: ATA_ENV=production requires ATA_WEB_AUTH_TOKEN. Refusing to start."
-        )
-        raise SystemExit(1)
-    if not has_token:
-        logger.warning(
-            "ATA_WEB_AUTH_TOKEN 未设置 — web console 仅适合本机开发访问, "
-            "生产环境必须显式设置该 token 并通过请求头或 cookie 传入。"
-        )
-
-
-_print_tenant_banner()
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -3038,9 +3008,9 @@ async def healthz():
     """K8s liveness probe — the process is up.
 
     Returns 200 unconditionally (per K8s contract: liveness failure
-    kills the pod, so we only fail it on uncaught crashes). No auth,
-    no rate limit, no external IO. The path is non-``/api/`` so the
-    security middleware bypasses auth/CSRF/rate-limit naturally.
+    kills the pod, so we only fail it on uncaught crashes). No rate
+    limit, no external IO. The path is non-``/api/`` so the security
+    middleware bypasses CSRF/rate-limit naturally.
     """
     return {"ok": True}
 
@@ -3072,10 +3042,7 @@ async def metrics():
     """Prometheus scrape target — in-process counters + histogram.
 
     Emits text exposition format (``text/plain; version=0.0.4``)
-    directly. The auth middleware applies (path starts with ``/api/``),
-    so a deployed scraper must present the configured
-    ``ATA_WEB_AUTH_TOKEN``. Dev-mode (no token) loopback callers pass
-    through unchanged.
+    directly. This local-first console no longer has a Web token gate.
     """
     return Response(
         METRICS.render_prometheus(),

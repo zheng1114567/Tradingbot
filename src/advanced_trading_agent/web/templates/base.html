@@ -171,7 +171,7 @@
           <div class="process-track" aria-label="执行步骤">
             <div class="process-step" data-phase="context"><span>01</span><strong>上下文</strong></div>
             <div class="process-step" data-phase="data"><span>02</span><strong>数据</strong></div>
-            <div class="process-step" data-phase="discussion"><span>03</span><strong>讨论</strong></div>
+            <div class="process-step" data-phase="discussion"><span>03</span><strong>圆桌</strong></div>
             <div class="process-step" data-phase="risk"><span>04</span><strong>风控</strong></div>
             <div class="process-step" data-phase="verdict"><span>05</span><strong>裁定</strong></div>
           </div>
@@ -710,9 +710,8 @@
         <button class="icon-btn" type="button" data-drawer-close aria-label="关闭">×</button>
       </header>
       <div class="drawer-body">
-        <p class="drawer-hint">点击"审计数据源"按钮或顶栏"审计"按钮，按交易日拉取行情、板块、资金、新闻、逐票覆盖和供应商缺口。</p>
-        <div class="evidence-board" id="evidenceBoard-dup"></div>
-        <div class="quality-panel is-empty" id="qualityPanel-dup">等待数据源覆盖评分。</div>
+        <p class="drawer-hint">点击"审计数据源"按钮或顶栏"审计"按钮，按交易日拉取行情、板块、资金、新闻、逐票覆盖和供应商缺口。审计过程的实时证据和供应商评分会在主面板"证据看板"区域展示。</p>
+        <div class="quality-panel is-empty">数据开始后此抽屉会同步主面板的覆盖评分。如未显示，请回主面板查看。</div>
       </div>
     </div>
   </aside>
@@ -729,7 +728,8 @@
         <button class="icon-btn" type="button" data-drawer-close aria-label="关闭">×</button>
       </header>
       <div class="drawer-body">
-        <div class="run-log-list" id="logsDrawerList"></div>
+        <p class="drawer-hint">运行日志的实时追加在主面板"系统记录"区域展示；此抽屉作为跳转入口。</p>
+        <div class="run-log-list"><div class="discussion-empty compact">日志详情见主面板"系统记录"卡片。</div></div>
       </div>
     </div>
   </aside>
@@ -750,7 +750,7 @@
           <label>
             <span>Provider <em class="saved-flash" aria-live="polite">已保存</em></span>
             <select id="llmProvider">
-              <option value="qwen">通义千问 (Qwen)</option>
+              <option value="qwen" selected>通义千问 (Qwen)</option>
               <option value="deepseek">DeepSeek</option>
               <option value="openai">OpenAI</option>
               <option value="kimi">Kimi / Moonshot</option>

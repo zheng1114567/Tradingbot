@@ -64,12 +64,9 @@ _TEMPLATE = AgentSkillSpec(
     # ── v1 必填 ──
     key="example_agent",
     display_name="Example Agent",
-    fallback_system_prompt=(
-        "你是 [领域] [职责]。在 [硬约束] 下输出 [产物]。"
-    ),
+    fallback_system_prompt=("你是 [领域] [职责]。在 [硬约束] 下输出 [产物]。"),
     react_prompt=(
-        "你是 [领域] [职责]。先调用 [工具] 拉取数据，"
-        "再按 [硬规则] 输出结构化结论。"
+        "你是 [领域] [职责]。先调用 [工具] 拉取数据，再按 [硬规则] 输出结构化结论。"
     ),
     roundtable_focus="[关注维度 1] / [关注维度 2] / [关注维度 3]",
     # ── v2 6 段 ──
@@ -80,9 +77,7 @@ _TEMPLATE = AgentSkillSpec(
         "2. 我不做 [其他 Agent 职责]、不补造数据、不下买入建议。"
     ),
     input_contract=(
-        "- tier1.<x>: 字段含义\n"
-        "- tier2.<y>: 字段含义\n"
-        "- 工具: tool_a / tool_b / tool_c"
+        "- tier1.<x>: 字段含义\n- tier2.<y>: 字段含义\n- 工具: tool_a / tool_b / tool_c"
     ),
     output_contract=(
         "ExampleReport schema: 字段 1 (类型 + 取值范围), "

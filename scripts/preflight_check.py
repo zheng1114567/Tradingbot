@@ -13,6 +13,7 @@
 
 退出码: 0 = 通过, 1 = 有 ERROR, 2 = --strict 下有 WARN。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -119,13 +120,20 @@ def check_provider() -> list[tuple[str, str]]:
         out.append(("ERROR", "ATA_LLM_PROVIDER 未设置"))
     elif provider not in valid_providers():
         valid_list = ", ".join(sorted(valid_providers()))
-        out.append((
-            "ERROR",
-            f"ATA_LLM_PROVIDER={provider!r} 不在白名单, 可选: {valid_list}",
-        ))
+        out.append(
+            (
+                "ERROR",
+                f"ATA_LLM_PROVIDER={provider!r} 不在白名单, 可选: {valid_list}",
+            )
+        )
     else:
         spec = provider_spec(provider)
-        out.append(("OK", f"  ATA_LLM_PROVIDER = {provider} (default model: {spec.default_model})"))
+        out.append(
+            (
+                "OK",
+                f"  ATA_LLM_PROVIDER = {provider} (default model: {spec.default_model})",
+            )
+        )
     return out
 
 
@@ -137,26 +145,32 @@ def check_api_key(provider: str) -> list[tuple[str, str]]:
     key_value, key_label = first_env_value(spec.api_key_envs)
     if not key_value:
         envs = " / ".join(spec.api_key_envs)
-        out.append((
-            "ERROR",
-            f"provider={provider} 需要 {envs}, 但 .env / 进程环境里都没找到",
-        ))
+        out.append(
+            (
+                "ERROR",
+                f"provider={provider} 需要 {envs}, 但 .env / 进程环境里都没找到",
+            )
+        )
         return out
     if _looks_like_placeholder(key_value):
-        out.append((
-            "ERROR",
-            f"{key_label} 还是占位符 ({key_value!r}), 请填入真 key",
-        ))
+        out.append(
+            (
+                "ERROR",
+                f"{key_label} 还是占位符 ({key_value!r}), 请填入真 key",
+            )
+        )
         return out
     masked = key_value[:6] + "..." + key_value[-4:] if len(key_value) > 12 else "***"
     out.append(("OK", f"  {key_label} = {masked}"))
     # 形态校验 (宽松, 仅供参考)
     shape = _KEY_SHAPES.get(provider)
     if shape and not shape.match(key_value):
-        out.append((
-            "WARN",
-            f"  {key_label} 形态不像 {provider} 的标准 key, 检查一下有没有多空格 / 少字符",
-        ))
+        out.append(
+            (
+                "WARN",
+                f"  {key_label} 形态不像 {provider} 的标准 key, 检查一下有没有多空格 / 少字符",
+            )
+        )
     return out
 
 
@@ -168,21 +182,25 @@ def check_model() -> list[tuple[str, str]]:
     else:
         provider = os.environ.get("ATA_LLM_PROVIDER", "").strip().lower() or "qwen"
         spec = provider_spec(provider)
-        out.append((
-            "WARN",
-            f"ATA_LLM_MODEL 未设置, 会用 provider 的 default_model ({spec.default_model})",
-        ))
+        out.append(
+            (
+                "WARN",
+                f"ATA_LLM_MODEL 未设置, 会用 provider 的 default_model ({spec.default_model})",
+            )
+        )
     return out
 
 
 def check_auth_token() -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if not os.environ.get("ATA_WEB_AUTH_TOKEN"):
-        out.append((
-            "WARN",
-            "ATA_WEB_AUTH_TOKEN 未设置 — web console 仅本机可访问, "
-            "生产 / 远程访问前必设",
-        ))
+        out.append(
+            (
+                "WARN",
+                "ATA_WEB_AUTH_TOKEN 未设置 — web console 仅本机可访问, "
+                "生产 / 远程访问前必设",
+            )
+        )
     return out
 
 
@@ -196,10 +214,12 @@ def check_data_dirs() -> list[tuple[str, str]]:
         try:
             p.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            out.append((
-                "ERROR",
-                f"{env_key}={path_str!r} 无法创建: {exc}",
-            ))
+            out.append(
+                (
+                    "ERROR",
+                    f"{env_key}={path_str!r} 无法创建: {exc}",
+                )
+            )
             continue
         out.append(("OK", f"  {env_key} = {p} (可写)"))
     return out
@@ -216,9 +236,13 @@ def check_llm_live(provider: str) -> list[tuple[str, str]]:
         out.append(("ERROR", f"无法 import LLMClient: {exc}"))
         return out
     try:
-        client = LLMClient(provider=provider, model=os.environ.get("ATA_LLM_MODEL") or None)
+        client = LLMClient(
+            provider=provider, model=os.environ.get("ATA_LLM_MODEL") or None
+        )
         reply = client.chat([{"role": "user", "content": "ping"}], max_tokens=8)
-        out.append(("OK", f"  LLM 调通 (provider={provider}, 收到 {len(str(reply))} 字符)"))
+        out.append(
+            ("OK", f"  LLM 调通 (provider={provider}, 收到 {len(str(reply))} 字符)")
+        )
     except Exception as exc:
         out.append(("ERROR", f"LLM 调用失败: {type(exc).__name__}: {exc}"))
     return out
@@ -237,7 +261,9 @@ def _format_issues(issues: list[tuple[str, str]]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--check-llm", action="store_true", help="多花点时间真调一次 LLM 验证 key")
+    p.add_argument(
+        "--check-llm", action="store_true", help="多花点时间真调一次 LLM 验证 key"
+    )
     p.add_argument("--strict", action="store_true", help="WARN 也算失败 (CI 用)")
     p.add_argument("--no-color", action="store_true", help="强制无颜色 (CI / log 友好)")
     args = p.parse_args(argv)
@@ -263,7 +289,9 @@ def main(argv: list[str] | None = None) -> int:
         ("[5] Data dirs", check_data_dirs()),
     ]
     if args.check_llm and provider and provider in PROVIDER_SPECS:
-        sections.append((f"[6] LLM live ping (provider={provider})", check_llm_live(provider)))
+        sections.append(
+            (f"[6] LLM live ping (provider={provider})", check_llm_live(provider))
+        )
 
     error_count = 0
     warn_count = 0

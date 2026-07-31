@@ -39,6 +39,7 @@ Notes
   instead.
 * The script never auto-installs without an explicit ``--install`` flag.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -57,7 +58,12 @@ DEFAULT_PRICE_FILE = ""  # empty → run without resolving outcomes (summary onl
 
 def _build_python_invocation(args: argparse.Namespace) -> list[str]:
     """Return the argv that the scheduled job should run."""
-    parts: list[str] = [sys.executable, "-m", "advanced_trading_agent.main", "--run-review"]
+    parts: list[str] = [
+        sys.executable,
+        "-m",
+        "advanced_trading_agent.main",
+        "--run-review",
+    ]
     if args.date:
         parts += ["--date", args.date]
     if args.price_file:
@@ -75,9 +81,11 @@ def _build_cron_line(args: argparse.Namespace) -> str:
 
 def _build_windows_schtasks(args: argparse.Namespace) -> str:
     """Build a Windows ``schtasks`` command for the user to run."""
-    invocation = " ".join(f'"{p}"' if " " in p else p for p in _build_python_invocation(args))
+    invocation = " ".join(
+        f'"{p}"' if " " in p else p for p in _build_python_invocation(args)
+    )
     return (
-        f'schtasks /Create /SC WEEKLY /D MON,TUE,WED,THU,FRI '
+        f"schtasks /Create /SC WEEKLY /D MON,TUE,WED,THU,FRI "
         f'/TN "{WINDOWS_TASK_NAME}" /TR "{invocation}" /ST {args.time} /F'
     )
 
@@ -112,7 +120,9 @@ def cmd_install(args: argparse.Namespace) -> int:
             ["crontab", "-l"], capture_output=True, text=True, check=False
         ).stdout
     except FileNotFoundError:
-        print("crontab 命令不可用 — 当前系统没有 vixie-cron / cronie。", file=sys.stderr)
+        print(
+            "crontab 命令不可用 — 当前系统没有 vixie-cron / cronie。", file=sys.stderr
+        )
         return 1
 
     if CRON_MARKER in current and not args.force:
@@ -121,7 +131,9 @@ def cmd_install(args: argparse.Namespace) -> int:
 
     # Strip any prior lines we wrote, then append the new one.
     kept = [
-        ln for ln in current.splitlines() if ln.strip() and not ln.startswith(CRON_MARKER)
+        ln
+        for ln in current.splitlines()
+        if ln.strip() and not ln.startswith(CRON_MARKER)
     ]
     new_crontab = "\n".join(kept + [line, ""])
     proc = subprocess.run(
@@ -165,9 +177,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         ).stdout
     except FileNotFoundError:
         return 1
-    kept = [
-        ln for ln in current.splitlines() if not ln.startswith(CRON_MARKER)
-    ]
+    kept = [ln for ln in current.splitlines() if not ln.startswith(CRON_MARKER)]
     new_crontab = "\n".join(kept + [""])
     proc = subprocess.run(
         ["crontab", "-"], input=new_crontab, text=True, check=False, capture_output=True

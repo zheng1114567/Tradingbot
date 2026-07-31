@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 import pandas as pd
@@ -137,11 +137,17 @@ class SectorETFBacktester:
             confidence = str(dec.get("confidence") or "medium")
 
             if not etf_code:
-                entries.append(SectorBacktestEntry(
-                    sector=sector, etf_code="", etf_name="",
-                    entry_date=trade_date, status=status,
-                    confidence=confidence, invalid_reason="no_etf_code",
-                ))
+                entries.append(
+                    SectorBacktestEntry(
+                        sector=sector,
+                        etf_code="",
+                        etf_name="",
+                        entry_date=trade_date,
+                        status=status,
+                        confidence=confidence,
+                        invalid_reason="no_etf_code",
+                    )
+                )
                 continue
 
             etf_name = str(dec.get("sector") or sector)
@@ -150,11 +156,17 @@ class SectorETFBacktester:
                 df = self._load_etf_prices(etf_code)
 
             if df is None or (isinstance(df, pd.DataFrame) and df.empty):
-                entries.append(SectorBacktestEntry(
-                    sector=sector, etf_code=etf_code, etf_name=etf_name,
-                    entry_date=trade_date, status=status,
-                    confidence=confidence, invalid_reason="no_price_data",
-                ))
+                entries.append(
+                    SectorBacktestEntry(
+                        sector=sector,
+                        etf_code=etf_code,
+                        etf_name=etf_name,
+                        entry_date=trade_date,
+                        status=status,
+                        confidence=confidence,
+                        invalid_reason="no_price_data",
+                    )
+                )
                 continue
 
             result = engine.run_single(
@@ -185,8 +197,16 @@ class SectorETFBacktester:
 
         tradable = [e for e in entries if e.tradable and e.primary_return is not None]
         win_count = sum(1 for e in tradable if (e.primary_return or 0) > 0)
-        avg_return = float(sum(e.primary_return or 0 for e in tradable) / len(tradable)) if tradable else None
-        avg_excess = float(sum(e.excess_return or 0 for e in tradable) / len(tradable)) if tradable else None
+        avg_return = (
+            float(sum(e.primary_return or 0 for e in tradable) / len(tradable))
+            if tradable
+            else None
+        )
+        avg_excess = (
+            float(sum(e.excess_return or 0 for e in tradable) / len(tradable))
+            if tradable
+            else None
+        )
 
         return SectorBacktestSummary(
             trade_date=trade_date,
@@ -200,10 +220,12 @@ class SectorETFBacktester:
     def _engine(self, trade_date: str) -> BacktestEngine:
         key = f"{trade_date}_{self.primary_horizon}"
         if key not in self._engine_cache:
-            self._engine_cache[key] = BacktestEngine(config_override={
-                "default_holding_days": self.holding_horizons,
-                "primary_holding_days": self.primary_horizon,
-            })
+            self._engine_cache[key] = BacktestEngine(
+                config_override={
+                    "default_holding_days": self.holding_horizons,
+                    "primary_holding_days": self.primary_horizon,
+                }
+            )
         return self._engine_cache[key]
 
     def _load_etf_prices(self, code: str) -> pd.DataFrame | None:
@@ -242,21 +264,33 @@ def format_sector_backtest_summary(summary: SectorBacktestSummary) -> str:
         f"- 可成交: {summary.total_tradable}/{len(summary.entries)}",
     ]
     if summary.avg_return is not None:
-        lines.append(f"- 平均收益 (T+{summary.entries[0].primary_horizon if summary.entries else 5}): {summary.avg_return:+.2%}")
+        lines.append(
+            f"- 平均收益 (T+{summary.entries[0].primary_horizon if summary.entries else 5}): {summary.avg_return:+.2%}"
+        )
     if summary.avg_excess is not None:
         lines.append(f"- 平均超额: {summary.avg_excess:+.2%}")
-    lines.append(f"- 胜率: {summary.win_count}/{summary.total_tradable}" if summary.total_tradable else "- 胜率: N/A")
+    lines.append(
+        f"- 胜率: {summary.win_count}/{summary.total_tradable}"
+        if summary.total_tradable
+        else "- 胜率: N/A"
+    )
     lines.append("")
 
     if not summary.entries:
         lines.append("无回测条目。")
         return "\n".join(lines)
 
-    lines.extend([
-        "| 板块 | ETF | 状态 | 置信度 | T+5 收益 | 超额 | 最大回撤 | 可成交 |",
-        "|------|-----|------|--------|---------|------|---------|--------|",
-    ])
-    for e in sorted(summary.entries, key=lambda x: (x.tradable, x.primary_return or -999), reverse=True):
+    lines.extend(
+        [
+            "| 板块 | ETF | 状态 | 置信度 | T+5 收益 | 超额 | 最大回撤 | 可成交 |",
+            "|------|-----|------|--------|---------|------|---------|--------|",
+        ]
+    )
+    for e in sorted(
+        summary.entries,
+        key=lambda x: (x.tradable, x.primary_return or -999),
+        reverse=True,
+    ):
         ret = f"{e.primary_return:+.2%}" if e.primary_return is not None else "N/A"
         ex = f"{e.excess_return:+.2%}" if e.excess_return is not None else "N/A"
         dd = f"{e.max_drawdown:.1%}" if e.max_drawdown is not None else "N/A"

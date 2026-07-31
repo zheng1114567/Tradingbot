@@ -25,7 +25,11 @@ from .build_cache import ensure_scan_cache
 from .scan_cleaning import clean_data_agent_raw as clean_raw_payload
 from .news_text import enrich_news_full_text
 from .trading_calendar import resolve_market_trade_date
-from .vendor_router import ensure_default_vendor_registration, get_vendor_impl, route_to_vendor
+from .vendor_router import (
+    ensure_default_vendor_registration,
+    get_vendor_impl,
+    route_to_vendor,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +47,7 @@ def route_to_local_cache_only(method: str, **kwargs: Any) -> Any:
 class ScanResult:
     ticker: str
     name: str
-    source: str          # "hot_sector" | "limit_up" | "northbound" | "dragon_tiger" | "cross_sector"
+    source: str  # "hot_sector" | "limit_up" | "northbound" | "dragon_tiger" | "cross_sector"
     sector: str
     score: float
     reason: str
@@ -107,6 +111,7 @@ class ScanDataPackage:
 
 class _ScorerEntry(TypedDict):
     """Internal accumulator for multi-channel scoring evidence."""
+
     name: str
     score: float
     sectors: list[str]
@@ -166,7 +171,9 @@ class MarketScanner:
         self._cache_only = cache_only
         self._auto_refresh_cache = auto_refresh_cache
         self._live_news_fallback = live_news_fallback
-        self._route_fn = route_fn or (route_to_local_cache_only if cache_only else route_to_vendor)
+        self._route_fn = route_fn or (
+            route_to_local_cache_only if cache_only else route_to_vendor
+        )
         self._last_scan_context: dict[str, Any] = {}
 
     def scan(self, trade_date: str | None = None) -> list[ScanResult]:
@@ -201,10 +208,14 @@ class MarketScanner:
     # Channel scanners
     # ------------------------------------------------------------------
 
-    def _scan_hot_sectors(self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]) -> None:
+    def _scan_hot_sectors(
+        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+    ) -> None:
         """Find top sectors and their constituent stocks."""
         try:
-            sectors = self._route_fn("get_sector", top_n=self.top_sectors * 2, trade_date=td)
+            sectors = self._route_fn(
+                "get_sector", top_n=self.top_sectors * 2, trade_date=td
+            )
         except Exception as exc:
             logger.warning("Sector scan failed: %s", exc)
             return
@@ -215,7 +226,7 @@ class MarketScanner:
             return
 
         sector_list = sectors if isinstance(sectors, list) else []
-        hot_sectors = sector_list[:self.top_sectors]
+        hot_sectors = sector_list[: self.top_sectors]
         ctx["hot_sectors"] = hot_sectors
 
         for sector in hot_sectors:
@@ -265,9 +276,13 @@ class MarketScanner:
             if len(info["sectors"]) >= 2:
                 info["score"] *= 1.5
                 info["sources"].append("cross_sector")
-                info["reasons"].append(f"出现在 {len(info['sectors'])} 个热点板块: {', '.join(info['sectors'][:3])}")
+                info["reasons"].append(
+                    f"出现在 {len(info['sectors'])} 个热点板块: {', '.join(info['sectors'][:3])}"
+                )
 
-    def _scan_limit_up(self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]) -> None:
+    def _scan_limit_up(
+        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+    ) -> None:
         """Score stocks in the limit-up pool."""
         try:
             data = self._route_fn("get_limit_up_tiers", trade_date=td)
@@ -302,7 +317,9 @@ class MarketScanner:
             if board >= 2:
                 scorer[ticker]["reasons"].append(f"{board}连板涨停")
 
-    def _scan_northbound(self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]) -> None:
+    def _scan_northbound(
+        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+    ) -> None:
         """Score stocks with northbound net buying."""
         try:
             top10 = self._route_fn("get_northbound_top10", trade_date=td)
@@ -341,7 +358,7 @@ class MarketScanner:
             if "northbound" not in scorer[ticker]["sources"]:
                 scorer[ticker]["sources"].append("northbound")
             if net_buy > 0:
-                scorer[ticker]["reasons"].append(f"北向净买入 {net_buy/1e8:.1f}亿")
+                scorer[ticker]["reasons"].append(f"北向净买入 {net_buy / 1e8:.1f}亿")
 
     def _scan_dragon_tiger(self, td: str, scorer: dict[str, _ScorerEntry]) -> None:
         """Score stocks appearing on dragon-tiger list."""
@@ -367,7 +384,9 @@ class MarketScanner:
             if "dragon_tiger" not in scorer[ticker]["sources"]:
                 scorer[ticker]["sources"].append("dragon_tiger")
 
-    def _scan_short_term_signals(self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]) -> None:
+    def _scan_short_term_signals(
+        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+    ) -> None:
         """Score stocks using cached short-term technical signals.
 
         Reads from short_term_signals_{date}.json (computed by build_cache
@@ -387,6 +406,7 @@ class MarketScanner:
 
         try:
             import json
+
             data = json.loads(path.read_text("utf-8"))
         except Exception as exc:
             logger.warning("Failed to read short-term signals: %s", exc)
@@ -424,9 +444,7 @@ class MarketScanner:
             elif composite <= 40:
                 penalty = (40 - composite) / 40 * 1.5  # 0~1.5分
                 scorer[ticker]["score"] = max(0, scorer[ticker]["score"] - penalty)
-                scorer[ticker]["reasons"].append(
-                    f"短线信号偏弱 {composite:.0f}/100"
-                )
+                scorer[ticker]["reasons"].append(f"短线信号偏弱 {composite:.0f}/100")
 
         self._last_scan_context["short_term_signals"] = ctx_signals
         ctx["short_term_signals"] = ctx_signals
@@ -456,18 +474,20 @@ class MarketScanner:
                 if r not in reason_parts:
                     reason_parts.append(r)
 
-            results.append(ScanResult(
-                ticker=ticker,
-                name=info.get("name", ""),
-                source="+".join(sources) if sources else "unknown",
-                sector=primary_sector,
-                score=round(info["score"], 1),
-                reason="; ".join(reason_parts) if reason_parts else "多信号共振",
-                extra={
-                    "all_sectors": sectors,
-                    "board_count": info.get("board_count", 0),
-                },
-            ))
+            results.append(
+                ScanResult(
+                    ticker=ticker,
+                    name=info.get("name", ""),
+                    source="+".join(sources) if sources else "unknown",
+                    sector=primary_sector,
+                    score=round(info["score"], 1),
+                    reason="; ".join(reason_parts) if reason_parts else "多信号共振",
+                    extra={
+                        "all_sectors": sectors,
+                        "board_count": info.get("board_count", 0),
+                    },
+                )
+            )
 
         results.sort(key=lambda r: r.score, reverse=True)
         return results
@@ -530,7 +550,11 @@ class MarketScanner:
         if not ranked:
             return 0
 
-        distinct_sectors = {result.sector for result in ranked[: min(len(ranked), self.base_candidates)] if result.sector}
+        distinct_sectors = {
+            result.sector
+            for result in ranked[: min(len(ranked), self.base_candidates)]
+            if result.sector
+        }
         hot_sectors = ctx.get("hot_sectors", [])
         strong_hot_count = sum(
             1
@@ -592,7 +616,9 @@ class MarketScanner:
                 "short_term_signal": "信号",
             }
             src = "+".join(source_icon.get(s, s) for s in r.source.split("+")[:2])
-            lines.append(f"| {i} | {r.ticker} | {r.name} | {src} | {r.sector[:12]} | {r.score:.1f} | {r.reason[:50]} |")
+            lines.append(
+                f"| {i} | {r.ticker} | {r.name} | {src} | {r.sector[:12]} | {r.score:.1f} | {r.reason[:50]} |"
+            )
 
         return "\n".join(lines)
 
@@ -627,6 +653,7 @@ class MarketScanner:
         try:
             if llm_client is None:
                 from ..llm.client import create_llm
+
                 llm_client = create_llm()
 
             response = llm_client.chat(
@@ -684,13 +711,15 @@ class MarketScanner:
                 code = s.get("code", "")
                 net = s.get("net_buy", 0) or 0
                 direction = "买入" if net > 0 else "卖出"
-                parts.append(f"- {code} {name}: {direction} {abs(net)/1e8:.1f}亿")
+                parts.append(f"- {code} {name}: {direction} {abs(net) / 1e8:.1f}亿")
 
         # Top candidates
         parts.append("")
         parts.append("## 扫描候选 (Top 10)")
         for i, r in enumerate(results[:10], 1):
-            parts.append(f"{i}. **{r.ticker}** {r.name} | 评分 {r.score:.1f} | {r.reason}")
+            parts.append(
+                f"{i}. **{r.ticker}** {r.name} | 评分 {r.score:.1f} | {r.reason}"
+            )
 
         data_block = "\n".join(parts)
 
@@ -718,7 +747,7 @@ class MarketScanner:
 - Top 候选的共性特征
 - 需要关注的风险点
 
-交易日期: {ctx.get('trade_date', 'unknown')}"""
+交易日期: {ctx.get("trade_date", "unknown")}"""
 
     def _fallback_summary(
         self,
@@ -740,19 +769,25 @@ class MarketScanner:
         if hot_sectors:
             lines.append("### 热门板块")
             for s in hot_sectors[:5]:
-                lines.append(f"- {s.get('sector_name', '')}: {s.get('change_pct', 0):+.2f}%")
+                lines.append(
+                    f"- {s.get('sector_name', '')}: {s.get('change_pct', 0):+.2f}%"
+                )
 
         if lu:
             lines.append("")
             lines.append("### 涨停统计")
-            lines.append(f"- 首板 {lu.get('first_board', 0)} / 二板 {lu.get('second_board', 0)} / 三板+ {lu.get('third_plus', 0)}")
+            lines.append(
+                f"- 首板 {lu.get('first_board', 0)} / 二板 {lu.get('second_board', 0)} / 三板+ {lu.get('third_plus', 0)}"
+            )
 
         if nb:
             lines.append("")
             lines.append("### 北向资金 Top 5")
             for s in nb[:5]:
                 net = s.get("net_buy", 0) or 0
-                lines.append(f"- {s.get('name', '')}: 净{'买入' if net > 0 else '卖出'} {abs(net)/1e8:.1f}亿")
+                lines.append(
+                    f"- {s.get('name', '')}: 净{'买入' if net > 0 else '卖出'} {abs(net) / 1e8:.1f}亿"
+                )
 
         lines.append("")
         lines.append("### Top 候选")
@@ -810,7 +845,9 @@ class MarketScanner:
         parts = ["以下为市场扫描候选列表，请检查风险和异常：", ""]
         parts.append(f"## Top 候选 ({len(results)} 只)")
         for i, r in enumerate(results[:15], 1):
-            parts.append(f"{i}. {r.ticker} {r.name} 评分={r.score} 来源={r.source} 板块={r.sector} {r.reason}")
+            parts.append(
+                f"{i}. {r.ticker} {r.name} 评分={r.score} 来源={r.source} 板块={r.sector} {r.reason}"
+            )
 
         parts.append("")
         parts.append("## 检查清单")
@@ -839,22 +876,41 @@ class MarketScanner:
         if route_trace is not None:
             trace = route_trace
 
-        market = self._safe_fetch("get_daily", trace, code="000001.SH",
-                                  start_date=trade_date, end_date=trade_date)
-        sector_context = self._safe_fetch("get_sector", trace, top_n=20, trade_date=trade_date)
-        limit_up_summary = self._safe_fetch("get_limit_up_tiers", trace, trade_date=trade_date)
-        dragon_tiger = self._safe_fetch("get_dragon_tiger", trace, trade_date=trade_date)
-        market_breadth = self._safe_fetch("get_market_breadth", trace, trade_date=trade_date)
+        market = self._safe_fetch(
+            "get_daily",
+            trace,
+            code="000001.SH",
+            start_date=trade_date,
+            end_date=trade_date,
+        )
+        sector_context = self._safe_fetch(
+            "get_sector", trace, top_n=20, trade_date=trade_date
+        )
+        limit_up_summary = self._safe_fetch(
+            "get_limit_up_tiers", trace, trade_date=trade_date
+        )
+        dragon_tiger = self._safe_fetch(
+            "get_dragon_tiger", trace, trade_date=trade_date
+        )
+        market_breadth = self._safe_fetch(
+            "get_market_breadth", trace, trade_date=trade_date
+        )
         st_status = self._safe_fetch("get_st_status", trace, trade_date=trade_date)
         suspended = self._safe_fetch("get_suspended", trace, trade_date=trade_date)
         delisting = self._safe_fetch("get_delisting", trace, trade_date=trade_date)
 
         return {
             "market": market if isinstance(market, list) else [],
-            "sector_context": sector_context if isinstance(sector_context, list) else [],
-            "limit_up_summary": limit_up_summary if isinstance(limit_up_summary, dict) else {},
+            "sector_context": sector_context
+            if isinstance(sector_context, list)
+            else [],
+            "limit_up_summary": limit_up_summary
+            if isinstance(limit_up_summary, dict)
+            else {},
             "dragon_tiger": dragon_tiger if isinstance(dragon_tiger, list) else [],
-            "market_breadth": market_breadth if isinstance(market_breadth, dict) else {},
+            "market_breadth": market_breadth
+            if isinstance(market_breadth, dict)
+            else {},
             "risk": {
                 "st_status": st_status if isinstance(st_status, list) else [],
                 "suspended": suspended if isinstance(suspended, list) else [],
@@ -886,21 +942,34 @@ class MarketScanner:
         if route_trace is not None:
             trace = route_trace
 
-        daily = self._safe_fetch("get_daily", trace, code=ticker,
-                                 start_date=start_date, end_date=trade_date)
+        daily = self._safe_fetch(
+            "get_daily", trace, code=ticker, start_date=start_date, end_date=trade_date
+        )
         capital_flow = []
         if include_capital_flow:
-            capital_flow = self._safe_fetch("get_capital_flow", trace, code=ticker,
-                                            start_date=start_date, end_date=trade_date)
+            capital_flow = self._safe_fetch(
+                "get_capital_flow",
+                trace,
+                code=ticker,
+                start_date=start_date,
+                end_date=trade_date,
+            )
         from .local_cache import get_cached_news
 
         news = []
         if include_news:
             if prefer_cached_news:
                 news = get_cached_news(ticker, trade_date=trade_date)
-            if not news and (self._live_news_fallback if allow_live_news is None else allow_live_news):
+            if not news and (
+                self._live_news_fallback if allow_live_news is None else allow_live_news
+            ):
                 from .vendor_router import route_to_vendor
-                news_route_fn = route_to_vendor if self._route_fn is route_to_local_cache_only else self._route_fn
+
+                news_route_fn = (
+                    route_to_vendor
+                    if self._route_fn is route_to_local_cache_only
+                    else self._route_fn
+                )
                 try:
                     news, _elapsed = timed_vendor_call(
                         "get_news",
@@ -918,7 +987,9 @@ class MarketScanner:
             if not news and not prefer_cached_news:
                 news = get_cached_news(ticker, trade_date=trade_date)
             if news_keyword and not news:
-                logger.debug("No news for %s/%s during scan collection", ticker, trade_date)
+                logger.debug(
+                    "No news for %s/%s during scan collection", ticker, trade_date
+                )
         if fetch_news_full_text and isinstance(news, list) and news:
             news = enrich_news_full_text(news, source="scanner")
 
@@ -952,12 +1023,24 @@ class MarketScanner:
                 end_date=end_date,
             )
             shared["market"] = market if isinstance(market, list) else []
-            limit_up_summary = self._safe_fetch("get_limit_up_tiers", trace, trade_date=trade_date)
-            dragon_tiger = self._safe_fetch("get_dragon_tiger", trace, trade_date=trade_date)
-            market_breadth = self._safe_fetch("get_market_breadth", trace, trade_date=trade_date)
-            shared["limit_up_summary"] = limit_up_summary if isinstance(limit_up_summary, dict) else {}
-            shared["dragon_tiger"] = dragon_tiger if isinstance(dragon_tiger, list) else []
-            shared["market_breadth"] = market_breadth if isinstance(market_breadth, dict) else {}
+            limit_up_summary = self._safe_fetch(
+                "get_limit_up_tiers", trace, trade_date=trade_date
+            )
+            dragon_tiger = self._safe_fetch(
+                "get_dragon_tiger", trace, trade_date=trade_date
+            )
+            market_breadth = self._safe_fetch(
+                "get_market_breadth", trace, trade_date=trade_date
+            )
+            shared["limit_up_summary"] = (
+                limit_up_summary if isinstance(limit_up_summary, dict) else {}
+            )
+            shared["dragon_tiger"] = (
+                dragon_tiger if isinstance(dragon_tiger, list) else []
+            )
+            shared["market_breadth"] = (
+                market_breadth if isinstance(market_breadth, dict) else {}
+            )
         else:
             shared["market"] = []
             shared["limit_up_summary"] = {}
@@ -971,7 +1054,9 @@ class MarketScanner:
                 top_n=request.sector_top_n,
                 trade_date=trade_date,
             )
-            shared["sector_context"] = sector_context if isinstance(sector_context, list) else []
+            shared["sector_context"] = (
+                sector_context if isinstance(sector_context, list) else []
+            )
         else:
             shared["sector_context"] = []
 
@@ -1032,16 +1117,189 @@ class MarketScanner:
     @staticmethod
     def clean_data_agent_raw(raw_payload: dict[str, Any]) -> dict[str, Any]:
         """Clean raw data for DataAgent; scan owns this stage."""
-        return clean_raw_payload(raw_payload, now_fn=lambda: datetime.now(timezone.utc).isoformat())
+        return clean_raw_payload(
+            raw_payload, now_fn=lambda: datetime.now(timezone.utc).isoformat()
+        )
 
     @staticmethod
-    def _risk_value(method: str, value: Any, route_trace: list[dict[str, Any]]) -> list[Any] | dict[str, Any]:
+    def _risk_value(
+        method: str, value: Any, route_trace: list[dict[str, Any]]
+    ) -> list[Any] | dict[str, Any]:
         if isinstance(value, list):
             for attempt in reversed(route_trace):
                 if attempt.get("method") == method and attempt.get("status") == "error":
                     return {"error": attempt.get("error", "unknown"), "method": method}
             return value
         return value if isinstance(value, dict) else []
+
+    # ------------------------------------------------------------------
+    # Streaming variant (for SSE progress UI)
+    # ------------------------------------------------------------------
+
+    def scan_streaming(
+        self,
+        trade_date: str | None = None,
+        top_n: int | None = None,
+        news_keyword: str | None = None,
+        fetch_news_full_text: bool = False,
+        live_news: bool = False,
+    ):
+        """Yield progress events for SSE consumption.
+
+        The shape is intentionally simple: ``{event, phase, ticker, ...}``.
+        The front-end (``console.js``) renders the timeline from this stream
+        without re-implementing the scan loop.
+
+        Event taxonomy:
+          * ``start``                  — emitted once at the very top
+          * ``phase_start``/``phase_end`` — coarse scan / shared phases
+          * ``ticker_start``/``ticker_end`` — per-candidate row
+          * ``error``                  — phase-level failure (carries ``message``)
+          * ``end``                    — final summary
+
+        The generator is best-effort: if a phase raises, we still emit an
+        ``end`` so the UI can settle.
+        """
+        import time as _time
+
+        try:
+            td = resolve_market_trade_date(trade_date)
+        except Exception as exc:  # pragma: no cover - calendar failure is rare
+            yield {
+                "event": "error",
+                "phase": "resolve_date",
+                "message": f"resolve_market_trade_date failed: {exc}",
+            }
+            yield {"event": "end", "trade_date": str(trade_date), "results": 0}
+            return
+
+        started = _time.perf_counter()
+        yield {
+            "event": "start",
+            "trade_date": td,
+            "phase": "scanning",
+            "started_at": _time.time(),
+        }
+
+        results: list[ScanResult] = []
+        try:
+            yield {"event": "phase_start", "phase": "scan"}
+            results = self.scan(td) or []
+            yield {
+                "event": "phase_end",
+                "phase": "scan",
+                "candidates": len(results),
+                "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("scan_streaming: scan phase failed: %s", exc)
+            yield {
+                "event": "error",
+                "phase": "scan",
+                "message": f"scan phase failed: {exc}",
+            }
+            yield {
+                "event": "end",
+                "trade_date": td,
+                "results": 0,
+                "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+            }
+            return
+
+        if not results:
+            yield {
+                "event": "end",
+                "trade_date": td,
+                "results": 0,
+                "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+            }
+            return
+
+        # Phase 2 — shared data collection
+        try:
+            yield {"event": "phase_start", "phase": "collect_shared"}
+            route_trace: list[dict[str, Any]] = []
+            # The shared bundle is intentionally not bound here: the SSE
+            # consumer only needs the per-method route_trace to render
+            # the "channels used" summary. Holding the bundle in memory
+            # would balloon SSE payloads for no UI benefit.
+            self.collect_shared_data(td, route_trace)
+            yield {
+                "event": "phase_end",
+                "phase": "collect_shared",
+                "channels": sorted({row.get("method", "") for row in route_trace}),
+                "route_attempts": len(route_trace),
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("scan_streaming: shared phase failed: %s", exc)
+            yield {
+                "event": "error",
+                "phase": "collect_shared",
+                "message": f"shared phase failed: {exc}",
+            }
+            # No per-ticker collection if shared failed: data is incoherent
+            yield {
+                "event": "end",
+                "trade_date": td,
+                "results": len(results),
+                "collected": 0,
+                "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+            }
+            return
+
+        # Phase 3 — per-ticker collection
+        limit = top_n or self.top_n
+        total = min(len(results), limit)
+        ticker_trace: list[dict[str, Any]] = []
+        for i, r in enumerate(results[:limit]):
+            t0 = _time.perf_counter()
+            yield {
+                "event": "ticker_start",
+                "ticker": r.ticker,
+                "name": r.name,
+                "sector": r.sector,
+                "score": r.score,
+                "index": i,
+                "total": total,
+            }
+            try:
+                ticker_data = self.collect_ticker_data(
+                    r.ticker,
+                    td,
+                    news_keyword,
+                    ticker_trace,
+                    fetch_news_full_text,
+                    allow_live_news=live_news,
+                )
+                yield {
+                    "event": "ticker_end",
+                    "ticker": r.ticker,
+                    "name": r.name,
+                    "status": "ok",
+                    "data_keys": sorted(ticker_data.keys()),
+                    "daily_count": len(ticker_data.get("daily") or []),
+                    "news_count": len(ticker_data.get("news") or []),
+                    "elapsed_ms": round((_time.perf_counter() - t0) * 1000, 2),
+                }
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("scan_streaming: ticker %s failed: %s", r.ticker, exc)
+                yield {
+                    "event": "ticker_end",
+                    "ticker": r.ticker,
+                    "name": r.name,
+                    "status": "error",
+                    "error": str(exc),
+                    "elapsed_ms": round((_time.perf_counter() - t0) * 1000, 2),
+                }
+
+        yield {
+            "event": "end",
+            "trade_date": td,
+            "results": len(results),
+            "collected": total,
+            "route_attempts": len(ticker_trace),
+            "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+        }
 
     def scan_and_collect(
         self,
@@ -1078,7 +1336,11 @@ class MarketScanner:
         for r in results[:limit]:
             logger.info("Collecting data for %s %s", r.ticker, r.name)
             ticker_data[r.ticker] = self.collect_ticker_data(
-                r.ticker, td, news_keyword, route_trace, fetch_news_full_text,
+                r.ticker,
+                td,
+                news_keyword,
+                route_trace,
+                fetch_news_full_text,
                 allow_live_news=live_news,
             )
 
@@ -1096,7 +1358,11 @@ class MarketScanner:
         try:
             ensure_scan_cache(trade_date, compute_signals=True)
         except Exception as exc:
-            logger.warning("Startup cache refresh failed for %s; scan will use existing local cache only: %s", trade_date, exc)
+            logger.warning(
+                "Startup cache refresh failed for %s; scan will use existing local cache only: %s",
+                trade_date,
+                exc,
+            )
 
     def _safe_fetch(
         self,
@@ -1113,14 +1379,21 @@ class MarketScanner:
                 **kwargs,
             )
             record_count = len(result) if isinstance(result, list) else None
-            logger.debug("Fetched %s in %.0fms (%d records)", method, elapsed_ms, record_count or 0)
+            logger.debug(
+                "Fetched %s in %.0fms (%d records)",
+                method,
+                elapsed_ms,
+                record_count or 0,
+            )
             return result
         except Exception as exc:
             logger.warning("Fetch %s failed: %s", method, exc)
             if route_trace is not None:
-                route_trace.append({
-                    "method": method,
-                    "status": "error",
-                    "error": str(exc),
-                })
+                route_trace.append(
+                    {
+                        "method": method,
+                        "status": "error",
+                        "error": str(exc),
+                    }
+                )
             return []

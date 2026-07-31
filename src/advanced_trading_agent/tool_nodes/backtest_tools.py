@@ -6,11 +6,14 @@ Backtest Agent 工具箱 — 回测验证专用
 2. find_similar_history() — 查找相似历史情境
 3. get_statistical_significance() — 统计显著性检验
 """
+
 from __future__ import annotations
 
 import logging
 from datetime import date
 from typing import Any
+
+import pandas as pd
 
 from langchain_core.tools import tool
 
@@ -27,8 +30,9 @@ class BacktestTools:
         self.cache = CacheManager()
         self.engine = BacktestEngine()
 
-    def run_backtest(self, code: str, entry_date: str,
-                      holding_days: list[int] | None = None) -> dict[str, Any]:
+    def run_backtest(
+        self, code: str, entry_date: str, holding_days: list[int] | None = None
+    ) -> dict[str, Any]:
         """运行回测并返回结果摘要"""
         cache_key = f"backtest:{code}:{entry_date}"
         cached = self.cache.get(cache_key)
@@ -37,12 +41,18 @@ class BacktestTools:
 
         try:
             from ..data_agent.vendor_router import route_to_vendor
+
             price_data = route_to_vendor("get_daily", code=code)
             if isinstance(price_data, str) and "NO_DATA" in price_data:
                 return {"sample_size": 0, "error": price_data}
 
             import pandas as pd
-            df = pd.DataFrame(price_data) if isinstance(price_data, list) else pd.DataFrame()
+
+            df = (
+                pd.DataFrame(price_data)
+                if isinstance(price_data, list)
+                else pd.DataFrame()
+            )
 
             if df.empty:
                 return {"sample_size": 0, "error": "无价格数据"}
@@ -82,7 +92,12 @@ class BacktestTools:
             return cached
 
         if not code:
-            return {"sample_size": 0, "win_rate": 0, "note": "no_code_provided", "confidence": "low"}
+            return {
+                "sample_size": 0,
+                "win_rate": 0,
+                "note": "no_code_provided",
+                "confidence": "low",
+            }
 
         try:
             from ..data_agent.vendor_router import route_to_vendor
@@ -93,9 +108,18 @@ class BacktestTools:
                 return {"sample_size": 0, "note": "no_price_data", "confidence": "low"}
 
             import pandas as pd
-            df = pd.DataFrame(price_data) if isinstance(price_data, list) else pd.DataFrame()
+
+            df = (
+                pd.DataFrame(price_data)
+                if isinstance(price_data, list)
+                else pd.DataFrame()
+            )
             if df.empty or "trade_date" not in df.columns:
-                return {"sample_size": 0, "note": "empty_price_data", "confidence": "low"}
+                return {
+                    "sample_size": 0,
+                    "note": "empty_price_data",
+                    "confidence": "low",
+                }
 
             df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
             df = df.dropna(subset=["trade_date"]).sort_values("trade_date")
@@ -119,7 +143,12 @@ class BacktestTools:
             return result
         except Exception as e:
             logger.warning("find_similar_history failed: %s", e)
-            return {"sample_size": 0, "win_rate": 0, "note": str(e), "confidence": "low"}
+            return {
+                "sample_size": 0,
+                "win_rate": 0,
+                "note": str(e),
+                "confidence": "low",
+            }
 
     @staticmethod
     def _match_similar_windows(
@@ -140,9 +169,15 @@ class BacktestTools:
         if recent.empty:
             return 0, 0.0
 
-        recent_return = (float(recent.iloc[-1]["close"]) / float(recent.iloc[0]["close"]) - 1)
+        recent_return = (
+            float(recent.iloc[-1]["close"]) / float(recent.iloc[0]["close"]) - 1
+        )
         if "pct_chg" in df.columns:
-            recent_vol = float(df.tail(20)["pct_chg"].std()) if df.tail(20).get("pct_chg") is not None else 0.02
+            recent_vol = (
+                float(df.tail(20)["pct_chg"].std())
+                if df.tail(20).get("pct_chg") is not None
+                else 0.02
+            )
         else:
             recent_vol = 0.02
 
@@ -180,6 +215,7 @@ class BacktestTools:
 # 函数接口
 _tools = BacktestTools()
 
+
 @tool
 def run_backtest(code: str, entry_date: str | None = None) -> str:
     """运行回测"""
@@ -189,13 +225,18 @@ def run_backtest(code: str, entry_date: str | None = None) -> str:
     )
     return str(result)
 
+
 @tool
-def find_similar(sentiment: str = "正常", sector: str = "", event_type: str = "", code: str = "") -> str:
+def find_similar(
+    sentiment: str = "正常", sector: str = "", event_type: str = "", code: str = ""
+) -> str:
     """查找相似历史情境 — 基于历史价格模式匹配"""
-    result = _tools.find_similar_history({
-        "sentiment": sentiment,
-        "sector": sector,
-        "event_type": event_type,
-        "code": code,
-    })
+    result = _tools.find_similar_history(
+        {
+            "sentiment": sentiment,
+            "sector": sector,
+            "event_type": event_type,
+            "code": code,
+        }
+    )
     return str(result)

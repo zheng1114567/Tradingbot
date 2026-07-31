@@ -29,12 +29,13 @@ import re
 import threading
 import time
 import uuid
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Generator
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -102,7 +103,9 @@ def _should_skip_envelope(path: str, headers: dict[str, str], status: int) -> bo
         return True
     if ctype.startswith("text/css"):
         return True
-    if ctype.startswith("application/javascript") or ctype.startswith("text/javascript"):
+    if ctype.startswith("application/javascript") or ctype.startswith(
+        "text/javascript"
+    ):
         return True
     if ctype.startswith("text/event-stream"):
         return True
@@ -600,6 +603,139 @@ def _classify_roundtable_intent(
     }
 
 
+# v5 UI: 8-cell KPI grid backed by ``data_source.items`` + the most recent
+# market scan cache. Each KPI is ``{id, label, value, unit, delta, status}``
+# where ``status`` is one of ``ok | warn | err | plan``. The UI never invents
+# numbers: missing data renders as ``status="missing"`` and value=null.
+_KPI_DEFS: list[dict[str, Any]] = [
+    {"id": "leading_sector", "label": "领涨板块", "icon": "🔥"},
+    {"id": "limit_up_count", "label": "涨停家数", "icon": "📈"},
+    {"id": "main_fund_flow", "label": "主力净流入", "icon": "💰"},
+    {"id": "sector_news", "label": "板块新闻", "icon": "📰"},
+    {"id": "northbound", "label": "北向资金", "icon": "🌐"},
+    {"id": "dragon_tiger", "label": "龙虎榜", "icon": "🐉"},
+    {"id": "limit_up_ratio", "label": "涨停/跌停", "icon": "⚖️"},
+    {"id": "data_coverage", "label": "数据覆盖", "icon": "🛰"},
+]
+
+
+def _evidence_kpi_from_data_items(
+    data_items: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Build the v5 8-KPI evidence grid from a data_source payload.
+
+    The function is intentionally read-only against the source payload:
+    it normalizes names to KPI ids, extracts counts/percentages, and
+    leaves unfilled cells as ``status="missing"``. It never invents
+    numbers; that contract is enforced by the front-end as well.
+    """
+    items = data_items or []
+    name_to_value: dict[str, Any] = {}
+    for it in items:
+        name = (it.get("name") or "").strip()
+        if not name:
+            continue
+        name_to_value[name] = it
+    # Pull a few extra metrics from the local scan cache if present
+    try:
+        from ..data_agent.local_cache import LocalCache
+
+        cache = LocalCache()
+        scan = cache.load("sector_scan") or {}
+    except Exception:  # noqa: BLE001
+        scan = {}
+
+    def _match(*needles: str) -> dict[str, Any] | None:
+        for needle in needles:
+            for name, payload in name_to_value.items():
+                if needle in name:
+                    return payload
+        return None
+
+    def _coerce_status(payload: dict[str, Any] | None) -> str:
+        if not payload:
+            return "missing"
+        st = str(payload.get("status") or "").lower()
+        if st in ("ok", "ready", "live"):
+            return "ok"
+        if st in ("warn", "warning", "degraded", "stale"):
+            return "warn"
+        if st in ("err", "error", "failed", "down"):
+            return "err"
+        return "plan"
+
+    out: list[dict[str, Any]] = []
+    for spec in _KPI_DEFS:
+        cell: dict[str, Any] = {
+            "id": spec["id"],
+            "label": spec["label"],
+            "icon": spec["icon"],
+            "value": None,
+            "unit": "",
+            "delta": None,
+            "status": "missing",
+        }
+        sid = spec["id"]
+        if sid == "leading_sector":
+            top = scan.get("leading_sector") or _match("板块")
+            if isinstance(top, dict):
+                cell["value"] = top.get("name") or top.get("value")
+                cell["delta"] = top.get("pct_chg")
+                cell["status"] = _coerce_status(top)
+            elif top:
+                cell["value"] = str(top)
+                cell["status"] = "ok"
+        elif sid == "limit_up_count":
+            payload = _match("涨停")
+            if payload:
+                cell["value"] = payload.get("count")
+                cell["status"] = _coerce_status(payload)
+            cell["delta"] = scan.get("limit_up_delta")
+        elif sid == "main_fund_flow":
+            payload = _match("资金", "主力")
+            if payload:
+                cell["value"] = payload.get("net_inflow") or payload.get("value")
+                cell["unit"] = "亿"
+                cell["status"] = _coerce_status(payload)
+            elif scan.get("main_fund_flow") is not None:
+                cell["value"] = scan.get("main_fund_flow")
+                cell["unit"] = "亿"
+                cell["status"] = "ok"
+        elif sid == "sector_news":
+            payload = _match("新闻", "事件")
+            if payload:
+                cell["value"] = payload.get("count")
+                cell["status"] = _coerce_status(payload)
+        elif sid == "northbound":
+            payload = _match("北向", "northbound")
+            if payload:
+                cell["value"] = payload.get("net_inflow") or payload.get("value")
+                cell["unit"] = "亿"
+                cell["status"] = _coerce_status(payload)
+            elif scan.get("northbound") is not None:
+                cell["value"] = scan.get("northbound")
+                cell["unit"] = "亿"
+                cell["status"] = "ok"
+        elif sid == "dragon_tiger":
+            payload = _match("龙虎", "dragon")
+            if payload:
+                cell["value"] = payload.get("count")
+                cell["status"] = _coerce_status(payload)
+        elif sid == "limit_up_ratio":
+            payload = _match("跌停", "sentiment", "情绪")
+            if payload:
+                cell["value"] = payload.get("ratio") or payload.get("value")
+                cell["status"] = _coerce_status(payload)
+        elif sid == "data_coverage":
+            cov = scan.get("coverage_pct")
+            if cov is not None:
+                cell["value"] = float(cov)
+                cell["unit"] = "%"
+                cell["status"] = "ok" if cov >= 80 else "warn" if cov >= 50 else "err"
+        out.append(cell)
+    return out
+
+
 def _resolve_query_trade_date(question: str, picker: str | None) -> str:
     """Pick a trade date for the question: explicit > question regex > picker > today."""
     q = question or ""
@@ -1034,6 +1170,50 @@ def _agent_text_for(state: dict[str, Any], kind: str) -> str:
     return ""
 
 
+def _persist_conversation_history(
+    question: str,
+    answer: str,
+    trade_date: str,
+    intent: dict[str, Any],
+    conversation_id: str | None,
+) -> None:
+    """Persist the final user-visible Q&A once a verdict is available."""
+    q = (question or "").strip()
+    a = (answer or "").strip()
+    if not q or not a:
+        return
+
+    intent_name = str(intent.get("intent") or "")
+    if intent_name == "market_hotspot":
+        target_type = "market"
+        target = "market_hotspot"
+    elif intent_name == "sector":
+        target_type = "sector"
+        target = str(intent.get("sector") or "")
+    else:
+        target_type = "ticker"
+        target = str(intent.get("ticker") or _extract_ticker(q) or "")
+
+    try:
+        from ..agents.memory_agent import MemoryStore
+
+        MemoryStore().store_conversation(
+            question=q,
+            answer=a,
+            trade_date=trade_date,
+            target_type=target_type,
+            target=target,
+            evidence={
+                "intent": intent_name,
+                "route": intent.get("route") or "",
+                "data_scope": intent.get("data_scope") or "",
+            },
+            conversation_id=conversation_id,
+        )
+    except Exception:
+        logger.warning("conversation history persist failed", exc_info=True)
+
+
 def run_roundtable(
     question: str,
     *,
@@ -1122,13 +1302,17 @@ def run_roundtable(
                 "items": sector_items,
                 "msg": "板块ETF专用链路：读取首选ETF日线趋势、板块级事件和ETF流动性。",
             }
+            yield {
+                "type": "evidence_kpi",
+                "items": _evidence_kpi_from_data_items(sector_items),
+            }
             try:
                 system = _create_sector_etf_trading_system()
                 final_state, final_report = system.analyze(
                     intent.get("sector") or "",
                     question=q,
                     trade_date=td,
-                    store_memory=True,
+                    store_memory=False,
                 )
             except Exception as exc:
                 logger.exception("sector ETF analysis failed")
@@ -1152,6 +1336,17 @@ def run_roundtable(
                     "phase": "discussion",
                     "seat_id": "sector_etf",
                 }
+            _persist_conversation_history(
+                q,
+                str(
+                    final_report
+                    or (final_state or {}).get("final_report", "")
+                    or "未生成最终结论"
+                ),
+                td,
+                intent,
+                conversation_id,
+            )
             yield {
                 "type": "verdict",
                 "text": str(
@@ -1165,26 +1360,79 @@ def run_roundtable(
 
         # ── 1. Data collection ──
         yield {"type": "data_start"}
+
+        # Market-wide hotspot questions must stay on the market scanner path,
+        # even if the user text contains an incidental ticker for comparison.
+        # The generic _collect_data() path treats any ticker as a single-stock
+        # analysis request, which is slower and can trigger live vendor work.
+        if intent.get("intent") == "market_hotspot":
+            try:
+                bundle, context = _scan_market_hotspots(td)
+                snapshot = _market_data_quality_snapshot(bundle, context)
+                data_context = _format_data_quality_audit(snapshot)
+                data_items = list(snapshot.get("items", []) or [])
+            except Exception as exc:
+                logger.warning("market hotspot scan failed: %s", exc)
+                snapshot = {
+                    "coverage_score": 0,
+                    "route_attempt_count": 0,
+                    "items": [],
+                    "remediation": [str(exc)],
+                }
+                data_context = (
+                    f"数据源质量: 覆盖评分 0%; 阶段覆盖 0 次\n市场热点扫描失败: {exc}"
+                )
+                data_items = []
+            yield {
+                "type": "data_source",
+                "data_scope": "market_wide",
+                "items": data_items,
+                "snapshot": snapshot,
+                "msg": data_context,
+            }
+            yield {
+                "type": "data_quality",
+                "snapshot": snapshot,
+                "msg": data_context,
+            }
+            yield {
+                "type": "evidence_kpi",
+                "items": _evidence_kpi_from_data_items(data_items),
+            }
+            try:
+                persisted_verdict = False
+                for ev in _run_market_hotspot_roundtable(
+                    q,
+                    trade_date=td,
+                    data_context=data_context,
+                    data_items=data_items,
+                ):
+                    if ev.get("type") == "verdict" and not persisted_verdict:
+                        _persist_conversation_history(
+                            q,
+                            str(ev.get("text") or ""),
+                            td,
+                            intent,
+                            conversation_id,
+                        )
+                        persisted_verdict = True
+                    yield ev
+            except Exception as exc:
+                logger.exception("market hotspot roundtable failed")
+                yield {"type": "error", "message": f"market_hotspot failed: {exc}"}
+            return
+
         try:
             data_context, data_items = _collect_data(q, td)
         except Exception as exc:
             logger.warning("data collection failed: %s", exc)
             data_context, data_items = "", []
         yield {"type": "data_source", "items": data_items, "msg": data_context[:200]}
-
-        # ── 2a. Market-hotspot intent → real AutoGen 4-agent roundtable ──
-        if intent.get("intent") == "market_hotspot":
-            try:
-                yield from _run_market_hotspot_roundtable(
-                    q,
-                    trade_date=td,
-                    data_context=data_context,
-                    data_items=data_items,
-                )
-            except Exception as exc:
-                logger.exception("market hotspot roundtable failed")
-                yield {"type": "error", "message": f"market_hotspot failed: {exc}"}
-            return
+        # v5 UI: 8-KPI evidence grid (one event right after data_source)
+        yield {
+            "type": "evidence_kpi",
+            "items": _evidence_kpi_from_data_items(data_items),
+        }
 
         # ── 2b. Run TradingSystem.analyze (F2) ──
         from ..graph.workflow import TradingSystem
@@ -1238,6 +1486,13 @@ def run_roundtable(
             final_report
             or (final_state or {}).get("final_report", "")
             or "未生成最终结论"
+        )
+        _persist_conversation_history(
+            q,
+            str(verdict_text),
+            td,
+            intent,
+            conversation_id,
         )
         yield {"type": "verdict", "text": str(verdict_text)}
     finally:
@@ -1473,6 +1728,10 @@ def _run_market_hotspot_roundtable(
                 "agent": _agent_name,
                 "label": _label,
                 "icon": _icon,
+                "call_id": str(_payload.get("call_id") or ""),
+                "model": str(_payload.get("model") or ""),
+                "token_usage": _payload.get("token_usage") or {},
+                "ts": str(_payload.get("ts") or ""),
                 "text": str(_payload.get("text") or ""),
                 "phase": _phase,
                 "role": _agent_name,
@@ -2306,6 +2565,164 @@ async def api_get_risk_current():
     )
 
 
+@app.get("/api/v1/risk/snapshot")
+async def api_risk_snapshot():
+    """Compact risk-meter snapshot for the v5 UI's sidebar dashboard.
+
+    Returns the five top-level risk indicators the front-end renders as
+    a compact meter + sub-rows. Each row carries a ``status`` of
+    ``ok | warn | err | none`` and a numeric ``value`` + human-friendly
+    ``label``. ``score`` is a 0-100 composite used for the meter
+    (lower = safer; intentionally derived, not stored).
+
+    The hard-risk limits in ``HardRiskController`` are the only source
+    of truth for the upper bounds; this endpoint never invents limits.
+    """
+    from ..risk.hard_risk import HardRiskController
+
+    acc = _account_store().account
+    ctrl = HardRiskController()
+    total = acc.total_market_value()
+
+    # Single-position cap usage: 0% = unused, 100% = at the cap.
+    max_position_pct = 0.0
+    if total > 0:
+        for p in acc.positions.values():
+            mv = p.market_value or 0
+            ratio = mv / total
+            if ratio > max_position_pct:
+                max_position_pct = ratio
+    cap_usage = max_position_pct / ctrl.max_single_pct if ctrl.max_single_pct else 0.0
+
+    # Industry concentration: rough proxy from sector metadata if any
+    # position carries it; otherwise fall back to position count share.
+    # Hard-risk upper bound is ``max_sector_pct`` (default 30%).
+    industry_share = 0.0
+    if acc.positions:
+        # Without sector metadata, treat as single-sector concentration
+        # equal to the largest position ratio. This matches the comment
+        # in ``api_get_risk_current``: sector tracking is a follow-up.
+        industry_share = max_position_pct
+    industry_status = "ok" if industry_share <= ctrl.max_sector_pct else "err"
+
+    # Valuation percentile: pulled from the most recent scan cache if
+    # available, otherwise reported as "no data" so the UI can show a
+    # neutral bar without inventing a number.
+    valuation_pct: float | None = None
+    valuation_status = "none"
+    try:
+        from ..data_agent.local_cache import LocalCache
+
+        cache = LocalCache()
+        scan = cache.load("sector_scan") or {}
+        valuation_pct = float(scan.get("valuation_percentile") or 0) or None
+        if valuation_pct is not None:
+            if valuation_pct >= 85:
+                valuation_status = "err"
+            elif valuation_pct >= 70:
+                valuation_status = "warn"
+            else:
+                valuation_status = "ok"
+    except Exception:  # noqa: BLE001
+        # Cache not present or sector_scan missing — that's fine, the
+        # UI will render "no data" instead of failing the whole snapshot.
+        valuation_pct = None
+        valuation_status = "none"
+
+    # Stop-loss line: 5% is the hard default in the agent contract.
+    stop_loss_pct = 0.05
+    stop_loss_status = "ok"
+
+    # Daily drawdown: derive from realized + unrealized PnL if available.
+    # Without a PnL ledger this stays at 0.0; the front-end still renders
+    # the row.
+    daily_dd_pct = 0.0
+    try:
+        from .idempotency import _today_pnl_total  # type: ignore
+
+        pnl_total = float(_today_pnl_total() or 0.0)
+        if total > 0 and pnl_total < 0:
+            daily_dd_pct = abs(pnl_total) / total
+    except Exception:  # noqa: BLE001
+        daily_dd_pct = 0.0
+    daily_dd_status = (
+        "err" if daily_dd_pct > 0.05 else "warn" if daily_dd_pct > 0.02 else "ok"
+    )
+
+    # Composite score 0-100. We weight the four "live" indicators
+    # equally and leave "no data" indicators neutral at 50. Lower is
+    # safer; the v5 UI colors it green → amber → red across the bar.
+    indicator_scores = [
+        1.0 - min(cap_usage, 1.0),  # lower usage is better
+        1.0 - min(industry_share / max(ctrl.max_sector_pct, 0.01), 1.0),
+        1.0 - (valuation_pct / 100.0) if valuation_pct is not None else 0.5,
+        1.0 - daily_dd_pct / 0.05,  # 5% = 0 score
+    ]
+    composite_0_1 = sum(indicator_scores) / len(indicator_scores)
+    score = int(round((1.0 - max(0.0, min(1.0, composite_0_1))) * 100))
+
+    return JSONResponse(
+        content={
+            "score": score,
+            "level": "ok" if score < 40 else "warn" if score < 70 else "err",
+            "indicators": [
+                {
+                    "id": "single_position",
+                    "label": "单票仓位上限",
+                    "value": round(cap_usage * 100, 1),
+                    "unit": "%",
+                    "limit": round(ctrl.max_single_pct * 100, 1),
+                    "status": (
+                        "ok"
+                        if cap_usage < 0.8
+                        else "warn"
+                        if cap_usage < 1.0
+                        else "err"
+                    ),
+                },
+                {
+                    "id": "industry_concentration",
+                    "label": "行业集中度",
+                    "value": round(industry_share * 100, 1),
+                    "unit": "%",
+                    "limit": round(ctrl.max_sector_pct * 100, 1),
+                    "status": industry_status,
+                },
+                {
+                    "id": "valuation",
+                    "label": "估值分位",
+                    "value": round(valuation_pct, 1)
+                    if valuation_pct is not None
+                    else None,
+                    "unit": "%",
+                    "limit": 85.0,
+                    "status": valuation_status,
+                },
+                {
+                    "id": "stop_loss",
+                    "label": "止损线",
+                    "value": round(stop_loss_pct * 100, 1),
+                    "unit": "%",
+                    "limit": 5.0,
+                    "status": stop_loss_status,
+                },
+                {
+                    "id": "daily_drawdown",
+                    "label": "单日最大回撤",
+                    "value": round(daily_dd_pct * 100, 2),
+                    "unit": "%",
+                    "limit": 5.0,
+                    "status": daily_dd_status,
+                },
+            ],
+            "thresholds": {
+                "warn": 40,
+                "err": 70,
+            },
+        }
+    )
+
+
 # ═══════════════════════════════════════════════════════════════
 #  Data source health + cache refresh + memory (P1 API)
 # ═══════════════════════════════════════════════════════════════
@@ -2316,8 +2733,11 @@ async def api_data_health(trade_date: str | None = Query(None)):
     """Probe required data sources and return an auditable health report."""
     from ..data_agent.data_health import run_data_source_health
 
+    payload = run_data_source_health(trade_date=trade_date)
     return JSONResponse(
-        content=run_data_source_health(trade_date=trade_date), default=str
+        content=jsonable_encoder(
+            payload, custom_encoder={datetime: lambda v: v.isoformat()}
+        )
     )
 
 
@@ -2549,7 +2969,9 @@ def _check_memory() -> tuple[bool, str | None]:
     """
     from ..config import config
 
-    memory_path = Path(str(config.get("memory_path") or "")).expanduser()
+    memory_path = Path(
+        str(os.environ.get("ATA_MEMORY_PATH") or config.get("memory_path") or "")
+    ).expanduser()
     if not memory_path.parent or str(memory_path.parent) == ".":
         return False, "memory_path is unset or invalid"
     memory_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2571,7 +2993,9 @@ def _check_cache() -> tuple[bool, str | None]:
     """Verify the data cache directory is writable."""
     from ..config import config
 
-    cache_dir = Path(str(config.get("data_cache_dir") or "")).expanduser()
+    cache_dir = Path(
+        str(os.environ.get("ATA_DATA_CACHE_DIR") or config.get("data_cache_dir") or "")
+    ).expanduser()
     if not str(cache_dir):
         return False, "data_cache_dir is unset"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -2665,7 +3089,13 @@ async def page():
 
 
 # 5 tab URLs → same HTML (前端按 path 切 tab)
-for _tab_path in ("/console/roundtable", "/console/account", "/console/risk", "/console/data", "/console/review"):
+for _tab_path in (
+    "/console/roundtable",
+    "/console/account",
+    "/console/risk",
+    "/console/data",
+    "/console/review",
+):
 
     @app.get(_tab_path, response_class=HTMLResponse, include_in_schema=False)
     async def _tab_page() -> HTMLResponse:  # noqa: ARG001

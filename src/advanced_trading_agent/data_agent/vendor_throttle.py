@@ -40,6 +40,7 @@ _DEFAULT_MIN_INTERVALS = {
     "tencent": 1.0,
     "baostock": 0.35,
     "mootdx": 0.25,
+    "tushare": 0.4,  # 免费档 200 req/min ≈ 0.3s/req，留点 buffer
     "free_http": 1.0,
     "local_cache": 0.0,
 }
@@ -53,6 +54,7 @@ _DEFAULT_JITTERS = {
     "tencent": (0.2, 0.8),
     "baostock": (0.1, 0.35),
     "mootdx": (0.05, 0.2),
+    "tushare": (0.1, 0.3),
     "free_http": (0.25, 0.75),
     "local_cache": (0.0, 0.0),
 }
@@ -69,7 +71,7 @@ def _compute_cooldown_seconds(consecutive_failures: int) -> float:
     if consecutive_failures < _FAILURE_THRESHOLD:
         return 0.0
     exponent = consecutive_failures - _FAILURE_THRESHOLD
-    wait = _COOLDOWN_SECONDS * (2 ** exponent)
+    wait = _COOLDOWN_SECONDS * (2**exponent)
     return min(wait, _COOLDOWN_CAP_SECONDS)
 
 
@@ -103,15 +105,25 @@ def throttle_vendor(
 ) -> None:
     """Sleep before a public vendor call and enforce local cooldowns."""
     vendor_key = (vendor or "free_http").lower()
-    min_interval = _DEFAULT_MIN_INTERVALS.get(vendor_key, _DEFAULT_MIN_INTERVALS["free_http"]) if min_interval is None else min_interval
-    jitter = _DEFAULT_JITTERS.get(vendor_key, _DEFAULT_JITTERS["free_http"]) if jitter is None else jitter
+    min_interval = (
+        _DEFAULT_MIN_INTERVALS.get(vendor_key, _DEFAULT_MIN_INTERVALS["free_http"])
+        if min_interval is None
+        else min_interval
+    )
+    jitter = (
+        _DEFAULT_JITTERS.get(vendor_key, _DEFAULT_JITTERS["free_http"])
+        if jitter is None
+        else jitter
+    )
 
     with _LOCK:
         state = _state_for(vendor_key)
         now = time.monotonic()
         if state.blocked_until > now:
             remaining = state.blocked_until - now
-            raise VendorCoolingDownError(f"{vendor_key} cooling down for {remaining:.0f}s")
+            raise VendorCoolingDownError(
+                f"{vendor_key} cooling down for {remaining:.0f}s"
+            )
         wait = max(0.0, state.last_call_at + min_interval - now)
         if jitter[1] > 0:
             wait += random.uniform(jitter[0], jitter[1])

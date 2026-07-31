@@ -1,13 +1,25 @@
-  let abortCtrl = null;
+﻿  let abortCtrl = null;
   let running = false;
   let turnCount = 0;
   let logCount = 0;
   const latestTurnByAgent = {};
   const conversationStorageKey = 'ata.activeConversationId';
-  const sessionApiKey = 'ata.llmApiKey';
   const sessionLiveArm = 'ata.liveArm';
   const storageOnboardingDone = 'ata.onboardingDone';
   const storageDailyCost = 'ata.dailyCost';
+  // LLM 设置走 localStorage (跨 tab 持久), 替代原 sessionStorage 关 tab 即清
+  const storageLlm = {
+    provider: 'ata.llmProvider',
+    model: 'ata.llmModel',
+    apiKey: 'ata.llmApiKey',
+  };
+  const API = {
+    status: '/api/v1/system/status',
+    conversations: '/api/v1/roundtable/conversations',
+    roundtablePreview: '/api/v1/roundtable/preview',
+    roundtableRun: '/api/v1/roundtable/run',
+    roundtableAudit: '/api/v1/roundtable/audit',
+  };
   let conversationId = ensureConversationId();
   const $ = id => document.getElementById(id);
   const input = $('input');
@@ -16,8 +28,42 @@
   const liveArm = $('liveArm');
   const llmApiKey = $('llmApiKey');
   const apiKeyToggle = $('apiKeyToggle');
+  const apiKeyClear = $('apiKeyClear');
   const dailyCostPill = $('dailyCostPill');
   const dailyCostValue = $('dailyCostValue');
+
+  /* ── 通用 auto-save helper: 实时 (input 事件 + 250ms debounce) + 退出 (change 事件) 写 localStorage ── */
+  function _debounce(fn, ms) {
+    let t;
+    return function (...args) {
+      clearTimeout(t);
+      t = setTimeout(() => fn.apply(this, args), ms);
+    };
+  }
+  function _flashSaved(inputEl) {
+    // 找最近的 .saved-flash 兄弟节点, 加 1.2s 的 is-visible
+    const label = inputEl.closest('label') || inputEl.parentElement;
+    if (!label) return;
+    const flash = label.querySelector('.saved-flash');
+    if (!flash) return;
+    flash.classList.add('is-visible');
+    clearTimeout(flash._hideTimer);
+    flash._hideTimer = setTimeout(() => flash.classList.remove('is-visible'), 1200);
+  }
+  function _autoSaveLlm(inputEl, storageKey, onChange) {
+    if (!inputEl) return;
+    const stored = localStorage.getItem(storageKey);
+    if (stored !== null) inputEl.value = stored;
+    const persist = () => {
+      const v = (inputEl.value || '').trim();
+      if (v) localStorage.setItem(storageKey, v);
+      else localStorage.removeItem(storageKey);
+      _flashSaved(inputEl);
+      if (onChange) onChange(v);
+    };
+    inputEl.addEventListener('input', _debounce(persist, 250));
+    inputEl.addEventListener('change', persist);
+  }
 
   /* ── QW-2: 持久化 Live arm (sessionStorage, 关 tab 清) ── */
   if (liveArm) {
@@ -26,22 +72,37 @@
     else liveArm.checked = false;
   }
 
-  /* ── QW-1: 持久化 API Key (sessionStorage, 不进 localStorage) ── */
-  if (llmApiKey) {
-    const stored = sessionStorage.getItem(sessionApiKey);
-    if (stored) llmApiKey.value = stored;
-    const persist = () => {
-      const v = (llmApiKey.value || '').trim();
-      if (v) sessionStorage.setItem(sessionApiKey, v);
-      else sessionStorage.removeItem(sessionApiKey);
-    };
-    llmApiKey.addEventListener('blur', persist);
-    llmApiKey.addEventListener('change', persist);
-  }
+  /* ── QW-1: 持久化 LLM 三件套 (provider / model / apiKey), 实时自动保存到 localStorage ── */
+  _autoSaveLlm($('llmApiKey'), storageLlm.apiKey);
+  _autoSaveLlm($('llmProvider'), storageLlm.provider, (providerVal) => {
+    // provider 变了之后, 自动把 model 设为该 provider 的 default 并同步保存
+    const modelEl = $('llmModel');
+    if (!modelEl || !providerVal) return;
+    // MODEL_DEFAULTS 在 100 行后才定义, 这里 lazy 取
+    const defaults = (typeof MODEL_DEFAULTS !== 'undefined') ? MODEL_DEFAULTS : {};
+    const defaultModel = defaults[providerVal];
+    if (defaultModel && modelEl.value.trim() === '') {
+      modelEl.value = defaultModel;
+      localStorage.setItem(storageLlm.model, defaultModel);
+      _flashSaved(modelEl);
+    }
+  });
+  _autoSaveLlm($('llmModel'), storageLlm.model);
+
   if (apiKeyToggle && llmApiKey) {
     apiKeyToggle.addEventListener('click', () => {
       llmApiKey.type = llmApiKey.type === 'password' ? 'text' : 'password';
       apiKeyToggle.textContent = llmApiKey.type === 'password' ? '👁' : '🙈';
+    });
+  }
+  if (apiKeyClear && llmApiKey) {
+    apiKeyClear.addEventListener('click', () => {
+      llmApiKey.value = '';
+      llmApiKey.type = 'password';
+      if (apiKeyToggle) apiKeyToggle.textContent = '👁';
+      localStorage.removeItem(storageLlm.apiKey);
+      _flashSaved(llmApiKey);
+      llmApiKey.focus();
     });
   }
   if (liveArm) {
@@ -228,7 +289,7 @@
     if (!list) return;
     let payload;
     try {
-      const res = await fetch('/api/conversations');
+      const res = await fetch(API.conversations);
       if (!res.ok) throw new Error('HTTP ' + res.status);
       payload = await res.json();
     } catch (err) {
@@ -284,7 +345,7 @@
   async function renderConversationDetail(convId, container) {
     container.innerHTML = `<div class="empty-note">加载中...</div>`;
     try {
-      const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}`);
+      const res = await fetch(`${API.conversations}/${encodeURIComponent(convId)}`);
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const payload = await res.json();
       const items = (payload && payload.items) || [];
@@ -310,7 +371,7 @@
     if (!convId) return;
     if (!confirm('确定删除这条对话？此操作无法撤销。')) return;
     try {
-      const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}`, {
+      const res = await fetch(`${API.conversations}/${encodeURIComponent(convId)}`, {
         method: 'DELETE',
         headers: { 'Accept': 'application/json' },
       });
@@ -330,9 +391,12 @@
   $('tradeDate').value = todayIso();
   $('activeTradeDate').textContent = $('tradeDate').value;
   $('conversationBadge').textContent = shortConversationId(conversationId);
-  $('tradeDate').addEventListener('input', () => {
-    $('activeTradeDate').textContent = $('tradeDate').value || '-';
-  });
+  const tradeDateEl = $('tradeDate');
+  if (tradeDateEl) {
+    tradeDateEl.addEventListener('input', () => {
+      $('activeTradeDate').textContent = tradeDateEl.value || '-';
+    });
+  }
 
   document.querySelectorAll('[data-example]').forEach(button => {
     button.addEventListener('click', () => {
@@ -368,7 +432,7 @@
       else previewRoute();
     }
   });
-  $('newConversationBtn').addEventListener('click', openConversationDrawer);
+  $('newConversationBtn').addEventListener('click', newConversation);
   $('fetchDataBtn').addEventListener('click', runAudit);
   previewBtn.addEventListener('click', previewRoute);
   sendBtn.addEventListener('click', send);
@@ -454,7 +518,7 @@
     if (armed) {
       $('inputFooter').innerHTML = '正式采集已解锁：正式分析会调用供应商/LLM；Shift + Enter 换行。';
     } else {
-      $('inputFooter').innerHTML = '<span class="input-hint-locked">请先勾选左侧「允许真实采集」解锁正式分析</span>';
+      $('inputFooter').innerHTML = '<span class="input-hint-locked">成本护栏：默认只预检，正式分析需解锁；按 Enter 预检，勾选左侧后可正式分析</span>';
       const guard = $('costGuard');
       if (guard && !guard.classList.contains('needs-attention')) {
         guard.classList.add('needs-attention');
@@ -610,7 +674,11 @@
       if (idx > 0) { idx -= 1; render(); }
     });
     if (closeBtn) closeBtn.addEventListener('click', close);
-    /* 点击遮罩不关闭 (避免误触); Esc 关闭 */
+    /* 点遮罩关闭 (避免用户被浮层卡住); 点 onboarding-card 不关 */
+    const backdrop = modal.querySelector('.onboarding-backdrop');
+    const card = modal.querySelector('.onboarding-card');
+    if (backdrop) backdrop.addEventListener('click', close);
+    if (card) card.addEventListener('click', (e) => e.stopPropagation());
     document.addEventListener('keydown', (e) => {
       if (modal.hidden) return;
       if (e.key === 'Escape') close();
@@ -740,9 +808,9 @@
 
     try {
       const params = new URLSearchParams({ q, trade_date: $('tradeDate').value, conversation_id: conversationId });
-      const res = await fetch('/api/rt/preview?' + params.toString());
+      const res = await fetch(`${API.roundtablePreview}?${params.toString()}`);
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
+      const data = unwrap(await res.json());
       const runtime = data.runtime_context || {};
       renderSessionMeta({
         trade_date: data.trade_date,
@@ -783,7 +851,7 @@
       return;
     }
     showConfirmToast('正式分析将调用 LLM 和供应商 API，可能产生费用。确认要继续吗？', () => {
-      streamRoundtable('/api/rt', q, { clearInput: true, liveConfirmed: true, summary: '正在建立数据上下文...' });
+      streamRoundtable(API.roundtableRun, q, { clearInput: true, liveConfirmed: true, summary: '正在建立数据上下文...' });
     });
   }
 
@@ -890,7 +958,7 @@
     $('meetingStatus').textContent = '建立上下文';
     $('meetingClock').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
     try {
-      const res = await fetch('/api/rt/audit', {
+      const res = await fetch(API.roundtableAudit, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: abortCtrl.signal,
@@ -936,6 +1004,16 @@
               renderEvidenceBoard(ev);
               updateCollectionStepsFromItems(ev.items || [], ev.status || 'ok');
               appendSystemTurn('数据源回执', (ev.msg || '') + ' ' + (ev.items || []).map(i => i.name+ '(' + i.status + ')').join(' / '), 'data', 'ok');
+            } else if (ev.type === 'evidence_kpi') {
+              if (window.__v5 && window.__v5.renderEvidenceKpi) {
+                window.__v5.renderEvidenceKpi(ev.items || []);
+              }
+              if (window.__v5 && window.__v5.loadDataSourceList) {
+                window.__v5.loadDataSourceList();
+              }
+              if (window.__v5 && window.__v5.loadRiskSnapshot) {
+                window.__v5.loadRiskSnapshot();
+              }
             } else if (ev.type === 'data_quality') {
               renderDataQuality(ev.snapshot || {});
               updateRunStep('audit', runStepStatus(ev.status || 'ok'), '覆盖审计完成', ev.msg || '覆盖评分已生成。');
@@ -1033,6 +1111,18 @@
         updateRunStep('audit', runStepStatus(ev.status || 'ok'), '覆盖审计完成', ev.msg || '数据源覆盖评分已生成。');
         setLiveStatus('数据覆盖审计完成', ev.msg || '数据源覆盖评分已生成。', runStepStatus(ev.status || 'ok'));
         appendSystemTurn('数据源审计', ev.msg || '数据源覆盖评分已生成。', 'data', ev.status || 'ok');
+        break;
+      case 'agent_speaking':
+        /* Phase 3: LLM is currently generating for this agent. Mark the
+         * seat as "正在发言" so the user knows the dashboard is alive
+         * even though no text has arrived yet. */
+        setActiveSpeaker(ev);
+        setPhase(ev.phase || fallbackAgentPhase(ev.agent, ev.label), 'active');
+        setLiveStatus(
+          `${ev.label || ev.agent || 'Agent'} 正在发言`,
+          '等待 LLM 返回...',
+          'active',
+        );
         break;
       case 'agent_speak':
         /* Phase 2: a real AutoGen ``agent_speak`` always carries a
@@ -1563,6 +1653,28 @@
     return seat;
   }
 
+  function setActiveSpeaker(ev) {
+    /* Phase 3: "正在发言" indicator. Ensure the seat exists, mark it
+     * active with a pulsing state, and write a short "等待 LLM..." quote
+     * so the user knows the round table is alive even though the LLM
+     * has not yet returned a text message. */
+    const seat = ensureSpeaker(ev);
+    if (!seat) return;
+    document.querySelectorAll('.speaker-seat.is-typing').forEach((s) => {
+      if (s !== seat) s.classList.remove('is-typing');
+    });
+    seat.classList.remove('is-done', 'is-warn', 'is-error');
+    seat.classList.add('is-active', 'is-typing');
+    const state = seat.querySelector('.seat-state');
+    if (state) state.textContent = '正在发言';
+    const quote = seat.querySelector('.seat-quote');
+    if (quote) quote.textContent = '等待 LLM 返回...';
+    syncRoundSeat(ev, 'thinking');
+    const banner = $('activeSpeaker');
+    const label = ev.label || ev.agent || 'Agent';
+    if (banner) banner.textContent = `${label} 正在发言`;
+  }
+
   function syncRoundSeat(ev, status) {
     const map = $('roundtableMap');
     const slug = eventSlug(ev);
@@ -1711,6 +1823,14 @@
     return text;
   }
 
+  /* v5: 后端 envelope 是 {ok, data, meta}; 解包让前端代码统一读 data 字段 */
+  function unwrap(body) {
+    if (body && typeof body === 'object' && 'ok' in body && 'data' in body) {
+      return body.data;
+    }
+    return body;
+  }
+
   function showError(message) {
     /* Main error area (rtVerdict) is the single source of truth.
        Other areas get a brief reference instead of duplicating the full message. */
@@ -1848,32 +1968,32 @@
       const reason = esc(item.reason || '板块热度靠前, 候选 ETF 流动性可接受');
       const sector = esc(item.sector || '-');
       const rank = Number(item.rank || idx + 1);
-      return `<article class="etf-reco-card" data-rank="${rank}">
-        <header class="etf-reco-head">
-          <span class="etf-reco-rank">#${rank}</span>
-          <span class="etf-reco-code">${code}</span>
-          <span class="etf-reco-name">${name}</span>
-        </header>
-        <div class="etf-reco-meta"><span>板块</span><strong>${sector}</strong></div>
-        <div class="etf-reco-reason">${reason}</div>
+      const score = item.score != null ? `${item.score >= 0 ? '+' : ''}${item.score}%`
+        : (item.pct_chg != null ? `${item.pct_chg >= 0 ? '+' : ''}${item.pct_chg}%` : '');
+      return `<article class="etf-item" data-rank="${rank}">
+        <span class="etf-rank">${rank}</span>
+        <div class="etf-info">
+          <strong>${code} · ${name}</strong>
+          <small>${sector}${reason ? ' · ' + reason : ''}</small>
+        </div>
+        <span class="etf-score">${esc(score)}</span>
       </article>`;
     }).join('');
 
     const fallbackBadge = fallback
-      ? '<span class="etf-reco-fallback">走兜底</span>'
-      : '<span class="etf-reco-autogen">真 AutoGen 圆桌</span>';
+      ? '<span class="badge">走兜底</span>'
+      : '<span class="badge">真 AutoGen</span>';
 
     const warningsBlock = warnings.length
-      ? `<ul class="etf-reco-warnings">${warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>`
+      ? `<div class="etf-disclaimer">⚠ ${warnings.map(esc).join(' / ')}</div>`
       : '';
 
     container.innerHTML = `
-      <header class="etf-reco-summary">
-        <strong>ETF 推荐 (${items.length} 只)</strong>
-        ${fallbackBadge}
-        <small>交易日 ${esc(ev.trade_date || '-')}</small>
-      </header>
-      <div class="etf-reco-grid">${cards}</div>
+      <div class="etf-reco-empty">
+        <strong>ETF 推荐 · ${items.length} 只</strong>
+        <small>交易日 ${esc(ev.trade_date || '-')} ${fallbackBadge}</small>
+      </div>
+      <div class="etf-list">${cards}</div>
       ${warningsBlock}
       <footer class="etf-reco-disclaimer">⚠ ${esc(disclaimer)}</footer>
     `;
@@ -1882,8 +2002,10 @@
 
   async function loadStatus() {
     try {
-      const r = await fetch('/api/status');
-      const d = await r.json();
+      const r = await fetch(API.status);
+      const env = await r.json();
+      // v5: envelope {ok, data, meta}; unwrap to data.
+      const d = (env && env.ok && env.data) ? env.data : env;
       $('statusDot').className = 'status-dot ok';
       $('statusText').textContent = `${d.llm_provider || '-'} · ${d.llm_model || '-'}`;
       renderSessionMeta({
@@ -1941,3 +2063,1077 @@
     $('sessionSummary').textContent = '点击快捷按钮或输入问题后按 Enter 开始分析。';
     refreshActionButtons();
   }
+
+
+  /* ═══════════════════════════════════════════════════════════
+     Layer 2-F: 5-tab 路由 + scan 实时进度 + ErrorBoundary + 快捷键
+     自包含 IIFE, 避免污染外部 let/const
+     ═══════════════════════════════════════════════════════════ */
+  (function () {
+    'use strict';
+
+    const TABS = ['roundtable', 'account', 'risk', 'data', 'review'];
+    const TAB_PATHS = {
+      roundtable: '/',
+      account: '/console/account',
+      risk: '/console/risk',
+      data: '/console/data',
+      review: '/console/review',
+    };
+    const INPUT_BAR_TAB = 'roundtable';
+    const FETCH_CACHE = Object.create(null);   // {endpoint: {ok, data, ts}}
+    const FETCH_TTL_MS = 30_000;
+    let currentTab = 'roundtable';
+    let scanEventSource = null;
+    let scanRunStart = 0;
+    let scanTickerTimer = null;
+
+    function $(id) { return document.getElementById(id); }
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /* ── 1. Tab 路由 (History API) ── */
+
+    function tabFromPath() {
+      const p = window.location.pathname || '/';
+      for (const t of TABS) {
+        if (t === 'roundtable' && (p === '/' || p === '')) return t;
+        if (p === TAB_PATHS[t]) return t;
+      }
+      return 'roundtable';
+    }
+
+    function activateTab(name, opts) {
+      if (!TABS.includes(name)) name = 'roundtable';
+      currentTab = name;
+      document.body.dataset.activeTab = name;
+
+      // 切 tab panel
+      document.querySelectorAll('[data-tab-panel]').forEach(el => {
+        if (el.getAttribute('data-tab-panel') === name) {
+          el.hidden = false;
+        } else {
+          el.hidden = true;
+        }
+      });
+
+      // 切 tab nav active 态
+      document.querySelectorAll('[data-tab-link]').forEach(el => {
+        const target = el.getAttribute('data-tab-link');
+        if (target === name) el.classList.add('is-active');
+        else el.classList.remove('is-active');
+      });
+
+      // 输入栏: 只在 roundtable 显示
+      const bar = $('inputBar');
+      if (bar) {
+        if (name === INPUT_BAR_TAB) bar.style.display = '';
+        else bar.style.display = 'none';
+      }
+
+      // 触发该 tab 的首次 fetch
+      hydrateTab(name, opts);
+    }
+
+    function navigateTab(name, push) {
+      if (!TABS.includes(name)) return;
+      if (push) {
+        const url = TAB_PATHS[name] || '/';
+        if (window.location.pathname !== url) {
+          window.history.pushState({ tab: name }, '', url);
+        }
+      }
+      activateTab(name, { firstLoad: false });
+    }
+
+    // 拦截 tab 链接的默认行为
+    document.querySelectorAll('[data-tab-link]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        const target = el.getAttribute('data-tab-link');
+        if (!TABS.includes(target)) return;
+        e.preventDefault();
+        navigateTab(target, true);
+      });
+    });
+    // 浏览器前进/后退
+    window.addEventListener('popstate', () => {
+      activateTab(tabFromPath(), { firstLoad: false });
+    });
+
+    /* ── 2. Tab 内 fetch (account / risk / review) ── */
+
+    async function fetchJsonCached(endpoint) {
+      const cached = FETCH_CACHE[endpoint];
+      if (cached && Date.now() - cached.ts < FETCH_TTL_MS) {
+        return cached.data;
+      }
+      const res = await fetch(endpoint, { headers: { Accept: 'application/json' } });
+      if (!res.ok) {
+        // Envelope unwrap: {ok:false, error:{...}} or fallback
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json();
+          detail = body?.error?.message || body?.detail || detail;
+        } catch (_) { /* swallow */ }
+        throw new Error(detail);
+      }
+      const body = await res.json();
+      const data = body && typeof body === 'object' && 'data' in body ? body.data : body;
+      FETCH_CACHE[endpoint] = { data, ok: true, ts: Date.now() };
+      return data;
+    }
+
+    function renderErrorInto(targetEl, message) {
+      targetEl.innerHTML = '';
+      const div = document.createElement('div');
+      div.className = 'inline-error';
+      div.innerHTML = `<span class="inline-error-icon">⚠</span> <span>${esc(message)}</span>`;
+      targetEl.appendChild(div);
+    }
+
+    function renderJsonInto(targetEl, data) {
+      targetEl.innerHTML = '';
+      const pre = document.createElement('pre');
+      pre.className = 'endpoint-json';
+      try {
+        pre.textContent = JSON.stringify(data, null, 2);
+      } catch (_) {
+        pre.textContent = String(data);
+      }
+      targetEl.appendChild(pre);
+    }
+
+    function renderInto(targetEl, data) {
+      // v5 路由: 优先用 endpoint 专属 renderer; 没有就 fallback 到 JSON dump
+      const endpoint = targetEl.getAttribute('data-endpoint');
+      const bodyId = targetEl.id || '';
+      const reg = (window.__v5 && window.__v5.tabRenderers) || {};
+      const renderer = reg[endpoint] || reg['#' + bodyId] || reg['*'];
+      if (typeof renderer === 'function') {
+        try {
+          renderer(targetEl, data);
+          return;
+        } catch (e) {
+          // renderer 失败 fallback 到 JSON
+          // eslint-disable-next-line no-console
+          console.error('[v5] tab renderer failed for', endpoint, e);
+        }
+      }
+      renderJsonInto(targetEl, data);
+    }
+
+    async function hydrateBody(targetEl) {
+      if (!targetEl) return;
+      const endpoint = targetEl.getAttribute('data-endpoint');
+      if (!endpoint) return;
+      try {
+        const data = await fetchJsonCached(endpoint);
+        renderInto(targetEl, data);
+      } catch (err) {
+        renderErrorInto(targetEl, err && err.message ? err.message : 'fetch failed');
+      }
+    }
+
+    function hydrateTab(name, opts) {
+      // Roundtable 不在 hydrate 范围内 (它有自己的逻辑)
+      if (name === 'roundtable') return;
+
+      const cards = document.querySelectorAll(
+        `[data-tab-panel="${name}"] [data-endpoint]`
+      );
+      const firstLoad = opts && opts.firstLoad;
+      cards.forEach(targetEl => {
+        const endpoint = targetEl.getAttribute('data-endpoint');
+        // 第一次进入该 tab: 全部拉一次; 之后只拉没有缓存的
+        if (!firstLoad && FETCH_CACHE[endpoint]) {
+          renderInto(targetEl, FETCH_CACHE[endpoint].data);
+          return;
+        }
+        hydrateBody(targetEl);
+      });
+    }
+
+    // Data tab 的"刷新"按钮
+    const dataHealthRefresh = $('dataHealthRefreshBtn');
+    if (dataHealthRefresh) {
+      dataHealthRefresh.addEventListener('click', () => {
+        delete FETCH_CACHE['/api/v1/data/health'];
+        const body = $('dataHealthBody');
+        if (body) {
+          body.innerHTML = '<div class="skeleton skeleton-card"><div class="skeleton-row skeleton-row-50"></div><div class="skeleton-row skeleton-row-70"></div></div>';
+          hydrateBody(body);
+        }
+      });
+    }
+
+    /* ── 3. Scan Stream (SSE) ── */
+
+    function setScanStep(stepName, state) {
+      const el = document.querySelector(`[data-scan-step="${stepName}"]`);
+      if (!el) return;
+      el.classList.remove('is-active', 'is-done', 'is-error');
+      if (state) el.classList.add(state);
+    }
+
+    function clearScanSteps() {
+      ['start', 'scan', 'collect_shared', 'collect_tickers', 'end'].forEach(s => {
+        setScanStep(s, null);
+      });
+    }
+
+    function appendScanEvent(ev) {
+      const log = $('scanEventLog');
+      if (!log) return;
+      // 第一次追加: 清空占位
+      const empty = log.querySelector('.scan-event-empty');
+      if (empty) empty.remove();
+
+      const t = ev.ts ? new Date(ev.ts * 1000).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+      const kind = ev.event || 'message';
+      const row = document.createElement('div');
+      row.className = 'scan-event';
+      const detail = (() => {
+        if (kind === 'start') return `trade_date=${ev.trade_date || '-'}`;
+        if (kind === 'phase_start') return `phase=${ev.phase}`;
+        if (kind === 'phase_end') {
+          const bits = [];
+          if (ev.candidates != null) bits.push(`candidates=${ev.candidates}`);
+          if (ev.channels) bits.push(`channels=${ev.channels.length}`);
+          if (ev.route_attempts != null) bits.push(`attempts=${ev.route_attempts}`);
+          if (ev.elapsed_ms != null) bits.push(`${ev.elapsed_ms}ms`);
+          return bits.join(' · ');
+        }
+        if (kind === 'ticker_start') return `${ev.ticker || ''} ${ev.name || ''} (${(ev.index ?? 0) + 1}/${ev.total ?? '-'})`;
+        if (kind === 'ticker_end') {
+          const bits = [`status=${ev.status || '?'}`];
+          if (ev.daily_count != null) bits.push(`daily=${ev.daily_count}`);
+          if (ev.news_count != null) bits.push(`news=${ev.news_count}`);
+          if (ev.elapsed_ms != null) bits.push(`${ev.elapsed_ms}ms`);
+          if (ev.error) bits.push(`err=${ev.error}`);
+          return `${ev.ticker || ''} ${ev.name || ''} · ${bits.join(' · ')}`;
+        }
+        if (kind === 'error') return `phase=${ev.phase || '-'} · ${ev.message || 'unknown'}`;
+        if (kind === 'end') {
+          const bits = [];
+          if (ev.results != null) bits.push(`results=${ev.results}`);
+          if (ev.collected != null) bits.push(`collected=${ev.collected}`);
+          if (ev.elapsed_ms != null) bits.push(`${ev.elapsed_ms}ms`);
+          return bits.join(' · ') || 'done';
+        }
+        if (kind === 'stream_close') return 'ok';
+        return JSON.stringify(ev);
+      })();
+      row.innerHTML =
+        `<span class="scan-event-time">${esc(t)}</span>` +
+        `<span class="scan-event-kind scan-event-kind-${esc(kind)}">${esc(kind)}</span>` +
+        `<span class="scan-event-detail">${esc(detail)}</span>`;
+      log.appendChild(row);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function setScanChannel(text) {
+      const el = $('scanCurrentChannel');
+      if (el) el.textContent = text || '空闲';
+    }
+
+    function setScanStatusBadge(text, kind) {
+      const el = $('scanStreamStatus');
+      if (!el) return;
+      el.textContent = text;
+      el.classList.remove('is-ok', 'is-warn', 'is-err', 'is-active');
+      if (kind) el.classList.add(kind);
+    }
+
+    function updateScanElapsed() {
+      if (!scanRunStart) return;
+      const ms = Date.now() - scanRunStart;
+      const sec = (ms / 1000).toFixed(1);
+      const live = $('scanElapsedLive');
+      if (live) live.textContent = sec;
+      const elapsed = $('scanElapsed');
+      if (elapsed) elapsed.textContent = sec + 's';
+    }
+
+    function setScanRunning(running) {
+      const startBtn = $('scanStreamStartBtn');
+      const stopBtn = $('scanStreamStopBtn');
+      const dateInput = $('scanStreamDate');
+      const topnInput = $('scanStreamTopN');
+      if (startBtn) startBtn.disabled = running;
+      if (stopBtn) stopBtn.disabled = !running;
+      if (dateInput) dateInput.disabled = running;
+      if (topnInput) topnInput.disabled = running;
+    }
+
+    function resetScanUi() {
+      clearScanSteps();
+      setScanChannel('等待启动');
+      $('scanCollectedCount').textContent = '0';
+      $('scanTotalCount').textContent = '--';
+      $('scanTickerProgress').textContent = '0/0';
+      $('scanElapsedLive').textContent = '0.0';
+      $('scanElapsed').textContent = '--';
+      const log = $('scanEventLog');
+      if (log) {
+        log.innerHTML = '<div class="scan-event-empty">点击"开始扫描"启动 SSE 实时进度, 事件流会按时间顺序显示在下方。</div>';
+      }
+      const wrap = $('scanResultTableWrap');
+      if (wrap) wrap.hidden = true;
+      const table = $('scanResultTable');
+      if (table) table.innerHTML = '';
+    }
+
+    function startScanStream() {
+      if (scanEventSource) {
+        try { scanEventSource.close(); } catch (_) { /* ignore */ }
+        scanEventSource = null;
+      }
+      resetScanUi();
+      scanRunStart = Date.now();
+      if (scanTickerTimer) clearInterval(scanTickerTimer);
+      scanTickerTimer = setInterval(updateScanElapsed, 100);
+
+      const dateInput = $('scanStreamDate');
+      const topnInput = $('scanStreamTopN');
+      const params = new URLSearchParams();
+      if (dateInput && dateInput.value) params.set('trade_date', dateInput.value);
+      if (topnInput && topnInput.value) params.set('top_n', topnInput.value);
+      const url = '/api/v1/scan/stream' + (params.toString() ? '?' + params.toString() : '');
+
+      setScanStatusBadge('连接中…', 'is-active');
+      setScanChannel('正在连接 SSE…');
+      setScanRunning(true);
+
+      const es = new EventSource(url);
+      scanEventSource = es;
+
+      es.onopen = () => {
+        setScanStatusBadge('运行中', 'is-active');
+        setScanChannel('SSE 已建立, 等待 start 事件');
+        setScanStep('start', 'is-active');
+      };
+      es.onerror = () => {
+        setScanStatusBadge('连接异常', 'is-err');
+        setScanChannel('SSE 连接错误 (查看事件日志)');
+        setScanStep('end', 'is-error');
+      };
+      es.onmessage = (msg) => {
+        let ev;
+        try { ev = JSON.parse(msg.data); } catch (_) { return; }
+        handleScanEvent(ev);
+      };
+    }
+
+    function stopScanStream(reason) {
+      if (scanEventSource) {
+        try { scanEventSource.close(); } catch (_) { /* ignore */ }
+        scanEventSource = null;
+      }
+      if (scanTickerTimer) {
+        clearInterval(scanTickerTimer);
+        scanTickerTimer = null;
+      }
+      setScanRunning(false);
+      setScanStatusBadge(reason || '已停止', reason === '已完成' ? 'is-ok' : 'is-warn');
+      setScanChannel(reason || '已停止');
+    }
+
+    function handleScanEvent(ev) {
+      appendScanEvent(ev);
+      switch (ev.event) {
+        case 'start':
+          setScanStep('start', 'is-done');
+          setScanStep('scan', 'is-active');
+          setScanChannel(`解析交易日 ${ev.trade_date || '-'}`);
+          break;
+        case 'phase_start':
+          if (ev.phase === 'collect_shared') {
+            setScanStep('scan', 'is-done');
+            setScanStep('collect_shared', 'is-active');
+            setScanChannel('采集共享数据');
+          }
+          break;
+        case 'phase_end':
+          if (ev.phase === 'scan') {
+            setScanChannel(`扫描完成, 候选 ${ev.candidates ?? 0}`);
+          } else if (ev.phase === 'collect_shared') {
+            setScanStep('collect_shared', 'is-done');
+            setScanStep('collect_tickers', 'is-active');
+            setScanChannel('开始逐票采集');
+          }
+          break;
+        case 'ticker_start': {
+          const idx = (ev.index ?? 0) + 1;
+          const total = ev.total ?? 0;
+          $('scanCollectedCount').textContent = String(idx - 1);
+          $('scanTotalCount').textContent = String(total);
+          $('scanTickerProgress').textContent = `${idx - 1}/${total}`;
+          setScanChannel(`${ev.ticker || ''} ${ev.name || ''} (${idx}/${total})`);
+          break;
+        }
+        case 'ticker_end': {
+          const collected = (parseInt($('scanCollectedCount').textContent, 10) || 0) + 1;
+          $('scanCollectedCount').textContent = String(collected);
+          $('scanTickerProgress').textContent = `${collected}/${$('scanTotalCount').textContent}`;
+          break;
+        }
+        case 'error':
+          setScanStatusBadge('错误', 'is-err');
+          setScanChannel(`错误 [${ev.phase || '-'}]: ${ev.message || ''}`);
+          setScanStep('end', 'is-error');
+          stopScanStream('异常停止');
+          break;
+        case 'end':
+          setScanStep('end', 'is-done');
+          $('scanElapsed').textContent = `${((ev.elapsed_ms || 0) / 1000).toFixed(1)}s`;
+          setScanChannel(`完成 (results=${ev.results ?? 0}, collected=${ev.collected ?? 0})`);
+          // 收集 ticker_end 摘要, 渲染结果表
+          renderScanResultsTable();
+          stopScanStream('已完成');
+          break;
+        case 'stream_close':
+        default:
+          break;
+      }
+    }
+
+    function renderScanResultsTable() {
+      const log = $('scanEventLog');
+      if (!log) return;
+      const rows = [];
+      log.querySelectorAll('.scan-event').forEach(rowEl => {
+        const kind = rowEl.querySelector('.scan-event-kind')?.textContent || '';
+        const detail = rowEl.querySelector('.scan-event-detail')?.textContent || '';
+        if (kind === 'ticker_end') {
+          // detail: "000001.SZ 平安银行 · status=ok · daily=20 · news=3 · 12ms"
+          const m = detail.match(/^(\S+)\s+(.*?)\s+·\s+status=(\S+)/);
+          if (m) rows.push({ ticker: m[1], name: m[2], status: m[3], detail });
+        }
+      });
+      const wrap = $('scanResultTableWrap');
+      const table = $('scanResultTable');
+      const counter = $('scanResultCount');
+      if (!wrap || !table) return;
+      if (rows.length === 0) {
+        wrap.hidden = true;
+        return;
+      }
+      wrap.hidden = false;
+      counter.textContent = String(rows.length);
+      table.innerHTML =
+        '<div class="scan-result-row is-header">' +
+        '<span>#</span><span>代码</span><span>名称</span>' +
+        '<span style="text-align:right">状态</span><span>耗时</span><span>详情</span>' +
+        '</div>' +
+        rows.map((r, i) => {
+          const elapsedMatch = r.detail.match(/(\d+(?:\.\d+)?)ms/);
+          const elapsed = elapsedMatch ? `${elapsedMatch[1]}ms` : '-';
+          return `<div class="scan-result-row">` +
+            `<span>${i + 1}</span>` +
+            `<span class="scan-result-ticker">${esc(r.ticker)}</span>` +
+            `<span>${esc(r.name)}</span>` +
+            `<span style="text-align:right">${esc(r.status)}</span>` +
+            `<span style="text-align:right">${esc(elapsed)}</span>` +
+            `<span>${esc(r.detail)}</span>` +
+            `</div>`;
+        }).join('');
+    }
+
+    const scanStartBtn = $('scanStreamStartBtn');
+    const scanStopBtn = $('scanStreamStopBtn');
+    if (scanStartBtn) scanStartBtn.addEventListener('click', startScanStream);
+    if (scanStopBtn) scanStopBtn.addEventListener('click', () => stopScanStream('已停止'));
+
+    // 默认值: 今天 / 10
+    const scanDateInput = $('scanStreamDate');
+    if (scanDateInput && !scanDateInput.value) {
+      const d = new Date();
+      d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+      scanDateInput.value = d.toISOString().slice(0, 10);
+    }
+    // 与圆桌的交易日同步
+    const roundtableDate = $('tradeDate');
+    if (roundtableDate && scanDateInput) {
+      const sync = () => {
+        if (roundtableDate.value) scanDateInput.value = roundtableDate.value;
+      };
+      roundtableDate.addEventListener('change', sync);
+      sync();
+    }
+
+    /* ── 4. ErrorBoundary (Layer 2-F) ── */
+
+    function showErrorBoundary(message) {
+      const banner = $('errorBoundaryBanner');
+      const text = $('errorBoundaryText');
+      if (!banner || !text) return;
+      text.textContent = message || '出错了, 请刷新页面';
+      banner.hidden = false;
+    }
+    function hideErrorBoundary() {
+      const banner = $('errorBoundaryBanner');
+      if (banner) banner.hidden = true;
+    }
+
+    window.addEventListener('error', (e) => {
+      // eslint-disable-next-line no-console
+      console.error('[ErrorBoundary] window error', e.error || e.message);
+      const msg = (e.error && e.error.message) || e.message || '未知错误';
+      showErrorBoundary(`出错了: ${msg}`);
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      // eslint-disable-next-line no-console
+      console.error('[ErrorBoundary] unhandled rejection', e.reason);
+      const reason = e.reason;
+      const msg = (reason && reason.message) || (typeof reason === 'string' ? reason : 'Promise rejection');
+      showErrorBoundary(`出错了: ${msg}`);
+    });
+
+    const errAction = $('errorBoundaryAction');
+    if (errAction) {
+      errAction.addEventListener('click', () => {
+        window.location.reload();
+      });
+    }
+    const errDismiss = $('errorBoundaryDismiss');
+    if (errDismiss) errDismiss.addEventListener('click', hideErrorBoundary);
+
+    /* ── 5. 快捷键 (Layer 2-F) ── */
+
+    document.addEventListener('keydown', (e) => {
+      // 输入框 / textarea 焦点时不拦截 (Esc 仍生效)
+      const inEditable = e.target && (
+        e.target.matches('input, textarea, select') ||
+        e.target.isContentEditable
+      );
+      if (inEditable && e.key !== 'Escape') return;
+      // 修饰键按住时不动
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === 'Escape') {
+        // 关闭所有 drawer
+        document.querySelectorAll('.drawer.is-open').forEach(d => {
+          d.classList.remove('is-open');
+          d.setAttribute('aria-hidden', 'true');
+        });
+        hideErrorBoundary();
+        return;
+      }
+      if (e.key === '/') {
+        const i = $('input');
+        if (i && currentTab === 'roundtable') {
+          e.preventDefault();
+          i.focus();
+        }
+        return;
+      }
+      if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        navigateTab('roundtable', true);
+        // 触发新一轮圆桌
+        if (typeof previewBtn !== 'undefined' && previewBtn && typeof previewRoute === 'function') {
+          // 复用现有的 send/preview 流程: 仅当输入框有值时
+        }
+        const sendBtn = $('sendBtn');
+        if (sendBtn && !sendBtn.disabled && typeof streamRoundtable !== 'undefined') {
+          // 由用户填值后, 这里只是切到 roundtable
+        }
+        return;
+      }
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        if (typeof newConversation === 'function') newConversation();
+        else if (typeof openConversationDrawer === 'function') openConversationDrawer();
+        return;
+      }
+    });
+
+    /* ── 6. 初始化 ── */
+
+    activateTab(tabFromPath(), { firstLoad: true });
+  })();
+
+/* ═══════════════════════════════════════════════════════════════
+   v5: 新增功能 - evidence_kpi / risk snapshot / data source list
+   - 不破坏现有 IIFE 内函数; 通过独立函数挂到 window 上
+   - 复用 IIFE 已有的 $ / 等价 helpers
+   ═══════════════════════════════════════════════════════════════ */
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+  /* v5: 渲染 8 KPI 证据网格 (从 evidence_kpi 事件) */
+  function renderEvidenceKpi(items) {
+    const board = $('evidenceKpiBoard');
+    const grid = $('kpiGrid');
+    if (!board || !grid) return;
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) {
+      board.hidden = true;
+      return;
+    }
+    board.hidden = false;
+    grid.innerHTML = list.map(k => {
+      const status = k.status || 'missing';
+      const value = k.value == null ? '--' : String(k.value);
+      const unit = k.unit || '';
+      const meta = k.meta || (k.delta != null ? String(k.delta) : '');
+      return `
+        <div class="kpi is-${status}">
+          <div class="kpi-label">
+            <span class="kpi-icon">${esc(k.icon || '·')}</span>
+            <span class="kpi-dot"></span>
+            ${esc(k.label || k.id)}
+          </div>
+          <div class="kpi-value">${esc(value)}${unit ? ' ' + esc(unit) : ''}</div>
+          ${meta ? `<div class="kpi-meta">${esc(meta)}</div>` : ''}
+        </div>`;
+    }).join('');
+  }
+
+  /* v5: 渲染风控仪表盘侧栏 (从 /api/v1/risk/snapshot) */
+  function renderRiskSnapshot(snap) {
+    const scoreEl = $('riskMeterScore');
+    const barEl = $('riskMeterBar');
+    const statusEl = $('riskMeterStatus');
+    const listEl = $('riskIndicatorList');
+    if (!scoreEl || !listEl) return;
+    // Back-end wraps responses in {ok, data, meta}; unwrap here.
+    const data = (snap && snap.ok && snap.data) ? snap.data : snap;
+    const score = Number(data && data.score) || 0;
+    const level = (data && data.level) || 'ok';
+    scoreEl.textContent = String(score);
+    if (barEl) barEl.style.width = Math.min(100, score) + '%';
+    if (statusEl) {
+      statusEl.className = 'risk-meter-status is-' + level;
+      statusEl.textContent = level === 'ok' ? '● 正常'
+        : level === 'warn' ? '● 关注' : '● 警戒';
+    }
+    const indicators = (data && data.indicators) || [];
+    listEl.innerHTML = indicators.map(ind => {
+      const status = ind.status || 'none';
+      const valText = ind.value == null ? '--' : `${ind.value}${ind.unit || ''}`;
+      return `<div class="risk-row is-${status}">
+        <span class="pulse-mini"></span>
+        ${esc(ind.label || ind.id)} <strong>${esc(valText)}</strong>
+      </div>`;
+    }).join('');
+  }
+
+  /* v5: 渲染数据源列表 (从 /api/v1/data/health) */
+  function renderDataSourceList(health) {
+    const listEl = $('dataSourceList');
+    const statusEl = $('dataSourceStatus');
+    if (!listEl) return;
+    const data = (health && health.ok && health.data) ? health.data : health;
+    const probes = (data && data.probes) || {};
+    const overall = (data && data.overall_status) || 'unknown';
+    if (statusEl) {
+      statusEl.textContent = overall === 'ok' ? '● 全部正常'
+        : overall === 'degraded' ? '● 部分降级' : '● 不可用';
+      statusEl.className = 'data-source-status is-'
+        + (overall === 'ok' ? 'ok' : overall === 'degraded' ? 'warn' : 'err');
+    }
+    const rows = Object.entries(probes).map(([name, p]) => {
+      const status = (p && p.status) || 'unknown';
+      const latency = p && p.latency_ms != null ? `${p.latency_ms}ms` : '';
+      const errNote = p && p.error ? ` — ${p.error}` : '';
+      return `<div class="data-source-row-v5 is-${status}">
+        <span class="pulse-mini"></span>
+        <span class="ds-name">${esc(name)}</span>
+        <span class="ds-latency">${esc(latency + errNote)}</span>
+      </div>`;
+    }).join('');
+    listEl.innerHTML = rows || '<div class="discussion-empty compact">没有数据源</div>';
+  }
+
+  /* v5: 加载风控仪表盘 */
+  async function loadRiskSnapshot() {
+    try {
+      const r = await fetch('/api/v1/risk/snapshot');
+      if (!r.ok) return;
+      const data = await r.json();
+      renderRiskSnapshot(data);
+    } catch (_) { /* offline-friendly */ }
+  }
+
+  /* v5: 加载数据源列表 */
+  async function loadDataSourceList() {
+    try {
+      const r = await fetch('/api/v1/data/health');
+      if (!r.ok) return;
+      const data = await r.json();
+      renderDataSourceList(data);
+    } catch (_) { /* offline-friendly */ }
+  }
+
+  /* v5: 监听 SSE 事件 - 通过 fetch + ReadableStream 不行,
+   * 改为通过自定义事件桥接 (v5 console.js 派发到 data_source/etf_recommendation 已有逻辑之外)
+   * 在 IIFE 内 event handle 处已 patch 'evidence_kpi' 处理。
+   * 这里挂全局函数让 IIFE 可调用。
+   */
+
+  /* ═══════════════════════════════════════════════════════════
+     v5: 4 个 Tab 的 v5 风格 render 函数 (账户 / 风控 / 数据 / 复盘)
+     - 替换默认的 JSON dump, 用 v5 暖色升级风格展示
+     - 路由表 tabRenderers 挂在 window.__v5, Layer 2-F IIFE 调用
+     ═══════════════════════════════════════════════════════════ */
+
+  function fmtMoney(n) {
+    if (n == null || isNaN(n)) return '--';
+    const v = Number(n);
+    return (v < 0 ? '−¥' : '¥') + Math.abs(v).toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+  }
+  function fmtPct(n) {
+    if (n == null || isNaN(n)) return '--';
+    return (Number(n) * 100).toFixed(1) + '%';
+  }
+  function fmtDate(iso) {
+    if (!iso) return '--';
+    try { return String(iso).slice(0, 16).replace('T', ' '); } catch { return '--'; }
+  }
+
+  /* ── 账户 Tab ── */
+  function renderAccountSummary(el, payload) {
+    const d = payload || {};
+    const initial = Number(d.initial_cash) || 0;
+    const cash = Number(d.cash) || 0;
+    const mkt = Number(d.total_market_value) || 0;
+    const pnl = Number(d.total_pnl) || 0;
+    const realized = Number(d.realized_pnl) || 0;
+    const unrealized = Number(d.unrealized_pnl) || 0;
+    const posCount = Number(d.position_count) || 0;
+    const ordCount = Number(d.order_count) || 0;
+    const cashRatio = initial > 0 ? cash / initial : 1.0;
+    const pnlClass = pnl >= 0 ? 'is-pos' : 'is-neg';
+    el.innerHTML = `
+      <div class="v5-stat-grid">
+        <div class="v5-stat">
+          <span class="v5-stat-label">总资产</span>
+          <strong class="v5-stat-value">${fmtMoney(initial + pnl)}</strong>
+          <small class="v5-stat-hint">现金 + 持仓市值</small>
+        </div>
+        <div class="v5-stat">
+          <span class="v5-stat-label">可用现金</span>
+          <strong class="v5-stat-value">${fmtMoney(cash)}</strong>
+          <small class="v5-stat-hint">占比 ${fmtPct(cashRatio)}</small>
+        </div>
+        <div class="v5-stat">
+          <span class="v5-stat-label">累计盈亏</span>
+          <strong class="v5-stat-value ${pnlClass}">${pnl >= 0 ? '+' : '−'}${fmtMoney(Math.abs(pnl))}</strong>
+          <small class="v5-stat-hint">已实现 ${fmtMoney(realized)} · 未实现 ${fmtMoney(unrealized)}</small>
+        </div>
+        <div class="v5-stat">
+          <span class="v5-stat-label">持仓 / 委托</span>
+          <strong class="v5-stat-value">${posCount} / ${ordCount}</strong>
+          <small class="v5-stat-hint">纸面账户, 不接实盘</small>
+        </div>
+      </div>
+      <div class="v5-meter-row">
+        <div class="v5-meter">
+          <span class="v5-meter-label">现金占比</span>
+          <div class="v5-meter-bar"><span class="v5-meter-fill" style="width:${Math.min(100, cashRatio * 100)}%"></span></div>
+          <span class="v5-meter-value">${fmtPct(cashRatio)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAccountPositions(el, payload) {
+    const d = payload || {};
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (!items.length) {
+      el.innerHTML = '<div class="v5-empty">当前无持仓。纸面账户初始 100 万现金, 提交订单后会出现持仓记录。</div>';
+      return;
+    }
+    el.innerHTML = `
+      <table class="v5-table">
+        <thead>
+          <tr>
+            <th>代码</th><th>名称</th><th class="num">数量</th>
+            <th class="num">成本价</th><th class="num">现价</th>
+            <th class="num">市值</th><th class="num">浮盈</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map(p => {
+            const qty = Number(p.quantity || p.shares || 0);
+            const cost = Number(p.avg_cost || p.cost_price || 0);
+            const price = Number(p.current_price || p.price || 0);
+            const mv = qty * price;
+            const pnl = qty * (price - cost);
+            const pnlCls = pnl >= 0 ? 'is-pos' : 'is-neg';
+            return `<tr>
+              <td><code>${esc(p.code || p.ticker || '-')}</code></td>
+              <td>${esc(p.name || '-')}</td>
+              <td class="num">${qty.toLocaleString()}</td>
+              <td class="num">${fmtMoney(cost)}</td>
+              <td class="num">${fmtMoney(price)}</td>
+              <td class="num">${fmtMoney(mv)}</td>
+              <td class="num ${pnlCls}">${pnl >= 0 ? '+' : '−'}${fmtMoney(Math.abs(pnl))}</td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>`;
+  }
+
+  function renderAccountOrders(el, payload) {
+    const d = payload || {};
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (!items.length) {
+      el.innerHTML = '<div class="v5-empty">暂无委托记录。</div>';
+      return;
+    }
+    el.innerHTML = `
+      <table class="v5-table">
+        <thead>
+          <tr>
+            <th>时间</th><th>代码</th><th>方向</th>
+            <th class="num">数量</th><th class="num">价格</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map(o => {
+            const side = String(o.side || o.direction || '').toLowerCase();
+            const sideLabel = side === 'buy' ? '买入' : side === 'sell' ? '卖出' : side;
+            const sideCls = side === 'buy' ? 'is-buy' : side === 'sell' ? 'is-sell' : '';
+            const status = String(o.status || 'unknown');
+            return `<tr>
+              <td><small>${esc(fmtDate(o.ts || o.created_at))}</small></td>
+              <td><code>${esc(o.code || o.ticker || '-')}</code></td>
+              <td><span class="v5-side ${sideCls}">${esc(sideLabel)}</span></td>
+              <td class="num">${Number(o.shares || o.quantity || 0).toLocaleString()}</td>
+              <td class="num">${fmtMoney(Number(o.price || 0))}</td>
+              <td><span class="v5-status v5-status-${esc(status)}">${esc(status)}</span></td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>`;
+  }
+
+  function renderAccountPnl(el, payload) {
+    const d = payload || {};
+    const sum = d.summary || {};
+    const positions = Array.isArray(d.positions) ? d.positions : [];
+    const total = Number(sum.total_pnl) || 0;
+    const realized = Number(sum.realized_pnl) || 0;
+    const unrealized = Number(sum.unrealized_pnl) || 0;
+    el.innerHTML = `
+      <div class="v5-stat-grid">
+        <div class="v5-stat">
+          <span class="v5-stat-label">累计盈亏</span>
+          <strong class="v5-stat-value ${total >= 0 ? 'is-pos' : 'is-neg'}">${total >= 0 ? '+' : '−'}${fmtMoney(Math.abs(total))}</strong>
+        </div>
+        <div class="v5-stat">
+          <span class="v5-stat-label">已实现</span>
+          <strong class="v5-stat-value ${realized >= 0 ? 'is-pos' : 'is-neg'}">${realized >= 0 ? '+' : '−'}${fmtMoney(Math.abs(realized))}</strong>
+          <small class="v5-stat-hint">卖出落袋部分</small>
+        </div>
+        <div class="v5-stat">
+          <span class="v5-stat-label">未实现</span>
+          <strong class="v5-stat-value ${unrealized >= 0 ? 'is-pos' : 'is-neg'}">${unrealized >= 0 ? '+' : '−'}${fmtMoney(Math.abs(unrealized))}</strong>
+          <small class="v5-stat-hint">当前持仓浮盈</small>
+        </div>
+      </div>
+      ${positions.length ? `
+        <h4 class="v5-subhead">按持仓</h4>
+        <table class="v5-table v5-table-compact">
+          <thead><tr><th>代码</th><th>名称</th><th class="num">盈亏</th></tr></thead>
+          <tbody>${positions.map(p => {
+            const v = Number(p.pnl || 0);
+            return `<tr>
+              <td><code>${esc(p.code || p.ticker || '-')}</code></td>
+              <td>${esc(p.name || '-')}</td>
+              <td class="num ${v >= 0 ? 'is-pos' : 'is-neg'}">${v >= 0 ? '+' : '−'}${fmtMoney(Math.abs(v))}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>
+      ` : '<div class="v5-empty">暂无按持仓盈亏明细。</div>'}
+    `;
+  }
+
+  /* ── 风控 Tab ── */
+  function renderRiskCurrent(el, payload) {
+    const d = payload || {};
+    const cfg = d.config || {};
+    const st = d.state || {};
+    const positions = Array.isArray(d.positions) ? d.positions : [];
+    const cashRatio = Number(st.cash_ratio);
+    el.innerHTML = `
+      <div class="v5-stat-grid">
+        <div class="v5-stat">
+          <span class="v5-stat-label">单票上限</span>
+          <strong class="v5-stat-value">${fmtPct(cfg.max_single_position_pct)}</strong>
+          <small class="v5-stat-hint">任意单票占组合</small>
+        </div>
+        <div class="v5-stat">
+          <span class="v5-stat-label">行业集中度</span>
+          <strong class="v5-stat-value">${fmtPct(cfg.max_sector_pct)}</strong>
+          <small class="v5-stat-hint">同行业总占比</small>
+        </div>
+        <div class="v5-stat">
+          <span class="v5-stat-label">总仓位</span>
+          <strong class="v5-stat-value">${fmtPct(cfg.max_total_pct)}</strong>
+          <small class="v5-stat-hint">现金 + 持仓的上限</small>
+        </div>
+        <div class="v5-stat">
+          <span class="v5-stat-label">现金占比</span>
+          <strong class="v5-stat-value">${isNaN(cashRatio) ? '--' : fmtPct(cashRatio)}</strong>
+          <small class="v5-stat-hint">${st.position_count || 0} 持仓 / ${st.order_count || 0} 委托</small>
+        </div>
+      </div>
+      <div class="v5-meter-row">
+        <div class="v5-meter">
+          <span class="v5-meter-label">流动性阈值</span>
+          <span class="v5-meter-value">≥ ${fmtMoney(cfg.min_daily_volume_cny)} 日成交</span>
+        </div>
+        <div class="v5-meter">
+          <span class="v5-meter-label">冲击成本阈值</span>
+          <span class="v5-meter-value">${fmtPct(cfg.impact_cost_threshold)}</span>
+        </div>
+      </div>
+      ${positions.length ? `
+        <h4 class="v5-subhead">当前持仓 (硬风控核查)</h4>
+        <table class="v5-table v5-table-compact">
+          <thead><tr><th>代码</th><th>名称</th><th class="num">占组合</th></tr></thead>
+          <tbody>${positions.map(p => `<tr>
+            <td><code>${esc(p.code || p.ticker || '-')}</code></td>
+            <td>${esc(p.name || '-')}</td>
+            <td class="num">${fmtPct(p.weight || p.position_pct)}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      ` : '<div class="v5-empty">当前无持仓, 硬风控未触发。</div>'}
+    `;
+  }
+
+  function renderRiskDataHealth(el, payload) {
+    const d = payload || {};
+    const probes = d.probes || {};
+    const coverage = d.coverage || {};
+    const overall = d.overall_status || 'unknown';
+    const overallCls = overall === 'ok' ? 'is-ok' : overall === 'degraded' ? 'is-warn' : 'is-err';
+    el.innerHTML = `
+      <div class="v5-risk-head">
+        <div>
+          <span class="v5-risk-status ${overallCls}">● ${overall === 'ok' ? '全部正常' : overall === 'degraded' ? '部分降级' : '不可用'}</span>
+        </div>
+        <div class="v5-coverage">
+          <span>行情 ${coverage.daily_probe_rows || 0} 条</span>
+          <span>新闻 ${coverage.news_ok_count || 0}/${coverage.news_probe_count || 0}</span>
+        </div>
+      </div>
+      <table class="v5-table v5-table-compact">
+        <thead><tr><th>数据源</th><th>状态</th><th>行数</th><th>说明</th></tr></thead>
+        <tbody>
+          ${Object.entries(probes).map(([name, p]) => {
+            const st = p.status || 'unknown';
+            return `<tr class="v5-row-${st}">
+              <td><code>${esc(name)}</code></td>
+              <td><span class="v5-status v5-status-${st}">${esc(st)}</span></td>
+              <td class="num">${p.row_count != null ? p.row_count : '-'}</td>
+              <td><small>${esc((p.fallback_used ? 'fallback: ' : '') + (p.success_vendor || p.error || '-'))}</small></td>
+            </tr>`;
+          }).join('') || '<tr><td colspan="4"><div class="v5-empty">没有数据源记录</div></td></tr>'}
+        </tbody>
+      </table>
+    `;
+  }
+
+  /* ── 复盘 Tab ── */
+  function renderReviewDecisions(el, payload) {
+    const d = payload || {};
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (!items.length) {
+      el.innerHTML = '<div class="v5-empty">暂无历史裁定记录。</div>';
+      return;
+    }
+    el.innerHTML = items.map(it => {
+      const dec = String(it.decision || '-');
+      const decCls = dec === '推荐' ? 'is-pos' : dec === '拒绝' ? 'is-neg' : 'is-warn';
+      const ticker = it.ticker || '-';
+      const date = it.date || '';
+      const riskV = String(it.risk_verdict || it.decision_data?.risk_verdict || '-');
+      const reasons = Array.isArray(it.decision_data?.reasons) ? it.decision_data.reasons : [];
+      const reasoning = it.decision_data?.reasoning || '';
+      return `<article class="v5-decision ${decCls}">
+        <header class="v5-decision-head">
+          <span class="v5-decision-ticker"><code>${esc(ticker)}</code></span>
+          <span class="v5-decision-date">${esc(date)}</span>
+          <span class="v5-decision-badge ${decCls}">${esc(dec)}</span>
+          <span class="v5-decision-risk">风控: ${esc(riskV)}</span>
+        </header>
+        ${reasoning ? `<p class="v5-decision-reasoning">${esc(reasoning.slice(0, 240))}${reasoning.length > 240 ? '…' : ''}</p>` : ''}
+        ${reasons.length ? `<ul class="v5-decision-reasons">${reasons.slice(0, 3).map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+      </article>`;
+    }).join('');
+  }
+
+  function renderReviewConversations(el, payload) {
+    const d = payload || {};
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (!items.length) {
+      el.innerHTML = '<div class="v5-empty">暂无历史会话。</div>';
+      return;
+    }
+    el.innerHTML = `
+      <table class="v5-table">
+        <thead><tr><th>会话 ID</th><th>标题</th><th class="num">条数</th><th>最近活跃</th><th>交易日</th></tr></thead>
+        <tbody>
+          ${items.map(c => `<tr>
+            <td><code>${esc(String(c.id || '-').slice(0, 12))}</code></td>
+            <td>${esc(c.title || '(空对话)')}</td>
+            <td class="num">${Number(c.count || 0)}</td>
+            <td><small>${esc(fmtDate(c.last_active))}</small></td>
+            <td>${(c.trade_dates || []).map(t => `<span class="v5-tag">${esc(t)}</span>`).join(' ') || '-'}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+  }
+
+  /* v5: 路由表 - 按 endpoint 选 renderer */
+  const tabRenderers = {
+    '/api/v1/portfolio/account':   renderAccountSummary,
+    '/api/v1/portfolio/positions': renderAccountPositions,
+    '/api/v1/portfolio/orders':    renderAccountOrders,
+    '/api/v1/portfolio/pnl':       renderAccountPnl,
+    '/api/v1/risk/current':        renderRiskCurrent,
+    '/api/v1/data/health':         renderRiskDataHealth,
+    '/api/v1/memory/decisions':    renderReviewDecisions,
+    '/api/v1/memory/conversations':renderReviewConversations,
+  };
+
+  window.__v5 = {
+    renderEvidenceKpi,
+    renderRiskSnapshot,
+    renderDataSourceList,
+    loadRiskSnapshot,
+    loadDataSourceList,
+    tabRenderers,
+    /* 单 renderer 暴露给将来的 v6 直接调用 */
+    renderAccountSummary, renderAccountPositions, renderAccountOrders, renderAccountPnl,
+    renderRiskCurrent, renderRiskDataHealth,
+    renderReviewDecisions, renderReviewConversations,
+  };
+
+  /* v5: 启动时 + 每次 tab 切换时拉取 */
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      loadRiskSnapshot();
+      loadDataSourceList();
+    });
+  } else {
+    loadRiskSnapshot();
+    loadDataSourceList();
+  }
+  /* 5 分钟刷新一次 */
+  setInterval(() => { loadRiskSnapshot(); loadDataSourceList(); }, 5 * 60 * 1000);
+})();
+

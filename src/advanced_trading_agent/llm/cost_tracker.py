@@ -13,12 +13,12 @@ Token 用量追踪 — 控制每次运行的成本
 - Round 2(8轮): ~8000 tokens ≈ ¥0.008
 - 总计: ~¥0.01-0.02/次 (远低于 ¥5 上限)
 """
+
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class CostRecord:
     """单次 LLM 调用的成本记录"""
+
     agent: str
     model: str
     input_tokens: int = 0
@@ -54,12 +55,15 @@ class CostTracker:
         self.records: list[CostRecord] = []
         self.warning_threshold = 5.0  # ¥5 警告
 
-    def record(self, agent: str, input_tokens: int, output_tokens: int,
-               duration_sec: float = 0) -> CostRecord:
+    def record(
+        self, agent: str, input_tokens: int, output_tokens: int, duration_sec: float = 0
+    ) -> CostRecord:
         """记录一次 LLM 调用"""
         prices = self.PRICES.get(self.model, {"input_per_m": 1.0, "output_per_m": 2.0})
-        cost = (input_tokens / 1_000_000 * prices["input_per_m"]
-                + output_tokens / 1_000_000 * prices["output_per_m"])
+        cost = (
+            input_tokens / 1_000_000 * prices["input_per_m"]
+            + output_tokens / 1_000_000 * prices["output_per_m"]
+        )
 
         record = CostRecord(
             agent=agent,
@@ -73,7 +77,9 @@ class CostTracker:
 
         total = self.total_cost
         if total > self.warning_threshold:
-            logger.warning("Cost warning: ¥%.4f (threshold: ¥%.2f)", total, self.warning_threshold)
+            logger.warning(
+                "Cost warning: ¥%.4f (threshold: ¥%.2f)", total, self.warning_threshold
+            )
 
         return record
 

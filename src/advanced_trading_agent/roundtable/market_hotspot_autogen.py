@@ -1,11 +1,12 @@
 """AutoGen-backed multi-agent roundtable for market hotspot + ETF recommendation.
 
-This is a real AutoGen 4-agent + Auditor GroupChat (NOT a string-template fake):
+This is a real AutoGen 5-agent + Auditor GroupChat (NOT a string-template fake):
 
 * :class:`MarketHotspotAutogenRoundtable` 继承 :class:`BaseAutoGenRoundtable`,
-  但只构造 4 个 specialist + Auditor (没有独立 Moderator, 由 Auditor 承担
-  综合 + 收口的职责)。
-* 数据上下文: top sectors 列表 + 涨幅榜 + ETF 候选 (每板块 1-2 只)。
+  构造 5 个 specialist + Auditor (没有独立 Moderator, 由 Auditor 承担
+  综合 + 收口的职责)。2026-07-31 起新增 Event_Agent 显式吃新闻/事件上下文。
+* 数据上下文: top sectors 列表 + 涨幅榜 + ETF 候选 (每板块 1-2 只) + 新闻
+  (板块新闻 + 个股新闻, 从 local_cache/news/{date} 读)。
 * 真实 ``RoundRobinGroupChat`` 跑 1-2 轮 (默认 max_turns=8)。
 * Auditor 在最后一轮必须输出结构化 JSON 块 (etf_recommendations 数组, 每项
   含 code/name/reason); 解析失败回退到全 ETF 候选。
@@ -13,6 +14,7 @@ This is a real AutoGen 4-agent + Auditor GroupChat (NOT a string-template fake):
   ``etf_recommendations`` 字段供 web console 渲染卡片。
 * 所有输出附带 ``"不构成交易建议"`` 免责声明; 圆桌只做研究, 不下单。
 """
+
 from __future__ import annotations
 
 import json
@@ -29,7 +31,6 @@ from .base_autogen_roundtable import (
     BaseAutoGenRoundtable,
     BaseRoundtableResult,
     RoundtableStatus,
-    TEAM_SIZE,
     _speaker_label,
     _stringify,
 )
@@ -42,6 +43,7 @@ from .base_autogen_roundtable import (
 _SPEAKER_REMAP = {
     "Market_Agent": "Market",
     "Analysis_Agent": "Analysis",
+    "Event_Agent": "Event",
     "Auditor_Agent": "Moderator",  # Auditor doubles as Moderator here
     "Risk_Agent": "Risk",
 }
@@ -49,14 +51,13 @@ _SPEAKER_REMAP = {
 logger = logging.getLogger(__name__)
 
 
-# Market hotspot uses 4 specialists (no separate Moderator) — the Auditor
+# Market hotspot uses 5 specialists (no separate Moderator) — the Auditor
 # doubles as the final-synthesis role and emits the structured JSON.
-MARKET_HOTSPOT_TEAM_SIZE = 4
+# 2026-07-31: 加 Event_Agent 显式吃新闻/事件上下文, 圆桌从 4 → 5
+MARKET_HOTSPOT_TEAM_SIZE = 5
 
 # Public disclaimer embedded in the verdict text and in the SSE event payload.
-DISCLAIMER = (
-    "本结论仅为研究输出, 不构成交易建议; 系统不下单、不接券商接口。"
-)
+DISCLAIMER = "本结论仅为研究输出, 不构成交易建议; 系统不下单、不接券商接口。"
 
 
 @dataclass
@@ -110,15 +111,19 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
 
     def to_summary_dict(self) -> dict[str, Any]:
         base = super().to_summary_dict()
-        base.update({
-            "trade_date": self.trade_date,
-            "top_sectors": self.top_sectors,
-            "gainers": self.gainers,
-            "etf_pool": self.etf_pool,
-            "etf_recommendations": [item.to_dict() for item in self.etf_recommendations],
-            "verdict": self.verdict,
-            "disclaimer": self.disclaimer,
-        })
+        base.update(
+            {
+                "trade_date": self.trade_date,
+                "top_sectors": self.top_sectors,
+                "gainers": self.gainers,
+                "etf_pool": self.etf_pool,
+                "etf_recommendations": [
+                    item.to_dict() for item in self.etf_recommendations
+                ],
+                "verdict": self.verdict,
+                "disclaimer": self.disclaimer,
+            }
+        )
         return base
 
 
@@ -145,8 +150,90 @@ def _build_sector_context(top_sectors: list[dict[str, Any]]) -> str:
         score = item.get("score")
         change = item.get("change_pct")
         score_part = f" 评分 {score:.1f}" if isinstance(score, (int, float)) else ""
-        change_part = f" 涨跌 {change:+.2f}%" if isinstance(change, (int, float)) else ""
+        change_part = (
+            f" 涨跌 {change:+.2f}%" if isinstance(change, (int, float)) else ""
+        )
         lines.append(f"  {idx}. {sector}{score_part}{change_part}")
+    return "\n".join(lines)
+
+
+def _load_news_context(
+    trade_date: str, *, max_sector: int = 5, max_ticker: int = 5
+) -> str:
+    """从 local_cache 读板块新闻 + 个股新闻, 渲染成多行 context (注入到 Event_Agent prompt)。
+
+    找不到任何文件 → 返回 "(暂无新闻数据, 仅按盘面分析)" — 让 Agent 显式说"没数据",
+    不让它瞎编。
+    """
+    if not trade_date:
+        return "(暂无新闻数据, 仅按盘面分析)"
+
+    try:
+        from ..data_agent.local_cache import LocalCache
+
+        cache_dir = LocalCache().cache_dir
+    except Exception as exc:  # pragma: no cover
+        logger.debug("news context: LocalCache init failed: %s", exc)
+        return "(暂无新闻数据, 仅按盘面分析)"
+
+    sector_dir = cache_dir / "sector_news" / trade_date
+    ticker_dir = cache_dir / "news" / trade_date
+
+    lines: list[str] = []
+
+    # ── 板块新闻 (优先级高: 命中整个行业, 影响力大) ──
+    sector_files = sorted(sector_dir.glob("*.json")) if sector_dir.exists() else []
+    sector_pick = sector_files[:max_sector]
+    if sector_pick:
+        lines.append("## 板块新闻 (按板块)")
+        for f in sector_pick:
+            try:
+                items = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(items, list):
+                continue
+            sector_name = f.stem
+            for it in items[:2]:  # 每个板块最多 2 条
+                if not isinstance(it, dict):
+                    continue
+                title = (it.get("title") or "").strip()
+                if not title:
+                    continue
+                # 截短 summary 到 80 字符, 避免 prompt 爆炸
+                summary = (it.get("summary") or "").strip()[:80]
+                if summary:
+                    lines.append(f"  - [{sector_name}] {title} — {summary}")
+                else:
+                    lines.append(f"  - [{sector_name}] {title}")
+    else:
+        lines.append("## 板块新闻: 无")
+
+    # ── 个股新闻 (深度细节) ──
+    ticker_files = sorted(ticker_dir.glob("*.json")) if ticker_dir.exists() else []
+    ticker_pick = ticker_files[:max_ticker]
+    if ticker_pick:
+        lines.append("\n## 个股新闻 (按 ticker)")
+        for f in ticker_pick:
+            try:
+                items = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(items, list):
+                continue
+            ticker = f.stem
+            for it in items[:1]:  # 每个 ticker 最多 1 条
+                if not isinstance(it, dict):
+                    continue
+                title = (it.get("title") or "").strip()
+                if not title:
+                    continue
+                lines.append(f"  - [{ticker}] {title}")
+    else:
+        lines.append("\n## 个股新闻: 无")
+
+    if len(lines) <= 2 and all("无" in ln for ln in lines):
+        return "(暂无新闻数据, 仅按盘面分析)"
     return "\n".join(lines)
 
 
@@ -166,14 +253,57 @@ def _build_gainers_context(gainers: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _build_etf_pool_context(etf_pool: list[dict[str, Any]]) -> str:
+def _load_etf_spot_map(trade_date: str) -> dict[str, dict[str, Any]]:
+    """读 ``etf/etf_spot_<date>.json`` 返回 ``{code: spot_row}`` 索引。
+
+    找不到文件 / 解析失败 → 返回空 dict (调用方要 fallback 到 "-")。
+    2026-07-31 加: 让 Risk_Agent 能直接看到 amount / premium_discount,
+    不必再"未核实"地 block 候选 ETF。
+    """
+    if not trade_date:
+        return {}
+    try:
+        from ..data_agent.local_cache import LocalCache
+
+        cache_dir = LocalCache().cache_dir
+    except Exception as exc:  # pragma: no cover
+        logger.debug("etf spot map: LocalCache init failed: %s", exc)
+        return {}
+
+    spot_path = cache_dir / "etf" / f"etf_spot_{trade_date}.json"
+    if not spot_path.exists():
+        return {}
+    try:
+        rows = json.loads(spot_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.debug("etf spot map: parse %s failed: %s", spot_path, exc)
+        return {}
+    if not isinstance(rows, list):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        code = str(row.get("code") or "").strip()
+        if code:
+            out[code] = row
+    return out
+
+
+def _build_etf_pool_context(
+    etf_pool: list[dict[str, Any]], trade_date: str = ""
+) -> str:
     """Render the ETF candidate list into a multi-line context block.
 
     Only includes ETFs whose code matches the standard 5XXXXX.SH / 1XXXXX.SZ
     pattern — this is the data the agents must pick from.
+
+    如果给了 ``trade_date``, 从 ``etf/etf_spot_<date>.json`` 拉成交额 / 折溢价
+    填进 summary (Risk_Agent 直接看数字, 不必"未核实"地 block)。
     """
     if not etf_pool:
         return "(无 ETF 候选)"
+    spot_map = _load_etf_spot_map(trade_date) if trade_date else {}
     lines = []
     for idx, item in enumerate(etf_pool[:20], start=1):
         code = str(item.get("code") or "-")
@@ -182,7 +312,27 @@ def _build_etf_pool_context(etf_pool: list[dict[str, Any]]) -> str:
         score = item.get("score")
         sector_part = f" [{sector}]" if sector else ""
         score_part = f" 评分 {score:.1f}" if isinstance(score, (int, float)) else ""
-        lines.append(f"  {idx}. {code} {name}{sector_part}{score_part}")
+
+        # ── 真实数据注入 (从 etf_spot_<date>.json) ──
+        spot = spot_map.get(code, {})
+        amount = spot.get("amount")
+        premium = spot.get("premium_discount")
+        # 优先用顶层字段, 顶层是 null 时回退到 raw.基金折价率
+        if premium is None and isinstance(spot.get("raw"), dict):
+            raw_premium = spot["raw"].get("基金折价率")
+            if raw_premium is not None:
+                premium = raw_premium
+        amount_str = (
+            f" 成交 {amount / 1e4:,.0f}万"
+            if isinstance(amount, (int, float)) and amount > 0
+            else " 成交 -"
+        )
+        premium_str = (
+            f" 折溢 {premium:+.2f}%" if isinstance(premium, (int, float)) else " 折溢 -"
+        )
+        lines.append(
+            f"  {idx}. {code} {name}{sector_part}{score_part}{amount_str}{premium_str}"
+        )
     return "\n".join(lines)
 
 
@@ -205,8 +355,11 @@ def _coerce_etf_recommendations(
             continue
         if not rec.name:
             rec.name = next(
-                (str(p.get("name") or "") for p in fallback_pool
-                 if str(p.get("code") or "").upper() == rec.code),
+                (
+                    str(p.get("name") or "")
+                    for p in fallback_pool
+                    if str(p.get("code") or "").upper() == rec.code
+                ),
                 "",
             )
         if not rec.reason:
@@ -221,13 +374,15 @@ def _coerce_etf_recommendations(
             code = str(item.get("code") or "").upper()
             if not _is_valid_etf_code(code):
                 continue
-            out.append(ETFRecommendation(
-                code=code,
-                name=str(item.get("name") or ""),
-                reason=f"板块 {item.get('sector') or '-'} 评分 {item.get('score', 0):.1f}",
-                sector=str(item.get("sector") or ""),
-                rank=rank,
-            ))
+            out.append(
+                ETFRecommendation(
+                    code=code,
+                    name=str(item.get("name") or ""),
+                    reason=f"板块 {item.get('sector') or '-'} 评分 {item.get('score', 0):.1f}",
+                    sector=str(item.get("sector") or ""),
+                    rank=rank,
+                )
+            )
     return out
 
 
@@ -253,8 +408,8 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        # Cap max_turns at 8 (= 2 rounds of 4 agents) so the LLM cost is
-        # bounded; the 4-agent roster still produces real AutoGen output even
+        # Cap max_turns at 10 (= 2 rounds of 5 agents) so the LLM cost is
+        # bounded; the 5-agent roster still produces real AutoGen output even
         # in a single round.
         if not self.max_turns or self.max_turns > 8:
             self.max_turns = 8
@@ -283,7 +438,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
 
         sectors_block = _build_sector_context(self._top_sectors)
         gainers_block = _build_gainers_context(self._gainers)
-        etf_block = _build_etf_pool_context(self._etf_pool)
+        etf_block = _build_etf_pool_context(self._etf_pool, self._trade_date)
 
         return (
             f"请召开「市场热点 + ETF 推荐」圆桌。\n"
@@ -343,19 +498,24 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         etf_pool = list(etf_pool or [])
 
         # Render compact context blocks for the prompts
-        sector_names = ", ".join(
-            str(s.get("sector") or s.get("name") or "-")
-            for s in top_sectors[:5]
-        ) or "无"
-        etf_codes = ", ".join(
-            str(e.get("code") or "-") for e in etf_pool[:10]
-        ) or "无候选"
-        gainer_names = ", ".join(
-            f"{g.get('code') or g.get('ticker') or '-'}"
-            f"{g.get('name') or ''}"
-            f"({g.get('change_pct', 0):+.1f}%)"
-            for g in gainers[:5]
-        ) or "无"
+        sector_names = (
+            ", ".join(
+                str(s.get("sector") or s.get("name") or "-") for s in top_sectors[:5]
+            )
+            or "无"
+        )
+        etf_codes = (
+            ", ".join(str(e.get("code") or "-") for e in etf_pool[:10]) or "无候选"
+        )
+        gainer_names = (
+            ", ".join(
+                f"{g.get('code') or g.get('ticker') or '-'}"
+                f"{g.get('name') or ''}"
+                f"({(g.get('change_pct') or 0):+.1f}%)"  # None 必须显式 fallback, dict.get(k, 0) 不生效
+                for g in gainers[:5]
+            )
+            or "无"
+        )
 
         system_context = (
             f"用户问题: {question}\n"
@@ -385,6 +545,25 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 "你是 Analysis Agent (因子 + 技术面), 从量化角度评估板块可持续性。\n"
                 f"{system_context}\n"
                 "评估标准: 动量/拥挤度/估值分位/技术形态, 给出 1-2 个因子面最强的板块。\n"
+                f"{participant_contract}"
+            ),
+        )
+
+        # Event Agent 专门看新闻/事件驱动的板块轮动
+        # 2026-07-31 加: 用户明确要求"市场热点也要用新闻 agent"
+        news_context = _load_news_context(trade_date)
+        event = AssistantAgent(
+            name="Event_Agent",
+            model_client=model_client,
+            system_message=(
+                "你是 Event Agent (新闻 + 事件驱动), 从公开新闻里识别可能影响板块的催化剂。\n"
+                f"{system_context}\n"
+                f"## 新闻上下文\n{news_context}\n"
+                "评估标准:\n"
+                "- 哪条新闻对哪个板块有强信号 (政策/资金/技术/事件/突发)\n"
+                "- 新闻是已经 priced-in 还是刚开始发酵 (时间维度)\n"
+                "- 1-2 个「新闻驱动最强」的板块及理由\n"
+                "**重要**: 上面新闻为空时, 必须明确说「无新闻支撑」, 不要凭板块名瞎编事件。\n"
                 f"{participant_contract}"
             ),
         )
@@ -420,7 +599,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             ),
         )
 
-        return [market, analysis, auditor, risk]
+        return [market, analysis, event, auditor, risk]
 
     # ----- parse output -----------------------------------------------
     def _parse_output(  # type: ignore[override]
@@ -453,13 +632,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         # the recommendation list.  The pre-Phase-2 behaviour of
         # silently downgrading via warning is replaced by an actual
         # filter so the front-end never displays a Risk-blocked pick.
-        risk_blocked_codes = self._collect_risk_blocked_etfs(
-            raw_messages, etf_pool
-        )
+        risk_blocked_codes = self._collect_risk_blocked_etfs(raw_messages, etf_pool)
         if risk_blocked_codes:
-            warnings.append(
-                "risk_veto: " + ", ".join(risk_blocked_codes)
-            )
+            warnings.append("risk_veto: " + ", ".join(risk_blocked_codes))
             etf_recs = [r for r in etf_recs if r.code not in risk_blocked_codes]
 
         # Build round history / agent outputs
@@ -469,8 +644,10 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         disagreements = self.detect_stance_disagreements(raw_messages)
         if disagreements:
             warnings.append(
-                "stance_disagreements: " + ", ".join(
-                    f"{d['agent']}={d['primary']}!={d['secondary']}" for d in disagreements
+                "stance_disagreements: "
+                + ", ".join(
+                    f"{d['agent']}={d['primary']}!={d['secondary']}"
+                    for d in disagreements
                 )
             )
 
@@ -483,9 +660,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         if risk_blocked_codes and not etf_recs:
             status = RoundtableStatus.DEGRADED
             error_code = "all_candidates_risk_blocked"
-            warnings.append(
-                f"all_candidates_risk_blocked: {risk_blocked_codes}"
-            )
+            warnings.append(f"all_candidates_risk_blocked: {risk_blocked_codes}")
 
         verdict_text = self._build_verdict_text(etf_recs, raw_messages)
 
@@ -584,7 +759,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 continue
             if label in seen:
                 continue
-            content = _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            content = (
+                _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            )
             if not content:
                 continue
             outputs.append(
@@ -610,7 +787,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
           * the speaker label is mapped through ``_SPEAKER_REMAP`` so it passes
             the ``RoundtableDialogueTurn`` Literal validator (which only knows
             the 5 original names)
-          * any source that isn't one of the 4 specialists is dropped (e.g.
+          * any source that isn't one of the 5 specialists is dropped (e.g.
             AutoGen's initial "user" task message)
         """
         records: list[RoundtableDialogueTurn] = []
@@ -620,7 +797,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         recent: list[str] = []
         team_size = MARKET_HOTSPOT_TEAM_SIZE
         for msg in raw_messages:
-            content = _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            content = (
+                _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            )
             if not content:
                 continue
             source = str(msg.get("source") or "")

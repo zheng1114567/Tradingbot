@@ -17,6 +17,7 @@ Design notes
 * Every rejection emits a structured error so the front-end can render a
   useful message rather than a bare 429/401.
 """
+
 from __future__ import annotations
 
 import os
@@ -24,7 +25,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
 
 
 # ----- Auth token verification --------------------------------------------
@@ -132,7 +133,9 @@ class RateLimiter:
             return "rt"
         return "default"
 
-    def check(self, ip: str, path: str, now: float | None = None) -> tuple[bool, int, str]:
+    def check(
+        self, ip: str, path: str, now: float | None = None
+    ) -> tuple[bool, int, str]:
         """Return ``(ok, retry_after_seconds, family)``.
 
         The first call from an IP primes the bucket; subsequent calls

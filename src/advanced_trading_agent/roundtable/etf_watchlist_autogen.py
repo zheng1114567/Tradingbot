@@ -17,7 +17,10 @@ from ..data_agent.etf_watchlist import (
     RoundtableDialogueTurn,
     SectorCandidatePayload,
 )
-from ..llm.client import openai_compatible_model_info, resolve_openai_compatible_settings
+from ..llm.client import (
+    openai_compatible_model_info,
+    resolve_openai_compatible_settings,
+)
 from .base_autogen_roundtable import BaseAutoGenRoundtable
 
 logger = logging.getLogger(__name__)
@@ -61,7 +64,7 @@ def _try_parse_json_block(text: str) -> dict[str, Any] | None:
             if depth > 0:
                 depth -= 1
                 if depth == 0 and start != -1:
-                    candidates.append(cleaned[start:idx + 1])
+                    candidates.append(cleaned[start : idx + 1])
                     start = -1
     for candidate in sorted(candidates, key=len, reverse=True):
         try:
@@ -94,8 +97,12 @@ class ETFWatchlistAutoGenResult:
             "provider": self.provider,
             "mode": self.mode,
             "backtest_used": False,
-            "agent_outputs": [item.model_dump(mode="json") for item in self.agent_outputs],
-            "dialogue_records": [item.model_dump(mode="json") for item in self.dialogue_records],
+            "agent_outputs": [
+                item.model_dump(mode="json") for item in self.agent_outputs
+            ],
+            "dialogue_records": [
+                item.model_dump(mode="json") for item in self.dialogue_records
+            ],
             "round_history": self.round_history,
             "summary": self.summary,
             "raw_messages": self.raw_messages,
@@ -118,12 +125,19 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         timeout_seconds: float | None = None,
         max_turns: int | None = None,
     ) -> None:
-        super().__init__(provider=provider, model=model, timeout_seconds=timeout_seconds, max_turns=max_turns)
+        super().__init__(
+            provider=provider,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_turns=max_turns,
+        )
         cfg = config.get_all()
         self.provider = provider or cfg.get("llm_provider", "deepseek")
         self.model = model or cfg.get("deep_think_llm", "deepseek-chat")
         self.timeout_seconds = (
-            timeout_seconds if timeout_seconds is not None else cfg.get("autogen_timeout", 120.0)
+            timeout_seconds
+            if timeout_seconds is not None
+            else cfg.get("autogen_timeout", 120.0)
         )
         self.max_turns = max_turns or cfg.get("autogen_max_turns", 20)
 
@@ -144,7 +158,9 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
             loop = None
 
         if loop and loop.is_running():
-            raise RuntimeError("ETF AutoGen roundtable cannot run inside an active event loop")
+            raise RuntimeError(
+                "ETF AutoGen roundtable cannot run inside an active event loop"
+            )
 
         return asyncio.run(
             self._run_autogen_roundtable(
@@ -165,16 +181,19 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         if not candidates:
             return ETFWatchlistAutoGenResult(summary="没有可进入圆桌的 ETF 板块候选。")
 
-        from autogen_agentchat.agents import AssistantAgent
         from autogen_agentchat.teams import RoundRobinGroupChat
-        from autogen_ext.models.openai import OpenAIChatCompletionClient
 
         logging.getLogger("autogen_core").setLevel(logging.WARNING)
         logging.getLogger("autogen_core.events").setLevel(logging.WARNING)
         logging.getLogger("autogen_agentchat").setLevel(logging.WARNING)
 
         model_client = self._build_model_client()
-        agents = self._build_agents(model_client, trade_date, candidates)
+        agents = self._build_agents(
+            model_client,
+            trade_date,
+            candidates,
+            max_final_decisions=max_final_decisions,
+        )
         team = RoundRobinGroupChat(agents, max_turns=self.max_turns)
 
         raw_messages: list[dict[str, Any]] = []
@@ -190,24 +209,31 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
 
         return self._parse_output(raw_messages, candidates, max_final_decisions)
 
-    def _build_model_client(self) -> OpenAIChatCompletionClient:
+    def _build_model_client(self) -> Any:
         """Create an OpenAI-compatible model client for AutoGen."""
+        from autogen_ext.models.openai import OpenAIChatCompletionClient
+
         settings = resolve_openai_compatible_settings(self.provider)
         model_info = openai_compatible_model_info(settings["base_url"])
         return OpenAIChatCompletionClient(
             model=self.model,
             base_url=settings["base_url"],
-            api_key=settings.get("api_key") or os.environ.get(settings.get("api_key_env", "")),
+            api_key=settings.get("api_key")
+            or os.environ.get(settings.get("api_key_env", "")),
             model_info=model_info,
         )
 
     def _build_agents(
         self,
-        model_client: OpenAIChatCompletionClient,
+        model_client: Any,
         trade_date: str,
         candidates: list[SectorCandidatePayload],
-    ) -> list[AssistantAgent]:
+        *,
+        max_final_decisions: int = 3,
+    ) -> list[Any]:
         """Build the four specialist agents plus moderator."""
+        from autogen_agentchat.agents import AssistantAgent
+
         candidate_summary = "\n\n".join(
             f"## 候选 {i + 1}: {c.sector}\n"
             f"  热度排名: {c.hot_rank}\n"
@@ -292,7 +318,8 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         candidates = kwargs.get("candidates", []) or []
         max_final = int(kwargs.get("max_final_decisions", 3) or 3)
         return self._build_direct_json_task(
-            trade_date=trade_date, candidates=candidates,
+            trade_date=trade_date,
+            candidates=candidates,
             max_final_decisions=max_final,
         )
 
@@ -327,15 +354,16 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         final_decisions: list[dict[str, Any]] = []
         excluded_by_roundtable: list[dict[str, Any]] = []
         moderator_messages = [
-            m for m in raw_messages
-            if m.get("source") == "System_Moderator" and isinstance(m.get("content"), str)
+            m
+            for m in raw_messages
+            if m.get("source") == "System_Moderator"
+            and isinstance(m.get("content"), str)
         ]
         for msg in moderator_messages[-3:]:
             content: str = msg.get("content", "")
             for candidate in self._json_object_candidates(content):
                 sector_name = candidate.get("sector", "").strip()
                 action = candidate.get("action", "").strip().lower()
-                matched = [c for c in candidates if c.sector == sector_name]
                 entry = {
                     "sector": sector_name,
                     "action": action,
@@ -379,6 +407,7 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         identical event shape (``ts`` / ``model`` / ``latency_ms``).
         """
         import time as _time
+
         now = _time.time()
         if agent_started_at is None:
             agent_started_at = {}
@@ -403,7 +432,9 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         for agent in team_agents or []:
             name = getattr(agent, "name", "")
             if name and name == source:
-                client = getattr(agent, "model_client", None) or getattr(agent, "_model_client", None)
+                client = getattr(agent, "model_client", None) or getattr(
+                    agent, "_model_client", None
+                )
                 model = str(getattr(client, "model", "") or "")
                 break
         prev = agent_started_at.get(source, now)
@@ -433,11 +464,7 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         per-message summary used by the older tests.
         """
         candidates = candidates or []
-        primary_sector = (
-            getattr(candidates[0], "sector_name", "")
-            if candidates
-            else ""
-        )
+        primary_sector = getattr(candidates[0], "sector_name", "") if candidates else ""
         if not primary_sector and candidates and isinstance(candidates[0], dict):
             primary_sector = candidates[0].get("sector_name", "")
 
@@ -458,7 +485,8 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
             content = str(msg.get("content", "") or "")
             parsed = _try_parse_json_block(content)
             if parsed and any(
-                k in parsed for k in ("agent_outputs", "dialogue_records", "final_decisions")
+                k in parsed
+                for k in ("agent_outputs", "dialogue_records", "final_decisions")
             ):
                 moderator_payload = parsed
                 break
@@ -468,9 +496,7 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
                 if not isinstance(item, dict):
                     continue
                 try:
-                    agent_outputs.append(
-                        RoundtableAgentOutput.model_validate(item)
-                    )
+                    agent_outputs.append(RoundtableAgentOutput.model_validate(item))
                 except Exception:
                     # Fall back to a hand-coerced entry so we still surface
                     # the speaker even if the schema drifted.
@@ -491,12 +517,16 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
                 if not isinstance(turn, dict):
                     continue
                 try:
-                    dialogue.append(
-                        RoundtableDialogueTurn.model_validate(turn)
-                    )
+                    dialogue.append(RoundtableDialogueTurn.model_validate(turn))
                 except Exception:
                     speaker = str(turn.get("speaker", "Market"))
-                    if speaker not in {"Moderator", "Market", "Event", "Analysis", "Risk"}:
+                    if speaker not in {
+                        "Moderator",
+                        "Market",
+                        "Event",
+                        "Analysis",
+                        "Risk",
+                    }:
                         speaker = "Market"
                     dialogue.append(
                         RoundtableDialogueTurn(
@@ -531,7 +561,13 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
             if speaker_label not in seen_speakers and content:
                 # Best-effort fallback dialogue entry so the chat log is
                 # never empty even when the JSON block was absent.
-                if speaker_label in {"Moderator", "Market", "Event", "Analysis", "Risk"}:
+                if speaker_label in {
+                    "Moderator",
+                    "Market",
+                    "Event",
+                    "Analysis",
+                    "Risk",
+                }:
                     dialogue.append(
                         RoundtableDialogueTurn(
                             round=1,
@@ -545,11 +581,19 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
             if source and source != "System_Moderator":
                 # Only add an agent_output if the structured JSON didn't
                 # already include one for this speaker.
-                speaker = speaker_label if speaker_label in {"Market", "Event", "Analysis", "Risk"} else "Market"
+                speaker = (
+                    speaker_label
+                    if speaker_label in {"Market", "Event", "Analysis", "Risk"}
+                    else "Market"
+                )
                 if not any(a.agent == speaker for a in agent_outputs):
-                    stance = "support" if any(
-                        tok in content for tok in ("支持", "保留", "看好", "入选")
-                    ) else "caution"
+                    stance = (
+                        "support"
+                        if any(
+                            tok in content for tok in ("支持", "保留", "看好", "入选")
+                        )
+                        else "caution"
+                    )
                     agent_outputs.append(
                         RoundtableAgentOutput(
                             agent=speaker,  # type: ignore[arg-type]
@@ -606,8 +650,14 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         """
         candidate_lines = []
         for idx, c in enumerate(candidates, start=1):
-            name = getattr(c, "sector_name", "") or (c.get("sector_name", "") if isinstance(c, dict) else "")
-            score = getattr(c, "pre_score", None) if not isinstance(c, dict) else c.get("pre_score")
+            name = getattr(c, "sector_name", "") or (
+                c.get("sector_name", "") if isinstance(c, dict) else ""
+            )
+            score = (
+                getattr(c, "pre_score", None)
+                if not isinstance(c, dict)
+                else c.get("pre_score")
+            )
             candidate_lines.append(f"{idx}. {name} 评分 {score}")
         candidate_block = "\n".join(candidate_lines) or "（无候选）"
         return (
@@ -662,7 +712,7 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         objections = []
         for marker in ("风险", "担忧", "不足", "问题", "注意"):
             if marker in content:
-                for sentence in re.split(r'[。！？\n]', content):
+                for sentence in re.split(r"[。！？\n]", content):
                     if marker in sentence:
                         s = sentence.strip()
                         if s and len(s) > 4:
@@ -695,17 +745,23 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
             display = _AGENT_SPEAKERS.get(source, source)
             if display in seen:
                 continue
-            content = ETFWatchlistAutoGenRoundtable._stringify_content(msg.get("content", ""))
+            content = ETFWatchlistAutoGenRoundtable._stringify_content(
+                msg.get("content", "")
+            )
             if not content:
                 continue
             stance = ETFWatchlistAutoGenRoundtable._infer_stance(content)
-            outputs.append(RoundtableAgentOutput(
-                agent=display,
-                stance=stance,
-                summary=content[:300],
-                objections=ETFWatchlistAutoGenRoundtable._extract_objections(content),
-                evidence_keys=[],
-            ))
+            outputs.append(
+                RoundtableAgentOutput(
+                    agent=display,
+                    stance=stance,
+                    summary=content[:300],
+                    objections=ETFWatchlistAutoGenRoundtable._extract_objections(
+                        content
+                    ),
+                    evidence_keys=[],
+                )
+            )
             seen.add(display)
         return outputs
 
@@ -717,12 +773,16 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         records: list[RoundtableDialogueTurn] = []
         for idx, msg in enumerate(raw_messages, start=1):
             source = msg.get("source", "")
-            content = ETFWatchlistAutoGenRoundtable._stringify_content(msg.get("content", ""))
+            content = ETFWatchlistAutoGenRoundtable._stringify_content(
+                msg.get("content", "")
+            )
             if not content:
                 continue
-            records.append(RoundtableDialogueTurn(
-                turn=idx,
-                agent=_AGENT_SPEAKERS.get(source, source),
-                content=content[:500],
-            ))
+            records.append(
+                RoundtableDialogueTurn(
+                    turn=idx,
+                    agent=_AGENT_SPEAKERS.get(source, source),
+                    content=content[:500],
+                )
+            )
         return records

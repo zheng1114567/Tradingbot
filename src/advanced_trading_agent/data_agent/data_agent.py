@@ -7,6 +7,7 @@ The agent records each stage of a data run:
 4. structured data processing
 5. final layered response
 """
+
 from __future__ import annotations
 
 import logging
@@ -79,9 +80,13 @@ def _parse_financial_value(value: Any) -> float | None:
         return None
 
 
-def _records_from_frame(df: pd.DataFrame, limit: int | None = None) -> list[dict[str, Any]]:
+def _records_from_frame(
+    df: pd.DataFrame, limit: int | None = None
+) -> list[dict[str, Any]]:
     frame = df if limit is None else df.tail(limit)
-    return json.loads(frame.to_json(orient="records", force_ascii=False, date_format="iso"))
+    return json.loads(
+        frame.to_json(orient="records", force_ascii=False, date_format="iso")
+    )
 
 
 def _json_default(value: Any) -> Any:
@@ -98,7 +103,9 @@ def _json_default(value: Any) -> Any:
             return None
     except (TypeError, ValueError):
         pass
-    raise TypeError(f"Object of type {value.__class__.__name__} is not JSON serializable")
+    raise TypeError(
+        f"Object of type {value.__class__.__name__} is not JSON serializable"
+    )
 
 
 @dataclass
@@ -128,7 +135,9 @@ class DataAgentRun:
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["artifacts"] = {k: asdict(v) for k, v in self.artifacts.items()}
-        return json.loads(json.dumps(payload, ensure_ascii=False, default=_json_default))
+        return json.loads(
+            json.dumps(payload, ensure_ascii=False, default=_json_default)
+        )
 
 
 class DataAgent:
@@ -209,17 +218,26 @@ class DataAgent:
         audit_trail: list[dict[str, Any]] = []
         errors: list[dict[str, Any]] = []
 
-        audit_trail.append(audit_event("data", f"开始数据收集: {request.ticker}", detail={"trade_date": request.normalized_trade_date()}))
+        audit_trail.append(
+            audit_event(
+                "data",
+                f"开始数据收集: {request.ticker}",
+                detail={"trade_date": request.normalized_trade_date()},
+            )
+        )
 
         plan_payload: dict[str, Any] | None = None
         if request.use_react_planner:
             request, plan = self._planner.plan(request)
             plan_payload = plan.to_dict()
-            artifacts["planner"] = self._write_json(run_dir / "00_planner" / "plan.json", {
-                "stage": "planner",
-                "created_at": _utc_now(),
-                "plan": plan_payload,
-            })
+            artifacts["planner"] = self._write_json(
+                run_dir / "00_planner" / "plan.json",
+                {
+                    "stage": "planner",
+                    "created_at": _utc_now(),
+                    "plan": plan_payload,
+                },
+            )
 
         input_payload = {
             "stage": "input",
@@ -241,53 +259,112 @@ class DataAgent:
                 },
             },
         }
-        artifacts["input"] = self._write_json(run_dir / "01_input" / "request.json", input_payload)
+        artifacts["input"] = self._write_json(
+            run_dir / "01_input" / "request.json", input_payload
+        )
 
         # --- Scan-owned collection and cleaning with error recovery ---
         try:
             if scan_package is not None:
-                scan_package = self._adopt_scan_package(scan_package, request, manifest, route_trace)
+                scan_package = self._adopt_scan_package(
+                    scan_package, request, manifest, route_trace
+                )
             elif raw_data is not None:
-                scan_package = self._package_from_scan_raw(raw_data, request, manifest, route_trace)
+                scan_package = self._package_from_scan_raw(
+                    raw_data, request, manifest, route_trace
+                )
             else:
-                scan_package = self._collect_scan_package(request, manifest, route_trace)
+                scan_package = self._collect_scan_package(
+                    request, manifest, route_trace
+                )
             raw_payload = scan_package.raw_payload
             cleaned_payload = scan_package.cleaned_payload
-            artifacts["raw"] = self._write_json(run_dir / "02_raw" / "raw_data.json", raw_payload)
-            artifacts["cleaned"] = self._write_json(run_dir / "03_cleaned" / "cleaned_data.json", cleaned_payload)
+            artifacts["raw"] = self._write_json(
+                run_dir / "02_raw" / "raw_data.json", raw_payload
+            )
+            artifacts["cleaned"] = self._write_json(
+                run_dir / "03_cleaned" / "cleaned_data.json", cleaned_payload
+            )
         except Exception as exc:
             logger.error("Scan input preparation failed: %s", exc)
-            audit_trail.append(audit_event("data", f"Scan 数据准备失败: {exc}", level="error", detail={"stage": "scan_input"}))
+            audit_trail.append(
+                audit_event(
+                    "data",
+                    f"Scan 数据准备失败: {exc}",
+                    level="error",
+                    detail={"stage": "scan_input"},
+                )
+            )
             errors.append({"stage": "scan_input", "error": str(exc)})
             raw_payload = {"stage": "raw", "created_at": _utc_now(), "error": str(exc)}
-            cleaned_payload = {"stage": "cleaned", "created_at": _utc_now(), "error": str(exc)}
+            cleaned_payload = {
+                "stage": "cleaned",
+                "created_at": _utc_now(),
+                "error": str(exc),
+            }
 
         # --- Build collection summary ---
         vendor_health = self._summarize_vendor_health(route_trace)
-        collection_summary = build_data_collection_summary(raw_payload, vendor_health, route_trace)
-        audit_trail.append(audit_event("data", f"数据收集完成: {collection_summary.get('categories_with_data', 0)}/{collection_summary.get('total_categories', 0)} 类数据获取成功",
-                                       detail={"failed": collection_summary.get('categories_failed', 0), "empty": collection_summary.get('categories_empty', 0)}))
+        collection_summary = build_data_collection_summary(
+            raw_payload, vendor_health, route_trace
+        )
+        audit_trail.append(
+            audit_event(
+                "data",
+                f"数据收集完成: {collection_summary.get('categories_with_data', 0)}/{collection_summary.get('total_categories', 0)} 类数据获取成功",
+                detail={
+                    "failed": collection_summary.get("categories_failed", 0),
+                    "empty": collection_summary.get("categories_empty", 0),
+                },
+            )
+        )
 
         if collection_summary.get("categories_failed", 0) > 0:
             for key, cat in collection_summary.get("categories", {}).items():
                 if cat["status"] == "error":
-                    audit_trail.append(audit_event("data", f"{cat['label']} 获取失败: {cat.get('error', 'unknown')}", level="warning"))
+                    audit_trail.append(
+                        audit_event(
+                            "data",
+                            f"{cat['label']} 获取失败: {cat.get('error', 'unknown')}",
+                            level="warning",
+                        )
+                    )
 
         # --- Process with error recovery ---
         try:
-            analysis_payload = self._analyze(cleaned_payload, request, route_trace=route_trace)
+            analysis_payload = self._analyze(
+                cleaned_payload, request, route_trace=route_trace
+            )
             artifacts["analysis"] = self._write_json(
                 run_dir / "04_analysis" / "analysis_data.json",
                 analysis_payload,
             )
-            audit_trail.append(audit_event("data", "因子计算与事件分析完成",
-                                           detail={"factor_count": len(analysis_payload.get("factors", {}).get("records", [])),
-                                                   "event_count": len(analysis_payload.get("events", {}).get("records", []))}))
+            audit_trail.append(
+                audit_event(
+                    "data",
+                    "因子计算与事件分析完成",
+                    detail={
+                        "factor_count": len(
+                            analysis_payload.get("factors", {}).get("records", [])
+                        ),
+                        "event_count": len(
+                            analysis_payload.get("events", {}).get("records", [])
+                        ),
+                    },
+                )
+            )
         except Exception as exc:
             logger.error("Analysis failed: %s", exc)
-            audit_trail.append(audit_event("data", f"分析阶段失败: {exc}", level="error"))
+            audit_trail.append(
+                audit_event("data", f"分析阶段失败: {exc}", level="error")
+            )
             errors.append({"stage": "analysis", "error": str(exc)})
-            analysis_payload = {"stage": "analysis", "created_at": _utc_now(), "error": str(exc), "agent_payload": {}}
+            analysis_payload = {
+                "stage": "analysis",
+                "created_at": _utc_now(),
+                "error": str(exc),
+                "agent_payload": {},
+            }
 
         artifacts["news_events"] = self._write_json(
             run_dir / "04_analysis" / "news_events.json",
@@ -308,7 +385,13 @@ class DataAgent:
         )
 
         if errors:
-            audit_trail.append(audit_event("data", f"数据流水线完成，{len(errors)} 个阶段出错", level="warning" if len(errors) < 3 else "error"))
+            audit_trail.append(
+                audit_event(
+                    "data",
+                    f"数据流水线完成，{len(errors)} 个阶段出错",
+                    level="warning" if len(errors) < 3 else "error",
+                )
+            )
         else:
             audit_trail.append(audit_event("data", "数据流水线全部完成", level="info"))
 
@@ -329,7 +412,9 @@ class DataAgent:
             "audit_trail": audit_trail,
             "errors": errors,
         }
-        artifacts["final"] = self._write_json(run_dir / "06_final" / "response.json", final_payload)
+        artifacts["final"] = self._write_json(
+            run_dir / "06_final" / "response.json", final_payload
+        )
 
         return DataAgentRun(
             run_id=run_dir.name,
@@ -347,11 +432,15 @@ class DataAgent:
         ticker = _safe_path_part(request.ticker.replace(".", "_"), "unknown_ticker")
         trade_date = _safe_path_part(request.normalized_trade_date(), "unknown_date")
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        run_dir = self._results_dir / "data_agent_runs" / f"{trade_date}_{ticker}_{timestamp}"
+        run_dir = (
+            self._results_dir / "data_agent_runs" / f"{trade_date}_{ticker}_{timestamp}"
+        )
         run_dir.mkdir(parents=True, exist_ok=True)
         return run_dir
 
-    def _apply_stock_profile(self, request: DataAgentRequest) -> tuple[DataAgentRequest, dict[str, Any]]:
+    def _apply_stock_profile(
+        self, request: DataAgentRequest
+    ) -> tuple[DataAgentRequest, dict[str, Any]]:
         profile = self._profile_resolver.resolve(request.ticker)
         updates: dict[str, Any] = {}
         applied_fields: list[str] = []
@@ -407,7 +496,9 @@ class DataAgent:
     ) -> ScanDataPackage:
         if scan_package.route_trace and scan_package.route_trace is not route_trace:
             route_trace.extend(scan_package.route_trace)
-        raw_payload = self._adopt_raw(scan_package.raw_payload, request, manifest, route_trace)
+        raw_payload = self._adopt_raw(
+            scan_package.raw_payload, request, manifest, route_trace
+        )
         return ScanDataPackage(
             raw_payload=raw_payload,
             cleaned_payload=scan_package.cleaned_payload,
@@ -422,7 +513,9 @@ class DataAgent:
     ) -> ScanDataPackage:
         scanner = self._scanner_for_collection()
         scan_package = scanner.collect_data_agent_package(request, route_trace)
-        raw_payload = self._adopt_raw(scan_package.raw_payload, request, manifest, route_trace)
+        raw_payload = self._adopt_raw(
+            scan_package.raw_payload, request, manifest, route_trace
+        )
         return ScanDataPackage(
             raw_payload=raw_payload,
             cleaned_payload=MarketScanner.clean_data_agent_raw(raw_payload),
@@ -465,7 +558,9 @@ class DataAgent:
         if not isinstance(sector_records, list):
             sector_records = []
         limit_up_summary = cleaned_payload.get("limit_up_summary", {})
-        dragon_tiger_records = cleaned_payload.get("dragon_tiger", {}).get("records", [])
+        dragon_tiger_records = cleaned_payload.get("dragon_tiger", {}).get(
+            "records", []
+        )
         if not isinstance(dragon_tiger_records, list):
             dragon_tiger_records = []
         market_breadth = cleaned_payload.get("market_breadth", {})
@@ -479,9 +574,13 @@ class DataAgent:
         try:
             news_filter = self._filter_news_with_llm(news_records, request)
         except Exception as exc:
-            logger.warning("News filtering failed; using deterministic fallback: %s", exc)
+            logger.warning(
+                "News filtering failed; using deterministic fallback: %s", exc
+            )
             processing_errors.append({"stage": "news_filter", "error": str(exc)})
-            fallback_records = self._filter_news_deterministically(news_records, request)
+            fallback_records = self._filter_news_deterministically(
+                news_records, request
+            )
             news_filter = {
                 "records": fallback_records,
                 "trace": {
@@ -492,13 +591,17 @@ class DataAgent:
                 },
             }
         try:
-            event_records = self._build_event_records(news_filter.get("records", []), request)
+            event_records = self._build_event_records(
+                news_filter.get("records", []), request
+            )
         except Exception as exc:
             logger.warning("Event record building failed: %s", exc)
             processing_errors.append({"stage": "event_records", "error": str(exc)})
             event_records = []
         try:
-            capital_summary = self._summarize_capital(cleaned_payload.get("capital_flow", {}).get("records", []))
+            capital_summary = self._summarize_capital(
+                cleaned_payload.get("capital_flow", {}).get("records", [])
+            )
         except Exception as exc:
             logger.warning("Capital summary failed: %s", exc)
             processing_errors.append({"stage": "capital_summary", "error": str(exc)})
@@ -514,7 +617,9 @@ class DataAgent:
 
         if not daily_df.empty:
             if "trade_date" in daily_df.columns:
-                daily_df["trade_date"] = pd.to_datetime(daily_df["trade_date"], errors="coerce")
+                daily_df["trade_date"] = pd.to_datetime(
+                    daily_df["trade_date"], errors="coerce"
+                )
                 daily_df = daily_df.sort_values("trade_date")
             latest = daily_df.iloc[-1].to_dict()
             summary.update(
@@ -536,18 +641,28 @@ class DataAgent:
                     )
                 )
                 factor_df = factor_df.replace([np.inf, -np.inf], np.nan)
-                factor_records = _records_from_frame(factor_df, limit=request.max_return_records)
+                factor_records = _records_from_frame(
+                    factor_df, limit=request.max_return_records
+                )
             except Exception as exc:
                 logger.warning("Factor calculation failed: %s", exc)
-                processing_errors.append({"stage": "factor_calculation", "error": str(exc)})
+                processing_errors.append(
+                    {"stage": "factor_calculation", "error": str(exc)}
+                )
                 factor_records = []
 
         try:
             market_summary = self._summarize_market(
                 market_df,
-                limit_up_summary=limit_up_summary if isinstance(limit_up_summary, dict) else {},
-                dragon_tiger_records=dragon_tiger_records if isinstance(dragon_tiger_records, list) else [],
-                market_breadth=market_breadth if isinstance(market_breadth, dict) else {},
+                limit_up_summary=limit_up_summary
+                if isinstance(limit_up_summary, dict)
+                else {},
+                dragon_tiger_records=dragon_tiger_records
+                if isinstance(dragon_tiger_records, list)
+                else [],
+                market_breadth=market_breadth
+                if isinstance(market_breadth, dict)
+                else {},
             )
         except Exception as exc:
             logger.warning("Market summary failed: %s", exc)
@@ -578,7 +693,9 @@ class DataAgent:
         }
         risk_summary = self._summarize_risk(
             cleaned_payload.get("risk", {}),
-            latest=summary.get("latest") if isinstance(summary.get("latest"), dict) else {},
+            latest=summary.get("latest")
+            if isinstance(summary.get("latest"), dict)
+            else {},
         )
         tier1, tier2 = self._build_agent_payload(
             request=request,
@@ -603,13 +720,17 @@ class DataAgent:
 
         # Optional LLM data quality review. API/CLI rules mode must remain
         # deterministic unless callers explicitly opt into model calls.
-        review = self._llm_review_data(tier1, tier2, request) if request.use_llm_data_review else {
-            "ok": True,
-            "issues": [],
-            "confidence": 0.5,
-            "mode": "skipped",
-            "reason": "LLM data review disabled",
-        }
+        review = (
+            self._llm_review_data(tier1, tier2, request)
+            if request.use_llm_data_review
+            else {
+                "ok": True,
+                "issues": [],
+                "confidence": 0.5,
+                "mode": "skipped",
+                "reason": "LLM data review disabled",
+            }
+        )
 
         return {
             "stage": "analysis",
@@ -665,8 +786,14 @@ class DataAgent:
                 "events_count": len(events),
                 "factors": {
                     k: latest_factor.get(k)
-                    for k in ["roe", "profit_growth", "revenue_growth", "pe",
-                              "momentum_20d", "composite_score"]
+                    for k in [
+                        "roe",
+                        "profit_growth",
+                        "revenue_growth",
+                        "pe",
+                        "momentum_20d",
+                        "composite_score",
+                    ]
                     if latest_factor.get(k) is not None
                 },
                 "event_directions": [e.get("direction") for e in events[:5]],
@@ -684,11 +811,13 @@ class DataAgent:
             prompt = json.dumps(summary, ensure_ascii=False, indent=2)
             response = llm.chat(
                 [
-                    ("system",
-                     "你是量化数据管道的质量审查员。检查以下数据摘要，找出异常或矛盾之处。"
-                     "关注：因子值是否在合理范围、板块匹配是否可信、事件方向是否一致。"
-                     "只返回 JSON：{\"ok\": true/false, \"issues\": [\"问题描述\"], \"confidence\": 0-1}。"
-                     "如果没有问题，ok=true, issues=[]。50字以内。"),
+                    (
+                        "system",
+                        "你是量化数据管道的质量审查员。检查以下数据摘要，找出异常或矛盾之处。"
+                        "关注：因子值是否在合理范围、板块匹配是否可信、事件方向是否一致。"
+                        '只返回 JSON：{"ok": true/false, "issues": ["问题描述"], "confidence": 0-1}。'
+                        "如果没有问题，ok=true, issues=[]。50字以内。",
+                    ),
                     ("human", prompt),
                 ],
                 temperature=0,
@@ -729,7 +858,9 @@ class DataAgent:
                 "breadth_sample_size": int(market_breadth.get("sample_size", 0) or 0),
             }
         if "trade_date" in market_df.columns:
-            market_df["trade_date"] = pd.to_datetime(market_df["trade_date"], errors="coerce")
+            market_df["trade_date"] = pd.to_datetime(
+                market_df["trade_date"], errors="coerce"
+            )
             market_df = market_df.sort_values("trade_date")
         latest = market_df.iloc[-1].to_dict()
         pct = cls._json_safe_value(latest.get("pct_chg")) or 0
@@ -753,7 +884,12 @@ class DataAgent:
             "sentiment_score": score,
             "advance_count": int(market_breadth.get("advance_count", 0) or 0),
             "decline_count": int(market_breadth.get("decline_count", 0) or 0),
-            "limit_up_count": int(sum(limit_up_summary.get(key, 0) or 0 for key in ("first_board", "second_board", "third_plus"))),
+            "limit_up_count": int(
+                sum(
+                    limit_up_summary.get(key, 0) or 0
+                    for key in ("first_board", "second_board", "third_plus")
+                )
+            ),
             "limit_down_count": 0,
             "limit_up_breakdown": {
                 "first_board": int(limit_up_summary.get("first_board", 0) or 0),
@@ -803,7 +939,9 @@ class DataAgent:
         }
 
     @classmethod
-    def _summarize_risk(cls, risk_raw: dict[str, Any], *, latest: dict[str, Any]) -> dict[str, Any]:
+    def _summarize_risk(
+        cls, risk_raw: dict[str, Any], *, latest: dict[str, Any]
+    ) -> dict[str, Any]:
         errors: list[str] = []
         lists: dict[str, list[Any]] = {}
         for risk_field in ["st_status", "suspended", "delisting"]:
@@ -825,7 +963,6 @@ class DataAgent:
             "risk_data_errors": errors,
         }
 
-
     @staticmethod
     def _select_agent_dragon_tiger_records(
         records: list[dict[str, Any]],
@@ -838,14 +975,21 @@ class DataAgent:
             return []
         ticker_digits = str(ticker).split(".")[0]
         target_records = [
-            record for record in records
-            if isinstance(record, dict) and str(record.get("code", "")).split(".")[0] == ticker_digits
+            record
+            for record in records
+            if isinstance(record, dict)
+            and str(record.get("code", "")).split(".")[0] == ticker_digits
         ]
         remaining_slots = max(limit - len(target_records), 0)
-        tail_records = [
-            record for record in records[-remaining_slots:]
-            if isinstance(record, dict)
-        ] if remaining_slots else []
+        tail_records = (
+            [
+                record
+                for record in records[-remaining_slots:]
+                if isinstance(record, dict)
+            ]
+            if remaining_slots
+            else []
+        )
         selected: list[dict[str, Any]] = []
         seen: set[tuple[Any, Any, Any]] = set()
         for record in [*target_records, *tail_records]:
@@ -885,7 +1029,9 @@ class DataAgent:
         )
 
     @classmethod
-    def _clean_sector_context(cls, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _clean_sector_context(
+        cls, records: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         return clean_sector_context(records)
 
     @staticmethod
@@ -903,7 +1049,9 @@ class DataAgent:
             parts = ticker.split(".")
             code = f"{parts[1].lower()}.{parts[0]}" if len(parts) == 2 else ticker
             raw_as_of = (as_of_date or dt_date.today().isoformat()).replace("-", "")
-            as_of = dt_date(int(raw_as_of[:4]), int(raw_as_of[4:6]), int(raw_as_of[6:8]))
+            as_of = dt_date(
+                int(raw_as_of[:4]), int(raw_as_of[4:6]), int(raw_as_of[6:8])
+            )
             y, q = as_of.year, (as_of.month - 1) // 3 + 1
 
             bs = _ensure_baostock_session()
@@ -951,13 +1099,20 @@ class DataAgent:
             if np_margin and np_margin > 0 and net_profit and not revenue_raw:
                 revenue_raw = net_profit / np_margin
 
-            if net_profit is not None: daily_df["net_profit"] = net_profit
-            if roe is not None:        daily_df["roe"] = roe
-            if revenue_raw is not None: daily_df["revenue"] = revenue_raw
-            if eps is not None:        daily_df["eps"] = eps
-            if total_share is not None: daily_df["total_share"] = total_share
-            if gp_margin is not None:  daily_df["gross_margin"] = gp_margin
-            if np_margin is not None:  daily_df["net_margin"] = np_margin
+            if net_profit is not None:
+                daily_df["net_profit"] = net_profit
+            if roe is not None:
+                daily_df["roe"] = roe
+            if revenue_raw is not None:
+                daily_df["revenue"] = revenue_raw
+            if eps is not None:
+                daily_df["eps"] = eps
+            if total_share is not None:
+                daily_df["total_share"] = total_share
+            if gp_margin is not None:
+                daily_df["gross_margin"] = gp_margin
+            if np_margin is not None:
+                daily_df["net_margin"] = np_margin
             if eps and eps > 0 and "close" in daily_df.columns:
                 daily_df["pe"] = pd.to_numeric(daily_df["close"], errors="coerce") / eps
 
@@ -965,10 +1120,17 @@ class DataAgent:
             yoy_ni = _parse_financial_value(growth.get("YOYNI")) if growth else None
             if yoy_ni is not None:
                 daily_df["profit_growth"] = yoy_ni
-                daily_df["revenue_growth"] = yoy_ni  # proxy: no direct revenue growth in growth_data
+                daily_df["revenue_growth"] = (
+                    yoy_ni  # proxy: no direct revenue growth in growth_data
+                )
 
         except Exception as exc:
-            logger.debug("financial enrichment skipped for %s as_of=%s: %s", ticker, as_of_date, exc)
+            logger.debug(
+                "financial enrichment skipped for %s as_of=%s: %s",
+                ticker,
+                as_of_date,
+                exc,
+            )
         return daily_df
 
     @classmethod
@@ -980,6 +1142,7 @@ class DataAgent:
         stock_boards: list[str] | None = None
         try:
             import efinance as ef
+
             digits = request.ticker.split(".")[0]
             df = ef.stock.get_belong_board(digits)
             if df is not None and not df.empty:
@@ -997,7 +1160,9 @@ class DataAgent:
         )
 
     @classmethod
-    def _summarize_vendor_health(cls, route_trace: list[dict[str, Any]]) -> dict[str, Any]:
+    def _summarize_vendor_health(
+        cls, route_trace: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         vendors: dict[str, dict[str, Any]] = {}
         for attempt in route_trace:
             vendor = str(attempt.get("vendor") or "unknown")
@@ -1038,7 +1203,11 @@ class DataAgent:
     ) -> dict[str, Any]:
         """Audit whether daily records satisfy the requested date window."""
         target = pd.to_datetime(request.normalized_trade_date(), errors="coerce")
-        start_raw = request.start_date or request.normalized_end_date() or request.normalized_trade_date()
+        start_raw = (
+            request.start_date
+            or request.normalized_end_date()
+            or request.normalized_trade_date()
+        )
         end_raw = request.normalized_end_date() or request.normalized_trade_date()
         start = pd.to_datetime(start_raw, errors="coerce")
         end = pd.to_datetime(end_raw, errors="coerce")
@@ -1086,7 +1255,11 @@ class DataAgent:
                 "max_record_date": None,
             }
 
-        target_date_present = bool((dates.dt.normalize() == target.normalize()).any()) if not pd.isna(target) else False
+        target_date_present = (
+            bool((dates.dt.normalize() == target.normalize()).any())
+            if not pd.isna(target)
+            else False
+        )
         out_of_window = pd.Series([False] * len(dates), index=dates.index)
         if not pd.isna(start):
             out_of_window = out_of_window | (dates.dt.normalize() < start.normalize())
@@ -1119,13 +1292,17 @@ class DataAgent:
                 "sources": [],
                 "recommended_action": "block_or_request_daily_data",
                 "differences": [],
-                "route_success_count": cls._route_success_count(route_trace, "get_daily"),
+                "route_success_count": cls._route_success_count(
+                    route_trace, "get_daily"
+                ),
             }
 
-        sources = sorted({
-            str(record.get("data_source") or record.get("source") or "unknown")
-            for record in daily_records
-        })
+        sources = sorted(
+            {
+                str(record.get("data_source") or record.get("source") or "unknown")
+                for record in daily_records
+            }
+        )
         if len(sources) < 2:
             return {
                 "status": "single_source",
@@ -1133,7 +1310,9 @@ class DataAgent:
                 "sources": sources,
                 "recommended_action": "use_single_source_with_manifest_trace",
                 "differences": [],
-                "route_success_count": cls._route_success_count(route_trace, "get_daily"),
+                "route_success_count": cls._route_success_count(
+                    route_trace, "get_daily"
+                ),
             }
 
         frame = pd.DataFrame(daily_records)
@@ -1144,7 +1323,9 @@ class DataAgent:
                 "sources": sources,
                 "recommended_action": "review_daily_schema_before_analysis",
                 "differences": [],
-                "route_success_count": cls._route_success_count(route_trace, "get_daily"),
+                "route_success_count": cls._route_success_count(
+                    route_trace, "get_daily"
+                ),
             }
 
         checks = {
@@ -1172,15 +1353,17 @@ class DataAgent:
                 base = max(abs(min_value), 1.0)
                 relative_diff = abs(max_value - min_value) / base
                 if relative_diff > threshold:
-                    differences.append({
-                        "trade_date": cls._json_safe_value(trade_date),
-                        "field": column,
-                        "min": min_value,
-                        "max": max_value,
-                        "relative_diff": relative_diff,
-                        "threshold": threshold,
-                        "sources": sorted(group_sources),
-                    })
+                    differences.append(
+                        {
+                            "trade_date": cls._json_safe_value(trade_date),
+                            "field": column,
+                            "min": min_value,
+                            "max": max_value,
+                            "relative_diff": relative_diff,
+                            "threshold": threshold,
+                            "sources": sorted(group_sources),
+                        }
+                    )
 
         if differences:
             return {
@@ -1189,7 +1372,9 @@ class DataAgent:
                 "sources": sources,
                 "recommended_action": "review_vendor_conflict_before_trading_decision",
                 "differences": differences,
-                "route_success_count": cls._route_success_count(route_trace, "get_daily"),
+                "route_success_count": cls._route_success_count(
+                    route_trace, "get_daily"
+                ),
             }
         return {
             "status": "consistent",

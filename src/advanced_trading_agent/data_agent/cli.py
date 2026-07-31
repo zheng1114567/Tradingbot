@@ -1,4 +1,5 @@
 """Standalone CLI for running DataAgent only."""
+
 from __future__ import annotations
 
 import argparse
@@ -14,13 +15,25 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run DataAgent only: delegate fetch/clean to Scan, process data, and persist layered artifacts.",
     )
     parser.add_argument("--ticker", "-t", required=True, help="Ticker, e.g. 000001.SZ")
-    parser.add_argument("--date", "-d", dest="trade_date", help="Trade date, e.g. 2026-07-10")
+    parser.add_argument(
+        "--date", "-d", dest="trade_date", help="Trade date, e.g. 2026-07-10"
+    )
     parser.add_argument("--start-date", help="Start date, e.g. 20260701")
     parser.add_argument("--end-date", help="End date, e.g. 20260710")
-    parser.add_argument("--output-dir", help="Output directory, default uses configured results_dir")
-    parser.add_argument("--news-keyword", help="Keyword used by news collection and fallback filtering")
-    parser.add_argument("--sector-keyword", help="Keyword used to match sector context, e.g. 银行")
-    parser.add_argument("--react-planner", action="store_true", help="Enable ReAct-style data planning trace")
+    parser.add_argument(
+        "--output-dir", help="Output directory, default uses configured results_dir"
+    )
+    parser.add_argument(
+        "--news-keyword", help="Keyword used by news collection and fallback filtering"
+    )
+    parser.add_argument(
+        "--sector-keyword", help="Keyword used to match sector context, e.g. 银行"
+    )
+    parser.add_argument(
+        "--react-planner",
+        action="store_true",
+        help="Enable ReAct-style data planning trace",
+    )
     parser.add_argument(
         "--no-llm-news-filter",
         action="store_true",
@@ -31,24 +44,61 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable fetching full article text from news URLs",
     )
-    parser.add_argument("--no-market", action="store_true", help="Skip market index data")
-    parser.add_argument("--no-capital-flow", action="store_true", help="Skip capital-flow data")
+    parser.add_argument(
+        "--no-market", action="store_true", help="Skip market index data"
+    )
+    parser.add_argument(
+        "--no-capital-flow", action="store_true", help="Skip capital-flow data"
+    )
     parser.add_argument("--no-news", action="store_true", help="Skip news data")
-    parser.add_argument("--no-factors", action="store_true", help="Skip factor calculation")
-    parser.add_argument("--no-risk", action="store_true", help="Skip ST/suspended/delisting risk data")
-    parser.add_argument("--no-sector-context", action="store_true", help="Skip market-wide sector context")
-    parser.add_argument("--max-news-records", type=int, default=20, help="Max news records to keep")
-    parser.add_argument("--max-return-records", type=int, default=20, help="Max daily/factor records in outputs")
-    parser.add_argument("--sector-top-n", type=int, default=20, help="Max sector ranking records to keep")
-    parser.add_argument("--json", action="store_true", help="Print full DataAgentRun JSON")
+    parser.add_argument(
+        "--no-factors", action="store_true", help="Skip factor calculation"
+    )
+    parser.add_argument(
+        "--no-risk", action="store_true", help="Skip ST/suspended/delisting risk data"
+    )
+    parser.add_argument(
+        "--no-sector-context",
+        action="store_true",
+        help="Skip market-wide sector context",
+    )
+    parser.add_argument(
+        "--max-news-records", type=int, default=20, help="Max news records to keep"
+    )
+    parser.add_argument(
+        "--max-return-records",
+        type=int,
+        default=20,
+        help="Max daily/factor records in outputs",
+    )
+    parser.add_argument(
+        "--sector-top-n",
+        type=int,
+        default=20,
+        help="Max sector ranking records to keep",
+    )
+    parser.add_argument(
+        "--json", action="store_true", help="Print full DataAgentRun JSON"
+    )
     parser.add_argument(
         "--analyze",
         action="store_true",
         help="After DataAgent finishes, run the trading workflow on the same cleaned payload",
     )
-    parser.add_argument("--skip-backtest", action="store_true", help="Skip backtest in --analyze mode")
-    parser.add_argument("--lookback-days", type=int, default=90, help="Default daily-data lookback window for --analyze when --start-date is omitted")
-    parser.add_argument("--store-memory", action="store_true", help="Persist analysis decisions to MemoryStore")
+    parser.add_argument(
+        "--skip-backtest", action="store_true", help="Skip backtest in --analyze mode"
+    )
+    parser.add_argument(
+        "--lookback-days",
+        type=int,
+        default=90,
+        help="Default daily-data lookback window for --analyze when --start-date is omitted",
+    )
+    parser.add_argument(
+        "--store-memory",
+        action="store_true",
+        help="Persist analysis decisions to MemoryStore",
+    )
     return parser
 
 
@@ -90,6 +140,8 @@ def run_from_args(args: argparse.Namespace) -> dict[str, Any]:
             fetch_news_full_text=request.fetch_news_full_text,
             skip_backtest=args.skip_backtest,
             lookback_days=args.lookback_days,
+            analysis_mode="rules",
+            store_memory=args.store_memory,
         )
         return result.to_dict()
 
@@ -104,7 +156,7 @@ def summarize_run(payload: dict[str, Any]) -> dict[str, Any]:
         collection = data_agent.get("collection_summary", {})
         return {
             "stage": payload.get("stage"),
-            "analysis_mode": "workflow",
+            "analysis_mode": payload.get("analysis_mode", "rules"),
             "ticker": payload.get("ticker"),
             "trade_date": payload.get("trade_date"),
             "run_id": data_agent.get("run_id"),
@@ -113,7 +165,9 @@ def summarize_run(payload: dict[str, Any]) -> dict[str, Any]:
             "report_path": analysis.get("final_report_path"),
             "audit_trace_path": analysis.get("audit_trace_path"),
             "execution_allowed": analysis.get("execution_allowed"),
-            "final_pressure": (analysis.get("round2_state") or {}).get("final_pressure"),
+            "final_pressure": (analysis.get("round2_state") or {}).get(
+                "final_pressure"
+            ),
             "collection": {
                 "categories_with_data": collection.get("categories_with_data", 0),
                 "categories_failed": collection.get("categories_failed", 0),

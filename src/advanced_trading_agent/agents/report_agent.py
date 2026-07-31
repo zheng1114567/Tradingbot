@@ -4,9 +4,9 @@ Report Agent — 报告输出层
 纯格式化, 不需要 LLM。
 输出 "明日观察池" 格式的 Markdown 报告。
 """
+
 from __future__ import annotations
 
-import json
 import logging
 import re
 from datetime import datetime
@@ -15,7 +15,11 @@ from typing import Any
 
 from ..config import config
 from ..core.atomic_write import atomic_write_json, atomic_write_text
-from ..core.audit import format_audit_trail, format_data_collection_summary, format_roundtable_visualization
+from ..core.audit import (
+    format_audit_trail,
+    format_data_collection_summary,
+    format_roundtable_visualization,
+)
 from .contract import basic_self_check, build_node_audit_update
 from .schemas import DecisionType, FinalReport, SystemDecision
 
@@ -109,7 +113,6 @@ def _risk_veto_markdown(state: dict[str, Any]) -> str:
 def _data_collection_markdown(state: dict[str, Any]) -> str:
     """Render data collection summary from tier1 metadata."""
     tier1 = state.get("tier1_data", {}) or {}
-    data_manifest = tier1.get("_data_manifest") or {}
     collection_summary = tier1.get("_collection_summary") or {}
     if not collection_summary:
         return ""
@@ -172,7 +175,9 @@ def create_report_agent(llm=None):
             reasons=decision.reasons,
             objections=decision.objections,
             invalid_conditions=decision.invalid_conditions,
-            risk_verdict=decision.risk_verdict.value if hasattr(decision.risk_verdict, 'value') else str(decision.risk_verdict),
+            risk_verdict=decision.risk_verdict.value
+            if hasattr(decision.risk_verdict, "value")
+            else str(decision.risk_verdict),
         )
 
         # 生成 Markdown (含完整审计链)
@@ -202,6 +207,7 @@ def create_report_agent(llm=None):
         store = None
         try:
             from .memory_agent import MemoryStore
+
             store = MemoryStore()
             store.store_decision(ticker, trade_date, decision)
         except Exception as e:
@@ -222,15 +228,18 @@ def create_report_agent(llm=None):
             audit_trace=audit_trace,
             audit_trace_path=str(audit_path),
             evidence=evidence,
-            tool_calls=[{
-                "tool": "write_text",
-                "args": {"path": str(report_path)},
-                "records": 1,
-            }, {
-                "tool": "write_text",
-                "args": {"path": str(audit_path)},
-                "records": 1,
-            }],
+            tool_calls=[
+                {
+                    "tool": "write_text",
+                    "args": {"path": str(report_path)},
+                    "records": 1,
+                },
+                {
+                    "tool": "write_text",
+                    "args": {"path": str(audit_path)},
+                    "records": 1,
+                },
+            ],
             self_check=basic_self_check(
                 evidence=evidence,
                 passed_rules=[

@@ -13,10 +13,8 @@ implementation integrates:
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -42,6 +40,7 @@ _ROTATION_LOOKBACK_DAYS = 5
 # ---------------------------------------------------------------------------
 # Rotation history I/O — persisted as JSON so daily ranks accumulate
 # ---------------------------------------------------------------------------
+
 
 def _rotation_history_path() -> Path:
     """Return path to the rotation-history JSON file."""
@@ -125,11 +124,11 @@ class ETFCandidate:
 class SectorRotationInfo:
     """Rotation-specific metadata for a sector candidate."""
 
-    rotation_rank: int = 0          # relative-strength rank among all sectors (1 = strongest)
-    rank_change: int = 0            # rank change vs previous session (negative = improving)
-    rotation_phase: str = "neutral" # "early", "mid", "late", "neutral"
+    rotation_rank: int = 0  # relative-strength rank among all sectors (1 = strongest)
+    rank_change: int = 0  # rank change vs previous session (negative = improving)
+    rotation_phase: str = "neutral"  # "early", "mid", "late", "neutral"
     momentum_5d: float | None = None  # approximate 5-session trend from history
-    score_prev: float | None = None   # composite score from previous session
+    score_prev: float | None = None  # composite score from previous session
 
 
 @dataclass
@@ -153,7 +152,9 @@ class SectorCandidate:
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
-        payload["primary_etf"] = self.primary_etf.to_dict() if self.primary_etf else None
+        payload["primary_etf"] = (
+            self.primary_etf.to_dict() if self.primary_etf else None
+        )
         return payload
 
     def to_watchlist_payload(self) -> SectorCandidatePayload:
@@ -166,7 +167,9 @@ class SectorCandidate:
             evidence={
                 "momentum": [item for item in self.evidence if "动量" in item],
                 "breadth": [item for item in self.evidence if "宽度" in item],
-                "events": [item for item in self.evidence if "新闻" in item or "事件" in item],
+                "events": [
+                    item for item in self.evidence if "新闻" in item or "事件" in item
+                ],
                 "etf": [item for item in self.evidence if "ETF" in item],
                 "rotation": [item for item in self.evidence if "轮动" in item],
             },
@@ -188,7 +191,9 @@ class SectorETFSelection:
     def to_dict(self) -> dict[str, Any]:
         return {
             "trade_date": self.trade_date,
-            "candidates": [payload.model_dump(mode="json") for payload in self.watchlist_payloads()],
+            "candidates": [
+                payload.model_dump(mode="json") for payload in self.watchlist_payloads()
+            ],
             "excluded": [item.model_dump(mode="json") for item in self.excluded],
         }
 
@@ -239,10 +244,17 @@ class SectorETFSelector:
         results = scan_results if scan_results is not None else self.scanner.scan(td)
         context = getattr(self.scanner, "_last_scan_context", {}) or {}
         sector_rows = self._sector_rows(td, context)
-        if sector_query and not any(self._matches(str(row.get("sector_name") or ""), sector_query) for row in sector_rows):
-            sector_rows = self._with_requested_sector_rows(td, sector_rows, sector_query)
+        if sector_query and not any(
+            self._matches(str(row.get("sector_name") or ""), sector_query)
+            for row in sector_rows
+        ):
+            sector_rows = self._with_requested_sector_rows(
+                td, sector_rows, sector_query
+            )
         etf_rows = self._etf_rows(td)
-        news_by_sector = self._sector_news_map(td, sector_rows, sector_query=sector_query)
+        news_by_sector = self._sector_news_map(
+            td, sector_rows, sector_query=sector_query
+        )
         grouped = self._group_scan_results(results)
 
         # Load historical sector scores for rotation analysis
@@ -292,10 +304,14 @@ class SectorETFSelector:
                 evidence.append(f"ETF={etfs[0].code} {etfs[0].name}")
             if prev_score is not None:
                 delta = score - prev_score
-                direction = "加速" if delta > 0.5 else "减速" if delta < -0.5 else "持稳"
+                direction = (
+                    "加速" if delta > 0.5 else "减速" if delta < -0.5 else "持稳"
+                )
                 evidence.append(f"轮动={direction}(前{prev_score:.1f}→现{score:.1f})")
 
-            risks = self._risk_flags(name, score=score, etfs=etfs, scan_evidence=scan_evidence, events=events)
+            risks = self._risk_flags(
+                name, score=score, etfs=etfs, scan_evidence=scan_evidence, events=events
+            )
             candidates.append(
                 SectorCandidate(
                     sector_name=name,
@@ -306,11 +322,17 @@ class SectorETFSelector:
                     evidence=evidence,
                     risks=risks,
                     etfs=etfs[: self.top_etfs_per_sector],
-                    raw={"sector": row, "scan_results": [asdict(item) for item in scan_evidence[:10]], "news": events[:10]},
+                    raw={
+                        "sector": row,
+                        "scan_results": [asdict(item) for item in scan_evidence[:10]],
+                        "news": events[:10],
+                    },
                 )
             )
 
-        candidates.sort(key=lambda item: (item.primary_etf is not None, item.score), reverse=True)
+        candidates.sort(
+            key=lambda item: (item.primary_etf is not None, item.score), reverse=True
+        )
 
         # ---- ETF deduplication (借鉴 low-correlation ETF rotation) ----
         # Two sectors mapping to the same ETF add no diversification.
@@ -333,10 +355,14 @@ class SectorETFSelector:
         # Assign relative-strength rank, compute rank changes, detect phase
         today_scores: dict[str, float] = {}
         for r, c in enumerate(ranked, start=1):
-            prev_rank = _find_prev_rank(c.sector_name, prev_scores, rotation_history, td)
+            prev_rank = _find_prev_rank(
+                c.sector_name, prev_scores, rotation_history, td
+            )
             c.rotation.rotation_rank = r
             c.rotation.rank_change = (prev_rank - r) if prev_rank is not None else 0
-            c.rotation.score_prev = prev_scores.get(c.sector_name) if prev_scores else None
+            c.rotation.score_prev = (
+                prev_scores.get(c.sector_name) if prev_scores else None
+            )
             today_scores[c.sector_name] = c.score
 
         # Phase detection: cluster top, middle, bottom thirds
@@ -349,7 +375,9 @@ class SectorETFSelector:
             elif c.rotation.rotation_phase == "early_recovery":
                 c.risks.append("轮动信号: 板块处于早期复苏，持续性待确认")
             if c.rotation.rank_change is not None and c.rotation.rank_change > 3:
-                c.risks.append(f"轮动信号: 排名快速下降{c.rotation.rank_change}位，需警惕趋势反转")
+                c.risks.append(
+                    f"轮动信号: 排名快速下降{c.rotation.rank_change}位，需警惕趋势反转"
+                )
 
         # Persist today's scores for future rotation analysis
         _save_rotation_history(td, today_scores)
@@ -371,7 +399,9 @@ class SectorETFSelector:
         removed before the roundtable and preserved in a compact exclusion list.
         """
         td = resolve_market_trade_date(trade_date)
-        raw_candidates = self.select(td, sector_query=sector_query, scan_results=scan_results)
+        raw_candidates = self.select(
+            td, sector_query=sector_query, scan_results=scan_results
+        )
         candidates: list[SectorCandidate] = []
         excluded: list[ExcludedSectorCandidate] = []
         for candidate in raw_candidates:
@@ -382,7 +412,9 @@ class SectorETFSelector:
             candidates.append(candidate)
             if len(candidates) >= max_roundtable_sectors:
                 break
-        return SectorETFSelection(trade_date=td, candidates=candidates, excluded=excluded)
+        return SectorETFSelection(
+            trade_date=td, candidates=candidates, excluded=excluded
+        )
 
     def explain_sector(
         self,
@@ -402,10 +434,14 @@ class SectorETFSelector:
             }
 
         candidate = candidates[0]
-        verdict = "可关注" if candidate.score >= 4.0 and candidate.primary_etf else "暂不适合"
+        verdict = (
+            "可关注" if candidate.score >= 4.0 and candidate.primary_etf else "暂不适合"
+        )
         reasons = list(candidate.evidence)
         if verdict == "暂不适合":
-            reasons.extend(candidate.risks or ["板块证据强度不足，不能只凭单一热度买入ETF。"])
+            reasons.extend(
+                candidate.risks or ["板块证据强度不足，不能只凭单一热度买入ETF。"]
+            )
         return {
             "sector_name": candidate.sector_name,
             "status": "matched",
@@ -413,7 +449,9 @@ class SectorETFSelector:
             "score": candidate.score,
             "reasons": reasons,
             "risks": candidate.risks,
-            "primary_etf": candidate.primary_etf.to_dict() if candidate.primary_etf else None,
+            "primary_etf": candidate.primary_etf.to_dict()
+            if candidate.primary_etf
+            else None,
             "candidate": candidate.to_dict(),
         }
 
@@ -431,7 +469,13 @@ class SectorETFSelector:
             etf = candidate.primary_etf
             etf_text = f"{etf.code} {etf.name}" if etf else "无匹配ETF"
             rot = candidate.rotation
-            phase_map = {"early": "早期↑", "early_recovery": "复苏↑", "mid": "中期→", "late": "后期↓", "neutral": "中性"}
+            phase_map = {
+                "early": "早期↑",
+                "early_recovery": "复苏↑",
+                "mid": "中期→",
+                "late": "后期↓",
+                "neutral": "中性",
+            }
             phase_str = phase_map.get(rot.rotation_phase, "中性")
             if rot.rank_change and abs(rot.rank_change) >= 2:
                 phase_str += f" R{rot.rotation_rank}({rot.rank_change:+d})"
@@ -445,12 +489,16 @@ class SectorETFSelector:
             )
         return "\n".join(lines)
 
-    def _sector_rows(self, trade_date: str, context: dict[str, Any]) -> list[dict[str, Any]]:
+    def _sector_rows(
+        self, trade_date: str, context: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         rows = context.get("hot_sectors") or []
         if isinstance(rows, list) and rows:
             return rows
         try:
-            data = self.route_fn("get_sector", top_n=self.top_sectors * 2, trade_date=trade_date)
+            data = self.route_fn(
+                "get_sector", top_n=self.top_sectors * 2, trade_date=trade_date
+            )
         except Exception:
             return []
         return data if isinstance(data, list) else []
@@ -463,13 +511,23 @@ class SectorETFSelector:
     ) -> list[dict[str, Any]]:
         """Ensure a user-requested sector can be explained even if not hot."""
         try:
-            data = self.route_fn("get_sector", top_n=self.top_sectors * 3, trade_date=trade_date)
+            data = self.route_fn(
+                "get_sector", top_n=self.top_sectors * 3, trade_date=trade_date
+            )
         except Exception:
             data = []
-        matched = [
-            row for row in data
-            if isinstance(row, dict) and self._matches(str(row.get("sector_name") or row.get("name") or ""), sector_query)
-        ] if isinstance(data, list) else []
+        matched = (
+            [
+                row
+                for row in data
+                if isinstance(row, dict)
+                and self._matches(
+                    str(row.get("sector_name") or row.get("name") or ""), sector_query
+                )
+            ]
+            if isinstance(data, list)
+            else []
+        )
         if matched:
             return [*matched, *rows]
         return [
@@ -501,7 +559,9 @@ class SectorETFSelector:
         HTTP vendors are skipped here to avoid blocking the score pipeline.
         Pre-cache news via ``build_cache.py`` or a background cron job.
         """
-        targets = [str(row.get("sector_name") or "") for row in sector_rows[: self.top_sectors]]
+        targets = [
+            str(row.get("sector_name") or "") for row in sector_rows[: self.top_sectors]
+        ]
         if sector_query and sector_query not in targets:
             targets.insert(0, sector_query)
         targets = [n for n in targets if n]
@@ -512,6 +572,7 @@ class SectorETFSelector:
 
         try:
             from .vendor_router import get_vendor_impl
+
             local = get_vendor_impl("get_news", "local_cache")
         except Exception:
             local = None
@@ -530,8 +591,14 @@ class SectorETFSelector:
     def _group_scan_results(results: list[ScanResult]) -> dict[str, list[ScanResult]]:
         grouped: dict[str, list[ScanResult]] = {}
         for result in results:
-            sectors = result.extra.get("all_sectors") if isinstance(result.extra, dict) else None
-            names = sectors if isinstance(sectors, list) and sectors else [result.sector]
+            sectors = (
+                result.extra.get("all_sectors")
+                if isinstance(result.extra, dict)
+                else None
+            )
+            names = (
+                sectors if isinstance(sectors, list) and sectors else [result.sector]
+            )
             for name in names:
                 key = str(name or "").strip()
                 if key:
@@ -539,7 +606,9 @@ class SectorETFSelector:
         return grouped
 
     @staticmethod
-    def _momentum_score(row: dict[str, Any], *, rank: int, prev_score: float | None = None) -> float:
+    def _momentum_score(
+        row: dict[str, Any], *, rank: int, prev_score: float | None = None
+    ) -> float:
         """Multi-factor momentum score for one sector.
 
         Combines:
@@ -573,10 +642,15 @@ class SectorETFSelector:
     def _breadth_score(scan_evidence: list[ScanResult]) -> float:
         if not scan_evidence:
             return 0.0
-        source_bonus = len({source for item in scan_evidence for source in item.source.split("+")}) * 0.35
+        source_bonus = (
+            len({source for item in scan_evidence for source in item.source.split("+")})
+            * 0.35
+        )
         return min(len(scan_evidence) * 0.35 + source_bonus, 3.0)
 
-    def _match_etfs(self, sector_name: str, etf_rows: list[dict[str, Any]]) -> list[ETFCandidate]:
+    def _match_etfs(
+        self, sector_name: str, etf_rows: list[dict[str, Any]]
+    ) -> list[ETFCandidate]:
         sector_tokens = self._tokens(sector_name)
         candidates: list[ETFCandidate] = []
         for row in etf_rows:
@@ -627,15 +701,28 @@ class SectorETFSelector:
         return 0.2
 
     @staticmethod
-    def _tracking_purity_score(sector_name: str, etf_name: str, row: dict[str, Any]) -> float:
+    def _tracking_purity_score(
+        sector_name: str, etf_name: str, row: dict[str, Any]
+    ) -> float:
         """Score how directly an ETF tracks the requested sector/theme."""
         del row
-        broad_terms = ("沪深300", "中证500", "中证1000", "创业板", "上证50", "A500", "红利", "央企")
+        broad_terms = (
+            "沪深300",
+            "中证500",
+            "中证1000",
+            "创业板",
+            "上证50",
+            "A500",
+            "红利",
+            "央企",
+        )
         if any(term in etf_name for term in broad_terms):
             return 0.2
         if sector_name and sector_name in etf_name:
             return 2.0
-        overlap = SectorETFSelector._tokens(sector_name) & SectorETFSelector._tokens(etf_name)
+        overlap = SectorETFSelector._tokens(sector_name) & SectorETFSelector._tokens(
+            etf_name
+        )
         return min(0.5 + len(overlap) * 0.2, 1.5) if overlap else 0.0
 
     @staticmethod
@@ -665,6 +752,7 @@ class SectorETFSelector:
 
         try:
             from ..data_agent.vendor_router import get_vendor_impl
+
             impl = get_vendor_impl("get_etf_daily", "sina")
             if impl is None:
                 return 0.5
@@ -674,6 +762,7 @@ class SectorETFSelector:
                 return 0.5
 
             import pandas as pd
+
             df = pd.DataFrame(data)
             if "close" not in df.columns or len(df) < 20:
                 return 0.5
@@ -742,7 +831,9 @@ class SectorETFSelector:
         return ""
 
     @staticmethod
-    def _excluded_sector(candidate: SectorCandidate, reason: str) -> ExcludedSectorCandidate:
+    def _excluded_sector(
+        candidate: SectorCandidate, reason: str
+    ) -> ExcludedSectorCandidate:
         return ExcludedSectorCandidate(
             sector=candidate.sector_name,
             excluded_reason=reason,  # type: ignore[arg-type]
@@ -751,26 +842,36 @@ class SectorETFSelector:
                 *candidate.evidence[:3],
                 *(candidate.risks[:2] if candidate.risks else []),
             ],
-            raw={"sector_name": candidate.sector_name, "score": candidate.score, "risks": candidate.risks},
+            raw={
+                "sector_name": candidate.sector_name,
+                "score": candidate.score,
+                "risks": candidate.risks,
+            },
         )
 
     @staticmethod
     def _tokens(text: str) -> set[str]:
-        cleaned = re.sub(r"(ETF|基金|指数|联接|增强|LOF|C|A)$", "", text, flags=re.IGNORECASE)
+        cleaned = re.sub(
+            r"(ETF|基金|指数|联接|增强|LOF|C|A)$", "", text, flags=re.IGNORECASE
+        )
         chunks = re.findall(r"[\u4e00-\u9fffA-Za-z0-9]+", cleaned)
         tokens = set()
         for chunk in chunks:
             tokens.add(chunk)
             for size in (2, 3, 4):
                 if len(chunk) >= size:
-                    tokens.update(chunk[i : i + size] for i in range(0, len(chunk) - size + 1))
+                    tokens.update(
+                        chunk[i : i + size] for i in range(0, len(chunk) - size + 1)
+                    )
         return {token for token in tokens if token}
 
     @staticmethod
     def _matches(sector_name: str, query: str) -> bool:
         if query in sector_name or sector_name in query:
             return True
-        return bool(SectorETFSelector._tokens(sector_name) & SectorETFSelector._tokens(query))
+        return bool(
+            SectorETFSelector._tokens(sector_name) & SectorETFSelector._tokens(query)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -849,13 +950,24 @@ def _assign_rotation_phases(candidates: list[SectorCandidate]) -> None:
 
 def _slim_etf_raw(raw: dict[str, Any]) -> dict[str, Any]:
     """Keep final watchlist JSON compact while preserving audit-relevant ETF fields."""
-    keys = ("code", "raw_code", "name", "latest_price", "change_pct", "amount", "premium_discount", "data_source")
+    keys = (
+        "code",
+        "raw_code",
+        "name",
+        "latest_price",
+        "change_pct",
+        "amount",
+        "premium_discount",
+        "data_source",
+    )
     return {key: raw.get(key) for key in keys if key in raw}
 
 
 def sector_candidates_to_json(candidates: list[SectorCandidate]) -> str:
     """Serialize sector candidates for prompts/reports."""
-    return json.dumps([candidate.to_dict() for candidate in candidates], ensure_ascii=False, indent=2)
+    return json.dumps(
+        [candidate.to_dict() for candidate in candidates], ensure_ascii=False, indent=2
+    )
 
 
 def _float(value: Any) -> float | None:

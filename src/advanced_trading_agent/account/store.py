@@ -11,12 +11,12 @@ to run multiple accounts in one process. Tests get their own world by
 calling ``AccountStore.instance(reset=True)`` (and may pass
 ``persistence_path=None`` to avoid touching disk).
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import threading
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -62,14 +62,25 @@ class AccountStore:
         self.broker = PaperBroker()
         self._lock = threading.Lock()
         cfg = config.get("account_config", {}) or {}
-        default_root = Path(str(config.get("results_dir", "./data/results"))) / "account"
+        default_root = (
+            Path(str(config.get("results_dir", "./data/results"))) / "account"
+        )
         self._account_path = (
-            Path(persistence_path) if persistence_path else default_root / "account.json"
+            Path(persistence_path)
+            if persistence_path
+            else default_root / "account.json"
         )
         self._orders_path = (
             Path(orders_path) if orders_path else default_root / "orders.jsonl"
         )
-        self._enabled = bool(cfg.get("persistence_enabled", True))
+        # Caller explicitly passed ``persistence_path=None`` → they want an
+        # in-memory-only store. Disable disk persistence so ``_load`` does
+        # not silently overwrite ``self.account`` from the default
+        # ``data/results/account/account.json`` file.
+        caller_disabled = persistence_path is None or orders_path is None
+        self._enabled = (
+            bool(cfg.get("persistence_enabled", True)) and not caller_disabled
+        )
         if self._enabled:
             self._load()
 
@@ -175,6 +186,7 @@ class AccountStore:
                     except json.JSONDecodeError:
                         continue
                 from .models import Order
+
                 self.account.orders = [Order.from_dict(r) for r in rows]
         except Exception as exc:  # pragma: no cover - corrupt file
             logger.warning("account load failed, starting fresh: %s", exc)

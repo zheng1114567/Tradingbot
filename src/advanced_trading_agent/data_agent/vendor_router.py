@@ -12,6 +12,7 @@
 - NoMarketDataError: 数据不存在, 返回 NO_DATA 哨兵
 - VendorFatalError: 致命错误, 终止运行
 """
+
 from __future__ import annotations
 
 import logging
@@ -30,8 +31,10 @@ logger = logging.getLogger(__name__)
 # 自定义异常
 # ============================================================
 
+
 class VendorError(Exception):
     """供应商异常基类"""
+
     def __init__(self, message: str, vendor: str = "", method: str = ""):
         self.vendor = vendor
         self.method = method
@@ -40,18 +43,27 @@ class VendorError(Exception):
 
 class VendorRateLimitError(VendorError):
     """频率限制 — 尝试下一个供应商"""
+
     pass
 
 
 class VendorNotConfiguredError(VendorError):
     """未配置 (如缺少 token) — 尝试下一个"""
+
     pass
 
 
 class NoMarketDataError(VendorError):
     """数据不存在 — 返回 NO_DATA 哨兵"""
-    def __init__(self, message: str, symbol: str = "", detail: str = "",
-                 vendor: str = "", method: str = ""):
+
+    def __init__(
+        self,
+        message: str,
+        symbol: str = "",
+        detail: str = "",
+        vendor: str = "",
+        method: str = "",
+    ):
         self.symbol = symbol
         self.detail = detail
         super().__init__(message, vendor=vendor, method=method)
@@ -59,6 +71,7 @@ class NoMarketDataError(VendorError):
 
 class VendorFatalError(VendorError):
     """致命错误 — 终止运行"""
+
     pass
 
 
@@ -66,10 +79,12 @@ class VendorFatalError(VendorError):
 # 供应商注册
 # ============================================================
 
+
 class DataVendor(str, Enum):
     AKSHARE = "akshare"
     MOOTDX = "mootdx"
     BAOSTOCK = "baostock"
+    TUSHARE = "tushare"
     EASTMONEY = "eastmoney"
     SINA = "sina"
     CLS = "cls"
@@ -85,7 +100,13 @@ TOOL_CATEGORIES = {
     },
     "fundamental_data": {
         "description": "基本面数据",
-        "tools": ["get_financial", "get_balance", "get_income", "get_cashflow", "get_snapshot"],
+        "tools": [
+            "get_financial",
+            "get_balance",
+            "get_income",
+            "get_cashflow",
+            "get_snapshot",
+        ],
     },
     "news_data": {
         "description": "新闻数据",
@@ -98,13 +119,13 @@ TOOL_CATEGORIES = {
     "a_share_specific": {
         "description": "A股特有数据",
         "tools": [
-            "get_northbound_flow",     # 北向资金
-            "get_northbound_top10",    # 北向十大成交
-            "get_limit_up_tiers",      # 涨停梯队
-            "get_sector",              # 板块数据
-            "get_sector_constituents", # 板块成分股
-            "get_dragon_tiger",        # 龙虎榜
-            "get_margin",              # 融资融券
+            "get_northbound_flow",  # 北向资金
+            "get_northbound_top10",  # 北向十大成交
+            "get_limit_up_tiers",  # 涨停梯队
+            "get_sector",  # 板块数据
+            "get_sector_constituents",  # 板块成分股
+            "get_dragon_tiger",  # 龙虎榜
+            "get_margin",  # 融资融券
         ],
     },
     "etf_data": {
@@ -124,9 +145,9 @@ TOOL_CATEGORIES = {
     "analysis": {
         "description": "分析数据",
         "tools": [
-            "get_factors",             # 因子数据
-            "check_crowding",          # 因子拥挤度
-            "find_similar",            # 相似历史情境
+            "get_factors",  # 因子数据
+            "check_crowding",  # 因子拥挤度
+            "find_similar",  # 相似历史情境
         ],
     },
 }
@@ -200,8 +221,7 @@ def ensure_default_vendor_registration() -> None:
         return
     _DEFAULT_VENDOR_REGISTRATION_ATTEMPTED = True
     existing = {
-        method: dict(vendors)
-        for method, vendors in _VENDOR_IMPLEMENTATIONS.items()
+        method: dict(vendors) for method, vendors in _VENDOR_IMPLEMENTATIONS.items()
     }
     try:
         from .collector import register_all_vendors
@@ -244,6 +264,7 @@ def _record_route_attempt(
 # 路由执行
 # ============================================================
 
+
 def route_to_vendor(method: str, *args, **kwargs) -> Any:
     """路由到供应商并按降级链执行
 
@@ -280,7 +301,9 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
             result = call_with_vendor_guard(vendor, lambda: impl(*args, **kwargs))
             elapsed_ms = (time.perf_counter() - start) * 1000
             # Treat None and empty list/dict as "no data" → try next vendor
-            is_empty = result is None or (isinstance(result, (list, dict)) and len(result) == 0)
+            is_empty = result is None or (
+                isinstance(result, (list, dict)) and len(result) == 0
+            )
             if not is_empty:
                 _record_route_attempt(
                     route_trace,
@@ -293,8 +316,7 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
                 return result
             # None or empty container → treat as no data
             no_data = NoMarketDataError(
-                f"{vendor}/{method} returned empty",
-                vendor=vendor, method=method
+                f"{vendor}/{method} returned empty", vendor=vendor, method=method
             )
             _record_route_attempt(
                 route_trace,
@@ -320,7 +342,9 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
                 first_error = e
             continue
         except VendorCoolingDownError as e:
-            logger.warning("Vendor %s is cooling down for %s; trying next", vendor, method)
+            logger.warning(
+                "Vendor %s is cooling down for %s; trying next", vendor, method
+            )
             _record_route_attempt(
                 route_trace,
                 method=method,
@@ -332,7 +356,9 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
                 first_error = e
             continue
         except VendorNotConfiguredError as e:
-            logger.warning("Vendor %s not configured for %s; trying next", vendor, method)
+            logger.warning(
+                "Vendor %s not configured for %s; trying next", vendor, method
+            )
             _record_route_attempt(
                 route_trace,
                 method=method,

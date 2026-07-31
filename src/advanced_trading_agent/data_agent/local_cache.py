@@ -71,7 +71,10 @@ class LocalCache:
         return data
 
     def ensure_daily_data(
-        self, ticker: str, start_date: str | None = None, end_date: str | None = None,
+        self,
+        ticker: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
     ) -> list[dict[str, Any]]:
         """Get daily OHLCV data, incrementally repairing local parquet gaps.
 
@@ -81,7 +84,10 @@ class LocalCache:
         cached rows are returned with ``_cache_status=stale_cache_used``.
         """
         end = _normalize_date(end_date or date.today().isoformat())
-        start = _normalize_date(start_date or (date.fromisoformat(end) - timedelta(days=self.days_back)).isoformat())
+        start = _normalize_date(
+            start_date
+            or (date.fromisoformat(end) - timedelta(days=self.days_back)).isoformat()
+        )
         cache_path = self.cache_dir / "daily" / f"{ticker.replace('.', '_')}.parquet"
         manifest = CacheManifest(self.cache_dir)
 
@@ -89,7 +95,9 @@ class LocalCache:
         if cache_path.exists():
             existing = self._read_daily_cache(cache_path)
             if self._covers_range(existing, start, end):
-                self._update_daily_manifest(manifest, ticker, cache_path, existing, status="cache_hit")
+                self._update_daily_manifest(
+                    manifest, ticker, cache_path, existing, status="cache_hit"
+                )
                 return self._records_with_cache_status(
                     self._filter_daily_frame(existing, start, end),
                     "cache_hit",
@@ -133,7 +141,9 @@ class LocalCache:
         merged = self._merge_daily_frames(existing, fetched)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         merged.to_parquet(cache_path, index=False)
-        self._update_daily_manifest(manifest, ticker, cache_path, merged, status="vendor_fetch")
+        self._update_daily_manifest(
+            manifest, ticker, cache_path, merged, status="vendor_fetch"
+        )
         return self._records_with_cache_status(
             self._filter_daily_frame(merged, start, end),
             "vendor_fetch",
@@ -146,7 +156,9 @@ class LocalCache:
             df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
         return df
 
-    def _fetch_daily_baostock(self, ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
+    def _fetch_daily_baostock(
+        self, ticker: str, start_date: str, end_date: str
+    ) -> pd.DataFrame:
         from .collector import _ensure_baostock_session
 
         bs = _ensure_baostock_session()
@@ -166,7 +178,9 @@ class LocalCache:
             rows.append(row)
         return pd.DataFrame(rows)
 
-    def _merge_daily_frames(self, existing: pd.DataFrame, fetched: pd.DataFrame) -> pd.DataFrame:
+    def _merge_daily_frames(
+        self, existing: pd.DataFrame, fetched: pd.DataFrame
+    ) -> pd.DataFrame:
         frames = [df for df in (existing, fetched) if df is not None and not df.empty]
         if not frames:
             return pd.DataFrame()
@@ -177,11 +191,15 @@ class LocalCache:
             dedupe_cols = [date_col]
             if "code" in merged.columns:
                 dedupe_cols.insert(0, "code")
-            merged = merged.dropna(subset=[date_col]).drop_duplicates(subset=dedupe_cols, keep="last")
+            merged = merged.dropna(subset=[date_col]).drop_duplicates(
+                subset=dedupe_cols, keep="last"
+            )
             merged = merged.sort_values(date_col)
         return merged
 
-    def _filter_daily_frame(self, df: pd.DataFrame, start_date: str, end_date: str) -> pd.DataFrame:
+    def _filter_daily_frame(
+        self, df: pd.DataFrame, start_date: str, end_date: str
+    ) -> pd.DataFrame:
         if df.empty:
             return df
         frame = df.copy()
@@ -199,7 +217,10 @@ class LocalCache:
         if not bounds:
             return False
         observed_start, observed_end = bounds
-        return observed_start <= pd.to_datetime(start_date).date() and observed_end >= pd.to_datetime(end_date).date()
+        return (
+            observed_start <= pd.to_datetime(start_date).date()
+            and observed_end >= pd.to_datetime(end_date).date()
+        )
 
     def _daily_bounds(self, df: pd.DataFrame) -> tuple[date, date] | None:
         if df.empty:
@@ -239,11 +260,15 @@ class LocalCache:
     def _source_from_frame(df: pd.DataFrame) -> str:
         if "data_source" not in df.columns:
             return "local_cache"
-        sources = sorted({str(value) for value in df["data_source"].dropna().unique() if str(value)})
+        sources = sorted(
+            {str(value) for value in df["data_source"].dropna().unique() if str(value)}
+        )
         return ",".join(sources) if sources else "local_cache"
 
     @staticmethod
-    def _records_with_cache_status(df: pd.DataFrame, status: str) -> list[dict[str, Any]]:
+    def _records_with_cache_status(
+        df: pd.DataFrame, status: str
+    ) -> list[dict[str, Any]]:
         if df.empty:
             return []
         records = df.to_dict("records")
@@ -265,13 +290,21 @@ class LocalCache:
         industry_map = self._fetch_industry_map()
         ind_path = self.cache_dir / "industry_map.json"
         atomic_write_text(ind_path, json.dumps(industry_map, ensure_ascii=False))
-        logger.info("Industry map: %d stocks → %d industries cached", len(industry_map), len(set(industry_map.values())))
+        logger.info(
+            "Industry map: %d stocks → %d industries cached",
+            len(industry_map),
+            len(set(industry_map.values())),
+        )
 
         # 2. Build sector ranking from recent daily data
         sector_data = self._build_sector_cache(td)
         sec_path = self.cache_dir / f"sector_cache_{td}.json"
-        atomic_write_text(sec_path, json.dumps(sector_data, ensure_ascii=False, indent=2))
-        logger.info("Sector cache: %d sectors ranked", len(sector_data.get("sectors", [])))
+        atomic_write_text(
+            sec_path, json.dumps(sector_data, ensure_ascii=False, indent=2)
+        )
+        logger.info(
+            "Sector cache: %d sectors ranked", len(sector_data.get("sectors", []))
+        )
 
         # 3. Compute and cache daily data for top stocks
         daily_dir = self.cache_dir / "daily"
@@ -323,7 +356,12 @@ class LocalCache:
                 industry_map = {}
 
         if not industry_map:
-            return {"sectors": [], "constituents": {}, "source": "baostock", "note": "no industry data available"}
+            return {
+                "sectors": [],
+                "constituents": {},
+                "source": "baostock",
+                "note": "no industry data available",
+            }
 
         # Get representative stocks per industry (first 10 per industry)
         ind_stocks: dict[str, list[str]] = defaultdict(list)
@@ -336,6 +374,7 @@ class LocalCache:
         start_dt = end_dt - timedelta(days=self.days_back)
 
         from .collector import _ensure_baostock_session
+
         bs = _ensure_baostock_session()
         ind_performance: dict[str, list[float]] = defaultdict(list)
 
@@ -344,10 +383,12 @@ class LocalCache:
                 try:
                     code = self._to_baostock_code(ticker)
                     rs = bs.query_history_k_data_plus(
-                        code, "date,pctChg",
+                        code,
+                        "date,pctChg",
                         start_date=start_dt.isoformat(),
                         end_date=end_dt.isoformat(),
-                        frequency="d", adjustflag="2",
+                        frequency="d",
+                        adjustflag="2",
                     )
                     while rs.next():
                         row = dict(zip(rs.fields, rs.get_row_data()))
@@ -362,19 +403,23 @@ class LocalCache:
                 if not changes:
                     continue
                 avg_pct = sum(changes) / len(changes)
-                rankings.append({
-                    "sector_name": ind,
-                    "change_pct": round(avg_pct, 2),
-                    "strength_score": round(avg_pct, 2),
-                    "data_source": "baostock_computed",
-                })
+                rankings.append(
+                    {
+                        "sector_name": ind,
+                        "change_pct": round(avg_pct, 2),
+                        "strength_score": round(avg_pct, 2),
+                        "data_source": "baostock_computed",
+                    }
+                )
 
             rankings.sort(key=lambda x: x["change_pct"], reverse=True)
 
             # Build constituents
             constituents: dict[str, list[dict[str, str]]] = {}
             for ind, tickers in ind_stocks.items():
-                constituents[ind] = [{"code": t, "name": "", "sector": ind} for t in tickers[:30]]
+                constituents[ind] = [
+                    {"code": t, "name": "", "sector": ind} for t in tickers[:30]
+                ]
 
             return {
                 "sectors": rankings,
@@ -463,12 +508,16 @@ class LocalCache:
         return ticker
 
 
-def get_cached_sector_data(trade_date: str | None = None, top_n: int = 10) -> list[dict[str, Any]]:
+def get_cached_sector_data(
+    trade_date: str | None = None, top_n: int = 10
+) -> list[dict[str, Any]]:
     """Convenience: get sector ranking from local cache.
 
-    Reads from sector_ranking_{date}.json or board_index.json created
-    by build_cache.py. Falls back to baostock-based computation if no
-    cache exists.
+    Reads from sector_ranking_{date}.json created by build_cache.py.
+    Falls back to the baostock-computed sector_cache_{date}.json if the
+    efinance ranking cache is missing OR empty. When even the sector
+    cache only has constituents (no ranking fields), derive a coarse
+    ranking by sorting sectors by constituent count.
     """
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
@@ -476,12 +525,38 @@ def get_cached_sector_data(trade_date: str | None = None, top_n: int = 10) -> li
     # Prefer efinance-based ranking cache (from build_cache.py)
     ranking_path = cache.cache_dir / f"sector_ranking_{td}.json"
     if ranking_path.exists():
-        data = json.loads(ranking_path.read_text("utf-8"))
-        return data[:top_n]
+        try:
+            data = json.loads(ranking_path.read_text("utf-8") or "[]")
+        except (OSError, ValueError):
+            data = []
+        if data:
+            return data[:top_n]
+        # Ranking file exists but is empty (e.g. efinance 装好但拿不到数据) — fall through
 
     # Fall back to baostock-computed cache
     data = cache.ensure_sector_data(td)
     sectors = data.get("sectors", [])
+    if not sectors:
+        # sector_cache may only contain `constituents` (no ranking fields).
+        # Derive a coarse ranking by sector size so callers still get a
+        # non-empty list whenever constituents are available.
+        constituents = data.get("constituents", {}) or {}
+        if constituents:
+            ordered = sorted(
+                constituents.items(),
+                key=lambda kv: len(kv[1]),
+                reverse=True,
+            )
+            sectors = [
+                {
+                    "sector_name": name,
+                    "change_pct": 0.0,
+                    "strength_score": float(len(members)),
+                    "data_source": "constituents_derived",
+                    "rank": i + 1,
+                }
+                for i, (name, members) in enumerate(ordered)
+            ]
     return sectors[:top_n]
 
 
@@ -513,9 +588,13 @@ def get_cached_sector_constituents(
     return constituents.get(sector_name, [])
 
 
-def get_cached_daily(ticker: str, start_date: str | None = None,
-                     end_date: str | None = None,
-                     *, allow_online_repair: bool = True) -> list[dict[str, Any]]:
+def get_cached_daily(
+    ticker: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    *,
+    allow_online_repair: bool = True,
+) -> list[dict[str, Any]]:
     """Convenience: get daily data from local parquet cache.
 
     Uses ``LocalCache.ensure_daily_data`` so callers get incremental cache
@@ -552,7 +631,9 @@ def _nearest_cache_file(pattern: str, trade_date: str | None = None) -> Path | N
     # Fall back to most recent matching file
     matches = sorted(cache.cache_dir.glob(pattern.replace("*", "*")), reverse=True)
     if matches:
-        logger.debug("Cache miss for %s, falling back to %s", exact.name, matches[0].name)
+        logger.debug(
+            "Cache miss for %s, falling back to %s", exact.name, matches[0].name
+        )
         return matches[0]
     return None
 
@@ -614,7 +695,9 @@ def get_cached_market_breadth(trade_date: str | None = None) -> dict[str, Any]:
                     break
             if pre_close is None:
                 positions = list(df.index)
-                ordinal = positions.index(row_position) if row_position in positions else -1
+                ordinal = (
+                    positions.index(row_position) if row_position in positions else -1
+                )
                 if ordinal > 0:
                     try:
                         pre_close = float(close_series.loc[positions[ordinal - 1]])
@@ -674,7 +757,11 @@ def get_cached_news(ticker: str, trade_date: str | None = None) -> list[dict[str
     if path.exists():
         data = json.loads(path.read_text("utf-8"))
         if isinstance(data, list):
-            return [record for record in data if isinstance(record, dict) and not is_noise_news_record(record)]
+            return [
+                record
+                for record in data
+                if isinstance(record, dict) and not is_noise_news_record(record)
+            ]
     return []
 
 
@@ -692,7 +779,9 @@ def save_cached_daily(ticker: str, records: list[dict[str, Any]]) -> str:
         try:
             existing = cache._read_daily_cache(cache_path)
         except Exception as exc:
-            logger.warning("Failed to read existing daily cache for %s: %s", ticker, exc)
+            logger.warning(
+                "Failed to read existing daily cache for %s: %s", ticker, exc
+            )
 
     merged = cache._merge_daily_frames(existing, fetched)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -728,7 +817,9 @@ def save_cached_news(
     merged = _merge_news_records(existing, records)
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(merged, ensure_ascii=False, indent=2, default=str))
+    atomic_write_text(
+        path, json.dumps(merged, ensure_ascii=False, indent=2, default=str)
+    )
     return str(path)
 
 
@@ -740,7 +831,12 @@ def save_cached_sector_news(
     """Merge online sector news into the local date-partitioned cache."""
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
-    path = cache.cache_dir / "sector_news" / td / f"{_safe_path_part(sector_name, 'sector')}.json"
+    path = (
+        cache.cache_dir
+        / "sector_news"
+        / td
+        / f"{_safe_path_part(sector_name, 'sector')}.json"
+    )
     existing: list[dict[str, Any]] = []
     if path.exists():
         try:
@@ -748,22 +844,29 @@ def save_cached_sector_news(
             if isinstance(data, list):
                 existing = [item for item in data if isinstance(item, dict)]
         except Exception as exc:
-            logger.warning("Failed to read existing sector news cache for %s: %s", sector_name, exc)
+            logger.warning(
+                "Failed to read existing sector news cache for %s: %s", sector_name, exc
+            )
 
     normalized: list[dict[str, Any]] = []
     for record in records:
         if not isinstance(record, dict):
             continue
-        normalized.append({
-            **record,
-            "sector_name": record.get("sector_name") or sector_name,
-            "news_scope": record.get("news_scope") or "sector",
-            "direct_beneficiaries": record.get("direct_beneficiaries") or [sector_name],
-        })
+        normalized.append(
+            {
+                **record,
+                "sector_name": record.get("sector_name") or sector_name,
+                "news_scope": record.get("news_scope") or "sector",
+                "direct_beneficiaries": record.get("direct_beneficiaries")
+                or [sector_name],
+            }
+        )
 
     merged = _merge_news_records(existing, normalized)
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(merged, ensure_ascii=False, indent=2, default=str))
+    atomic_write_text(
+        path, json.dumps(merged, ensure_ascii=False, indent=2, default=str)
+    )
     return str(path)
 
 
@@ -776,7 +879,13 @@ def _merge_news_records(
     for record in [*existing, *records]:
         if not isinstance(record, dict) or is_noise_news_record(record):
             continue
-        key = str(record.get("url") or record.get("新闻链接") or record.get("title") or record.get("新闻标题") or "")
+        key = str(
+            record.get("url")
+            or record.get("新闻链接")
+            or record.get("title")
+            or record.get("新闻标题")
+            or ""
+        )
         if not key or key in seen:
             continue
         seen.add(key)
@@ -796,13 +905,17 @@ def get_cached_etf_spot(trade_date: str | None = None) -> list[dict[str, Any]]:
     return []
 
 
-def save_cached_etf_spot(records: list[dict[str, Any]], trade_date: str | None = None) -> str:
+def save_cached_etf_spot(
+    records: list[dict[str, Any]], trade_date: str | None = None
+) -> str:
     """Persist ETF spot rows into the local cache."""
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
     path = cache.cache_dir / "etf" / f"etf_spot_{td}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(records, ensure_ascii=False, indent=2, default=str))
+    atomic_write_text(
+        path, json.dumps(records, ensure_ascii=False, indent=2, default=str)
+    )
     return str(path)
 
 
@@ -813,7 +926,9 @@ def get_cached_etf_daily(
 ) -> list[dict[str, Any]]:
     """Read cached ETF daily OHLCV rows from parquet."""
     cache = LocalCache()
-    cache_path = cache.cache_dir / "etf" / "daily" / f"{etf_code.replace('.', '_')}.parquet"
+    cache_path = (
+        cache.cache_dir / "etf" / "daily" / f"{etf_code.replace('.', '_')}.parquet"
+    )
     if not cache_path.exists():
         return []
     try:
@@ -835,7 +950,9 @@ def get_cached_etf_daily(
 def save_cached_etf_daily(etf_code: str, records: list[dict[str, Any]]) -> str:
     """Merge online ETF daily rows into the local parquet cache."""
     cache = LocalCache()
-    cache_path = cache.cache_dir / "etf" / "daily" / f"{etf_code.replace('.', '_')}.parquet"
+    cache_path = (
+        cache.cache_dir / "etf" / "daily" / f"{etf_code.replace('.', '_')}.parquet"
+    )
     fetched = pd.DataFrame(records)
     if fetched.empty:
         return str(cache_path)
@@ -845,7 +962,9 @@ def save_cached_etf_daily(etf_code: str, records: list[dict[str, Any]]) -> str:
         try:
             existing = pd.read_parquet(cache_path)
         except Exception as exc:
-            logger.warning("Failed to read existing ETF daily cache for %s: %s", etf_code, exc)
+            logger.warning(
+                "Failed to read existing ETF daily cache for %s: %s", etf_code, exc
+            )
     merged = cache._merge_daily_frames(existing, fetched)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     merged.to_parquet(cache_path, index=False)
@@ -872,16 +991,28 @@ def get_cached_northbound_top10(trade_date: str | None = None) -> list[dict[str,
     return []
 
 
-def get_cached_sector_news(sector_name: str, trade_date: str | None = None) -> list[dict[str, Any]]:
+def get_cached_sector_news(
+    sector_name: str, trade_date: str | None = None
+) -> list[dict[str, Any]]:
     """Read cached sector news from local storage."""
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
-    path = cache.cache_dir / "sector_news" / td / f"{_safe_path_part(sector_name, 'sector')}.json"
+    path = (
+        cache.cache_dir
+        / "sector_news"
+        / td
+        / f"{_safe_path_part(sector_name, 'sector')}.json"
+    )
     if path.exists():
         data = json.loads(path.read_text("utf-8"))
         if isinstance(data, list):
-            return [record for record in data if isinstance(record, dict) and not is_noise_news_record(record)]
+            return [
+                record
+                for record in data
+                if isinstance(record, dict) and not is_noise_news_record(record)
+            ]
     return []
+
 
 def get_cached_financial(ticker: str) -> list[dict[str, Any]]:
     """Read cached financial records for one ticker."""

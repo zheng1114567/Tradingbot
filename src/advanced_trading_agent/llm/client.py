@@ -3,18 +3,28 @@ LLM 客户端 — 多供应商支持 (Qwen, DeepSeek, OpenAI, Anthropic)
 
 借鉴 TradingAgents 的 llm_clients/*.py 模式,
 但简化了配置, 默认使用 Qwen。
+
+弹性层 (v0.3.0):
+- ``retry_with_backoff`` 装饰器: 指数退避 + 抖动, 仅对可恢复错误生效
+- ``CircuitBreaker``: closed / open / half-open 三态熔断, 防止雪崩
+- ``CircuitOpenError``: 熔断打开时显式抛出的异常
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import os
+import random
 import threading
+import time
 from collections.abc import Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import wraps
 from typing import Any
 
+import httpx
 from openai import BadRequestError
 from openai import OpenAI
 
@@ -22,6 +32,141 @@ from ..config import config
 from .provider_registry import first_env_value, provider_spec, resolve_base_url
 
 logger = logging.getLogger(__name__)
+
+
+# ── 弹性: 重试 + 熔断 ──────────────────────────────────────────────
+# 仅对底层网络 / 握手类错误重试; 业务错误 (4xx) 不应重试。
+RETRYABLE_EXCEPTIONS: tuple[type[BaseException], ...] = (
+    TimeoutError,
+    ConnectionError,
+    httpx.ConnectError,
+    httpx.ReadTimeout,
+)
+
+
+class CircuitOpenError(RuntimeError):
+    """Raised when the LLM circuit breaker is open and refuses the call."""
+
+
+def retry_with_backoff(
+    max_attempts: int = 4,
+    base_delay: float = 1.0,
+    max_delay: float = 30.0,
+    *,
+    sleep: Any = None,
+):
+    """指数退避重试装饰器, 1s → 2s → 4s → 8s, ±25% jitter, 只重试可恢复错误。
+
+    仅捕获 :data:`RETRYABLE_EXCEPTIONS`; 业务错误 (如 ``ValueError``) 直接抛出。
+    末次失败时抛出原异常, 不再 sleep。
+
+    Args:
+        max_attempts: 总尝试次数 (含首次)。
+        base_delay: 基础退避秒数, 实际延迟 = ``base_delay * 2**attempt`` 后再 ±25%。
+        max_delay: 延迟上限。
+        sleep: 可选 sleep 函数 (测试用); 默认 :func:`time.sleep`。
+    """
+
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            last_exc: BaseException | None = None
+            sleeper = sleep if sleep is not None else time.sleep
+            for attempt in range(max_attempts):
+                try:
+                    return fn(*args, **kwargs)
+                except RETRYABLE_EXCEPTIONS as exc:
+                    last_exc = exc
+                    if attempt == max_attempts - 1:
+                        break
+                    delay = min(base_delay * (2**attempt), max_delay)
+                    delay *= random.uniform(0.75, 1.25)
+                    logger.warning(
+                        "retry_with_backoff attempt=%s/%s delay=%.2fs err=%s",
+                        attempt + 1,
+                        max_attempts,
+                        delay,
+                        exc,
+                    )
+                    sleeper(delay)
+            assert last_exc is not None  # for type-checkers
+            raise last_exc
+
+        return wrapper
+
+    return decorator
+
+
+class CircuitBreaker:
+    """三态熔断器: closed → open → half-open → closed。
+
+    - ``closed``: 正常调用, 失败计数累加。
+    - ``open``: 连续 ``failure_threshold`` 次失败后, 拒绝所有调用 ``reset_timeout`` 秒。
+    - ``half-open``: 冷却结束后放行一次; 成功 → ``closed``; 失败 → 重新 ``open``。
+
+    ``metrics`` 字典暴露成功 / 失败 / 被拒次数, 供监控与测试。
+    """
+
+    def __init__(
+        self,
+        failure_threshold: int = 5,
+        reset_timeout: float = 60.0,
+        *,
+        clock: Any = None,
+    ) -> None:
+        if failure_threshold < 1:
+            raise ValueError("failure_threshold must be >= 1")
+        if reset_timeout <= 0:
+            raise ValueError("reset_timeout must be > 0")
+        self._failure_count = 0
+        self._failure_threshold = failure_threshold
+        self._reset_timeout = reset_timeout
+        self._state = "closed"  # closed / open / half_open
+        self._last_failure_at: float | None = None
+        self._lock = threading.Lock()
+        self._clock = clock if clock is not None else time.time
+        self.metrics: dict[str, int] = {"success": 0, "failure": 0, "rejected": 0}
+
+    @property
+    def state(self) -> str:
+        with self._lock:
+            return self._state
+
+    def call(self, fn, *args, **kwargs):
+        with self._lock:
+            if self._state == "open":
+                elapsed = (
+                    self._clock() - self._last_failure_at
+                    if self._last_failure_at is not None
+                    else float("inf")
+                )
+                if elapsed > self._reset_timeout:
+                    self._state = "half_open"
+                    logger.info("circuit breaker → half_open")
+                else:
+                    self.metrics["rejected"] += 1
+                    raise CircuitOpenError("LLM circuit open, refusing call")
+        try:
+            result = fn(*args, **kwargs)
+        except BaseException:  # noqa: BLE001 — 熔断需要捕获所有异常以计失败
+            with self._lock:
+                self.metrics["failure"] += 1
+                self._failure_count += 1
+                if (
+                    self._state == "half_open"
+                    or self._failure_count >= self._failure_threshold
+                ):
+                    self._state = "open"
+                    self._last_failure_at = self._clock()
+                    logger.error(
+                        "circuit breaker → open (failures=%s)", self._failure_count
+                    )
+            raise
+        with self._lock:
+            self.metrics["success"] += 1
+            self._failure_count = 0
+            self._state = "closed"
+        return result
 
 
 class MissingAPIKeyError(RuntimeError):
@@ -142,6 +287,7 @@ _ROLE_ALIASES = {
     "ai": "assistant",
 }
 
+
 @dataclass(frozen=True)
 class OpenAICompatibleSettings:
     provider: str
@@ -152,7 +298,12 @@ class OpenAICompatibleSettings:
 
 def _llm_disabled() -> bool:
     """Return True when callers explicitly request deterministic offline mode."""
-    return os.environ.get("ATA_DISABLE_LLM", "").strip().lower() in {"1", "true", "yes", "on"}
+    return os.environ.get("ATA_DISABLE_LLM", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 def _api_key_or_placeholder(value: str | None) -> str:
@@ -208,16 +359,22 @@ def llm_api_key_configured(provider: str) -> bool:
     """Return whether the configured provider has an API key available."""
     provider_key = str(provider or "").lower()
     if provider_key == "anthropic":
-        return bool(get_thread_api_key("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY"))
+        return bool(
+            get_thread_api_key("ANTHROPIC_API_KEY")
+            or os.environ.get("ANTHROPIC_API_KEY")
+        )
     return bool(resolve_openai_compatible_settings(provider_key).api_key)
 
 
 class LLMClient:
     """LLM 客户端 — DeepSeek 优先, 支持降级"""
 
-    def __init__(self, provider: str | None = None,
-                 model: str | None = None,
-                 temperature: float | None = None):
+    def __init__(
+        self,
+        provider: str | None = None,
+        model: str | None = None,
+        temperature: float | None = None,
+    ):
         cfg = config.get_all()
         configured_provider = str(cfg.get("llm_provider", "qwen")).lower()
         self.provider = str(provider or configured_provider).lower()
@@ -229,9 +386,24 @@ class LLMClient:
             self.model = spec.default_model
         else:
             self.model = configured_model or spec.default_model
-        self.temperature = temperature if temperature is not None else cfg.get("temperature", 0.1)
+        self.temperature = (
+            temperature if temperature is not None else cfg.get("temperature", 0.1)
+        )
         self.timeout_seconds = float(os.environ.get("ATA_LLM_TIMEOUT_SECONDS", "60"))
         self._client = None
+        # 熔断器: 阈值 / 冷却秒数均可由环境变量调整
+        try:
+            threshold = int(os.environ.get("ATA_LLM_CIRCUIT_THRESHOLD", "5"))
+        except ValueError:
+            threshold = 5
+        try:
+            reset = float(os.environ.get("ATA_LLM_CIRCUIT_RESET", "60"))
+        except ValueError:
+            reset = 60.0
+        self._circuit_breaker = CircuitBreaker(
+            failure_threshold=threshold,
+            reset_timeout=reset,
+        )
 
     @property
     def client(self) -> OpenAI:
@@ -244,9 +416,7 @@ class LLMClient:
             try:
                 from anthropic import Anthropic
             except ImportError:
-                raise ImportError(
-                    "anthropic provider requires `pip install anthropic`"
-                )
+                raise ImportError("anthropic provider requires `pip install anthropic`")
             api_key = os.environ.get("ANTHROPIC_API_KEY", "")
             self._client = Anthropic(api_key=api_key)
             return self._client
@@ -313,7 +483,9 @@ class LLMClient:
                 },
             }
         elif response_format is not None:
-            kwargs["messages"] = self._build_structured_messages(kwargs["messages"], response_format)
+            kwargs["messages"] = self._build_structured_messages(
+                kwargs["messages"], response_format
+            )
 
         response = self.client.chat.completions.create(**kwargs)
         content = response.choices[0].message.content or ""
@@ -323,8 +495,30 @@ class LLMClient:
 
         return content
 
-    def _call_anthropic(self, kwargs: dict[str, Any],
-                         response_format: type | None = None) -> str:
+    def _dispatch(
+        self,
+        kwargs: dict[str, Any],
+        response_format: type | None = None,
+    ) -> Any:
+        """根据 provider 选择底层调用; 走熔断器, 不走重试。"""
+        if self.provider == "anthropic":
+            return self._call_anthropic(kwargs, response_format=response_format)
+        return self._call_openai(kwargs, response_format=response_format)
+
+    @retry_with_backoff(max_attempts=4, base_delay=1.0, max_delay=30.0)
+    def _do_call(
+        self,
+        kwargs: dict[str, Any],
+        response_format: type | None = None,
+    ) -> Any:
+        """弹性调用入口: 熔断器 → 底层 provider 调用, 外层再套指数退避重试。"""
+        return self._circuit_breaker.call(
+            self._dispatch, kwargs, response_format=response_format
+        )
+
+    def _call_anthropic(
+        self, kwargs: dict[str, Any], response_format: type | None = None
+    ) -> str:
         """调用 Anthropic API"""
         import json
 
@@ -335,10 +529,12 @@ class LLMClient:
             if m["role"] == "system":
                 system_msg = m["content"]
             else:
-                anthropic_messages.append({
-                    "role": "user" if m["role"] == "user" else "assistant",
-                    "content": m["content"],
-                })
+                anthropic_messages.append(
+                    {
+                        "role": "user" if m["role"] == "user" else "assistant",
+                        "content": m["content"],
+                    }
+                )
 
         if response_format is not None:
             system_msg = (
@@ -376,10 +572,13 @@ class LLMClient:
         except Exception as e:
             raise ValueError(f"Failed to parse structured output: {e}") from e
 
-    def chat(self, messages: Sequence[Any],
-             response_format: type | None = None,
-             temperature: float | None = None,
-             max_tokens: int = 4096) -> Any:
+    def chat(
+        self,
+        messages: Sequence[Any],
+        response_format: type | None = None,
+        temperature: float | None = None,
+        max_tokens: int = 4096,
+    ) -> Any:
         """调用 LLM 聊天
 
         Args:
@@ -403,36 +602,54 @@ class LLMClient:
             "max_tokens": max_tokens,
         }
 
-        try:
-            if self.provider == "anthropic":
-                return self._call_anthropic(kwargs, response_format=response_format)
-            return self._call_openai(kwargs, response_format=response_format)
-        except BadRequestError as e:
-            message = str(e)
-            if response_format is not None and "response_format" in message:
-                logger.warning(
-                    "Provider rejected native structured output; retrying JSON prompt mode: %s",
-                    e,
-                )
-                fallback_kwargs = {
-                    "model": self.model,
-                    "messages": normalized_messages,
-                    "temperature": temperature or self.temperature,
-                    "max_tokens": max_tokens,
-                }
-                return self._call_openai(
-                    fallback_kwargs,
-                    response_format=response_format,
-                    use_native_response_format=False,
-                )
-            logger.error("LLM call failed: %s", e)
-            raise
-        except Exception as e:
-            logger.error("LLM call failed: %s", e)
-            raise
+        # Metrics: count one LLM call (success / error) for the
+        # /api/v1/system/metrics endpoint. The import is lazy so the
+        # web layer is not loaded when the LLM client is used in
+        # non-web contexts (CLI, backtests, scripts).
+        from ..web.metrics import METRICS
 
-    def invoke(self, messages: Sequence[Any],
-               response_format: type | None = None) -> str | Any:
+        provider = str(self.provider or "unknown")
+        outcome: str | None = None
+        try:
+            try:
+                result = self._do_call(kwargs, response_format=response_format)
+            except BadRequestError as e:
+                message = str(e)
+                if response_format is not None and "response_format" in message:
+                    logger.warning(
+                        "Provider rejected native structured output; retrying JSON prompt mode: %s",
+                        e,
+                    )
+                    fallback_kwargs = {
+                        "model": self.model,
+                        "messages": normalized_messages,
+                        "temperature": temperature or self.temperature,
+                        "max_tokens": max_tokens,
+                    }
+                    result = self._call_openai(
+                        fallback_kwargs,
+                        response_format=response_format,
+                        use_native_response_format=False,
+                    )
+                    outcome = "ok"
+                    return result
+                outcome = "error"
+                logger.error("LLM call failed: %s", e)
+                raise
+            except Exception as e:
+                outcome = "error"
+                logger.error("LLM call failed: %s", e)
+                raise
+            else:
+                outcome = "ok"
+                return result
+        finally:
+            if outcome is not None:
+                METRICS.inc_llm_call(provider, outcome)
+
+    def invoke(
+        self, messages: Sequence[Any], response_format: type | None = None
+    ) -> str | Any:
         """便捷调用方法"""
         return self.chat(messages, response_format=response_format)
 
@@ -470,8 +687,10 @@ class LLMClient:
         )
 
 
-def create_llm(provider: str | None = None,
-               model: str | None = None,
-               temperature: float | None = None) -> LLMClient:
+def create_llm(
+    provider: str | None = None,
+    model: str | None = None,
+    temperature: float | None = None,
+) -> LLMClient:
     """工厂函数创建 LLM 客户端"""
     return LLMClient(provider=provider, model=model, temperature=temperature)

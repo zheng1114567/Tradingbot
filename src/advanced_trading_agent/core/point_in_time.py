@@ -16,34 +16,36 @@ Point-in-time 数据点位强制校验
 借鉴 TradingAgents 的 news_window 回溯安全模式,
 但这里做了更严格的 point-in-time 框架。
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
-from typing import Any
+from datetime import date, datetime
 
 
 @dataclass
 class PointInTime:
     """单个数据字段的点位信息"""
-    as_of_date: date                       # 数据所属交易日
-    event_time: datetime | None = None     # 事件实际发生时间
-    available_at: datetime | None = None   # 系统可用的最早时间
-    ingested_at: datetime | None = None    # 进入本系统的时间
-    source: str = ""                       # 数据来源
-    vendor_version: str | None = None      # 供应商版本
-    is_critical: bool = False              # 是否关键字段 (缺失则不能推荐)
+
+    as_of_date: date  # 数据所属交易日
+    event_time: datetime | None = None  # 事件实际发生时间
+    available_at: datetime | None = None  # 系统可用的最早时间
+    ingested_at: datetime | None = None  # 进入本系统的时间
+    source: str = ""  # 数据来源
+    vendor_version: str | None = None  # 供应商版本
+    is_critical: bool = False  # 是否关键字段 (缺失则不能推荐)
 
 
 @dataclass
 class PointInTimeManifest:
     """整次运行的数据时间边界清单"""
-    run_time: datetime                     # 运行时间
-    trade_date: date                       # 数据所属交易日
-    available_fields: dict[str, bool] = field(default_factory=dict)   # 字段可用性
-    critical_missing: list[str] = field(default_factory=list)         # 缺失的关键字段
-    data_quality: str = "ok"               # ok / degraded / failed
-    quality_reason: str = ""               # 降级原因
+
+    run_time: datetime  # 运行时间
+    trade_date: date  # 数据所属交易日
+    available_fields: dict[str, bool] = field(default_factory=dict)  # 字段可用性
+    critical_missing: list[str] = field(default_factory=list)  # 缺失的关键字段
+    data_quality: str = "ok"  # ok / degraded / failed
+    quality_reason: str = ""  # 降级原因
 
     def can_recommend(self) -> bool:
         """是否可以输出推荐 (关键字段全部可用)"""
@@ -72,17 +74,17 @@ def check_field_availability(
 # A 股关键数据的时间约束
 A_SHARE_DATA_AVAILABILITY = {
     "daily_close": {
-        "available_at": "15:05",     # 收盘后约 5 分钟
+        "available_at": "15:05",  # 收盘后约 5 分钟
         "is_critical": True,
         "description": "日线收盘价",
     },
     "capital_flow": {
-        "available_at": "15:30",     # 资金流收盘后约 30 分钟
+        "available_at": "15:30",  # 资金流收盘后约 30 分钟
         "is_critical": False,
         "description": "资金流向",
     },
     "northbound_flow": {
-        "available_at": "17:30",     # 北向资金盘后才出
+        "available_at": "17:30",  # 北向资金盘后才出
         "is_critical": False,
         "description": "北向资金",
     },
@@ -97,7 +99,7 @@ A_SHARE_DATA_AVAILABILITY = {
         "description": "新闻",
     },
     "limit_up_down": {
-        "available_at": "15:05",     # 收盘后可知涨跌停
+        "available_at": "15:05",  # 收盘后可知涨跌停
         "is_critical": True,
         "description": "涨跌停状态",
     },

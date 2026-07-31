@@ -26,7 +26,38 @@ def answer_sector_question(
     return _build_answer(question, explanation, memory_context=memory_context)
 
 
-def _build_answer(question: str, explanation: dict[str, Any], *, memory_context: str = "") -> dict[str, Any]:
+def answer_sector_question_with_roundtable(
+    question: str,
+    *,
+    sector_name: str,
+    trade_date: str,
+    selector: SectorETFSelector | None = None,
+    explanation: dict[str, Any] | None = None,
+    memory_context: str = "",
+    use_autogen: bool = True,
+) -> dict[str, Any]:
+    """Compatibility wrapper for the legacy AutoGen single-sector roundtable
+    entry point.
+
+    The AutoGen single-sector roundtable has been removed. The current
+    implementation always falls back to the deterministic evidence-based
+    answer; ``use_autogen`` is accepted (and ignored) for API stability
+    with the previous tests/scripts.
+    """
+    del use_autogen  # AutoGen single-sector path is gone; always deterministic
+    return answer_sector_question(
+        question,
+        sector_name=sector_name,
+        trade_date=trade_date,
+        selector=selector,
+        explanation=explanation,
+        memory_context=memory_context,
+    )
+
+
+def _build_answer(
+    question: str, explanation: dict[str, Any], *, memory_context: str = ""
+) -> dict[str, Any]:
     primary = explanation.get("primary_etf") or {}
     lines = [
         f"问题：{question}",
@@ -46,7 +77,9 @@ def _build_answer(question: str, explanation: dict[str, Any], *, memory_context:
             lines.append(f"- {risk}")
     result = {
         "answer": "\n".join(lines),
-        "final_pressure": "downgrade" if explanation.get("verdict") == "暂不适合" else "neutral",
+        "final_pressure": "downgrade"
+        if explanation.get("verdict") == "暂不适合"
+        else "neutral",
         "provider": "deterministic",
         "evidence": explanation,
     }

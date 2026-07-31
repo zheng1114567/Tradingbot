@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
 import numpy as np
@@ -65,7 +65,9 @@ def build_agent_payload(
         "events": event_records,
         "sector_context": sector_summary,
         "limit_up_summary": market_summary.get("limit_up_breakdown", {}),
-        "dragon_tiger": dragon_tiger_records if isinstance(dragon_tiger_records, list) else [],
+        "dragon_tiger": dragon_tiger_records
+        if isinstance(dragon_tiger_records, list)
+        else [],
         "backtest_samples": _compute_backtest_samples(daily_records),
         "data_summary": summary,
         "data_quality": data_quality,
@@ -98,7 +100,9 @@ def _compute_backtest_samples(
     # Generate signal dates: start from earliest date, step by signal_gap
     # Skip dates too close to the end (no exit price available)
     dates = df["trade_date"].tolist()
-    signal_indices = list(range(0, len(dates) - holding_days, signal_gap))[-sample_count:]
+    signal_indices = list(range(0, len(dates) - holding_days, signal_gap))[
+        -sample_count:
+    ]
 
     if not signal_indices:
         return []
@@ -133,34 +137,42 @@ def _compute_backtest_samples(
         returns.append(ret)
 
         # Excess vs benchmark (if available)
-        bench_entry = entry_row.get("bench_close") if "bench_close" in df.columns else None
-        bench_exit = exit_row.get("bench_close") if "bench_close" in df.columns else None
+        bench_entry = (
+            entry_row.get("bench_close") if "bench_close" in df.columns else None
+        )
+        bench_exit = (
+            exit_row.get("bench_close") if "bench_close" in df.columns else None
+        )
         if bench_entry is not None and bench_exit is not None and bench_entry > 0:
             bench_ret = (float(bench_exit) - float(bench_entry)) / float(bench_entry)
             bench_excess.append(ret - bench_ret)
 
     if not returns:
-        return [{
-            "sample_size": 0,
-            "win_rate": 0.0,
-            "avg_excess_return": 0.0,
-            "holding_days": holding_days,
-            "note": "no_tradable_signals",
-        }]
+        return [
+            {
+                "sample_size": 0,
+                "win_rate": 0.0,
+                "avg_excess_return": 0.0,
+                "holding_days": holding_days,
+                "note": "no_tradable_signals",
+            }
+        ]
 
     win_rate = sum(1 for r in returns if r > 0) / len(returns)
     avg_return = float(np.mean(returns))
     avg_excess = float(np.mean(bench_excess)) if bench_excess else 0.0
 
-    return [{
-        "sample_size": len(returns),
-        "win_rate": round(win_rate, 4),
-        "avg_return": round(avg_return, 4),
-        "avg_excess_return": round(avg_excess, 4),
-        "holding_days": holding_days,
-        "tradable_count": tradable_count,
-        "computed_at": datetime.now().isoformat(),
-    }]
+    return [
+        {
+            "sample_size": len(returns),
+            "win_rate": round(win_rate, 4),
+            "avg_return": round(avg_return, 4),
+            "avg_excess_return": round(avg_excess, 4),
+            "holding_days": holding_days,
+            "tradable_count": tradable_count,
+            "computed_at": datetime.now().isoformat(),
+        }
+    ]
 
 
 def _prepare_price_df(records: list[dict[str, Any]]) -> pd.DataFrame | None:
@@ -174,7 +186,11 @@ def _prepare_price_df(records: list[dict[str, Any]]) -> pd.DataFrame | None:
         return None
 
     df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
-    df = df.dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
+    df = (
+        df.dropna(subset=["trade_date"])
+        .sort_values("trade_date")
+        .reset_index(drop=True)
+    )
 
     # Fill optional columns
     for col in ("open", "is_limit_up", "is_limit_down", "volume", "bench_close"):

@@ -10,6 +10,7 @@
 借鉴 TradingAgents' market_data_validation_tools.py 的数据验证模式,
 但做了更严格的检查并跟 point-in-time 框架整合。
 """
+
 from __future__ import annotations
 
 import logging
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class DataQualityReport:
     """数据质量报告"""
+
     passed: bool = True
     critical_missing: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -50,14 +52,18 @@ class DataQualityChecker:
 
     # 必须存在的 Tier 1 关键字段
     CRITICAL_TIER1_FIELDS = [
-        "index_close", "index_change_pct",
-        "advance_count", "decline_count",
-        "limit_up_count", "limit_down_count",
+        "index_close",
+        "index_change_pct",
+        "advance_count",
+        "decline_count",
+        "limit_up_count",
+        "limit_down_count",
     ]
 
     @classmethod
-    def check_tier1(cls, data: dict[str, Any],
-                     trade_date: date | None = None) -> DataQualityReport:
+    def check_tier1(
+        cls, data: dict[str, Any], trade_date: date | None = None
+    ) -> DataQualityReport:
         """检查 Tier 1 数据质量"""
         report = DataQualityReport()
 
@@ -65,9 +71,9 @@ class DataQualityChecker:
         sentiment = data.get("sentiment", {})
 
         # 检查关键字段
-        for field in cls.CRITICAL_TIER1_FIELDS:
-            if market.get(field) is None:
-                report.critical_missing.append(f"market.{field}")
+        for field_name in cls.CRITICAL_TIER1_FIELDS:
+            if market.get(field_name) is None:
+                report.critical_missing.append(f"market.{field_name}")
                 report.passed = False
 
         index_close = market.get("index_close")
@@ -81,7 +87,9 @@ class DataQualityChecker:
                 report.critical_missing.append("market.index_close")
             report.passed = False
 
-        if (market.get("advance_count") or 0) == 0 and (market.get("decline_count") or 0) == 0:
+        if (market.get("advance_count") or 0) == 0 and (
+            market.get("decline_count") or 0
+        ) == 0:
             report.warnings.append("市场涨跌家数全为 0，可能是空数据默认值")
 
         # 检查情绪数据
@@ -138,9 +146,7 @@ class DataQualityChecker:
             return report
 
         # 检查因子值是否合理
-        valid_count = sum(
-            1 for f in factors if f.get("composite_score") is not None
-        )
+        valid_count = sum(1 for f in factors if f.get("composite_score") is not None)
         if valid_count < len(factors) * 0.5:
             report.warnings.append(f"仅 {valid_count}/{len(factors)} 个标的因子完整")
 

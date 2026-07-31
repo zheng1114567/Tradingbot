@@ -8,6 +8,7 @@ entry-point in :mod:`advanced_trading_agent.graph.workflow`. Hard risk checks
 (1/2/3) remain in code; this roundtable only fills the language and decision
 shaping step that used to live in the sequential LangGraph pipeline.
 """
+
 from __future__ import annotations
 
 import json
@@ -16,10 +17,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..data_agent.etf_watchlist import (
-    RoundtableAgentOutput,
-    RoundtableDialogueTurn,
-)
 from .base_autogen_roundtable import (
     AGENT_SPEAKERS,
     BaseAutoGenRoundtable,
@@ -49,18 +46,20 @@ class SingleTickerRoundtableResult(BaseRoundtableResult):
 
     def to_summary_dict(self) -> dict[str, Any]:
         base = super().to_summary_dict()
-        base.update({
-            "ticker": self.ticker,
-            "trade_date": self.trade_date,
-            "decision": self.decision,
-            "position": self.position,
-            "reasons": self.reasons,
-            "objections": self.objections,
-            "alpha_source": self.alpha_source,
-            "confidence": self.confidence,
-            "backtest_summary": self.backtest_summary,
-            "risk_veto": self.risk_veto,
-        })
+        base.update(
+            {
+                "ticker": self.ticker,
+                "trade_date": self.trade_date,
+                "decision": self.decision,
+                "position": self.position,
+                "reasons": self.reasons,
+                "objections": self.objections,
+                "alpha_source": self.alpha_source,
+                "confidence": self.confidence,
+                "backtest_summary": self.backtest_summary,
+                "risk_veto": self.risk_veto,
+            }
+        )
         return base
 
 
@@ -76,11 +75,33 @@ RISK_BLOCK_THRESHOLDS = {
 class SingleTickerAutoGenRoundtable(BaseAutoGenRoundtable):
     """4-agent + Moderator AutoGen roundtable for a single ticker."""
 
+    # BaseAutoGenRoundtable.__init__ only knows the LLM/timeout kwargs.
+    # Everything else passed in by workflow callers (ticker, trade_date,
+    # tier1_data, tier2_data, backtest_result, …) is stored as instance
+    # state for the prompt/agent builders so the base ctor never sees an
+    # unexpected kwarg.
+    _INIT_BASE_KEYS = {
+        "model",
+        "provider",
+        "timeout_seconds",
+        "max_turns",
+    }
+    _INIT_INSTANCE_KEYS = {
+        "ticker",
+        "trade_date",
+        "tier1_data",
+        "tier2_data",
+        "backtest_result",
+    }
+
     def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._ticker: str = ""
-        self._trade_date: str = ""
-        self._backtest: dict[str, Any] = {}
+        base_kwargs = {k: v for k, v in kwargs.items() if k in self._INIT_BASE_KEYS}
+        super().__init__(**base_kwargs)
+        self._ticker: str = str(kwargs.get("ticker", "") or "")
+        self._trade_date: str = str(kwargs.get("trade_date", "") or "")
+        self._backtest: dict[str, Any] = kwargs.get("backtest_result") or {}
+        self._tier1_data: dict[str, Any] = kwargs.get("tier1_data") or {}
+        self._tier2_data: dict[str, Any] = kwargs.get("tier2_data") or {}
 
     # ----- subclass-specific prompt construction -------------------------
     def _build_task_prompt(  # type: ignore[override]
@@ -144,9 +165,7 @@ class SingleTickerAutoGenRoundtable(BaseAutoGenRoundtable):
             f"confidence={bt.get('confidence', '?')}"
         )
         system_context = (
-            f"当前交易日: {trade_date}\n"
-            f"标的: {ticker}\n"
-            f"回测结果: {bt_summary}\n"
+            f"当前交易日: {trade_date}\n标的: {ticker}\n回测结果: {bt_summary}\n"
         )
         participant_contract = self._build_participant_contract()
 
@@ -244,11 +263,15 @@ class SingleTickerAutoGenRoundtable(BaseAutoGenRoundtable):
             objections = self._collect_objections(raw_messages)
         else:
             # Otherwise use Moderator's structured decision.
-            decision = self._normalise_decision(decisions[0] if decisions else payload.get("decision"))
+            decision = self._normalise_decision(
+                decisions[0] if decisions else payload.get("decision")
+            )
             position = self._coerce_position(payload.get("position"))
             alpha_source = self._coerce_alpha(payload.get("alpha_source"))
             reasons = self._coerce_string_list(payload.get("reasons"))
-            objections = self._coerce_string_list(payload.get("objections")) or self._collect_objections(raw_messages)
+            objections = self._coerce_string_list(
+                payload.get("objections")
+            ) or self._collect_objections(raw_messages)
 
         # If Moderator JSON failed entirely, fall back to WATCH.
         if not decisions and not risk_block and not payload:
@@ -265,8 +288,10 @@ class SingleTickerAutoGenRoundtable(BaseAutoGenRoundtable):
         disagreements = self.detect_stance_disagreements(raw_messages)
         if disagreements:
             warnings.append(
-                "stance_disagreements: " + ", ".join(
-                    f"{d['agent']}={d['primary']}!={d['secondary']}" for d in disagreements
+                "stance_disagreements: "
+                + ", ".join(
+                    f"{d['agent']}={d['primary']}!={d['secondary']}"
+                    for d in disagreements
                 )
             )
         summary = self._summarise_moderator(raw_messages) or "圆桌未达成结构化结论"
@@ -277,14 +302,16 @@ class SingleTickerAutoGenRoundtable(BaseAutoGenRoundtable):
             dialogue_records=dialogue_records,
             round_history=round_history,
             raw_messages=raw_messages,
-            final_decisions=[{
-                "ticker": ticker,
-                "decision": decision,
-                "position": position,
-                "reasons": reasons,
-                "objections": objections,
-                "alpha_source": alpha_source,
-            }],
+            final_decisions=[
+                {
+                    "ticker": ticker,
+                    "decision": decision,
+                    "position": position,
+                    "reasons": reasons,
+                    "objections": objections,
+                    "alpha_source": alpha_source,
+                }
+            ],
             excluded_by_roundtable=[],
             llm_provider=self.provider,
             model=self.model,
@@ -343,7 +370,9 @@ class SingleTickerAutoGenRoundtable(BaseAutoGenRoundtable):
 
     # ----- helpers -------------------------------------------------------
     @staticmethod
-    def _extract_moderator_payload(raw_messages: list[dict[str, Any]]) -> dict[str, Any]:
+    def _extract_moderator_payload(
+        raw_messages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
         for msg in reversed(raw_messages):
             source = str(msg.get("source") or "")
             if AGENT_SPEAKERS.get(source) != "Moderator":
@@ -352,7 +381,9 @@ class SingleTickerAutoGenRoundtable(BaseAutoGenRoundtable):
             block = BaseAutoGenRoundtable._parse_agent_json_block(content)
             if not block:
                 # Fall back to any JSON-shaped object in the moderator message.
-                for match in re.finditer(r"\{[^{}]*\"decision\"[^{}]*\}", content, flags=re.S):
+                for match in re.finditer(
+                    r"\{[^{}]*\"decision\"[^{}]*\}", content, flags=re.S
+                ):
                     try:
                         candidate = json.loads(match.group())
                     except json.JSONDecodeError:

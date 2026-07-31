@@ -8,16 +8,15 @@
 4. 失效条件是否触发
 5. 新闻/舆情异常
 """
+
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime
 from enum import Enum
 from typing import Any
 
 from ..config import config
-from .hard_risk import RiskVerdict, RiskVerdictType
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +33,7 @@ class SignalType(str, Enum):
 @dataclass
 class SoftRiskAssessment:
     """软风控评估结果"""
+
     signal: SignalType = SignalType.WATCH
     confidence: float = 0.5
     reasons: list[str] = field(default_factory=list)
@@ -51,9 +51,12 @@ class SoftRiskController:
         self.max_holding_days = rc.get("max_holding_days", 20)
         self.drawdown_fuse = rc.get("drawdown_fuse_pct", -0.15)  # 组合回撤熔断
 
-    def check_half_life(self, half_life_days: int | None,
-                         holding_days: int,
-                         events: list[dict[str, Any]] | None = None) -> SoftRiskAssessment:
+    def check_half_life(
+        self,
+        half_life_days: int | None,
+        holding_days: int,
+        events: list[dict[str, Any]] | None = None,
+    ) -> SoftRiskAssessment:
         """检查事件半衰期是否已过"""
         if half_life_days is None:
             return SoftRiskAssessment(signal=SignalType.WATCH)
@@ -69,7 +72,9 @@ class SoftRiskController:
                 return SoftRiskAssessment(
                     signal=SignalType.REDUCE,
                     confidence=0.6,
-                    reasons=[f"持有期 {holding_days}d > 半衰期 {half_life_days}d, 且无新增催化"],
+                    reasons=[
+                        f"持有期 {holding_days}d > 半衰期 {half_life_days}d, 且无新增催化"
+                    ],
                     suggested_actions=["考虑减仓或退出"],
                 )
         return SoftRiskAssessment(signal=SignalType.BUY)
@@ -113,14 +118,16 @@ class SoftRiskController:
             return SoftRiskAssessment(
                 signal=SignalType.AVOID,
                 confidence=0.95,
-                reasons=[f"组合回撤 {portfolio_drawdown:.1%} 触发熔断 {self.drawdown_fuse:.0%}"],
+                reasons=[
+                    f"组合回撤 {portfolio_drawdown:.1%} 触发熔断 {self.drawdown_fuse:.0%}"
+                ],
                 suggested_actions=["停止所有新开仓"],
             )
         return SoftRiskAssessment(signal=SignalType.BUY)
 
-    def check_invalid_conditions(self, conditions: list[str],
-                                   current_state: dict[str, Any],
-                                   llm: Any = None) -> SoftRiskAssessment:
+    def check_invalid_conditions(
+        self, conditions: list[str], current_state: dict[str, Any], llm: Any = None
+    ) -> SoftRiskAssessment:
         """检查失效条件是否触发
 
         数值条件由确定性规则检查；自然语言条件（政策、舆情等）
@@ -136,13 +143,20 @@ class SoftRiskController:
 
         for condition in conditions:
             if "放量下跌" in condition:
-                if (current_state.get("volume_change", 0) > 1.5 and
-                        current_state.get("price_change", 0) < -0.03):
+                if (
+                    current_state.get("volume_change", 0) > 1.5
+                    and current_state.get("price_change", 0) < -0.03
+                ):
                     triggered.append(condition)
             elif "大盘" in condition and "跌破" in condition:
                 if current_state.get("index_change", 0) < -0.05:
                     triggered.append(condition)
-            elif "政策" in condition or "低于预期" in condition or "舆情" in condition or "负面" in condition:
+            elif (
+                "政策" in condition
+                or "低于预期" in condition
+                or "舆情" in condition
+                or "负面" in condition
+            ):
                 llm_candidates.append(condition)
             elif "涨幅" in condition and "过高" in condition:
                 if current_state.get("price_change", 0) > 0.15:
@@ -210,6 +224,7 @@ class SoftRiskController:
                 max_tokens=256,
             )
             import json
+
             parsed = json.loads(str(raw).strip())
             if isinstance(parsed, list):
                 return [c for c in conditions if any(c in str(item) for item in parsed)]
@@ -218,13 +233,16 @@ class SoftRiskController:
 
         return conditions  # conservative fallback on LLM error
 
-    def assess_all(self, holding_days: int = 0,
-                    current_return: float = 0,
-                    portfolio_drawdown: float = 0,
-                    half_life_days: int | None = None,
-                    invalid_conditions: list[str] | None = None,
-                    current_state: dict[str, Any] | None = None,
-                    llm: Any = None) -> SoftRiskAssessment:
+    def assess_all(
+        self,
+        holding_days: int = 0,
+        current_return: float = 0,
+        portfolio_drawdown: float = 0,
+        half_life_days: int | None = None,
+        invalid_conditions: list[str] | None = None,
+        current_state: dict[str, Any] | None = None,
+        llm: Any = None,
+    ) -> SoftRiskAssessment:
         """综合软风控评估 — 支持 LLM 辅助评估自然语言失效条件"""
         checks = [
             self.check_stop_loss(current_return),
@@ -235,7 +253,11 @@ class SoftRiskController:
         if half_life_days is not None:
             checks.append(self.check_half_life(half_life_days, holding_days))
         if invalid_conditions and current_state:
-            checks.append(self.check_invalid_conditions(invalid_conditions, current_state, llm=llm))
+            checks.append(
+                self.check_invalid_conditions(
+                    invalid_conditions, current_state, llm=llm
+                )
+            )
 
         # 取最差信号
         signal_priority = {

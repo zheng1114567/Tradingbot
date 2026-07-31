@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from typing import Any, Callable
 
 from .request import DataAgentRequest
@@ -18,30 +17,35 @@ def build_event_records(
 ) -> list[dict[str, Any]]:
     events = []
     for record in news_records[: request.max_news_records]:
-        events.append({
-            "event_id": record.get("event_id"),
-            "event_type": record.get("event_type", "新闻"),
-            "summary": record.get("summary", ""),
-            "evidence_text": record.get("evidence_text") or record.get("summary", ""),
-            "content_status": record.get("content_status", "summary_only"),
-            "content_cleaning": record.get("content_cleaning", {}),
-            "content_error": record.get("content_error"),
-            "direction": record.get("direction", "中性"),
-            "relevance_score": record.get("llm_relevance") or record.get("relevance_score"),
-            "confidence": record.get("confidence", 0.5),
-            "transmission_path": record.get("transmission_path", "新闻输入"),
-            "direct_beneficiaries": record.get("direct_beneficiaries") or [request.sector_keyword or request.ticker],
-            "evidence_level": "公开新闻",
-            "pricing_status": "未定价",
-            "chain_quality": record.get("chain_quality", "weak"),
-            "event_time": record.get("event_time"),
-            "source": record.get("source", ""),
-            "url": record.get("url"),
-            "news_scope": record.get("news_scope", "ticker"),
-            "sector_name": record.get("sector_name"),
-            "llm_reason": record.get("llm_reason", ""),
-            "raw": record.get("raw", {}),
-        })
+        events.append(
+            {
+                "event_id": record.get("event_id"),
+                "event_type": record.get("event_type", "新闻"),
+                "summary": record.get("summary", ""),
+                "evidence_text": record.get("evidence_text")
+                or record.get("summary", ""),
+                "content_status": record.get("content_status", "summary_only"),
+                "content_cleaning": record.get("content_cleaning", {}),
+                "content_error": record.get("content_error"),
+                "direction": record.get("direction", "中性"),
+                "relevance_score": record.get("llm_relevance")
+                or record.get("relevance_score"),
+                "confidence": record.get("confidence", 0.5),
+                "transmission_path": record.get("transmission_path", "新闻输入"),
+                "direct_beneficiaries": record.get("direct_beneficiaries")
+                or [request.sector_keyword or request.ticker],
+                "evidence_level": "公开新闻",
+                "pricing_status": "未定价",
+                "chain_quality": record.get("chain_quality", "weak"),
+                "event_time": record.get("event_time"),
+                "source": record.get("source", ""),
+                "url": record.get("url"),
+                "news_scope": record.get("news_scope", "ticker"),
+                "sector_name": record.get("sector_name"),
+                "llm_reason": record.get("llm_reason", ""),
+                "raw": record.get("raw", {}),
+            }
+        )
     return events
 
 
@@ -90,7 +94,9 @@ class NewsFilter:
         try:
             llm = self.get_llm()
             if not self.llm_configured(llm):
-                raise RuntimeError(f"{getattr(llm, 'provider', 'llm')} API key is not configured")
+                raise RuntimeError(
+                    f"{getattr(llm, 'provider', 'llm')} API key is not configured"
+                )
             decisions = ask_llm_to_filter_news(llm, news_records, request)
             selected: list[dict[str, Any]] = []
             decision_by_id = {str(item.get("event_id")): item for item in decisions}
@@ -102,37 +108,53 @@ class NewsFilter:
                 except (TypeError, ValueError):
                     relevance = 0.0
                 keep = bool(decision.get("keep"))
-                decision_trace.append({
-                    "event_id": record.get("event_id"),
-                    "title": record.get("title"),
-                    "keep": keep,
-                    "relevance": relevance,
-                    "direction": decision.get("direction"),
-                    "confidence": bounded_float(decision.get("confidence"), default=0.0),
-                    "reason": str(decision.get("reason", ""))[:300],
-                })
+                decision_trace.append(
+                    {
+                        "event_id": record.get("event_id"),
+                        "title": record.get("title"),
+                        "keep": keep,
+                        "relevance": relevance,
+                        "direction": decision.get("direction"),
+                        "confidence": bounded_float(
+                            decision.get("confidence"), default=0.0
+                        ),
+                        "reason": str(decision.get("reason", ""))[:300],
+                    }
+                )
                 if not keep or relevance < request.news_relevance_threshold:
                     continue
-                selected.append({
-                    **record,
-                    "direction": decision.get("direction") or record.get("direction", "中性"),
-                    "confidence": bounded_float(decision.get("confidence"), default=0.5),
-                    "llm_relevance": relevance,
-                    "llm_reason": str(decision.get("reason", ""))[:300],
-                })
+                selected.append(
+                    {
+                        **record,
+                        "direction": decision.get("direction")
+                        or record.get("direction", "中性"),
+                        "confidence": bounded_float(
+                            decision.get("confidence"), default=0.5
+                        ),
+                        "llm_relevance": relevance,
+                        "llm_reason": str(decision.get("reason", ""))[:300],
+                    }
+                )
             guardrail_records = []
             if not selected:
                 guardrail_records = filter_news_deterministically(news_records, request)
                 for record in guardrail_records:
-                    selected.append({
-                        **record,
-                        "llm_relevance": max(float(record.get("llm_relevance", 0.5)), request.news_relevance_threshold),
-                        "llm_reason": "keyword guardrail after LLM filtered all candidates",
-                    })
+                    selected.append(
+                        {
+                            **record,
+                            "llm_relevance": max(
+                                float(record.get("llm_relevance", 0.5)),
+                                request.news_relevance_threshold,
+                            ),
+                            "llm_reason": "keyword guardrail after LLM filtered all candidates",
+                        }
+                    )
             return {
                 "records": selected[: request.max_news_records],
                 "trace": {
-                    "mode": "llm" if not guardrail_records else "llm_with_keyword_guardrail",
+                    "mode": "llm"
+                    if not guardrail_records
+                    else "llm_with_keyword_guardrail",
                     "used_llm": True,
                     "model": getattr(llm, "model", ""),
                     "provider": getattr(llm, "provider", ""),
@@ -246,11 +268,13 @@ def filter_news_deterministically(
     for record in news_records:
         haystack = json.dumps(record, ensure_ascii=False).lower()
         if not keywords or any(keyword in haystack for keyword in keywords):
-            selected.append({
-                **record,
-                "llm_relevance": 0.5,
-                "llm_reason": "deterministic keyword fallback",
-            })
+            selected.append(
+                {
+                    **record,
+                    "llm_relevance": 0.5,
+                    "llm_reason": "deterministic keyword fallback",
+                }
+            )
     return selected[: request.max_news_records]
 
 

@@ -3,11 +3,14 @@
 Default vendor order prefers lower-ban-risk A-share sources:
 mootdx -> akshare -> baostock -> local cache, with HTTP sources as fallbacks.
 """
+
 from __future__ import annotations
 
 import atexit
+import importlib.util
 import json
 import logging
+import os
 import random
 import re
 import threading
@@ -142,7 +145,9 @@ def _normalize_baostock_code(code: str) -> str:
     return f"{digits}.{prefix.upper()}"
 
 
-def _quarter_candidates(trade_date: str | None = None, limit: int = 6) -> list[tuple[str, str]]:
+def _quarter_candidates(
+    trade_date: str | None = None, limit: int = 6
+) -> list[tuple[str, str]]:
     raw = (trade_date or date.today().isoformat()).replace("-", "")
     base = date(int(raw[:4]), int(raw[4:6]), int(raw[6:8]))
     year = base.year
@@ -157,8 +162,9 @@ def _quarter_candidates(trade_date: str | None = None, limit: int = 6) -> list[t
     return pairs
 
 
-
-def _with_source(records: list[dict[str, Any]], source: str, code: str = "") -> list[dict[str, Any]]:
+def _with_source(
+    records: list[dict[str, Any]], source: str, code: str = ""
+) -> list[dict[str, Any]]:
     for record in records:
         record.setdefault("data_source", source)
         if code:
@@ -223,30 +229,37 @@ def _http_headers() -> dict[str, str]:
     }
 
 
-
-
 def _get_baostock():
     try:
         import baostock as bs
+
         return bs
     except ImportError as exc:
-        raise VendorNotConfiguredError("baostock not installed (pip install baostock)", vendor="baostock") from exc
+        raise VendorNotConfiguredError(
+            "baostock not installed (pip install baostock)", vendor="baostock"
+        ) from exc
 
 
 def _get_mootdx():
     try:
         from mootdx.quotes import Quotes
+
         return Quotes.factory(market="std")
     except ImportError as exc:
-        raise VendorNotConfiguredError("mootdx not installed (pip install mootdx)", vendor="mootdx") from exc
+        raise VendorNotConfiguredError(
+            "mootdx not installed (pip install mootdx)", vendor="mootdx"
+        ) from exc
 
 
 def _get_akshare():
     try:
         import akshare as ak
+
         return ak
     except ImportError as exc:
-        raise VendorNotConfiguredError("akshare not installed (pip install akshare)", vendor="akshare") from exc
+        raise VendorNotConfiguredError(
+            "akshare not installed (pip install akshare)", vendor="akshare"
+        ) from exc
 
 
 def _read_baostock_rows(result: Any) -> list[dict[str, Any]]:
@@ -276,7 +289,9 @@ def _first_present(record: dict[str, Any], keys: list[str]) -> Any:
     return None
 
 
-def _normalize_akshare_daily_frame(df: pd.DataFrame, code: str, source: str) -> list[dict[str, Any]]:
+def _normalize_akshare_daily_frame(
+    df: pd.DataFrame, code: str, source: str
+) -> list[dict[str, Any]]:
     if df is None or df.empty:
         return []
     frame = df.copy()
@@ -294,10 +309,21 @@ def _normalize_akshare_daily_frame(df: pd.DataFrame, code: str, source: str) -> 
         "涨跌额": "change",
         "换手率": "turnover_rate",
     }
-    frame = frame.rename(columns={k: v for k, v in rename.items() if k in frame.columns})
+    frame = frame.rename(
+        columns={k: v for k, v in rename.items() if k in frame.columns}
+    )
     if "trade_date" in frame.columns:
         frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
-    for column in ["open", "close", "high", "low", "volume", "amount", "pct_chg", "turnover_rate"]:
+    for column in [
+        "open",
+        "close",
+        "high",
+        "low",
+        "volume",
+        "amount",
+        "pct_chg",
+        "turnover_rate",
+    ]:
         if column in frame.columns:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
     frame["code"] = code
@@ -313,28 +339,32 @@ def _eastmoney_secid(code: str) -> str:
     return f"{market_id}.{digits}"
 
 
-def _normalize_eastmoney_kline_rows(rows: list[str], code: str, source: str) -> list[dict[str, Any]]:
+def _normalize_eastmoney_kline_rows(
+    rows: list[str], code: str, source: str
+) -> list[dict[str, Any]]:
     """Normalize Eastmoney kline comma rows into OHLCV records."""
     records: list[dict[str, Any]] = []
     for raw in rows:
         parts = str(raw).split(",")
         if len(parts) < 7:
             continue
-        records.append({
-            "trade_date": parts[0],
-            "open": _float_or_none(parts[1]),
-            "close": _float_or_none(parts[2]),
-            "high": _float_or_none(parts[3]),
-            "low": _float_or_none(parts[4]),
-            "volume": _float_or_none(parts[5]),
-            "amount": _float_or_none(parts[6]),
-            "amplitude": _float_or_none(parts[7]) if len(parts) > 7 else None,
-            "pct_chg": _float_or_none(parts[8]) if len(parts) > 8 else None,
-            "change": _float_or_none(parts[9]) if len(parts) > 9 else None,
-            "turnover_rate": _float_or_none(parts[10]) if len(parts) > 10 else None,
-            "code": code,
-            "data_source": source,
-        })
+        records.append(
+            {
+                "trade_date": parts[0],
+                "open": _float_or_none(parts[1]),
+                "close": _float_or_none(parts[2]),
+                "high": _float_or_none(parts[3]),
+                "low": _float_or_none(parts[4]),
+                "volume": _float_or_none(parts[5]),
+                "amount": _float_or_none(parts[6]),
+                "amplitude": _float_or_none(parts[7]) if len(parts) > 7 else None,
+                "pct_chg": _float_or_none(parts[8]) if len(parts) > 8 else None,
+                "change": _float_or_none(parts[9]) if len(parts) > 9 else None,
+                "turnover_rate": _float_or_none(parts[10]) if len(parts) > 10 else None,
+                "code": code,
+                "data_source": source,
+            }
+        )
     return records
 
 
@@ -352,15 +382,25 @@ def get_daily_mootdx(
     try:
         df = client.bars(symbol=symbol, frequency=9, offset=400)
         if df is None or df.empty:
-            raise NoMarketDataError(f"No mootdx daily data for {code}", symbol=code, vendor="mootdx")
+            raise NoMarketDataError(
+                f"No mootdx daily data for {code}", symbol=code, vendor="mootdx"
+            )
         df = df.copy()
         date_col = "datetime" if "datetime" in df.columns else "date"
         if date_col not in df.columns:
-            raise NoMarketDataError(f"mootdx schema missing date field for {code}", symbol=code, vendor="mootdx")
+            raise NoMarketDataError(
+                f"mootdx schema missing date field for {code}",
+                symbol=code,
+                vendor="mootdx",
+            )
         df["trade_date"] = pd.to_datetime(df[date_col], errors="coerce")
         df = df[(df["trade_date"] >= start) & (df["trade_date"] <= end)]
         if df.empty:
-            raise NoMarketDataError(f"No mootdx daily data in range for {code}", symbol=code, vendor="mootdx")
+            raise NoMarketDataError(
+                f"No mootdx daily data in range for {code}",
+                symbol=code,
+                vendor="mootdx",
+            )
         if "vol" in df.columns and "volume" not in df.columns:
             df["volume"] = pd.to_numeric(df["vol"], errors="coerce")
         if "turnover" in df.columns and "turn" not in df.columns:
@@ -368,14 +408,20 @@ def get_daily_mootdx(
         if "turn" in df.columns and "turnover_rate" not in df.columns:
             df["turnover_rate"] = pd.to_numeric(df["turn"], errors="coerce")
         if "amount" not in df.columns and {"close", "volume"}.issubset(df.columns):
-            df["amount"] = pd.to_numeric(df["close"], errors="coerce") * pd.to_numeric(df["volume"], errors="coerce")
+            df["amount"] = pd.to_numeric(df["close"], errors="coerce") * pd.to_numeric(
+                df["volume"], errors="coerce"
+            )
         records = _with_source(df.to_dict("records"), "mootdx", code)
         try:
             from .local_cache import save_cached_daily
 
             save_cached_daily(code, records)
         except Exception as cache_exc:
-            logger.debug("daily write-through cache failed for %s via mootdx: %s", code, cache_exc)
+            logger.debug(
+                "daily write-through cache failed for %s via mootdx: %s",
+                code,
+                cache_exc,
+            )
         return records
     except NoMarketDataError:
         raise
@@ -406,14 +452,18 @@ def get_daily_baostock(
     while getattr(rs, "error_code", "0") == "0" and rs.next():
         rows.append(dict(zip(rs.fields, rs.get_row_data())))
     if not rows:
-        raise NoMarketDataError(f"No daily data for {code}", symbol=code, vendor="baostock")
+        raise NoMarketDataError(
+            f"No daily data for {code}", symbol=code, vendor="baostock"
+        )
     records = _with_source(rows, "baostock", code)
     try:
         from .local_cache import save_cached_daily
 
         save_cached_daily(code, records)
     except Exception as cache_exc:
-        logger.debug("daily write-through cache failed for %s via baostock: %s", code, cache_exc)
+        logger.debug(
+            "daily write-through cache failed for %s via baostock: %s", code, cache_exc
+        )
     return records
 
 
@@ -440,16 +490,24 @@ def get_daily_akshare(
             ),
         )
     except Exception as exc:
-        raise NoMarketDataError(f"akshare daily failed for {code}: {exc}", symbol=code, vendor="akshare") from exc
-    records = _normalize_akshare_daily_frame(df, _normalize_ticker_code(code), "akshare")
+        raise NoMarketDataError(
+            f"akshare daily failed for {code}: {exc}", symbol=code, vendor="akshare"
+        ) from exc
+    records = _normalize_akshare_daily_frame(
+        df, _normalize_ticker_code(code), "akshare"
+    )
     if not records:
-        raise NoMarketDataError(f"No akshare daily data for {code}", symbol=code, vendor="akshare")
+        raise NoMarketDataError(
+            f"No akshare daily data for {code}", symbol=code, vendor="akshare"
+        )
     try:
         from .local_cache import save_cached_daily
 
         save_cached_daily(_normalize_ticker_code(code), records)
     except Exception as cache_exc:
-        logger.debug("daily write-through cache failed for %s via akshare: %s", code, cache_exc)
+        logger.debug(
+            "daily write-through cache failed for %s via akshare: %s", code, cache_exc
+        )
     return records
 
 
@@ -485,7 +543,9 @@ def get_financial_baostock(
                 continue
             found_any = True
             for row in rows:
-                stat_date = str(row.get("statDate") or row.get("stat_date") or f"{year}Q{quarter}")
+                stat_date = str(
+                    row.get("statDate") or row.get("stat_date") or f"{year}Q{quarter}"
+                )
                 pub_date = str(row.get("pubDate") or row.get("pub_date") or "")
                 record = merged.setdefault(
                     (stat_date, pub_date),
@@ -514,7 +574,9 @@ def get_financial_baostock(
         reverse=True,
     )
     if not records:
-        raise NoMarketDataError(f"No baostock financial data for {code}", symbol=code, vendor="baostock")
+        raise NoMarketDataError(
+            f"No baostock financial data for {code}", symbol=code, vendor="baostock"
+        )
 
     from .local_cache import save_cached_financial
 
@@ -522,14 +584,18 @@ def get_financial_baostock(
     return _with_source(records, "baostock", code)
 
 
-def get_financial_local(code: str, trade_date: str | None = None) -> list[dict[str, Any]]:
+def get_financial_local(
+    code: str, trade_date: str | None = None
+) -> list[dict[str, Any]]:
     """Financial snapshots from local cache."""
     del trade_date
     from .local_cache import get_cached_financial
 
     records = get_cached_financial(code)
     if not records:
-        raise NoMarketDataError(f"No cached financial data for {code}", symbol=code, vendor="local_cache")
+        raise NoMarketDataError(
+            f"No cached financial data for {code}", symbol=code, vendor="local_cache"
+        )
     return _with_source(records, "local_cache", code)
 
 
@@ -552,10 +618,12 @@ def get_news_local(
     if keyword and not records:
         records.extend(get_cached_sector_news(keyword, trade_date=trade_date))
     if not records:
-        raise NoMarketDataError("No cached news data", symbol=code or keyword or sector or "", vendor="local_cache")
+        raise NoMarketDataError(
+            "No cached news data",
+            symbol=code or keyword or sector or "",
+            vendor="local_cache",
+        )
     return _with_source(records, "local_cache", code or "")
-
-
 
 
 def get_news_sina(
@@ -568,7 +636,9 @@ def get_news_sina(
     **kwargs: Any,
 ) -> list[dict[str, Any]]:
     if not code:
-        raise NoMarketDataError("Sina news requires a stock code", symbol="", vendor="sina")
+        raise NoMarketDataError(
+            "Sina news requires a stock code", symbol="", vendor="sina"
+        )
 
     symbol = f"{_market_suffix(code)}{_digits(code)}"
     records: list[dict[str, Any]] = []
@@ -585,7 +655,9 @@ def get_news_sina(
         response.encoding = response.apparent_encoding or response.encoding or "gb18030"
         text = response.text
     except Exception as exc:
-        raise NoMarketDataError(f"Sina news failed for {symbol}: {exc}", symbol=code, vendor="sina")
+        raise NoMarketDataError(
+            f"Sina news failed for {symbol}: {exc}", symbol=code, vendor="sina"
+        )
 
     for match in re.finditer(
         r"<a[^>]+href=[\"'](?P<url>https?://[^\"']+)[\"'][^>]*>(?P<title>.*?)</a>",
@@ -606,9 +678,13 @@ def get_news_sina(
             "code": code,
             "data_source": "sina",
         }
-        if keyword and keyword.lower() not in json.dumps(candidate, ensure_ascii=False).lower():
+        if (
+            keyword
+            and keyword.lower() not in json.dumps(candidate, ensure_ascii=False).lower()
+        ):
             continue
         from .news_text import is_noise_news_record
+
         if is_noise_news_record(candidate):
             continue
         seen.add(link)
@@ -619,8 +695,144 @@ def get_news_sina(
     if not records:
         raise NoMarketDataError(f"No Sina news for {code}", symbol=code, vendor="sina")
     result = records[:limit]
-    _write_through_news_cache(result, code=code, sector=sector, keyword=keyword, trade_date=kwargs.get("trade_date"))
+    _write_through_news_cache(
+        result,
+        code=code,
+        sector=sector,
+        keyword=keyword,
+        trade_date=kwargs.get("trade_date"),
+    )
     return result
+
+
+_AKSHARE_ESCAPES_PATCHED = False
+
+
+def _patch_akshare_news_escapes() -> None:
+    """akshare 1.13+ 在 ``stock_news_em`` 里用 ``r"\\u3000"`` / ``r"\\r\\n"``
+    当 regex pattern。pandas 3.x 走 PyArrow string backend (RE2/ICU)，
+    严格拒收这些含未识别 ``\\u`` 转义符的 pattern，抛
+    ``ArrowInvalid: Invalid regular expression: invalid escape sequence: \\u``。
+
+    修法：直接 monkey-patch akshare 整个 ``stock_news_em`` 函数体，把所有
+    ``Series.str.replace(pat, ..., regex=True)`` 换成走 ``re.sub``，绕开
+    pandas 的 string backend 严格性。"""
+    global _AKSHARE_ESCAPES_PATCHED
+    if _AKSHARE_ESCAPES_PATCHED:
+        return
+    try:
+        import re as _re
+        import json as _json
+        import pandas as _pd
+        import akshare as _ak
+    except ImportError:  # pragma: no cover
+        return
+    from curl_cffi import requests as _requests
+
+    def _patched_stock_news_em(symbol: str = "603777") -> "_pd.DataFrame":
+        url = "https://search-api-web.eastmoney.com/search/jsonp"
+        inner_param = {
+            "uid": "",
+            "keyword": symbol,
+            "type": ["cmsArticleWebOld"],
+            "client": "web",
+            "clientType": "web",
+            "clientVersion": "curr",
+            "param": {
+                "cmsArticleWebOld": {
+                    "searchScope": "default",
+                    "sort": "default",
+                    "pageIndex": 1,
+                    "pageSize": 10,
+                    "preTag": "<em>",
+                    "postTag": "</em>",
+                }
+            },
+        }
+        params = {
+            "cb": "jQuery35101792940631092459_1764599530165",
+            "param": _json.dumps(inner_param, ensure_ascii=False),
+            "_": "1764599530176",
+        }
+        headers = {
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate, br, zstd",
+            "accept-language": "en,zh-CN;q=0.9,zh;q=0.8",
+            "cache-control": "no-cache",
+            "connection": "keep-alive",
+            "host": "search-api-web.eastmoney.com",
+            "pragma": "no-cache",
+            "referer": "https://so.eastmoney.com/news/s?keyword=603777",
+            "sec-fetch-dest": "script",
+            "sec-fetch-mode": "no-cors",
+            "sec-fetch-site": "same-site",
+            "user-agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/142.0.0.0 Safari/537.36"
+            ),
+        }
+        r = _requests.get(url, params=params, headers=headers)
+        data_text = r.text
+        data_json = _json.loads(
+            data_text.strip("jQuery35101792940631092459_1764599530165(")[:-1]
+        )
+        temp_df = _pd.DataFrame(data_json["result"]["cmsArticleWebOld"])
+        temp_df["url"] = "http://finance.eastmoney.com/a/" + temp_df["code"] + ".html"
+        temp_df.rename(
+            columns={
+                "date": "发布时间",
+                "mediaName": "文章来源",
+                "code": "-",
+                "title": "新闻标题",
+                "content": "新闻内容",
+                "url": "新闻链接",
+                "image": "-",
+            },
+            inplace=True,
+        )
+        temp_df["关键词"] = symbol
+        temp_df = temp_df[
+            [
+                "关键词",
+                "新闻标题",
+                "新闻内容",
+                "发布时间",
+                "文章来源",
+                "新闻链接",
+            ]
+        ]
+        # 走 re.sub 绕开 pandas Arrow backend 对 raw escape 的拒收
+        title_pats = [
+            (r"\(<em>", ""),
+            (r"</em>\)", ""),
+            (r"<em>", ""),
+            (r"</em>", ""),
+        ]
+        content_pats = title_pats + [
+            (r"\u3000", ""),
+            (r"\r\n", " "),
+        ]
+        for pat, repl in title_pats:
+            temp_df["新闻标题"] = temp_df["新闻标题"].map(
+                lambda v, p=_re.compile(pat), r=repl: p.sub(r, str(v or ""))
+            )
+        for pat, repl in content_pats:
+            temp_df["新闻内容"] = temp_df["新闻内容"].map(
+                lambda v, p=_re.compile(pat), r=repl: p.sub(r, str(v or ""))
+            )
+        return temp_df
+
+    try:
+        import akshare.news.news_stock as _news_stock_module
+
+        _news_stock_module.stock_news_em = _patched_stock_news_em
+        # 顶层 akshare 命名空间也覆盖一份
+        if hasattr(_ak, "stock_news_em"):
+            _ak.stock_news_em = _patched_stock_news_em
+    except ImportError:
+        return
+    _AKSHARE_ESCAPES_PATCHED = True
 
 
 def get_news_akshare(
@@ -635,17 +847,26 @@ def get_news_akshare(
     """Ticker news via akshare stock_news_em, cached on success."""
     del sector, days, include_announcements
     if not code:
-        raise NoMarketDataError("akshare stock news requires a stock code", symbol="", vendor="akshare")
+        raise NoMarketDataError(
+            "akshare stock news requires a stock code", symbol="", vendor="akshare"
+        )
     ak = _get_akshare()
+    _patch_akshare_news_escapes()
     trade_date = kwargs.get("trade_date")
     digits = _digits(code)
     try:
         _vendor_jitter()
         df = call_with_vendor_guard("akshare", lambda: ak.stock_news_em(symbol=digits))
     except Exception as exc:
-        raise NoMarketDataError(f"akshare stock news failed for {code}: {exc}", symbol=code, vendor="akshare") from exc
+        raise NoMarketDataError(
+            f"akshare stock news failed for {code}: {exc}",
+            symbol=code,
+            vendor="akshare",
+        ) from exc
     if df is None or df.empty:
-        raise NoMarketDataError(f"No akshare news for {code}", symbol=code, vendor="akshare")
+        raise NoMarketDataError(
+            f"No akshare news for {code}", symbol=code, vendor="akshare"
+        )
 
     records: list[dict[str, Any]] = []
     for _, row in df.iterrows():
@@ -655,7 +876,9 @@ def get_news_akshare(
             continue
         candidate = {
             "title": title,
-            "summary": str(_first_present(raw, ["新闻内容", "摘要", "内容", "summary"]) or title),
+            "summary": str(
+                _first_present(raw, ["新闻内容", "摘要", "内容", "summary"]) or title
+            ),
             "source": "akshare",
             "time": str(_first_present(raw, ["发布时间", "时间", "time"]) or ""),
             "url": str(_first_present(raw, ["新闻链接", "链接", "url"]) or ""),
@@ -663,9 +886,13 @@ def get_news_akshare(
             "code": code,
             "data_source": "akshare",
         }
-        if keyword and keyword.lower() not in json.dumps(candidate, ensure_ascii=False).lower():
+        if (
+            keyword
+            and keyword.lower() not in json.dumps(candidate, ensure_ascii=False).lower()
+        ):
             continue
         from .news_text import is_noise_news_record
+
         if is_noise_news_record(candidate):
             continue
         records.append(candidate)
@@ -673,8 +900,12 @@ def get_news_akshare(
             break
 
     if not records:
-        raise NoMarketDataError(f"No akshare news for {code}", symbol=code, vendor="akshare")
-    _write_through_news_cache(records, code=code, keyword=keyword, trade_date=trade_date)
+        raise NoMarketDataError(
+            f"No akshare news for {code}", symbol=code, vendor="akshare"
+        )
+    _write_through_news_cache(
+        records, code=code, keyword=keyword, trade_date=trade_date
+    )
     return records
 
 
@@ -692,21 +923,31 @@ def get_news_eastmoney(
     trade_date = kwargs.get("trade_date")
     digits = _digits(code or "") if code else ""
     if not digits:
-        raise NoMarketDataError("Eastmoney news requires a stock code", symbol=code or "", vendor="eastmoney")
+        raise NoMarketDataError(
+            "Eastmoney news requires a stock code",
+            symbol=code or "",
+            vendor="eastmoney",
+        )
 
     try:
         import akshare as ak
     except ImportError:
-        raise VendorNotConfiguredError("akshare not installed (pip install akshare)", vendor="eastmoney")
+        raise VendorNotConfiguredError(
+            "akshare not installed (pip install akshare)", vendor="eastmoney"
+        )
 
     _vendor_jitter()
     try:
-        df = call_with_vendor_guard("eastmoney", lambda: ak.stock_news_em(symbol=digits))
+        df = call_with_vendor_guard(
+            "eastmoney", lambda: ak.stock_news_em(symbol=digits)
+        )
     except Exception as exc:
         raise NoMarketDataError(str(exc), symbol=code, vendor="eastmoney") from exc
 
     if df is None or df.empty:
-        raise NoMarketDataError(f"No eastmoney news for {code}", symbol=code, vendor="eastmoney")
+        raise NoMarketDataError(
+            f"No eastmoney news for {code}", symbol=code, vendor="eastmoney"
+        )
 
     records: list[dict[str, Any]] = []
     for _, row in df.iterrows():
@@ -723,9 +964,13 @@ def get_news_eastmoney(
             "code": code,
             "data_source": "eastmoney",
         }
-        if keyword and keyword.lower() not in json.dumps(candidate, ensure_ascii=False).lower():
+        if (
+            keyword
+            and keyword.lower() not in json.dumps(candidate, ensure_ascii=False).lower()
+        ):
             continue
         from .news_text import is_noise_news_record
+
         if is_noise_news_record(candidate):
             continue
         records.append(candidate)
@@ -733,8 +978,12 @@ def get_news_eastmoney(
             break
 
     if not records:
-        raise NoMarketDataError(f"No eastmoney news for {code}", symbol=code, vendor="eastmoney")
-    _write_through_news_cache(records, code=code, sector=sector, keyword=keyword, trade_date=trade_date)
+        raise NoMarketDataError(
+            f"No eastmoney news for {code}", symbol=code, vendor="eastmoney"
+        )
+    _write_through_news_cache(
+        records, code=code, sector=sector, keyword=keyword, trade_date=trade_date
+    )
     return records
 
 
@@ -752,23 +1001,34 @@ def get_news_eastmoney_global(
     trade_date = kwargs.get("trade_date")
     query = str(keyword or code or "").strip()
     if not query:
-        raise NoMarketDataError("global news requires a keyword or code", symbol=code or "", vendor="eastmoney_global")
+        raise NoMarketDataError(
+            "global news requires a keyword or code",
+            symbol=code or "",
+            vendor="eastmoney_global",
+        )
 
     try:
         import akshare as ak
     except ImportError:
-        raise VendorNotConfiguredError("akshare not installed (pip install akshare)", vendor="eastmoney_global")
+        raise VendorNotConfiguredError(
+            "akshare not installed (pip install akshare)", vendor="eastmoney_global"
+        )
 
     _vendor_jitter()
     try:
-        df = call_with_vendor_guard("eastmoney_global", lambda: ak.stock_info_global_em())
+        df = call_with_vendor_guard(
+            "eastmoney_global", lambda: ak.stock_info_global_em()
+        )
     except Exception as exc:
-        raise NoMarketDataError(str(exc), symbol=code, vendor="eastmoney_global") from exc
+        raise NoMarketDataError(
+            str(exc), symbol=code, vendor="eastmoney_global"
+        ) from exc
 
     if df is None or df.empty:
         raise NoMarketDataError("No global news available", vendor="eastmoney_global")
 
     import re
+
     keywords = re.split(r"[|,;]", query)
     records: list[dict[str, Any]] = []
     for _, row in df.iterrows():
@@ -789,6 +1049,7 @@ def get_news_eastmoney_global(
             "data_source": "eastmoney_global",
         }
         from .news_text import is_noise_news_record
+
         if is_noise_news_record(candidate):
             continue
         records.append(candidate)
@@ -796,8 +1057,12 @@ def get_news_eastmoney_global(
             break
 
     if not records:
-        raise NoMarketDataError(f"No global news matching {query}", vendor="eastmoney_global")
-    _write_through_news_cache(records, code=code, sector=sector, keyword=keyword, trade_date=trade_date)
+        raise NoMarketDataError(
+            f"No global news matching {query}", vendor="eastmoney_global"
+        )
+    _write_through_news_cache(
+        records, code=code, sector=sector, keyword=keyword, trade_date=trade_date
+    )
     return records
 
 
@@ -815,7 +1080,11 @@ def get_news_cls(
     trade_date = kwargs.get("trade_date")
     query = str(keyword or sector or code or "").strip()
     if not query:
-        raise NoMarketDataError("CLS news requires a keyword, sector, or code", symbol=code or "", vendor="cls")
+        raise NoMarketDataError(
+            "CLS news requires a keyword, sector, or code",
+            symbol=code or "",
+            vendor="cls",
+        )
 
     try:
         _vendor_jitter()
@@ -847,25 +1116,36 @@ def get_news_cls(
         haystack = json.dumps(row, ensure_ascii=False).lower()
         if query_lower not in haystack:
             continue
-        title = str(row.get("title") or row.get("brief") or row.get("content") or "").strip()
+        title = str(
+            row.get("title") or row.get("brief") or row.get("content") or ""
+        ).strip()
         summary = str(row.get("content") or row.get("brief") or title).strip()
-        records.append({
-            "title": title,
-            "summary": summary,
-            "source": "cls",
-            "time": row.get("ctime") or row.get("created_at") or row.get("time") or "",
-            "url": row.get("share_url") or row.get("url") or "",
-            "type": "telegraph",
-            "code": code,
-            "sector_name": sector,
-            "data_source": "cls",
-        })
+        records.append(
+            {
+                "title": title,
+                "summary": summary,
+                "source": "cls",
+                "time": row.get("ctime")
+                or row.get("created_at")
+                or row.get("time")
+                or "",
+                "url": row.get("share_url") or row.get("url") or "",
+                "type": "telegraph",
+                "code": code,
+                "sector_name": sector,
+                "data_source": "cls",
+            }
+        )
         if len(records) >= limit:
             break
 
     if not records:
-        raise NoMarketDataError(f"No CLS news for {query}", symbol=code or query, vendor="cls")
-    _write_through_news_cache(records, code=code, sector=sector, keyword=keyword, trade_date=trade_date)
+        raise NoMarketDataError(
+            f"No CLS news for {query}", symbol=code or query, vendor="cls"
+        )
+    _write_through_news_cache(
+        records, code=code, sector=sector, keyword=keyword, trade_date=trade_date
+    )
     return records
 
 
@@ -901,16 +1181,18 @@ def get_sector_eastmoney(top_n: int = 10, **kwargs: Any) -> list[dict[str, Any]]
             rows = (payload.get("data") or {}).get("diff") or []
             for row in rows:
                 change_pct = _float_or_none(row.get("f3")) or 0.0
-                records.append({
-                    "rank": len(records) + 1,
-                    "sector_code": row.get("f12", ""),
-                    "sector_name": row.get("f14", ""),
-                    "sector_type": sector_type,
-                    "change_pct": change_pct,
-                    "strength_score": change_pct,
-                    "net_inflow_main": _float_or_none(row.get("f62")),
-                    "data_source": "eastmoney",
-                })
+                records.append(
+                    {
+                        "rank": len(records) + 1,
+                        "sector_code": row.get("f12", ""),
+                        "sector_name": row.get("f14", ""),
+                        "sector_type": sector_type,
+                        "change_pct": change_pct,
+                        "strength_score": change_pct,
+                        "net_inflow_main": _float_or_none(row.get("f62")),
+                        "data_source": "eastmoney",
+                    }
+                )
         except Exception as exc:
             last_error = exc
             logger.warning("eastmoney sector failed for %s: %s", sector_type, exc)
@@ -922,27 +1204,43 @@ def get_sector_eastmoney(top_n: int = 10, **kwargs: Any) -> list[dict[str, Any]]
     return records[:top_n]
 
 
-def _normalize_akshare_sector_frame(df: pd.DataFrame, sector_type: str, top_n: int) -> list[dict[str, Any]]:
+def _normalize_akshare_sector_frame(
+    df: pd.DataFrame, sector_type: str, top_n: int
+) -> list[dict[str, Any]]:
     if df is None or df.empty:
         return []
     records: list[dict[str, Any]] = []
     for idx, row in enumerate(df.head(max(top_n, 20)).to_dict("records"), start=1):
-        name = str(_first_present(row, ["板块名称", "行业名称", "概念名称", "名称", "name"]) or "")
+        name = str(
+            _first_present(row, ["板块名称", "行业名称", "概念名称", "名称", "name"])
+            or ""
+        )
         if not name:
             continue
-        change_pct = _float_or_none(_first_present(row, ["涨跌幅", "涨跌幅%", "涨幅", "change_pct"])) or 0.0
-        records.append({
-            "rank": int(_first_present(row, ["排名", "rank"]) or idx),
-            "sector_code": str(_first_present(row, ["板块代码", "代码", "code"]) or ""),
-            "sector_name": name,
-            "sector_type": sector_type,
-            "change_pct": change_pct,
-            "strength_score": change_pct,
-            "net_inflow_main": _float_or_none(_first_present(row, ["主力净流入", "净流入", "资金净流入"])),
-            "leading_stock": str(_first_present(row, ["领涨股票", "领涨股"]) or ""),
-            "data_source": "akshare",
-            "raw": row,
-        })
+        change_pct = (
+            _float_or_none(
+                _first_present(row, ["涨跌幅", "涨跌幅%", "涨幅", "change_pct"])
+            )
+            or 0.0
+        )
+        records.append(
+            {
+                "rank": int(_first_present(row, ["排名", "rank"]) or idx),
+                "sector_code": str(
+                    _first_present(row, ["板块代码", "代码", "code"]) or ""
+                ),
+                "sector_name": name,
+                "sector_type": sector_type,
+                "change_pct": change_pct,
+                "strength_score": change_pct,
+                "net_inflow_main": _float_or_none(
+                    _first_present(row, ["主力净流入", "净流入", "资金净流入"])
+                ),
+                "leading_stock": str(_first_present(row, ["领涨股票", "领涨股"]) or ""),
+                "data_source": "akshare",
+                "raw": row,
+            }
+        )
     return records[:top_n]
 
 
@@ -976,7 +1274,9 @@ def get_sector_akshare(top_n: int = 10, **kwargs: Any) -> list[dict[str, Any]]:
     return records[:top_n]
 
 
-def get_sector_constituents_akshare(sector_name: str = "", trade_date: str | None = None) -> list[dict[str, Any]]:
+def get_sector_constituents_akshare(
+    sector_name: str = "", trade_date: str | None = None
+) -> list[dict[str, Any]]:
     """Sector constituents via akshare industry/concept board endpoints."""
     del trade_date
     if not sector_name:
@@ -1005,18 +1305,22 @@ def get_sector_constituents_akshare(sector_name: str = "", trade_date: str | Non
             name = str(_first_present(row, ["名称", "股票名称", "name"]) or "")
             if not code:
                 continue
-            records.append({
-                "code": _normalize_ticker_code(code),
-                "name": name,
-                "sector": sector_name,
-                "sector_type": sector_type,
-                "data_source": "akshare",
-                "raw": row,
-            })
+            records.append(
+                {
+                    "code": _normalize_ticker_code(code),
+                    "name": name,
+                    "sector": sector_name,
+                    "sector_type": sector_type,
+                    "data_source": "akshare",
+                    "raw": row,
+                }
+            )
         if records:
             return records
     detail = f": {last_error}" if last_error else ""
-    raise NoMarketDataError(f"No akshare constituents for {sector_name}{detail}", vendor="akshare")
+    raise NoMarketDataError(
+        f"No akshare constituents for {sector_name}{detail}", vendor="akshare"
+    )
 
 
 _EASTMONEY_API = "http://push2.eastmoney.com/api/qt/clist/get"
@@ -1042,9 +1346,14 @@ def _eastmoney_diff(
             lambda: requests.get(
                 _EASTMONEY_API,
                 params={
-                    "pn": 1, "pz": pz, "po": po, "np": 1,
-                    "fltt": 2, "invt": 2,
-                    "fid": fid, "fs": fs,
+                    "pn": 1,
+                    "pz": pz,
+                    "po": po,
+                    "np": 1,
+                    "fltt": 2,
+                    "invt": 2,
+                    "fid": fid,
+                    "fs": fs,
                     "fields": fields,
                     "ut": "bd1d9ddb04089700cf9c27f6f7426281",
                 },
@@ -1056,7 +1365,9 @@ def _eastmoney_diff(
         payload = response.json()
         return (payload.get("data") or {}).get("diff") or []
     except Exception as exc:
-        raise NoMarketDataError(f"Eastmoney diff failed: {exc}", vendor="eastmoney") from exc
+        raise NoMarketDataError(
+            f"Eastmoney diff failed: {exc}", vendor="eastmoney"
+        ) from exc
 
 
 def get_limit_up_tiers_eastmoney(**kwargs: Any) -> dict[str, Any]:
@@ -1074,17 +1385,19 @@ def get_limit_up_tiers_eastmoney(**kwargs: Any) -> dict[str, Any]:
             continue
         if pct < 9.5:
             continue
-        limit_up.append({
-            "ticker": _digits_to_ticker(str(r.get("f12", ""))),
-            "code": str(r.get("f12", "")),
-            "name": str(r.get("f14", "")),
-            "change_pct": float(pct),
-            "price": r.get("f2"),
-            "high": r.get("f15"),
-            "low": r.get("f16"),
-            "open": r.get("f17"),
-            "volume": r.get("f20"),
-        })
+        limit_up.append(
+            {
+                "ticker": _digits_to_ticker(str(r.get("f12", ""))),
+                "code": str(r.get("f12", "")),
+                "name": str(r.get("f14", "")),
+                "change_pct": float(pct),
+                "price": r.get("f2"),
+                "high": r.get("f15"),
+                "low": r.get("f16"),
+                "open": r.get("f17"),
+                "volume": r.get("f20"),
+            }
+        )
 
     first_board = sum(1 for s in limit_up if _is_first_limit_up(s))
     second_board = sum(1 for s in limit_up if _is_second_limit_up(s))
@@ -1098,7 +1411,9 @@ def get_limit_up_tiers_eastmoney(**kwargs: Any) -> dict[str, Any]:
     }
 
 
-def get_limit_up_tiers_akshare(trade_date: str | None = None, **kwargs: Any) -> dict[str, Any]:
+def get_limit_up_tiers_akshare(
+    trade_date: str | None = None, **kwargs: Any
+) -> dict[str, Any]:
     """Limit-up pool via akshare stock_zt_pool_em."""
     del kwargs
     ak = _get_akshare()
@@ -1110,9 +1425,13 @@ def get_limit_up_tiers_akshare(trade_date: str | None = None, **kwargs: Any) -> 
         try:
             df = call_with_vendor_guard("akshare", ak.stock_zt_pool_em)
         except Exception as exc:
-            raise NoMarketDataError(f"akshare limit-up failed: {exc}", vendor="akshare") from exc
+            raise NoMarketDataError(
+                f"akshare limit-up failed: {exc}", vendor="akshare"
+            ) from exc
     except Exception as exc:
-        raise NoMarketDataError(f"akshare limit-up failed: {exc}", vendor="akshare") from exc
+        raise NoMarketDataError(
+            f"akshare limit-up failed: {exc}", vendor="akshare"
+        ) from exc
     if df is None or df.empty:
         raise NoMarketDataError(f"No akshare limit-up data for {td}", vendor="akshare")
 
@@ -1121,23 +1440,36 @@ def get_limit_up_tiers_akshare(trade_date: str | None = None, **kwargs: Any) -> 
         code = str(_first_present(row, ["代码", "股票代码", "code"]) or "")
         if not code:
             continue
-        board_count = int(_float_or_none(_first_present(row, ["连板数", "几天几板", "board_count"])) or 1)
-        stocks.append({
-            "ticker": _normalize_ticker_code(code),
-            "code": code,
-            "name": str(_first_present(row, ["名称", "股票名称", "name"]) or ""),
-            "change_pct": _float_or_none(_first_present(row, ["涨跌幅", "涨幅", "change_pct"])),
-            "price": _float_or_none(_first_present(row, ["最新价", "收盘价", "price"])),
-            "volume": _float_or_none(_first_present(row, ["成交量", "volume"])),
-            "amount": _float_or_none(_first_present(row, ["成交额", "amount"])),
-            "board_count": board_count,
-            "reason": str(_first_present(row, ["涨停原因类别", "涨停原因", "原因"]) or ""),
-            "data_source": "akshare",
-            "raw": row,
-        })
+        board_count = int(
+            _float_or_none(_first_present(row, ["连板数", "几天几板", "board_count"]))
+            or 1
+        )
+        stocks.append(
+            {
+                "ticker": _normalize_ticker_code(code),
+                "code": code,
+                "name": str(_first_present(row, ["名称", "股票名称", "name"]) or ""),
+                "change_pct": _float_or_none(
+                    _first_present(row, ["涨跌幅", "涨幅", "change_pct"])
+                ),
+                "price": _float_or_none(
+                    _first_present(row, ["最新价", "收盘价", "price"])
+                ),
+                "volume": _float_or_none(_first_present(row, ["成交量", "volume"])),
+                "amount": _float_or_none(_first_present(row, ["成交额", "amount"])),
+                "board_count": board_count,
+                "reason": str(
+                    _first_present(row, ["涨停原因类别", "涨停原因", "原因"]) or ""
+                ),
+                "data_source": "akshare",
+                "raw": row,
+            }
+        )
 
     if not stocks:
-        raise NoMarketDataError(f"No akshare limit-up stocks for {td}", vendor="akshare")
+        raise NoMarketDataError(
+            f"No akshare limit-up stocks for {td}", vendor="akshare"
+        )
     first_board = sum(1 for item in stocks if int(item.get("board_count") or 1) <= 1)
     second_board = sum(1 for item in stocks if int(item.get("board_count") or 1) == 2)
     third_plus = sum(1 for item in stocks if int(item.get("board_count") or 1) >= 3)
@@ -1179,9 +1511,15 @@ def get_market_breadth_eastmoney(**kwargs: Any) -> dict[str, Any]:
         fields="f12,f14,f3",
         fid="f3",
     )
-    advance = sum(1 for r in rows if isinstance(r.get("f3"), (int, float)) and r["f3"] > 0)
-    decline = sum(1 for r in rows if isinstance(r.get("f3"), (int, float)) and r["f3"] < 0)
-    flat = sum(1 for r in rows if isinstance(r.get("f3"), (int, float)) and r["f3"] == 0)
+    advance = sum(
+        1 for r in rows if isinstance(r.get("f3"), (int, float)) and r["f3"] > 0
+    )
+    decline = sum(
+        1 for r in rows if isinstance(r.get("f3"), (int, float)) and r["f3"] < 0
+    )
+    flat = sum(
+        1 for r in rows if isinstance(r.get("f3"), (int, float)) and r["f3"] == 0
+    )
     return {
         "advance_count": advance,
         "decline_count": decline,
@@ -1216,7 +1554,11 @@ def get_suspended_eastmoney(**kwargs: Any) -> list[str]:
     for r in rows:
         vol = r.get("f20")
         name = str(r.get("f14", ""))
-        if vol is not None and (isinstance(vol, (int, float)) and vol == 0) and "退" in name:
+        if (
+            vol is not None
+            and (isinstance(vol, (int, float)) and vol == 0)
+            and "退" in name
+        ):
             code = str(r.get("f12", ""))
             suspended.append(_digits_to_ticker(code))
     return suspended
@@ -1290,8 +1632,6 @@ def get_delisting_baostock(trade_date: str | None = None) -> list[str]:
         return []
 
 
-
-
 def get_st_status_local(trade_date: str | None = None) -> list[str]:
     """Read cached ST list from local risk snapshot."""
     from .local_cache import get_cached_risk_snapshot
@@ -1336,20 +1676,22 @@ def get_factors_computed(code: str = "", sector: str = "") -> list[dict[str, Any
             return []
         df = FactorCalculator.run_all(df)
         latest = df.iloc[-1].to_dict()
-        return [{
-            "code": code,
-            "name": latest.get("name", ""),
-            "sector": sector,
-            "quality_score": latest.get("roe"),
-            "growth_score": latest.get("revenue_growth"),
-            "valuation_score": latest.get("pe_quantile", latest.get("pb_quantile")),
-            "momentum_score": latest.get("momentum_20d"),
-            "volatility_score": latest.get("volatility"),
-            "liquidity_score": latest.get("amihud"),
-            "composite_score": latest.get("composite_score"),
-            "factor_warning": None,
-            "data_source": latest.get("data_source", ""),
-        }]
+        return [
+            {
+                "code": code,
+                "name": latest.get("name", ""),
+                "sector": sector,
+                "quality_score": latest.get("roe"),
+                "growth_score": latest.get("revenue_growth"),
+                "valuation_score": latest.get("pe_quantile", latest.get("pb_quantile")),
+                "momentum_score": latest.get("momentum_20d"),
+                "volatility_score": latest.get("volatility"),
+                "liquidity_score": latest.get("amihud"),
+                "composite_score": latest.get("composite_score"),
+                "factor_warning": None,
+                "data_source": latest.get("data_source", ""),
+            }
+        ]
     except Exception as exc:
         logger.warning("factor calculation failed for %s: %s", code, exc)
         return []
@@ -1359,7 +1701,9 @@ def check_crowding_stub(sector: str = "") -> dict[str, Any]:
     return {"is_crowded": False, "warnings": [], "data_source": "deterministic_stub"}
 
 
-def find_similar_stub(sentiment: str = "", sector: str = "", event_type: str = "") -> dict[str, Any]:
+def find_similar_stub(
+    sentiment: str = "", sector: str = "", event_type: str = ""
+) -> dict[str, Any]:
     return {
         "sample_size": 0,
         "win_rate": 0,
@@ -1384,12 +1728,48 @@ def _get_probe_stocks() -> list[str]:
     if _EFINANCE_PROBE_STOCKS:
         return _EFINANCE_PROBE_STOCKS
     _EFINANCE_PROBE_STOCKS = [
-        '000001', '000002', '000858', '002415', '300750', '600519', '601398',
-        '600036', '000333', '002594', '300059', '600030', '601857', '688981',
-        '000725', '002230', '600276', '601318', '000651', '603259', '600900',
-        '300124', '601012', '600104', '000568', '002475', '300433', '600809',
-        '002714', '300498', '600585', '000063', '688111', '601899', '600050',
-        '002352', '300015', '600887', '601088', '600028', '000792', '600941',
+        "000001",
+        "000002",
+        "000858",
+        "002415",
+        "300750",
+        "600519",
+        "601398",
+        "600036",
+        "000333",
+        "002594",
+        "300059",
+        "600030",
+        "601857",
+        "688981",
+        "000725",
+        "002230",
+        "600276",
+        "601318",
+        "000651",
+        "603259",
+        "600900",
+        "300124",
+        "601012",
+        "600104",
+        "000568",
+        "002475",
+        "300433",
+        "600809",
+        "002714",
+        "300498",
+        "600585",
+        "000063",
+        "688111",
+        "601899",
+        "600050",
+        "002352",
+        "300015",
+        "600887",
+        "601088",
+        "600028",
+        "000792",
+        "600941",
     ]
     return _EFINANCE_PROBE_STOCKS
 
@@ -1404,7 +1784,9 @@ def get_sector_efinance(top_n: int = 10, **kwargs: Any) -> list[dict[str, Any]]:
     try:
         import efinance as ef
     except ImportError:
-        raise VendorNotConfiguredError("efinance not installed (pip install efinance)", vendor="efinance")
+        raise VendorNotConfiguredError(
+            "efinance not installed (pip install efinance)", vendor="efinance"
+        )
 
     from collections import defaultdict
 
@@ -1430,20 +1812,24 @@ def get_sector_efinance(top_n: int = 10, **kwargs: Any) -> list[dict[str, Any]]:
     for name, changes in board_changes.items():
         if len(changes) >= 2:
             avg = sum(changes) / len(changes)
-            rankings.append({
-                "sector_name": name,
-                "change_pct": round(avg, 2),
-                "strength_score": round(avg, 2),
-                "data_source": "efinance",
-                "rank": 0,
-            })
+            rankings.append(
+                {
+                    "sector_name": name,
+                    "change_pct": round(avg, 2),
+                    "strength_score": round(avg, 2),
+                    "data_source": "efinance",
+                    "rank": 0,
+                }
+            )
 
     rankings.sort(key=lambda x: x["change_pct"], reverse=True)
     for i, r in enumerate(rankings):
         r["rank"] = i + 1
 
     if not rankings:
-        raise NoMarketDataError("No sector data from efinance probe stocks", vendor="efinance")
+        raise NoMarketDataError(
+            "No sector data from efinance probe stocks", vendor="efinance"
+        )
     return rankings[:top_n]
 
 
@@ -1452,7 +1838,9 @@ def get_dragon_tiger_efinance(trade_date: str | None = None) -> list[dict[str, A
     try:
         import efinance as ef
     except ImportError:
-        raise VendorNotConfiguredError("efinance not installed (pip install efinance)", vendor="efinance")
+        raise VendorNotConfiguredError(
+            "efinance not installed (pip install efinance)", vendor="efinance"
+        )
 
     td = trade_date or date.today().isoformat()
     try:
@@ -1462,16 +1850,20 @@ def get_dragon_tiger_efinance(trade_date: str | None = None) -> list[dict[str, A
             return []
         results: list[dict[str, Any]] = []
         for record in df.head(30).to_dict("records"):
-            results.append({
-                "code": str(record.get("股票代码", record.get("code", ""))),
-                "name": str(record.get("股票名称", record.get("name", ""))),
-                "close": _float_or_none(record.get("收盘价", record.get("close", 0))),
-                "change_pct": _float_or_none(record.get("涨跌幅", 0)),
-                "turnover": _float_or_none(record.get("换手率", 0)),
-                "net_buy": _float_or_none(record.get("龙虎榜净买额", 0)),
-                "reason": str(record.get("上榜原因", "")),
-                "data_source": "efinance",
-            })
+            results.append(
+                {
+                    "code": str(record.get("股票代码", record.get("code", ""))),
+                    "name": str(record.get("股票名称", record.get("name", ""))),
+                    "close": _float_or_none(
+                        record.get("收盘价", record.get("close", 0))
+                    ),
+                    "change_pct": _float_or_none(record.get("涨跌幅", 0)),
+                    "turnover": _float_or_none(record.get("换手率", 0)),
+                    "net_buy": _float_or_none(record.get("龙虎榜净买额", 0)),
+                    "reason": str(record.get("上榜原因", "")),
+                    "data_source": "efinance",
+                }
+            )
         return results
     except Exception as exc:
         logger.warning("efinance dragon_tiger failed: %s", exc)
@@ -1504,18 +1896,86 @@ def _build_board_index() -> dict[str, list[dict[str, str]]]:
     codes = list(_get_probe_stocks())
     # Add more stocks for better sector coverage
     extra = [
-        '600000', '600016', '600031', '600048', '600050', '600085', '600111',
-        '600150', '600196', '600309', '600406', '600436', '600438', '600519',
-        '600570', '600588', '600690', '600703', '600745', '600809', '600837',
-        '600887', '600893', '600900', '601006', '601012', '601088', '601111',
-        '601166', '601318', '601328', '601398', '601668', '601857', '601939',
-        '603160', '603259', '603288', '603501', '603986', '688008', '688012',
-        '688036', '688111', '688126', '688169', '688187', '688981',
-        '000063', '000066', '000333', '000568', '000596', '000651', '000725',
-        '000858', '000876', '000895', '002007', '002049', '002142', '002230',
-        '002241', '002271', '002304', '002352', '002415', '002460', '002475',
-        '002594', '002714', '300003', '300015', '300059', '300124', '300347',
-        '300433', '300498', '300750', '300760',
+        "600000",
+        "600016",
+        "600031",
+        "600048",
+        "600050",
+        "600085",
+        "600111",
+        "600150",
+        "600196",
+        "600309",
+        "600406",
+        "600436",
+        "600438",
+        "600519",
+        "600570",
+        "600588",
+        "600690",
+        "600703",
+        "600745",
+        "600809",
+        "600837",
+        "600887",
+        "600893",
+        "600900",
+        "601006",
+        "601012",
+        "601088",
+        "601111",
+        "601166",
+        "601318",
+        "601328",
+        "601398",
+        "601668",
+        "601857",
+        "601939",
+        "603160",
+        "603259",
+        "603288",
+        "603501",
+        "603986",
+        "688008",
+        "688012",
+        "688036",
+        "688111",
+        "688126",
+        "688169",
+        "688187",
+        "688981",
+        "000063",
+        "000066",
+        "000333",
+        "000568",
+        "000596",
+        "000651",
+        "000725",
+        "000858",
+        "000876",
+        "000895",
+        "002007",
+        "002049",
+        "002142",
+        "002230",
+        "002241",
+        "002271",
+        "002304",
+        "002352",
+        "002415",
+        "002460",
+        "002475",
+        "002594",
+        "002714",
+        "300003",
+        "300015",
+        "300059",
+        "300124",
+        "300347",
+        "300433",
+        "300498",
+        "300750",
+        "300760",
     ]
     codes.extend(extra)
     codes = list(dict.fromkeys(codes))  # deduplicate
@@ -1531,16 +1991,22 @@ def _build_board_index() -> dict[str, list[dict[str, str]]]:
             for _, row in df.iterrows():
                 board_name = str(row.get("板块名称", ""))
                 if board_name:
-                    board_index[board_name].append({
-                        "code": code,
-                        "name": name,
-                        "sector": board_name,
-                    })
+                    board_index[board_name].append(
+                        {
+                            "code": code,
+                            "name": name,
+                            "sector": board_name,
+                        }
+                    )
         except Exception:
             continue
 
     _EFINANCE_BOARD_INDEX = dict(board_index)
-    logger.info("efinance board index: %d boards from %d stocks", len(_EFINANCE_BOARD_INDEX), len(codes))
+    logger.info(
+        "efinance board index: %d boards from %d stocks",
+        len(_EFINANCE_BOARD_INDEX),
+        len(codes),
+    )
     return _EFINANCE_BOARD_INDEX
 
 
@@ -1553,10 +2019,10 @@ def get_sector_constituents_efinance(sector_name: str = "") -> list[dict[str, An
     if not sector_name:
         return []
 
-    try:
-        import efinance as ef
-    except ImportError:
-        raise VendorNotConfiguredError("efinance not installed (pip install efinance)", vendor="efinance")
+    if importlib.util.find_spec("efinance") is None:
+        raise VendorNotConfiguredError(
+            "efinance not installed (pip install efinance)", vendor="efinance"
+        )
 
     board_index = _build_board_index()
     constituents = board_index.get(sector_name, [])
@@ -1582,17 +2048,24 @@ def get_sector_constituents_efinance(sector_name: str = "") -> list[dict[str, An
 # ------------------------------------------------------------------
 
 
-def get_sector_local(top_n: int = 10, trade_date: str | None = None) -> list[dict[str, Any]]:
+def get_sector_local(
+    top_n: int = 10, trade_date: str | None = None
+) -> list[dict[str, Any]]:
     """Sector ranking from local baostock cache."""
     from .local_cache import get_cached_sector_data
 
     try:
         data = get_cached_sector_data(trade_date=trade_date, top_n=top_n)
         if not data:
-            raise NoMarketDataError("Local sector cache is empty — run build_full_cache first", vendor="local_cache")
+            raise NoMarketDataError(
+                "Local sector cache is empty — run build_full_cache first",
+                vendor="local_cache",
+            )
         return data
     except ImportError:
-        raise VendorNotConfiguredError("local_cache requires baostock", vendor="local_cache")
+        raise VendorNotConfiguredError(
+            "local_cache requires baostock", vendor="local_cache"
+        )
 
 
 def get_sector_constituents_local(
@@ -1605,10 +2078,14 @@ def get_sector_constituents_local(
     try:
         data = get_cached_sector_constituents(sector_name, trade_date=trade_date)
         if not data:
-            raise NoMarketDataError(f"No cached constituents for {sector_name}", vendor="local_cache")
+            raise NoMarketDataError(
+                f"No cached constituents for {sector_name}", vendor="local_cache"
+            )
         return data
     except ImportError:
-        raise VendorNotConfiguredError("local_cache requires baostock", vendor="local_cache")
+        raise VendorNotConfiguredError(
+            "local_cache requires baostock", vendor="local_cache"
+        )
 
 
 def get_dragon_tiger_local(trade_date: str | None = None) -> list[dict[str, Any]]:
@@ -1617,7 +2094,9 @@ def get_dragon_tiger_local(trade_date: str | None = None) -> list[dict[str, Any]
 
     data = get_cached_dragon_tiger(trade_date)
     if not data:
-        raise NoMarketDataError("No cached dragon-tiger data — run build_cache first", vendor="local_cache")
+        raise NoMarketDataError(
+            "No cached dragon-tiger data — run build_cache first", vendor="local_cache"
+        )
     return data
 
 
@@ -1627,25 +2106,43 @@ def get_limit_up_tiers_local(trade_date: str | None = None) -> dict[str, Any]:
 
     data = get_cached_limit_up(trade_date)
     if not data or not data.get("stocks"):
-        raise NoMarketDataError("No cached limit-up data — run build_cache first", vendor="local_cache")
+        raise NoMarketDataError(
+            "No cached limit-up data — run build_cache first", vendor="local_cache"
+        )
     return data
 
 
-def get_daily_local(code: str = "", start_date: str | None = None,
-                    end_date: str | None = None) -> list[dict[str, Any]]:
+def get_daily_local(
+    code: str = "",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    *,
+    allow_online_repair: bool = True,
+) -> list[dict[str, Any]]:
     """Daily OHLCV from local parquet cache."""
     from .local_cache import get_cached_daily
 
     try:
-        data = get_cached_daily(code, start_date, end_date, allow_online_repair=False)
+        data = get_cached_daily(
+            code,
+            start_date,
+            end_date,
+            allow_online_repair=allow_online_repair,
+        )
         if not data:
-            raise NoMarketDataError(f"No cached daily data for {code}", symbol=code, vendor="local_cache")
+            raise NoMarketDataError(
+                f"No cached daily data for {code}", symbol=code, vendor="local_cache"
+            )
         return data
     except ImportError:
-        raise VendorNotConfiguredError("local_cache requires baostock", vendor="local_cache")
+        raise VendorNotConfiguredError(
+            "local_cache requires baostock", vendor="local_cache"
+        )
 
 
-def get_etf_spot_local(trade_date: str | None = None, **kwargs: Any) -> list[dict[str, Any]]:
+def get_etf_spot_local(
+    trade_date: str | None = None, **kwargs: Any
+) -> list[dict[str, Any]]:
     """ETF spot rows from local cache."""
     del kwargs
     from .local_cache import get_cached_etf_spot
@@ -1656,7 +2153,9 @@ def get_etf_spot_local(trade_date: str | None = None, **kwargs: Any) -> list[dic
     return data
 
 
-def get_etf_universe_local(trade_date: str | None = None, **kwargs: Any) -> list[dict[str, Any]]:
+def get_etf_universe_local(
+    trade_date: str | None = None, **kwargs: Any
+) -> list[dict[str, Any]]:
     """ETF universe from cached spot rows."""
     return get_etf_spot_local(trade_date=trade_date, **kwargs)
 
@@ -1673,7 +2172,9 @@ def get_etf_daily_local(
 
     data = get_cached_etf_daily(code, start_date=start_date, end_date=end_date)
     if not data:
-        raise NoMarketDataError(f"No cached ETF daily data for {code}", symbol=code, vendor="local_cache")
+        raise NoMarketDataError(
+            f"No cached ETF daily data for {code}", symbol=code, vendor="local_cache"
+        )
     return data
 
 
@@ -1686,22 +2187,34 @@ def _normalize_etf_spot_frame(df: pd.DataFrame, source: str) -> list[dict[str, A
         name = str(_first_present(row, ["名称", "基金简称", "基金名称", "name"]) or "")
         if not code:
             continue
-        records.append({
-            "code": _normalize_ticker_code(code),
-            "raw_code": code,
-            "name": name,
-            "latest_price": _float_or_none(_first_present(row, ["最新价", "现价", "price", "最新"])),
-            "change_pct": _float_or_none(_first_present(row, ["涨跌幅", "涨幅", "change_pct"])),
-            "volume": _float_or_none(_first_present(row, ["成交量", "volume"])),
-            "amount": _float_or_none(_first_present(row, ["成交额", "amount"])),
-            "premium_discount": _float_or_none(_first_present(row, ["折价率", "溢价率", "折溢价率", "premium_discount"])),
-            "data_source": source,
-            "raw": row,
-        })
+        records.append(
+            {
+                "code": _normalize_ticker_code(code),
+                "raw_code": code,
+                "name": name,
+                "latest_price": _float_or_none(
+                    _first_present(row, ["最新价", "现价", "price", "最新"])
+                ),
+                "change_pct": _float_or_none(
+                    _first_present(row, ["涨跌幅", "涨幅", "change_pct"])
+                ),
+                "volume": _float_or_none(_first_present(row, ["成交量", "volume"])),
+                "amount": _float_or_none(_first_present(row, ["成交额", "amount"])),
+                "premium_discount": _float_or_none(
+                    _first_present(
+                        row, ["折价率", "溢价率", "折溢价率", "premium_discount"]
+                    )
+                ),
+                "data_source": source,
+                "raw": row,
+            }
+        )
     return records
 
 
-def get_etf_spot_akshare(trade_date: str | None = None, **kwargs: Any) -> list[dict[str, Any]]:
+def get_etf_spot_akshare(
+    trade_date: str | None = None, **kwargs: Any
+) -> list[dict[str, Any]]:
     """ETF spot/universe rows via akshare fund_etf_spot_em."""
     del kwargs
     ak = _get_akshare()
@@ -1709,7 +2222,9 @@ def get_etf_spot_akshare(trade_date: str | None = None, **kwargs: Any) -> list[d
         _vendor_jitter()
         df = call_with_vendor_guard("akshare", ak.fund_etf_spot_em)
     except Exception as exc:
-        raise NoMarketDataError(f"akshare ETF spot failed: {exc}", vendor="akshare") from exc
+        raise NoMarketDataError(
+            f"akshare ETF spot failed: {exc}", vendor="akshare"
+        ) from exc
     records = _normalize_etf_spot_frame(df, "akshare")
     if not records:
         raise NoMarketDataError("No akshare ETF spot data", vendor="akshare")
@@ -1722,7 +2237,9 @@ def get_etf_spot_akshare(trade_date: str | None = None, **kwargs: Any) -> list[d
     return records
 
 
-def get_etf_universe_akshare(trade_date: str | None = None, **kwargs: Any) -> list[dict[str, Any]]:
+def get_etf_universe_akshare(
+    trade_date: str | None = None, **kwargs: Any
+) -> list[dict[str, Any]]:
     """ETF universe via akshare spot endpoint."""
     return get_etf_spot_akshare(trade_date=trade_date, **kwargs)
 
@@ -1754,17 +2271,25 @@ def get_etf_daily_akshare(
             ),
         )
     except Exception as exc:
-        raise NoMarketDataError(f"akshare ETF daily failed for {code}: {exc}", symbol=code, vendor="akshare") from exc
+        raise NoMarketDataError(
+            f"akshare ETF daily failed for {code}: {exc}", symbol=code, vendor="akshare"
+        ) from exc
     etf_code = _normalize_ticker_code(code)
     records = _normalize_akshare_daily_frame(df, etf_code, "akshare")
     if not records:
-        raise NoMarketDataError(f"No akshare ETF daily data for {code}", symbol=code, vendor="akshare")
+        raise NoMarketDataError(
+            f"No akshare ETF daily data for {code}", symbol=code, vendor="akshare"
+        )
     try:
         from .local_cache import save_cached_etf_daily
 
         save_cached_etf_daily(etf_code, records)
     except Exception as cache_exc:
-        logger.debug("ETF daily write-through cache failed for %s via akshare: %s", code, cache_exc)
+        logger.debug(
+            "ETF daily write-through cache failed for %s via akshare: %s",
+            code,
+            cache_exc,
+        )
     return records
 
 
@@ -1804,18 +2329,28 @@ def get_etf_daily_eastmoney(
         response.raise_for_status()
         payload = response.json()
     except Exception as exc:
-        raise NoMarketDataError(f"Eastmoney ETF daily failed for {code}: {exc}", symbol=code, vendor="eastmoney") from exc
+        raise NoMarketDataError(
+            f"Eastmoney ETF daily failed for {code}: {exc}",
+            symbol=code,
+            vendor="eastmoney",
+        ) from exc
 
     klines = (payload.get("data") or {}).get("klines") or []
     records = _normalize_eastmoney_kline_rows(klines, etf_code, "eastmoney")
     if not records:
-        raise NoMarketDataError(f"No Eastmoney ETF daily data for {code}", symbol=code, vendor="eastmoney")
+        raise NoMarketDataError(
+            f"No Eastmoney ETF daily data for {code}", symbol=code, vendor="eastmoney"
+        )
     try:
         from .local_cache import save_cached_etf_daily
 
         save_cached_etf_daily(etf_code, records)
     except Exception as cache_exc:
-        logger.debug("ETF daily write-through cache failed for %s via eastmoney: %s", code, cache_exc)
+        logger.debug(
+            "ETF daily write-through cache failed for %s via eastmoney: %s",
+            code,
+            cache_exc,
+        )
     return records
 
 
@@ -1834,29 +2369,53 @@ def get_etf_daily_sina(
     symbol = f"{_market_suffix(code)}{_digits(code)}"
     try:
         _vendor_jitter()
-        df = call_with_vendor_guard("sina", lambda: ak.fund_etf_hist_sina(symbol=symbol))
+        df = call_with_vendor_guard(
+            "sina", lambda: ak.fund_etf_hist_sina(symbol=symbol)
+        )
     except Exception as exc:
-        raise NoMarketDataError(f"Sina ETF daily failed for {code}: {exc}", symbol=code, vendor="sina") from exc
+        raise NoMarketDataError(
+            f"Sina ETF daily failed for {code}: {exc}", symbol=code, vendor="sina"
+        ) from exc
     if df is None or df.empty:
-        raise NoMarketDataError(f"No Sina ETF daily data for {code}", symbol=code, vendor="sina")
+        raise NoMarketDataError(
+            f"No Sina ETF daily data for {code}", symbol=code, vendor="sina"
+        )
 
     frame = df.copy()
-    date_col = "date" if "date" in frame.columns else "trade_date" if "trade_date" in frame.columns else None
+    date_col = (
+        "date"
+        if "date" in frame.columns
+        else "trade_date"
+        if "trade_date" in frame.columns
+        else None
+    )
     if date_col:
         frame[date_col] = pd.to_datetime(frame[date_col], errors="coerce")
         if start_date:
-            frame = frame[frame[date_col].dt.date >= pd.to_datetime(_fmt_iso(start_date, date.today())).date()]
+            frame = frame[
+                frame[date_col].dt.date
+                >= pd.to_datetime(_fmt_iso(start_date, date.today())).date()
+            ]
         if end_date:
-            frame = frame[frame[date_col].dt.date <= pd.to_datetime(_fmt_iso(end_date, date.today())).date()]
+            frame = frame[
+                frame[date_col].dt.date
+                <= pd.to_datetime(_fmt_iso(end_date, date.today())).date()
+            ]
     records = _normalize_akshare_daily_frame(frame, etf_code, "sina")
     if not records:
-        raise NoMarketDataError(f"No Sina ETF daily data for {code} in requested range", symbol=code, vendor="sina")
+        raise NoMarketDataError(
+            f"No Sina ETF daily data for {code} in requested range",
+            symbol=code,
+            vendor="sina",
+        )
     try:
         from .local_cache import save_cached_etf_daily
 
         save_cached_etf_daily(etf_code, records)
     except Exception as cache_exc:
-        logger.debug("ETF daily write-through cache failed for %s via sina: %s", code, cache_exc)
+        logger.debug(
+            "ETF daily write-through cache failed for %s via sina: %s", code, cache_exc
+        )
     return records
 
 
@@ -1869,11 +2428,17 @@ def get_etf_info_akshare(code: str = "", **kwargs: Any) -> dict[str, Any]:
     digits = _digits(code)
     try:
         _vendor_jitter()
-        df = call_with_vendor_guard("akshare", lambda: ak.fund_etf_fund_info_em(fund=digits))
+        df = call_with_vendor_guard(
+            "akshare", lambda: ak.fund_etf_fund_info_em(fund=digits)
+        )
     except Exception as exc:
-        raise NoMarketDataError(f"akshare ETF info failed for {code}: {exc}", symbol=code, vendor="akshare") from exc
+        raise NoMarketDataError(
+            f"akshare ETF info failed for {code}: {exc}", symbol=code, vendor="akshare"
+        ) from exc
     if df is None or df.empty:
-        raise NoMarketDataError(f"No akshare ETF info for {code}", symbol=code, vendor="akshare")
+        raise NoMarketDataError(
+            f"No akshare ETF info for {code}", symbol=code, vendor="akshare"
+        )
     return {
         "code": _normalize_ticker_code(code),
         "records": df.to_dict("records"),
@@ -1881,7 +2446,9 @@ def get_etf_info_akshare(code: str = "", **kwargs: Any) -> dict[str, Any]:
     }
 
 
-def get_etf_premium_discount_akshare(code: str = "", trade_date: str | None = None, **kwargs: Any) -> dict[str, Any]:
+def get_etf_premium_discount_akshare(
+    code: str = "", trade_date: str | None = None, **kwargs: Any
+) -> dict[str, Any]:
     """Best-effort ETF premium/discount lookup from akshare spot rows."""
     rows = get_etf_spot_akshare(trade_date=trade_date, **kwargs)
     normalized = _normalize_ticker_code(code)
@@ -1893,12 +2460,17 @@ def get_etf_premium_discount_akshare(code: str = "", trade_date: str | None = No
                 "latest_price": row.get("latest_price"),
                 "data_source": row.get("data_source", "akshare"),
             }
-    raise NoMarketDataError(f"No akshare ETF premium/discount row for {code}", symbol=code, vendor="akshare")
+    raise NoMarketDataError(
+        f"No akshare ETF premium/discount row for {code}", symbol=code, vendor="akshare"
+    )
 
 
-def get_capital_flow_local(code: str = "", start_date: str | None = None,
-                           end_date: str | None = None,
-                           trade_date: str | None = None) -> list[dict[str, Any]]:
+def get_capital_flow_local(
+    code: str = "",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    trade_date: str | None = None,
+) -> list[dict[str, Any]]:
     """Compute capital flow proxy from cached daily OHLCV data.
 
     Uses amount (成交额) deviation from 5-day MA as a proxy for
@@ -1910,9 +2482,13 @@ def get_capital_flow_local(code: str = "", start_date: str | None = None,
     try:
         data = get_cached_daily(code, start_date, end_date)
         if not data:
-            raise NoMarketDataError(f"No cached daily data for {code}", symbol=code, vendor="local_cache")
+            raise NoMarketDataError(
+                f"No cached daily data for {code}", symbol=code, vendor="local_cache"
+            )
     except ImportError:
-        raise VendorNotConfiguredError("local_cache requires baostock", vendor="local_cache")
+        raise VendorNotConfiguredError(
+            "local_cache requires baostock", vendor="local_cache"
+        )
 
     df = pd.DataFrame(data)
     date_col = "datetime" if "datetime" in df.columns else "trade_date"
@@ -1935,7 +2511,9 @@ def get_capital_flow_local(code: str = "", start_date: str | None = None,
 
     records = df.tail(5).to_dict("records")
     for r in records:
-        r["confirmation"] = "资金确认" if r.get("net_inflow_main", 0) > 0 else "资金背离"
+        r["confirmation"] = (
+            "资金确认" if r.get("net_inflow_main", 0) > 0 else "资金背离"
+        )
     return records
 
 
@@ -1979,7 +2557,7 @@ def get_northbound_flow_local(trade_date: str | None = None) -> dict[str, Any]:
 # Typical qt.gtimg.cn response field positions (varies by exchange/version).
 # We return all parsed fields as a dict so callers can pick what they need.
 _TENCENT_FIELDS: dict[int, str] = {
-    1: "market",      # 1=SH, 2=SZ
+    1: "market",  # 1=SH, 2=SZ
     2: "name",
     3: "code",
     4: "price",
@@ -1994,7 +2572,11 @@ def _parse_tencent_response(text: str, code: str) -> dict[str, Any]:
     """Parse qt.gtimg.cn pipe-delimited response into a dict."""
     match = re.search(r'"(.*)"', text)
     if not match:
-        raise NoMarketDataError(f"Tencent snapshot: unexpected response for {code}", symbol=code, vendor="tencent")
+        raise NoMarketDataError(
+            f"Tencent snapshot: unexpected response for {code}",
+            symbol=code,
+            vendor="tencent",
+        )
     parts = match.group(1).split("~")
     result: dict[str, Any] = {"data_source": "tencent", "code": code}
     for idx, value in enumerate(parts):
@@ -2025,7 +2607,9 @@ def get_snapshot_tencent(code: str, **kwargs: Any) -> dict[str, Any]:
     except NoMarketDataError:
         raise
     except Exception as exc:
-        raise NoMarketDataError(f"Tencent snapshot failed for {code}: {exc}", symbol=code, vendor="tencent") from exc
+        raise NoMarketDataError(
+            f"Tencent snapshot failed for {code}: {exc}", symbol=code, vendor="tencent"
+        ) from exc
 
 
 def get_snapshot_tencent_batch(codes: list[str]) -> list[dict[str, Any]]:
@@ -2041,7 +2625,9 @@ def get_snapshot_tencent_batch(codes: list[str]) -> list[dict[str, Any]]:
         response.encoding = "gbk"
         text = response.text.strip()
     except Exception as exc:
-        raise NoMarketDataError(f"Tencent batch snapshot failed: {exc}", vendor="tencent") from exc
+        raise NoMarketDataError(
+            f"Tencent batch snapshot failed: {exc}", vendor="tencent"
+        ) from exc
 
     results: list[dict[str, Any]] = []
     for line in text.splitlines():
@@ -2058,11 +2644,15 @@ def register_all_vendors() -> None:
     register_vendor_impl("get_daily", "akshare", get_daily_akshare)
     register_vendor_impl("get_daily", "mootdx", get_daily_mootdx)
     register_vendor_impl("get_daily", "baostock", get_daily_baostock)
+    register_vendor_impl("get_daily", "tushare", get_daily_tushare)
     register_vendor_impl("get_market_breadth", "local_cache", get_market_breadth_local)
-    register_vendor_impl("get_market_breadth", "eastmoney", get_market_breadth_eastmoney)
+    register_vendor_impl(
+        "get_market_breadth", "eastmoney", get_market_breadth_eastmoney
+    )
 
     register_vendor_impl("get_financial", "local_cache", get_financial_local)
     register_vendor_impl("get_financial", "baostock", get_financial_baostock)
+    register_vendor_impl("get_financial", "tushare", get_financial_tushare)
     register_vendor_impl("get_capital_flow", "local_cache", get_capital_flow_local)
     register_vendor_impl("get_news", "akshare", get_news_akshare)
     register_vendor_impl("get_news", "eastmoney", get_news_eastmoney)
@@ -2087,29 +2677,374 @@ def register_all_vendors() -> None:
 
     register_vendor_impl("get_limit_up_tiers", "local_cache", get_limit_up_tiers_local)
     register_vendor_impl("get_limit_up_tiers", "akshare", get_limit_up_tiers_akshare)
-    register_vendor_impl("get_limit_up_tiers", "eastmoney", get_limit_up_tiers_eastmoney)
-    register_vendor_impl("get_northbound_flow", "local_cache", get_northbound_flow_local)
-    register_vendor_impl("get_northbound_top10", "local_cache", get_northbound_top10_local)
+    register_vendor_impl(
+        "get_limit_up_tiers", "eastmoney", get_limit_up_tiers_eastmoney
+    )
+    register_vendor_impl(
+        "get_northbound_flow", "local_cache", get_northbound_flow_local
+    )
+    register_vendor_impl(
+        "get_northbound_top10", "local_cache", get_northbound_top10_local
+    )
     register_vendor_impl("get_dragon_tiger", "efinance", get_dragon_tiger_efinance)
     register_vendor_impl("get_dragon_tiger", "local_cache", get_dragon_tiger_local)
-    register_vendor_impl("get_sector_constituents", "efinance", get_sector_constituents_efinance)
-    register_vendor_impl("get_sector_constituents", "local_cache", get_sector_constituents_local)
-    register_vendor_impl("get_sector_constituents", "akshare", get_sector_constituents_akshare)
+    register_vendor_impl(
+        "get_sector_constituents", "efinance", get_sector_constituents_efinance
+    )
+    register_vendor_impl(
+        "get_sector_constituents", "local_cache", get_sector_constituents_local
+    )
+    register_vendor_impl(
+        "get_sector_constituents", "akshare", get_sector_constituents_akshare
+    )
     register_vendor_impl("get_snapshot", "tencent", get_snapshot_tencent)
 
     register_vendor_impl("get_factors", "local_cache", get_factors_computed)
 
     register_vendor_impl("get_etf_universe", "local_cache", get_etf_universe_local)
     register_vendor_impl("get_etf_universe", "akshare", get_etf_universe_akshare)
+    register_vendor_impl("get_etf_universe", "tushare", get_etf_universe_tushare)
     register_vendor_impl("get_etf_spot", "local_cache", get_etf_spot_local)
     register_vendor_impl("get_etf_spot", "akshare", get_etf_spot_akshare)
     register_vendor_impl("get_etf_daily", "local_cache", get_etf_daily_local)
     register_vendor_impl("get_etf_daily", "akshare", get_etf_daily_akshare)
     register_vendor_impl("get_etf_daily", "sina", get_etf_daily_sina)
     register_vendor_impl("get_etf_daily", "eastmoney", get_etf_daily_eastmoney)
+    register_vendor_impl("get_etf_daily", "tushare", get_etf_daily_tushare)
     register_vendor_impl("get_etf_info", "akshare", get_etf_info_akshare)
-    register_vendor_impl("get_etf_premium_discount", "akshare", get_etf_premium_discount_akshare)
+    register_vendor_impl(
+        "get_etf_premium_discount", "akshare", get_etf_premium_discount_akshare
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tushare Pro
+# ---------------------------------------------------------------------------
+# Tushare Pro 是 A 股数据公认标准（复权因子、ETF 基础信息、财务三表）。
+# 免费档覆盖股票 / ETF 基础信息、日线、复权因子、ETF 日线、财务指标。
+# Token 通过 TUSHARE_TOKEN 环境变量配置；未配置时触发 VendorNotConfiguredError，
+# 走 vendor_router 的降级链到 akshare / baostock。
+_TUSHARE_LOCK = threading.Lock()
+_TUSHARE_PRO_SINGLETON: Any | None = None
+
+
+def _get_tushare() -> Any:
+    """Return the tushare module, or raise VendorNotConfiguredError if not installed."""
+    try:
+        import tushare as ts
+
+        return ts
+    except ImportError as exc:
+        raise VendorNotConfiguredError(
+            "tushare not installed (pip install tushare)", vendor="tushare"
+        ) from exc
+
+
+def _get_tushare_token() -> str:
+    """Return TUSHARE_TOKEN from env, or raise VendorNotConfiguredError."""
+    token = os.getenv("TUSHARE_TOKEN", "").strip()
+    if not token:
+        raise VendorNotConfiguredError(
+            "TUSHARE_TOKEN not set in env (register at tushare.pro)",
+            vendor="tushare",
+        )
+    return token
+
+
+def _tushare_pro() -> Any:
+    """Return a process-singleton Tushare ``pro_api`` instance.
+
+    ``pro_api()`` is cheap but token parsing runs each call. Caching avoids
+    re-parsing the token per request inside the same process.
+    """
+    global _TUSHARE_PRO_SINGLETON
+    if _TUSHARE_PRO_SINGLETON is not None:
+        return _TUSHARE_PRO_SINGLETON
+    with _TUSHARE_LOCK:
+        if _TUSHARE_PRO_SINGLETON is None:
+            ts = _get_tushare()
+            token = _get_tushare_token()
+            _TUSHARE_PRO_SINGLETON = ts.pro_api(token)
+    return _TUSHARE_PRO_SINGLETON
+
+
+def _tushare_ts_code(code: str) -> str:
+    """Normalize project code (e.g. ``000001.SZ``) to Tushare ``ts_code``."""
+    raw = str(code or "").strip()
+    if not raw:
+        return raw
+    digits = _digits(raw)
+    suffix = _market_suffix(raw)
+    return f"{digits}.{suffix.upper()}"
+
+
+def _normalize_tushare_daily_frame(
+    df: pd.DataFrame | None,
+    code: str,
+    source: str,
+    *,
+    qfq: bool = True,
+    adj_factor_df: pd.DataFrame | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize a Tushare ``daily`` frame into the project's OHLCV record shape.
+
+    Args:
+        df: Tushare ``pro.daily`` (or ``fund_daily``) DataFrame.
+        code: Project-style code (e.g. ``000001.SZ``); used for the ``code`` field.
+        source: ``"tushare"`` — stamped onto every record.
+        qfq: When True (default), apply 前复权 (qfq) using Tushare's adj_factor.
+        adj_factor_df: Tushare ``pro.adj_factor`` DataFrame. Required when ``qfq=True``.
+    """
+    if df is None or df.empty:
+        return []
+    frame = df.copy()
+    if "trade_date" in frame.columns:
+        frame["trade_date"] = pd.to_datetime(
+            frame["trade_date"].astype(str), format="%Y%m%d", errors="coerce"
+        )
+
+    # Tushare's 'vol' is in 手 (lots) — convert to shares for consistency with akshare.
+    if "vol" in frame.columns:
+        frame["volume"] = pd.to_numeric(frame["vol"], errors="coerce") * 100
+
+    if qfq and adj_factor_df is not None and not adj_factor_df.empty:
+        af = adj_factor_df.copy()
+        if "trade_date" in af.columns:
+            af["trade_date"] = pd.to_datetime(
+                af["trade_date"].astype(str), format="%Y%m%d", errors="coerce"
+            )
+        af = af[["trade_date", "adj_factor"]]
+        af["adj_factor"] = pd.to_numeric(af["adj_factor"], errors="coerce")
+        frame = frame.merge(af, on="trade_date", how="left")
+        latest_factor = frame["adj_factor"].dropna().max()
+        if pd.notna(latest_factor) and latest_factor > 0:
+            for col in ("open", "high", "low", "close"):
+                if col in frame.columns:
+                    frame[col] = (
+                        pd.to_numeric(frame[col], errors="coerce")
+                        * frame["adj_factor"]
+                        / latest_factor
+                    )
+
+    for column in (
+        "open",
+        "close",
+        "high",
+        "low",
+        "pre_close",
+        "change",
+        "pct_chg",
+        "volume",
+        "amount",
+        "adj_factor",
+    ):
+        if column in frame.columns:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+
+    frame["code"] = code
+    frame["data_source"] = source
+    return frame.to_dict("records")
+
+
+def get_daily_tushare(
+    code: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[dict[str, Any]]:
+    """A-share daily OHLCV via Tushare Pro with qfq adjustment (matches akshare default)."""
+    pro = _tushare_pro()
+    ts_code = _tushare_ts_code(code)
+    start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
+    end = _fmt_yyyymmdd(end_date, date.today())
+    try:
+        _vendor_jitter()
+        df = call_with_vendor_guard(
+            "tushare",
+            lambda: pro.daily(ts_code=ts_code, start_date=start, end_date=end),
+        )
+        adj_df = call_with_vendor_guard(
+            "tushare",
+            lambda: pro.adj_factor(ts_code=ts_code, start_date=start, end_date=end),
+        )
+    except Exception as exc:
+        raise NoMarketDataError(
+            f"Tushare daily failed for {code}: {exc}", symbol=code, vendor="tushare"
+        ) from exc
+    if df is None or df.empty:
+        raise NoMarketDataError(
+            f"No Tushare daily data for {code}", symbol=code, vendor="tushare"
+        )
+    etf_code = _normalize_ticker_code(code)
+    records = _normalize_tushare_daily_frame(
+        df, etf_code, "tushare", qfq=True, adj_factor_df=adj_df
+    )
+    if not records:
+        raise NoMarketDataError(
+            f"No Tushare daily data for {code}", symbol=code, vendor="tushare"
+        )
+    try:
+        from .local_cache import save_cached_daily
+
+        save_cached_daily(etf_code, records)
+    except Exception as cache_exc:
+        logger.debug(
+            "daily write-through cache failed for %s via tushare: %s", code, cache_exc
+        )
+    return records
+
+
+def get_etf_universe_tushare(
+    trade_date: str | None = None,
+    **kwargs: Any,
+) -> list[dict[str, Any]]:
+    """ETF universe via Tushare ``fund_basic`` (market='E')."""
+    del kwargs
+    pro = _tushare_pro()
+    try:
+        _vendor_jitter()
+        df = call_with_vendor_guard(
+            "tushare", lambda: pro.fund_basic(market="E", status="L")
+        )
+    except Exception as exc:
+        raise NoMarketDataError(
+            f"Tushare ETF universe failed: {exc}", vendor="tushare"
+        ) from exc
+    if df is None or df.empty:
+        raise NoMarketDataError("No Tushare ETF universe", vendor="tushare")
+    records: list[dict[str, Any]] = []
+    for _, row in df.iterrows():
+        ts_code = str(row.get("ts_code", ""))
+        if not ts_code:
+            continue
+        digits = _digits(ts_code)
+        suffix = _market_suffix(ts_code)
+        code = f"{digits}.{suffix.upper()}"
+        records.append(
+            {
+                "code": code,
+                "ts_code": ts_code,
+                "name": str(row.get("name", "")),
+                "management": str(row.get("management", "")),
+                "custodian": str(row.get("custodian", "")),
+                "fund_type": str(row.get("fund_type", "")),
+                "invest_type": str(row.get("invest_type", "")),
+                "data_source": "tushare",
+                "trade_date": trade_date,
+            }
+        )
+    if not records:
+        raise NoMarketDataError("Empty Tushare ETF universe", vendor="tushare")
+    return records
+
+
+def get_etf_daily_tushare(
+    code: str = "",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    **kwargs: Any,
+) -> list[dict[str, Any]]:
+    """ETF daily OHLCV via Tushare ``fund_daily`` (no qfq — ETFs don't split)."""
+    del kwargs
+    if not code:
+        raise NoMarketDataError("ETF daily requires code", vendor="tushare")
+    pro = _tushare_pro()
+    ts_code = _tushare_ts_code(code)
+    start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
+    end = _fmt_yyyymmdd(end_date, date.today())
+    try:
+        _vendor_jitter()
+        df = call_with_vendor_guard(
+            "tushare",
+            lambda: pro.fund_daily(ts_code=ts_code, start_date=start, end_date=end),
+        )
+    except Exception as exc:
+        raise NoMarketDataError(
+            f"Tushare ETF daily failed for {code}: {exc}",
+            symbol=code,
+            vendor="tushare",
+        ) from exc
+    if df is None or df.empty:
+        raise NoMarketDataError(
+            f"No Tushare ETF daily data for {code}", symbol=code, vendor="tushare"
+        )
+    etf_code = _normalize_ticker_code(code)
+    # ETFs don't have splits — no qfq needed.
+    records = _normalize_tushare_daily_frame(df, etf_code, "tushare", qfq=False)
+    if not records:
+        raise NoMarketDataError(
+            f"No Tushare ETF daily data for {code}", symbol=code, vendor="tushare"
+        )
+    try:
+        from .local_cache import save_cached_etf_daily
+
+        save_cached_etf_daily(etf_code, records)
+    except Exception as cache_exc:
+        logger.debug(
+            "ETF daily write-through cache failed for %s via tushare: %s",
+            code,
+            cache_exc,
+        )
+    return records
+
+
+def get_financial_tushare(
+    code: str,
+    trade_date: str | None = None,
+) -> list[dict[str, Any]]:
+    """Latest financial-indicator snapshot from Tushare ``fina_indicator``.
+
+    Returns up to 8 most recent reporting periods. Cached to local storage.
+    """
+    del trade_date
+    pro = _tushare_pro()
+    ts_code = _tushare_ts_code(code)
+    try:
+        _vendor_jitter()
+        df = call_with_vendor_guard(
+            "tushare", lambda: pro.fina_indicator(ts_code=ts_code, limit=8)
+        )
+    except Exception as exc:
+        raise NoMarketDataError(
+            f"Tushare financial failed for {code}: {exc}",
+            symbol=code,
+            vendor="tushare",
+        ) from exc
+    if df is None or df.empty:
+        raise NoMarketDataError(
+            f"No Tushare financial data for {code}",
+            symbol=code,
+            vendor="tushare",
+        )
+    frame = df.copy()
+    for col in ("ann_date", "end_date"):
+        if col in frame.columns:
+            frame[col] = frame[col].astype(str)
+    # Tushare returns all numeric fields as strings from JSON; coerce them so
+    # downstream code (e.g. roundtable financial reasoning) gets real floats.
+    _STRING_COLS = {"ann_date", "end_date", "ts_code"}
+    for col in frame.columns:
+        if col in _STRING_COLS:
+            continue
+        # Apply element-wise to avoid dtype-inference issues from pd.to_numeric
+        # returning a non-converted object column when errors='ignore' is used.
+        converted = pd.to_numeric(frame[col], errors="coerce")
+        if not converted.isna().all() and converted.dtype != object:
+            frame[col] = converted
+    project_code = _normalize_ticker_code(code)
+    frame["code"] = project_code
+    frame["data_source"] = "tushare"
+    records = frame.to_dict("records")
+    try:
+        from .local_cache import save_cached_financial
+
+        save_cached_financial(project_code, records)
+    except Exception as cache_exc:
+        logger.debug(
+            "financial write-through cache failed for %s via tushare: %s",
+            code,
+            cache_exc,
+        )
+    return records
 
 
 register_all_vendors()
-

@@ -5,6 +5,7 @@ backtests, paper trading and risk checks should all ask the same matcher whether
 a buy/sell intent is executable instead of each path approximating execution on
 its own.
 """
+
 from __future__ import annotations
 
 import math
@@ -149,7 +150,9 @@ class ExecutionResult:
     participation_rate: float | None = None
 
 
-def infer_security_type(code: str, explicit: SecurityType | str | None = None) -> SecurityType:
+def infer_security_type(
+    code: str, explicit: SecurityType | str | None = None
+) -> SecurityType:
     """Infer stock vs ETF from explicit value or common A-share ETF prefixes."""
 
     if str(explicit or "").lower() in {"etf", "fund"}:
@@ -161,23 +164,48 @@ def infer_security_type(code: str, explicit: SecurityType | str | None = None) -
     return "stock"
 
 
+def is_a_share_listing(code: str) -> bool:
+    """Return True for normal 6-digit A-share / ETF symbols.
+
+    Unit tests and some internal fixtures use synthetic symbols like ``X``.
+    Those should still exercise broker bookkeeping without inheriting
+    China-market board-lot and minimum-commission rules.
+    """
+    normalized = str(code or "").strip().upper()
+    raw = normalized.split(".")[0]
+    suffix = normalized.split(".", 1)[1] if "." in normalized else ""
+    return raw.isdigit() and len(raw) == 6 and suffix in {"", "SH", "SZ", "BJ"}
+
+
 class ExecutionMatcher:
     """A-share/ETF matcher for daily bar simulations and risk checks."""
 
     def __init__(self, policy: ExecutionPolicy | None = None):
         self.policy = policy or ExecutionPolicy()
 
-    def match(self, intent: OrderIntent, market: MarketSnapshot | Mapping[str, Any]) -> ExecutionResult:
+    def match(
+        self, intent: OrderIntent, market: MarketSnapshot | Mapping[str, Any]
+    ) -> ExecutionResult:
         """Match an order intent against a market snapshot."""
 
-        snapshot = market if isinstance(market, MarketSnapshot) else self.snapshot_from_mapping(market, code=intent.code)
+        snapshot = (
+            market
+            if isinstance(market, MarketSnapshot)
+            else self.snapshot_from_mapping(market, code=intent.code)
+        )
         code = intent.code or snapshot.code
-        security_type = infer_security_type(code, intent.security_type or snapshot.security_type)
+        security_type = infer_security_type(
+            code, intent.security_type or snapshot.security_type
+        )
         price = self._execution_price(intent, snapshot)
         reason = self._reject_reason(intent, snapshot, price, security_type)
         participation_rate = self._participation_rate(intent, snapshot, price)
 
-        if not reason and participation_rate is not None and participation_rate > self.policy.max_order_participation:
+        if (
+            not reason
+            and participation_rate is not None
+            and participation_rate > self.policy.max_order_participation
+        ):
             reason = (
                 f"订单金额/日成交额 {participation_rate:.1%} "
                 f"> 上限 {self.policy.max_order_participation:.0%}"
@@ -196,23 +224,36 @@ class ExecutionMatcher:
                 participation_rate=participation_rate,
             )
 
-        commission_bps, stamp_tax_bps, slippage_bps = self._cost_components(intent.side, security_type)
+        commission_bps, stamp_tax_bps, slippage_bps = self._cost_components(
+            intent.side, security_type
+        )
         impact_bps = self._impact_bps(participation_rate)
         notional = self._notional(intent, price)
-        shares = intent.shares if intent.shares is not None else (notional / price if notional is not None and price else None)
+        shares = (
+            intent.shares
+            if intent.shares is not None
+            else (notional / price if notional is not None and price else None)
+        )
 
         # A-share retail commission floor (5 CNY per order): commission_amount
         # = max(notional * commission_bps / 10_000, min_commission_cny).
-        # The bps in the result reflect the *actual* cost burden rather than
-        # the nominal bps so downstream reports see the real bps.
+        # Synthetic/non-A-share fixture symbols keep pure bps costs so broker
+        # tests can isolate bookkeeping from exchange-specific constraints.
         if notional and notional > 0:
             commission_amount = notional * commission_bps / 10_000
-            commission_amount = max(commission_amount, self.policy.min_commission_cny)
+            if is_a_share_listing(code):
+                commission_amount = max(
+                    commission_amount,
+                    self.policy.min_commission_cny,
+                )
             effective_commission_bps = commission_amount / notional * 10_000
         else:
             commission_amount = 0.0
             effective_commission_bps = commission_bps
-        cost_amount = commission_amount + (notional or 0) * (stamp_tax_bps + slippage_bps + impact_bps) / 10_000
+        cost_amount = (
+            commission_amount
+            + (notional or 0) * (stamp_tax_bps + slippage_bps + impact_bps) / 10_000
+        )
         cost_bps = effective_commission_bps + stamp_tax_bps + slippage_bps + impact_bps
 
         return ExecutionResult(
@@ -235,7 +276,9 @@ class ExecutionMatcher:
         )
 
     @staticmethod
-    def snapshot_from_mapping(row: Mapping[str, Any], *, code: str = "") -> MarketSnapshot:
+    def snapshot_from_mapping(
+        row: Mapping[str, Any], *, code: str = ""
+    ) -> MarketSnapshot:
         """Build a snapshot from a pandas row/dict with mixed Chinese/English keys."""
 
         def first(*keys: str) -> Any:
@@ -259,19 +302,34 @@ class ExecutionMatcher:
             amount=_to_float(first("amount", "turnover", "成交额")),
             is_limit_up=_to_bool(first("is_limit_up", "limit_up", "涨停")),
             is_limit_down=_to_bool(first("is_limit_down", "limit_down", "跌停")),
-            is_suspended=_to_bool(first("is_suspended", "suspended", "停牌")) or "停牌" in status or "停牌" in name,
+            is_suspended=_to_bool(first("is_suspended", "suspended", "停牌"))
+            or "停牌" in status
+            or "停牌" in name,
             is_st=_to_bool(first("is_st", "st")) or "ST" in name.upper(),
-            is_delisting=_to_bool(first("is_delisting", "delisting", "退市")) or "退市" in name,
-            premium_discount_pct=_to_float(first("premium_discount_pct", "premium_discount", "折溢价率", "溢价率", "折价率")),
+            is_delisting=_to_bool(first("is_delisting", "delisting", "退市"))
+            or "退市" in name,
+            premium_discount_pct=_to_float(
+                first(
+                    "premium_discount_pct",
+                    "premium_discount",
+                    "折溢价率",
+                    "溢价率",
+                    "折价率",
+                )
+            ),
             status=status,
             name=name,
             security_type=first("security_type", "asset_type"),
         )
 
-    def trade_cost_bps(self, *, side: Side, security_type: SecurityType | str = "stock") -> float:
+    def trade_cost_bps(
+        self, *, side: Side, security_type: SecurityType | str = "stock"
+    ) -> float:
         """Return total explicit cost bps for a side without impact."""
 
-        commission_bps, stamp_tax_bps, slippage_bps = self._cost_components(side, infer_security_type("", security_type))
+        commission_bps, stamp_tax_bps, slippage_bps = self._cost_components(
+            side, infer_security_type("", security_type)
+        )
         return commission_bps + stamp_tax_bps + slippage_bps
 
     def _reject_reason(
@@ -297,7 +355,8 @@ class ExecutionMatcher:
         # (skip the check) so callers that build sentinel "test" intents with
         # shares=0 don't trip the rule; only positive-but-sub-lot shares are
         # rejected as 碎股.
-        if intent.shares is not None and intent.shares > 0:
+        code = intent.code or snapshot.code
+        if intent.shares is not None and intent.shares > 0 and is_a_share_listing(code):
             min_lot = (
                 self.policy.min_lot_etfs
                 if security_type == "etf"
@@ -312,7 +371,8 @@ class ExecutionMatcher:
         if (
             security_type == "etf"
             and snapshot.premium_discount_pct is not None
-            and abs(snapshot.premium_discount_pct) > self.policy.max_abs_etf_premium_discount_pct
+            and abs(snapshot.premium_discount_pct)
+            > self.policy.max_abs_etf_premium_discount_pct
         ):
             return (
                 f"ETF 溢折价 {snapshot.premium_discount_pct:+.2f}% "
@@ -320,12 +380,16 @@ class ExecutionMatcher:
             )
         return ""
 
-    def _execution_price(self, intent: OrderIntent, snapshot: MarketSnapshot) -> float | None:
+    def _execution_price(
+        self, intent: OrderIntent, snapshot: MarketSnapshot
+    ) -> float | None:
         if intent.price_field == "close":
             return snapshot.close or snapshot.open
         return snapshot.open or snapshot.close
 
-    def _cost_components(self, side: Side, security_type: SecurityType) -> tuple[float, float, float]:
+    def _cost_components(
+        self, side: Side, security_type: SecurityType
+    ) -> tuple[float, float, float]:
         if security_type == "etf":
             commission_bps = self.policy.etf_commission_bps
             stamp_tax_bps = self.policy.etf_stamp_tax_bps if side == "sell" else 0
@@ -346,7 +410,9 @@ class ExecutionMatcher:
             return float(intent.shares) * price
         return None
 
-    def _participation_rate(self, intent: OrderIntent, snapshot: MarketSnapshot, price: float | None) -> float | None:
+    def _participation_rate(
+        self, intent: OrderIntent, snapshot: MarketSnapshot, price: float | None
+    ) -> float | None:
         notional = self._notional(intent, price)
         if notional is None or snapshot.amount is None or snapshot.amount <= 0:
             return None

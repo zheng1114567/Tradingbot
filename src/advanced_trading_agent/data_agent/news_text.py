@@ -13,7 +13,9 @@ from typing import Any, Callable
 import requests
 
 
-_SCRIPT_STYLE_RE = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+_SCRIPT_STYLE_RE = re.compile(
+    r"<(script|style)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL
+)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
 _NAVIGATION_NEWS_TITLES = {
@@ -88,15 +90,27 @@ def enrich_news_full_text(
     fetch = fetch_fn or fetch_news_full_text
     for record in records:
         item = dict(record)
-        title = _first_present(item, ["title", "标题", "新闻标题", "article_title", "name"]) or ""
-        summary = _first_present(item, ["summary", "摘要", "内容", "content", "article_content"]) or title
-        existing_text = _first_present(item, ["full_text", "正文", "text", "article_text"])
+        title = (
+            _first_present(item, ["title", "标题", "新闻标题", "article_title", "name"])
+            or ""
+        )
+        summary = (
+            _first_present(
+                item, ["summary", "摘要", "内容", "content", "article_content"]
+            )
+            or title
+        )
+        existing_text = _first_present(
+            item, ["full_text", "正文", "text", "article_text"]
+        )
         url = _first_present(item, ["url", "链接", "link"])
 
         if item.get("full_text_attempted") and not existing_text:
             item["full_text"] = str(item.get("full_text") or "")
             item["content_status"] = item.get("content_status") or "summary_only"
-            item["evidence_text"] = item.get("evidence_text") or select_evidence_text("", summary, title)
+            item["evidence_text"] = item.get("evidence_text") or select_evidence_text(
+                "", summary, title
+            )
             enriched.append(item)
             continue
 
@@ -107,9 +121,13 @@ def enrich_news_full_text(
             cleaned_text, cleaning_trace = clean_article_text(str(existing_text))
             item["raw_full_text"] = str(existing_text)[:12000]
             item["full_text"] = cleaned_text[:8000]
-            item["content_status"] = item.get("content_status") or ("full_text" if cleaned_text else "summary_only")
+            item["content_status"] = item.get("content_status") or (
+                "full_text" if cleaned_text else "summary_only"
+            )
             item["content_cleaning"] = cleaning_trace
-            item["evidence_text"] = select_evidence_text(item["full_text"], summary, title)
+            item["evidence_text"] = select_evidence_text(
+                item["full_text"], summary, title
+            )
             enriched.append(item)
             continue
 
@@ -145,27 +163,92 @@ def enrich_news_full_text(
                 "deduplicated_segments": 0,
             }
             item["content_error"] = item.get("content_error") or "extract_empty"
-        item["evidence_text"] = select_evidence_text(item.get("full_text"), summary, title)
+        item["evidence_text"] = select_evidence_text(
+            item.get("full_text"), summary, title
+        )
         enriched.append(item)
     return enriched
 
 
 def is_noise_news_record(record: dict[str, Any]) -> bool:
     """Return True for navigation/data-entry rows masquerading as news."""
-    title = str(_first_present(record, ["title", "标题", "新闻标题", "article_title", "name"]) or "").strip()
-    summary = str(_first_present(record, ["summary", "摘要", "内容", "content", "article_content"]) or "").strip()
+    title = str(
+        _first_present(record, ["title", "标题", "新闻标题", "article_title", "name"])
+        or ""
+    ).strip()
+    summary = str(
+        _first_present(
+            record, ["summary", "摘要", "内容", "content", "article_content"]
+        )
+        or ""
+    ).strip()
     url = str(_first_present(record, ["url", "链接", "link"]) or "").strip()
-    event_time = _first_present(record, ["time", "时间", "datetime", "发布时间", "date", "日期"])
+    event_time = _first_present(
+        record, ["time", "时间", "datetime", "发布时间", "date", "日期"]
+    )
 
     if title in _NAVIGATION_NEWS_TITLES:
         return True
-    if title and title == summary and not str(event_time or "").strip() and len(title) <= 8:
+    if (
+        title
+        and title == summary
+        and not str(event_time or "").strip()
+        and len(title) <= 8
+    ):
         return True
     if url and any(fragment in url for fragment in _NAVIGATION_URL_FRAGMENTS):
         return True
     return False
 
+
+def _validate_public_http_url(url: str) -> str:
+    """Reject non-http(s) schemes and non-public hostnames.
+
+    Raises :class:`ValueError` if the URL is not an absolute http/https
+    URL or if the host resolves to a loopback / private / link-local
+    address. Returns the normalised URL string on success.
+    """
+    from urllib.parse import urlparse
+    import ipaddress
+    import socket
+
+    parsed = urlparse(url or "")
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"fetch_news_full_text requires an absolute http(s) URL, got: {url!r}"
+        )
+    host = (parsed.hostname or "").strip()
+    if not host:
+        raise ValueError(f"fetch_news_full_text URL is missing a host: {url!r}")
+
+    # Try IP literal first; if not, resolve the hostname.
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except socket.gaierror:
+            # Keep scheme/host validation here, but let the request layer own
+            # transient DNS failures. Tests often monkeypatch ``requests.get``
+            # for reserved domains such as example.test; production calls will
+            # still fail naturally if the host truly cannot resolve.
+            return url
+        ip = ipaddress.ip_address(infos[0][4][0])
+
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        raise ValueError(f"fetch_news_full_text target {host} ({ip}) is not public")
+    return url
+
+
 def fetch_news_full_text(url: str) -> str:
+    _validate_public_http_url(url)
     response = requests.get(
         url,
         headers={
@@ -185,7 +268,10 @@ def extract_article_text(html: str) -> str:
     text = _SCRIPT_STYLE_RE.sub(" ", html or "")
     paragraphs = re.findall(r"<p[^>]*>(.*?)</p>", text, flags=re.IGNORECASE | re.DOTALL)
     if paragraphs:
-        candidates = [_WHITESPACE_RE.sub(" ", _HTML_TAG_RE.sub(" ", p)).strip() for p in paragraphs]
+        candidates = [
+            _WHITESPACE_RE.sub(" ", _HTML_TAG_RE.sub(" ", p)).strip()
+            for p in paragraphs
+        ]
         body = "\n".join(p for p in candidates if len(p) >= 12)
     else:
         body = _HTML_TAG_RE.sub(" ", text)

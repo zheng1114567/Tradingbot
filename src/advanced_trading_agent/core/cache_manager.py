@@ -15,15 +15,14 @@ Tier 1 / Tier 2 缓存管理 — 分层加载 + 省 token
 - 事件 → 缓存 1 小时
 - 回测样本 → 缓存到板块成分变化
 """
+
 from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +38,7 @@ _SAFE_CACHE_KEY = re.compile(r"[^A-Za-z0-9_.-]+")
 # 估计 token 数 (中文字符 ~2 token/字, 英文 ~0.5 token/字符)
 def estimate_tokens(text: str) -> int:
     """粗略估算 token 数"""
-    cn_chars = sum(1 for c in text if '一' <= c <= '鿿')
+    cn_chars = sum(1 for c in text if "一" <= c <= "鿿")
     en_chars = len(text) - cn_chars
     return cn_chars * 2 + en_chars // 2
 
@@ -47,18 +46,25 @@ def estimate_tokens(text: str) -> int:
 @dataclass
 class Tier1Data:
     """Tier 1 轻量摘要 — 始终加载"""
-    market: dict[str, Any] = field(default_factory=dict)       # 大盘状态
-    sentiment: dict[str, Any] = field(default_factory=dict)    # 情绪档位
-    sectors: list[dict[str, Any]] = field(default_factory=list) # 板块 Top 10
-    capital: dict[str, Any] = field(default_factory=dict)      # 资金概览
-    risk: dict[str, Any] = field(default_factory=dict)         # 风险状态
-    winter_mode: bool = False                                   # 冰点模式
+
+    market: dict[str, Any] = field(default_factory=dict)  # 大盘状态
+    sentiment: dict[str, Any] = field(default_factory=dict)  # 情绪档位
+    sectors: list[dict[str, Any]] = field(default_factory=list)  # 板块 Top 10
+    capital: dict[str, Any] = field(default_factory=dict)  # 资金概览
+    risk: dict[str, Any] = field(default_factory=dict)  # 风险状态
+    winter_mode: bool = False  # 冰点模式
 
     def estimated_tokens(self) -> int:
-        text = json.dumps({
-            "m": self.market, "s": self.sentiment,
-            "sc": self.sectors[:5], "c": self.capital, "r": self.risk,
-        }, ensure_ascii=False)
+        text = json.dumps(
+            {
+                "m": self.market,
+                "s": self.sentiment,
+                "sc": self.sectors[:5],
+                "c": self.capital,
+                "r": self.risk,
+            },
+            ensure_ascii=False,
+        )
         return estimate_tokens(text)
 
     def to_prompt_block(self) -> str:
@@ -72,7 +78,7 @@ class Tier1Data:
             )
 
         lines = [
-            f"[Tier 1 - 市场摘要]",
+            "[Tier 1 - 市场摘要]",
             f"大盘: {self.market.get('index_close', 'N/A')} "
             f"({self.market.get('index_change_pct', 'N/A')}%)",
             f"涨跌: {self.market.get('advance_count', 'N/A')}/"
@@ -84,27 +90,34 @@ class Tier1Data:
             f"资金: {self.capital.get('confirmation', 'N/A')}",
         ]
         if self.sectors:
-            lines.append(f"板块 Top 5: {', '.join(s.get('sector_name', '') for s in self.sectors[:5])}")
+            lines.append(
+                f"板块 Top 5: {', '.join(s.get('sector_name', '') for s in self.sectors[:5])}"
+            )
         return "\n".join(lines)
 
 
 @dataclass
 class Tier2Data:
     """Tier 2 详细数据 — 按需加载"""
-    factors: list[dict[str, Any]] = field(default_factory=list)       # 个股因子 (≤ 20只)
-    events: list[dict[str, Any]] = field(default_factory=list)        # 事件 (≤ 20条)
+
+    factors: list[dict[str, Any]] = field(default_factory=list)  # 个股因子 (≤ 20只)
+    events: list[dict[str, Any]] = field(default_factory=list)  # 事件 (≤ 20条)
     backtest_samples: list[dict[str, Any]] = field(default_factory=list)  # 回测样本
-    target_sectors: list[str] = field(default_factory=list)           # 当前关注的板块
+    target_sectors: list[str] = field(default_factory=list)  # 当前关注的板块
 
     def estimated_tokens(self) -> int:
-        text = json.dumps({
-            "f": self.factors[:5], "e": self.events[:5],
-            "b": self.backtest_samples[:3], "s": self.target_sectors,
-        }, ensure_ascii=False)
+        text = json.dumps(
+            {
+                "f": self.factors[:5],
+                "e": self.events[:5],
+                "b": self.backtest_samples[:3],
+                "s": self.target_sectors,
+            },
+            ensure_ascii=False,
+        )
         return estimate_tokens(text)
 
-    def to_prompt_block(self, max_events: int = 10,
-                         max_factors: int = 10) -> str:
+    def to_prompt_block(self, max_events: int = 10, max_factors: int = 10) -> str:
         """格式化为 Agent prompt 块 (可限制数量省 token)"""
         lines = ["[Tier 2 - 详细数据]"]
         if self.target_sectors:
@@ -115,18 +128,22 @@ class Tier2Data:
                 score = f.get("composite_score", "N/A")
                 warnings = f.get("factor_warning", "")
                 warn_str = f" ⚠{warnings}" if warnings else ""
-                lines.append(f"  {f.get('name', f.get('code', ''))}: "
-                            f"综合 {score}{warn_str}")
+                lines.append(
+                    f"  {f.get('name', f.get('code', ''))}: 综合 {score}{warn_str}"
+                )
         if self.events:
             lines.append(f"事件 ({len(self.events[:max_events])}条):")
             for e in self.events[:max_events]:
-                lines.append(f"  [{e.get('event_type', '?')}] "
-                            f"{e.get('summary', '')[:80]}")
+                lines.append(
+                    f"  [{e.get('event_type', '?')}] {e.get('summary', '')[:80]}"
+                )
         if self.backtest_samples:
             s = self.backtest_samples[0]
-            lines.append(f"回测: {s.get('sample_size', 0)}样本, "
-                        f"胜率 {s.get('win_rate', 0):.0%}, "
-                        f"超额 {s.get('avg_excess_return', 0):+.2%}")
+            lines.append(
+                f"回测: {s.get('sample_size', 0)}样本, "
+                f"胜率 {s.get('win_rate', 0):.0%}, "
+                f"超额 {s.get('avg_excess_return', 0):+.2%}"
+            )
         return "\n".join(lines)
 
 
@@ -141,11 +158,11 @@ class CacheManager:
     """
 
     _CACHE_TTL = {
-        "market_data": 3600 * 15,   # 15 小时 (15:00 → 次日 06:00)
+        "market_data": 3600 * 15,  # 15 小时 (15:00 → 次日 06:00)
         "factors": 3600 * 15,
-        "events": 3600,              # 1 小时
-        "backtest": 3600 * 24,       # 24 小时
-        "news": 1800,                # 30 分钟
+        "events": 3600,  # 1 小时
+        "backtest": 3600 * 24,  # 24 小时
+        "news": 1800,  # 30 分钟
     }
 
     def __init__(self, cache_dir: str | None = None):

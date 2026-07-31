@@ -42,7 +42,9 @@ def clean_data_agent_raw(
     dragon_tiger_raw = raw_payload.get("dragon_tiger")
     market_breadth = raw_payload.get("market_breadth")
     sector_raw = raw_payload.get("sector_context")
-    sector_context = clean_sector_context(sector_raw if isinstance(sector_raw, list) else [])
+    sector_context = clean_sector_context(
+        sector_raw if isinstance(sector_raw, list) else []
+    )
     risk_raw = raw_payload.get("risk", {})
     cleaned_news = clean_news(news)
 
@@ -63,9 +65,13 @@ def clean_data_agent_raw(
             "record_count": len(sector_context),
             "records": sector_context,
         },
-        "limit_up_summary": limit_up_summary if isinstance(limit_up_summary, dict) else {},
+        "limit_up_summary": limit_up_summary
+        if isinstance(limit_up_summary, dict)
+        else {},
         "dragon_tiger": {
-            "record_count": len(dragon_tiger_raw) if isinstance(dragon_tiger_raw, list) else 0,
+            "record_count": len(dragon_tiger_raw)
+            if isinstance(dragon_tiger_raw, list)
+            else 0,
             "records": dragon_tiger_raw if isinstance(dragon_tiger_raw, list) else [],
         },
         "market_breadth": market_breadth if isinstance(market_breadth, dict) else {},
@@ -86,43 +92,70 @@ def clean_news(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for idx, record in enumerate(records, start=1):
         if is_noise_news_record(record):
             continue
-        title = first_present(record, ["title", "标题", "新闻标题", "article_title", "name"]) or ""
-        summary = first_present(record, ["summary", "摘要", "内容", "content", "article_content"]) or title
+        title = (
+            first_present(
+                record, ["title", "标题", "新闻标题", "article_title", "name"]
+            )
+            or ""
+        )
+        summary = (
+            first_present(
+                record, ["summary", "摘要", "内容", "content", "article_content"]
+            )
+            or title
+        )
         full_text = first_present(record, ["full_text", "正文", "text", "article_text"])
         evidence_text = select_evidence_text(full_text, summary, title)
         content_cleaning = record.get("content_cleaning")
-        source = first_present(record, ["source", "来源", "data_source"]) or record.get("data_source", "")
-        event_time = first_present(record, ["time", "时间", "datetime", "发布时间", "date", "日期"])
+        source = first_present(record, ["source", "来源", "data_source"]) or record.get(
+            "data_source", ""
+        )
+        event_time = first_present(
+            record, ["time", "时间", "datetime", "发布时间", "date", "日期"]
+        )
         url = first_present(record, ["url", "链接", "link"])
 
         # Rule-based direction detection
         direction = _detect_direction(title, summary, full_text)
-        relevance = _compute_relevance(title, summary, record.get("code", ""), record.get("sector_name", ""))
+        relevance = _compute_relevance(
+            title, summary, record.get("code", ""), record.get("sector_name", "")
+        )
 
-        cleaned.append({
-            "event_id": str(record.get("event_id") or f"news_{idx:04d}"),
-            "event_type": str(record.get("event_type") or "新闻"),
-            "summary": str(summary)[:500],
-            "title": str(title or summary)[:200],
-            "full_text": str(full_text or "")[:8000],
-            "evidence_text": evidence_text,
-            "content_status": str(record.get("content_status") or ("full_text" if full_text else "summary_only")),
-            "content_cleaning": content_cleaning if isinstance(content_cleaning, dict) else {},
-            "content_error": record.get("content_error"),
-            "direction": direction,
-            "relevance_score": relevance,
-            "confidence": float(record.get("confidence") or 0.5),
-            "event_time": json_safe_value(event_time),
-            "source": source,
-            "url": url,
-            "raw": record,
-        })
+        cleaned.append(
+            {
+                "event_id": str(record.get("event_id") or f"news_{idx:04d}"),
+                "event_type": str(record.get("event_type") or "新闻"),
+                "summary": str(summary)[:500],
+                "title": str(title or summary)[:200],
+                "full_text": str(full_text or "")[:8000],
+                "evidence_text": evidence_text,
+                "content_status": str(
+                    record.get("content_status")
+                    or ("full_text" if full_text else "summary_only")
+                ),
+                "content_cleaning": content_cleaning
+                if isinstance(content_cleaning, dict)
+                else {},
+                "content_error": record.get("content_error"),
+                "direction": direction,
+                "relevance_score": relevance,
+                "confidence": float(record.get("confidence") or 0.5),
+                "event_time": json_safe_value(event_time),
+                "source": source,
+                "url": url,
+                "raw": record,
+            }
+        )
     return cleaned
 
 
-def records_from_frame(df: pd.DataFrame, limit: int | None = None) -> list[dict[str, Any]]:
+def records_from_frame(
+    df: pd.DataFrame, limit: int | None = None
+) -> list[dict[str, Any]]:
     frame = df if limit is None else df.tail(limit)
-    return json.loads(frame.to_json(orient="records", force_ascii=False, date_format="iso"))
+    return json.loads(
+        frame.to_json(orient="records", force_ascii=False, date_format="iso")
+    )
 
 
 def json_safe_value(value: Any) -> Any:
@@ -145,18 +178,65 @@ def json_safe_value(value: Any) -> Any:
 # ── Rule-based direction / relevance ────────────────────────────
 
 _BULLISH = [
-    "涨停", "大涨", "暴涨", "飙升", "拉升", "走强", "走高", "领涨",
-    "增长", "超预期", "突破", "创新高", "新高",
-    "利好", "回购", "增持", "买入", "评级上调",
-    "净流入", "主力加仓", "机构调研", "北上增持",
-    "扭亏", "盈利", "业绩预增", "订单", "签约",
+    "涨停",
+    "大涨",
+    "暴涨",
+    "飙升",
+    "拉升",
+    "走强",
+    "走高",
+    "领涨",
+    "增长",
+    "超预期",
+    "突破",
+    "创新高",
+    "新高",
+    "利好",
+    "回购",
+    "增持",
+    "买入",
+    "评级上调",
+    "净流入",
+    "主力加仓",
+    "机构调研",
+    "北上增持",
+    "扭亏",
+    "盈利",
+    "业绩预增",
+    "订单",
+    "签约",
 ]
 _BEARISH = [
-    "跌停", "大跌", "暴跌", "跳水", "下挫", "走弱", "走低", "领跌",
-    "下降", "不及预期", "破位", "创新低", "新低",
-    "利空", "减持", "卖出", "评级下调",
-    "净流出", "主力减仓", "亏损", "业绩预亏", "下滑",
-    "立案", "处罚", "问询函", "监管函", "ST", "退市", "暴雷", "爆雷",
+    "跌停",
+    "大跌",
+    "暴跌",
+    "跳水",
+    "下挫",
+    "走弱",
+    "走低",
+    "领跌",
+    "下降",
+    "不及预期",
+    "破位",
+    "创新低",
+    "新低",
+    "利空",
+    "减持",
+    "卖出",
+    "评级下调",
+    "净流出",
+    "主力减仓",
+    "亏损",
+    "业绩预亏",
+    "下滑",
+    "立案",
+    "处罚",
+    "问询函",
+    "监管函",
+    "ST",
+    "退市",
+    "暴雷",
+    "爆雷",
 ]
 
 
@@ -197,9 +277,6 @@ def _compute_relevance(title: str, summary: str, code: str, sector: str) -> floa
         score = max(0.1, score - 0.2)
 
     return round(min(score, 1.0), 2)
-    if isinstance(value, np.bool_):
-        return bool(value)
-    return value
 
 
 def first_present(record: dict[str, Any], keys: list[str]) -> Any:

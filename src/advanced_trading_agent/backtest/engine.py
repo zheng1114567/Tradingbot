@@ -10,15 +10,15 @@
 借鉴 TradingAgents 的 backtrader 集成模式,
 但针对 A 股做了重写 (涨跌停约束+复权处理+T+1)。
 """
+
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from copy import deepcopy
-from typing import Any, Literal
+from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from ..config import config
@@ -30,18 +30,22 @@ logger = logging.getLogger(__name__)
 # 输出结构
 # ============================================================
 
+
 @dataclass
 class BacktestResult:
     """单次回测结果"""
-    run_date: date                     # 生成日期
-    target_date: date                  # 目标交易日
-    code: str                          # 股票代码
-    decision: str                      # 推荐/观察/拒绝
+
+    run_date: date  # 生成日期
+    target_date: date  # 目标交易日
+    code: str  # 股票代码
+    decision: str  # 推荐/观察/拒绝
     alpha_source: list[str] = field(default_factory=list)
     entry_price: float | None = None
     exit_price: float | None = None
     holding_days: int = 0
-    returns: dict[int, float | None] = field(default_factory=dict)  # {holding_days: return}
+    returns: dict[int, float | None] = field(
+        default_factory=dict
+    )  # {holding_days: return}
     excess_returns: dict[int, float | None] = field(default_factory=dict)
     max_drawdown: float | None = None
     tradable: bool = True
@@ -74,6 +78,7 @@ class BacktestResult:
 # ============================================================
 # 回测引擎
 # ============================================================
+
 
 class BacktestEngine:
     """事件驱动回测引擎 — A 股专用"""
@@ -122,16 +127,23 @@ class BacktestEngine:
 
     def _empty_returns(self) -> tuple[dict[int, None], dict[int, None]]:
         """Return a holding-period map with no executable returns."""
-        return ({d: None for d in self.holding_days},
-                {d: None for d in self.holding_days})
+        return (
+            {d: None for d in self.holding_days},
+            {d: None for d in self.holding_days},
+        )
 
     # ============================================================
     # 单笔回测
     # ============================================================
 
-    def run_single(self, price_df: pd.DataFrame, entry_date: date,
-                   code: str, decision: str = "推荐",
-                   alpha_source: list[str] | None = None) -> BacktestResult:
+    def run_single(
+        self,
+        price_df: pd.DataFrame,
+        entry_date: date,
+        code: str,
+        decision: str = "推荐",
+        alpha_source: list[str] | None = None,
+    ) -> BacktestResult:
         """对单条推荐运行回测
 
         Args:
@@ -146,42 +158,65 @@ class BacktestEngine:
 
         if price_df.empty:
             return BacktestResult(
-                run_date=date.today(), target_date=entry_date,
-                code=code, decision=decision, tradable=False,
-                invalid_reason="empty_price_data", benchmark=self.benchmark,
+                run_date=date.today(),
+                target_date=entry_date,
+                code=code,
+                decision=decision,
+                tradable=False,
+                invalid_reason="empty_price_data",
+                benchmark=self.benchmark,
             )
 
         if "trade_date" not in price_df.columns:
             return BacktestResult(
-                run_date=date.today(), target_date=entry_date,
-                code=code, decision=decision, alpha_source=alpha_source,
-                tradable=False, invalid_reason="missing_trade_date", benchmark=self.benchmark,
+                run_date=date.today(),
+                target_date=entry_date,
+                code=code,
+                decision=decision,
+                alpha_source=alpha_source,
+                tradable=False,
+                invalid_reason="missing_trade_date",
+                benchmark=self.benchmark,
             )
 
         # Point-in-time: locate the signal date before entering on the next trading day.
         # The trade_date is the after-close signal date; execution starts at T+1.
         price_df = price_df.copy()
         price_df["trade_date"] = pd.to_datetime(price_df["trade_date"], errors="coerce")
-        price_df = price_df.dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
+        price_df = (
+            price_df.dropna(subset=["trade_date"])
+            .sort_values("trade_date")
+            .reset_index(drop=True)
+        )
         try:
             signal_idx = price_df[
                 price_df["trade_date"] == pd.Timestamp(entry_date)
             ].index[0]
         except IndexError:
             return BacktestResult(
-                run_date=date.today(), target_date=entry_date,
-                code=code, decision=decision, tradable=False,
-                invalid_reason="entry_date_not_found", benchmark=self.benchmark,
+                run_date=date.today(),
+                target_date=entry_date,
+                code=code,
+                decision=decision,
+                tradable=False,
+                invalid_reason="entry_date_not_found",
+                benchmark=self.benchmark,
             )
 
         entry_idx = signal_idx + 1
         if entry_idx >= len(price_df):
             returns, excess_returns = self._empty_returns()
             return BacktestResult(
-                run_date=date.today(), target_date=entry_date,
-                code=code, decision=decision, alpha_source=alpha_source,
-                returns=returns, excess_returns=excess_returns,
-                tradable=False, invalid_reason="no_next_trading_day", benchmark=self.benchmark,
+                run_date=date.today(),
+                target_date=entry_date,
+                code=code,
+                decision=decision,
+                alpha_source=alpha_source,
+                returns=returns,
+                excess_returns=excess_returns,
+                tradable=False,
+                invalid_reason="no_next_trading_day",
+                benchmark=self.benchmark,
             )
 
         # 检查可成交性
@@ -190,11 +225,17 @@ class BacktestEngine:
         if not tradable:
             returns, excess_returns = self._empty_returns()
             return BacktestResult(
-                run_date=date.today(), target_date=entry_date,
-                code=code, decision=decision, alpha_source=alpha_source,
+                run_date=date.today(),
+                target_date=entry_date,
+                code=code,
+                decision=decision,
+                alpha_source=alpha_source,
                 entry_price=entry_row.get("open", entry_row.get("close")),
-                returns=returns, excess_returns=excess_returns,
-                tradable=False, invalid_reason=reason, benchmark=self.benchmark,
+                returns=returns,
+                excess_returns=excess_returns,
+                tradable=False,
+                invalid_reason=reason,
+                benchmark=self.benchmark,
             )
 
         # T+1: 最早次日卖出
@@ -267,8 +308,7 @@ class BacktestEngine:
                     max_drawdown = min(max_drawdown, dd)
 
         actual_days = max(
-            (d for d in self.holding_days if returns.get(d) is not None),
-            default=0
+            (d for d in self.holding_days if returns.get(d) is not None), default=0
         )
 
         return BacktestResult(
@@ -293,8 +333,9 @@ class BacktestEngine:
     # 批量回测
     # ============================================================
 
-    def run_batch(self, price_data: dict[str, pd.DataFrame],
-                  signals: list[dict[str, Any]]) -> list[BacktestResult]:
+    def run_batch(
+        self, price_data: dict[str, pd.DataFrame], signals: list[dict[str, Any]]
+    ) -> list[BacktestResult]:
         """批量回测
 
         Args:

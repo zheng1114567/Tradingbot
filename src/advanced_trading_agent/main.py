@@ -1,54 +1,59 @@
-"""多智能体量化交易分析系统 — 入口薄壳
+"""多智能体量化交易分析系统 — 入口薄壳 re-export.
 
-历史背景
-=========
-本模块原本是 ~1000 行的单文件 CLI 入口 (含 20 个子函数 + 一个 ``main()``)。
-为提升可维护性, 全部命令已拆分到 :mod:`advanced_trading_agent.cli` 子包,
-按职责组织成 8 个 subcommand 模块。
+.. deprecated:: 0.3.0
+    CLI 入口 (``python -m advanced_trading_agent.main``) 与 REPL
+    (``interactive_cli.py``) 已于 2026-07-31 删除 (见
+    ``docs/research/launch-readiness-2026-07-31.md`` § 12)。所有用户场景请
+    走 web console (``python -m advanced_trading_agent.web.console``)。
 
-本文件现在只做两件事:
+本模块保留下来只为向后兼容：
 
-1. **向后兼容导出** — 仍然从 ``advanced_trading_agent.main`` 暴露关键函数
-   (例如 ``_infer_sector_from_question``) 供测试和老脚本使用。
-2. **重导出 ``main``** — 保留 ``trading-agent = advanced_trading_agent.main:main``
-   的 console-script 入口, 行为与新子命令完全一致。
+- :mod:`.web.console` 内部通过 ``advanced_trading_agent.main`` 拉业务函数
+  作为服务层入口
+- 测试套件 (``test_etf_watchlist.py`` / ``test_pipeline.py``) 习惯用
+  ``import advanced_trading_agent.main as main_mod`` 然后调
+  ``main_mod.analyze_sector_etf_watchlist(...)`` / ``main_mod.config``
+- 老脚本可能 import ``_infer_sector_from_question`` / ``_compact_exception`` 等
+  兼容符号
 
-新增功能请直接修改 :mod:`advanced_trading_agent.cli` 下的对应子模块。
+**所有业务函数实际定义在** :mod:`.core.cli_helpers` **和**
+:mod:`.core._common` **。这里只做 re-export。**
 """
+
 from __future__ import annotations
 
-# Re-export for backward compatibility ---------------------------------------
-# Tests and any third-party scripts that import from advanced_trading_agent.main
-# should keep working. The CLI surface itself lives in advanced_trading_agent.cli.
-from .cli._common import compact_exception, get_llm, setup_logging
-from .cli.analyze import (
+from .config import config  # noqa: F401  # re-exported for main_mod.config.update
+from .core._common import compact_exception, get_llm, setup_logging
+from .core.cli_helpers import (
+    # analyze
     analyze_batch,
     analyze_from_bundle,
     analyze_single,
     run_full_data_analysis,
-)
-from .cli.ask import _infer_sector_from_question, ask_llm
-from .cli.data import (
+    # scan
+    scan_and_analyze,
+    # sector-etf
+    analyze_sector_etf,
+    analyze_sector_etf_watchlist,
+    scan_sector_etfs,
+    # ask
+    _infer_sector_from_question,
+    ask_llm,
+    # review
+    review_memory,
+    # data
     data_source_health_report,
     refresh_etf_data_cache,
     refresh_local_cache,
     run_standalone_data_agent,
+    # portfolio
+    backtest_portfolio,
+    # strategy
+    audit_strategy_proposal,
+    list_strategy_audit_queue,
 )
-from .cli.main import main
-from .cli.portfolio import backtest_portfolio
-from .cli.review import review_memory
-from .cli.scan import scan_and_analyze
-from .cli.sector_etf import (
-    analyze_sector_etf,
-    analyze_sector_etf_watchlist,
-    scan_sector_etfs,
-)
-from .cli.strategy import audit_strategy_proposal, list_strategy_audit_queue
 
 __all__ = [
-    # CLI entry point
-    "main",
-    "setup_logging",
     # analyze
     "analyze_single",
     "analyze_batch",
@@ -77,10 +82,15 @@ __all__ = [
     # shared helpers
     "compact_exception",
     "get_llm",
+    "setup_logging",
+    # config
+    "config",
     # backward-compat (legacy module-level function)
     "_infer_sector_from_question",
+    "_compact_exception",
 ]
 
-# Alias for tests that historically did ``from advanced_trading_agent.main
-# import _compact_exception``. The actual symbol lives in cli._common now.
+# Legacy alias for tests/scripts that historically did
+# ``from advanced_trading_agent.main import _compact_exception``. The actual
+# symbol lives in :mod:`.core._common` now.
 _compact_exception = compact_exception

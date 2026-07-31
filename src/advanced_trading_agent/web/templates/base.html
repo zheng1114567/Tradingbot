@@ -7,11 +7,11 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=DM+Serif+Display&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Serif+SC:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/app.css">
 </head>
-<body data-state="idle" data-active-tab="roundtable">
-  <!-- P0-1: ErrorBoundary banner (injected by console.js on global error) -->
+<body data-state="idle" data-active-tab="roundtable" data-active-page="meeting">
+  <!-- P0-1: ErrorBoundary banner -->
   <div class="error-boundary-banner" id="errorBoundaryBanner" role="alert" hidden>
     <span class="error-boundary-icon" aria-hidden="true">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -36,12 +36,14 @@
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         研究辅助 · 系统不下单 · 不构成交易建议
       </span>
+
       <div class="topbar-center">
         <div class="status-cluster">
           <span class="status-dot" id="statusDot"></span>
           <span id="statusText">实时 · SSE 已连接</span>
         </div>
         <div class="session-id">
+          <span class="session-dot"></span>
           <span style="color: var(--ink-3);">会话</span>
           <strong id="conversationBadge">—</strong>
         </div>
@@ -49,17 +51,18 @@
           今日消耗 <span id="dailyCostValue">¥0.0000</span>
         </div>
       </div>
+
       <div class="topbar-actions">
-        <button class="icon-btn" type="button" data-drawer-trigger="audit" aria-label="审计">
+        <button class="icon-btn" type="button" data-drawer-trigger="audit" aria-label="审计" title="数据源审计">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
         </button>
-        <button class="icon-btn" type="button" data-drawer-trigger="memory" aria-label="记忆">
+        <button class="icon-btn" type="button" data-drawer-trigger="memory" aria-label="记忆" title="对话记忆">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12c0 4.97-4.03 9-9 9-1.74 0-3.36-.49-4.74-1.34L3 21l1.34-4.26A8.96 8.96 0 0 1 3 12c0-4.97 4.03-9 9-9s9 4.03 9 9z"/></svg>
         </button>
-        <button class="icon-btn" type="button" data-drawer-trigger="logs" aria-label="日志">
+        <button class="icon-btn" type="button" data-drawer-trigger="logs" aria-label="日志" title="运行日志">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>
         </button>
-        <button class="icon-btn" type="button" data-drawer-trigger="settings" aria-label="设置">
+        <button class="icon-btn" type="button" data-drawer-trigger="settings" aria-label="设置" title="LLM 设置">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
         <div class="divider-v"></div>
@@ -111,7 +114,7 @@
 
     <main class="workspace">
 
-      <!-- ═══════════════════ Tab: 圆桌 ═══════════════════ -->
+      <!-- ═══════════════════ Tab: 圆桌 (v5 两栏布局) ═══════════════════ -->
       <section class="tab-panel" data-tab-panel="roundtable">
 
         <!-- 路线判定 + 5 步进度 (v4 卡片) -->
@@ -148,51 +151,19 @@
           <p class="live-status-detail" id="liveStatusDetail">选择快捷任务或在底部输入问题后开始。</p>
         </section>
 
-        <!-- 主舞台 -->
+        <!-- 主舞台: 两栏布局 (左: 主流程 / 右: 侧栏) -->
         <section class="roundtable-stage">
 
-          <!-- 证据看板 -->
-          <article class="dataops-panel">
-            <header class="dataops-head">
-              <div>
-                <span class="eyebrow">证据看板</span>
-                <h3>本次回执 <span id="evidenceStatus" class="badge">待采集</span></h3>
-              </div>
-              <button class="ghost-btn" type="button" id="fetchDataBtn">
-                <span class="audit-label">审计数据源</span>
-              </button>
-            </header>
-            <div class="evidence-board" id="evidenceBoard">
-              <div class="discussion-empty compact">数据开始后展示板块、涨停、资金、新闻和供应商状态。</div>
-            </div>
-            <div class="data-strip">
-              <div class="rt-data" id="rtData"></div>
-            </div>
-          </article>
-
-          <!-- 圆桌视图 -->
-          <article class="meeting-board">
-            <header class="meeting-board-head">
-              <div>
-                <span class="eyebrow">圆桌</span>
-                <h3>席位发言 <span class="badge" id="activeSpeaker">等待开会</span></h3>
-              </div>
-              <span class="clock" id="meetingClock">--</span>
-            </header>
-            <div class="roundtable-map" id="roundtableMap">
-              <div class="table-core"><span>Roundtable</span><strong>等待问题</strong></div>
-            </div>
-            <div class="speaker-grid" id="speakerGrid">
-              <div class="discussion-empty compact">等待主持人点名。</div>
-            </div>
-          </article>
-
-          <!-- 路线判定面板 -->
+          <!-- 路线判定面板 (route intent 摘要) + 交易日选择 -->
           <div class="intent-panel is-empty" id="intentPanel">
             <div>
               <span>路线判定</span>
               <strong>点击快捷按钮</strong>
               <small>点击上方快捷按钮或输入问题后按 Enter 自动判断分析路线。</small>
+            </div>
+            <div class="intent-trade-date">
+              <label for="tradeDate">交易日</label>
+              <input type="date" id="tradeDate" class="text-input" aria-label="交易日" />
             </div>
           </div>
 
@@ -210,30 +181,145 @@
             <div class="empty-note">点击审计或正式分析后，实时显示正在搜集什么数据、新闻和因子。</div>
           </div>
 
-          <!-- 对话气泡流 -->
-          <article class="discussion-suite">
-            <header class="discussion-panel-head">
-              <div>
-                <span class="eyebrow">圆桌讨论</span>
-                <h3>圆桌发言 <span class="badge" id="turnCounter">0 条记录</span></h3>
-              </div>
-            </header>
-            <div class="rt-flow" id="rtFlow">
-              <div class="discussion-empty" id="discussionEmpty">
-                <div class="empty-icon" aria-hidden="true">
-                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+          <!-- 两栏: 证据看板 + 圆桌 -->
+          <div class="v5-grid">
+            <div class="v5-grid-main">
+              <!-- 证据看板: 兼容 v4 evidenceBoard, v5 走 evidenceBoard + evidenceKpiBoard -->
+              <article class="dataops-panel">
+                <header class="dataops-head">
+                  <div>
+                    <span class="eyebrow">证据看板</span>
+                    <h3>本次回执 <span id="evidenceStatus" class="badge">待采集</span></h3>
+                  </div>
+                  <button class="ghost-btn" type="button" id="fetchDataBtn">
+                    <span class="audit-label">审计数据源</span>
+                  </button>
+                </header>
+                <div class="evidence-board" id="evidenceBoard">
+                  <div class="discussion-empty compact">数据开始后展示板块、涨停、资金、新闻和供应商状态。</div>
                 </div>
-                <h3>圆桌还没开</h3>
-                <p>选择下方快捷任务，或在输入框里写一个问题。<br>
-                  未勾选"允许真实采集"时，只做低成本 <strong>预检模式</strong>，不会调用供应商或 LLM；
-                  勾选后才进入 <strong>正式分析</strong>。</p>
-                <p class="empty-disclaimer">
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px;"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                  本结论仅为研究输出, 不构成交易建议; 系统不下单, 不接券商接口。
-                </p>
-              </div>
+                <!-- v5: 8 KPI 网格 (在 console.js 收到 evidence_kpi 事件时填充) -->
+                <div class="evidence-kpi-board" id="evidenceKpiBoard" hidden>
+                  <div class="kpi-grid" id="kpiGrid"></div>
+                </div>
+                <div class="data-strip">
+                  <div class="rt-data" id="rtData"></div>
+                </div>
+              </article>
+
+              <!-- 圆桌视图: 兼容 v4, console.js 仍向其追加席位 -->
+              <article class="meeting-board" id="meetingBoard">
+                <header class="meeting-board-head">
+                  <div>
+                    <span class="eyebrow">圆桌</span>
+                    <h3>席位发言 <span class="badge" id="activeSpeaker">等待开会</span></h3>
+                  </div>
+                  <span class="clock" id="meetingClock">--</span>
+                </header>
+                <div class="roundtable-map" id="roundtableMap">
+                  <div class="table-core"><span>Roundtable</span><strong>等待问题</strong></div>
+                </div>
+                <div class="speaker-grid" id="speakerGrid">
+                  <div class="discussion-empty compact">等待主持人点名。</div>
+                </div>
+              </article>
+
+              <!-- 对话气泡流 -->
+              <article class="discussion-suite">
+                <header class="discussion-panel-head">
+                  <div>
+                    <span class="eyebrow">圆桌讨论</span>
+                    <h3>圆桌发言 <span class="badge" id="turnCounter">0 条记录</span></h3>
+                  </div>
+                </header>
+                <div class="rt-flow" id="rtFlow">
+                  <div class="discussion-empty" id="discussionEmpty">
+                    <div class="empty-icon" aria-hidden="true">
+                      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+                    </div>
+                    <h3>圆桌还没开</h3>
+                    <p>选择下方快捷任务，或在输入框里写一个问题。<br>
+                      未勾选"允许真实采集"时，只做低成本 <strong>预检模式</strong>，不会调用供应商或 LLM；
+                      勾选后才进入 <strong>正式分析</strong>。</p>
+                    <p class="empty-disclaimer">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px;"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      本结论仅为研究输出, 不构成交易建议; 系统不下单, 不接券商接口。
+                    </p>
+                  </div>
+                </div>
+              </article>
+
+              <!-- 裁定 -->
+              <div class="rt-verdict" id="rtVerdict"></div>
+
+              <!-- ETF 推荐 (v5 升级: 卡片化) -->
+              <section class="etf-reco-panel" id="etfRecommendationPanel" aria-label="ETF 推荐" hidden>
+                <div class="etf-reco-empty">
+                  <strong>ETF 推荐</strong>
+                  <small>市场热点圆桌会在这里输出 1-3 只 ETF 代码, 并附「不构成交易建议」声明。</small>
+                </div>
+              </section>
             </div>
-          </article>
+
+            <aside class="v5-grid-side">
+              <!-- 侧栏: 风控仪表盘 (新) -->
+              <article class="risk-meter-panel" id="riskMeterPanel">
+                <header class="panel-head">
+                  <div>
+                    <span class="eyebrow">风控</span>
+                    <h3>风控仪表盘</h3>
+                  </div>
+                  <span class="risk-meter-status is-ok" id="riskMeterStatus">● 正常</span>
+                </header>
+                <div class="risk-meter-body">
+                  <div class="risk-meter">
+                    <strong id="riskMeterScore">--</strong>
+                    <small>/ 100</small>
+                  </div>
+                  <div class="risk-bar"><span id="riskMeterBar"></span></div>
+                  <div class="risk-list" id="riskIndicatorList">
+                    <div class="risk-row">
+                      <span class="pulse-mini"></span>
+                      单票仓位上限 <strong>--</strong>
+                    </div>
+                    <div class="risk-row">
+                      <span class="pulse-mini"></span>
+                      行业集中度 <strong>--</strong>
+                    </div>
+                    <div class="risk-row">
+                      <span class="pulse-mini"></span>
+                      估值分位 <strong>--</strong>
+                    </div>
+                    <div class="risk-row">
+                      <span class="pulse-mini"></span>
+                      止损线 <strong>-5%</strong>
+                    </div>
+                    <div class="risk-row">
+                      <span class="pulse-mini"></span>
+                      单日最大回撤 <strong>--</strong>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <!-- 侧栏: 数据源状态 (新) -->
+              <article class="data-source-panel">
+                <header class="panel-head">
+                  <div>
+                    <span class="eyebrow">数据源</span>
+                    <h3>供应商状态</h3>
+                  </div>
+                  <span class="data-source-status" id="dataSourceStatus">--</span>
+                </header>
+                <div class="data-source-list" id="dataSourceList">
+                  <div class="discussion-empty compact">点击审计或正式分析后展示供应商延迟。</div>
+                </div>
+              </article>
+            </aside>
+          </div>
+
+          <!-- 质量/覆盖评分 -->
+          <div class="quality-panel is-empty" id="qualityPanel">等待数据源覆盖评分。</div>
 
           <!-- 记忆上下文 -->
           <article class="memory-panel">
@@ -262,20 +348,6 @@
               <div class="discussion-empty compact" id="runLogEmpty">运行开始后展示系统日志。</div>
             </div>
           </article>
-
-          <!-- 裁定 -->
-          <div class="rt-verdict" id="rtVerdict"></div>
-
-          <!-- ETF 推荐 -->
-          <section class="etf-reco-panel" id="etfRecommendationPanel" aria-label="ETF 推荐" hidden>
-            <div class="etf-reco-empty">
-              <strong>ETF 推荐</strong>
-              <small>市场热点圆桌会在这里输出 1-3 只 ETF 代码, 并附「不构成交易建议」声明。</small>
-            </div>
-          </section>
-
-          <!-- 质量/覆盖评分 -->
-          <div class="quality-panel is-empty" id="qualityPanel">等待数据源覆盖评分。</div>
         </section>
       </section>
 
@@ -557,7 +629,7 @@
             <span class="toggle-track"><span class="toggle-knob"></span></span>
             <span class="cost-label">
               <strong>允许真实采集 (Live Mode)</strong>
-              <small>勾选后，正式分析会调用供应商和 LLM，可能产生费用</small>
+              <small>成本护栏：默认只预检，正式分析需解锁；勾选后会调用供应商和 LLM</small>
             </span>
           </label>
           <div class="quick-actions" aria-label="快速提问">
@@ -587,7 +659,8 @@
             </div>
           </div>
           <div class="input-footer" id="inputFooter">
-            <span><kbd>Enter</kbd> 发送</span>
+            <span>默认只预检，正式分析需解锁</span>
+            <span>按 <kbd>Enter</kbd> 预检</span>
             <span><kbd>Shift</kbd>+<kbd>Enter</kbd> 换行</span>
             <span><kbd>/</kbd> 聚焦输入</span>
             <span><kbd>Esc</kbd> 关闭抽屉</span>
@@ -656,9 +729,7 @@
         <button class="icon-btn" type="button" data-drawer-close aria-label="关闭">×</button>
       </header>
       <div class="drawer-body">
-        <div class="run-log-list" id="runLogList-dup">
-          <div class="discussion-empty compact" id="runLogEmpty-dup">运行开始后展示系统日志。</div>
-        </div>
+        <div class="run-log-list" id="logsDrawerList"></div>
       </div>
     </div>
   </aside>
@@ -670,100 +741,86 @@
       <header class="drawer-head">
         <div>
           <span class="drawer-eyebrow">设置</span>
-          <h2>LLM 配置</h2>
+          <h2>LLM 设置</h2>
         </div>
         <button class="icon-btn" type="button" data-drawer-close aria-label="关闭">×</button>
       </header>
       <div class="drawer-body">
-        <div class="settings-panel" id="settingsPanel">
-          <div class="settings-row">
-            <label>供应商</label>
-            <select id="llmProvider" class="select-input">
-              <option value="qwen">Qwen (DashScope)</option>
+        <div class="settings-form">
+          <label>
+            <span>Provider <em class="saved-flash" aria-live="polite">已保存</em></span>
+            <select id="llmProvider">
+              <option value="qwen">通义千问 (Qwen)</option>
               <option value="deepseek">DeepSeek</option>
               <option value="openai">OpenAI</option>
-              <option value="kimi">Kimi (Moonshot)</option>
-              <option value="glm">GLM (智谱)</option>
+              <option value="kimi">Kimi / Moonshot</option>
+              <option value="glm">智谱 GLM</option>
               <option value="anthropic">Anthropic</option>
             </select>
-          </div>
-          <div class="settings-row">
-            <label>模型</label>
-            <input id="llmModel" class="text-input" placeholder="默认按供应商选择" />
-          </div>
-          <div class="settings-row api-key-field">
-            <label>API Key</label>
-            <div class="api-key-wrap">
-              <input id="llmApiKey" class="text-input" type="password"
-                     placeholder="sk-... (仅本次会话, 存于 sessionStorage, 不写 localStorage)" />
-              <button type="button" class="api-key-toggle" id="apiKeyToggle" title="显示/隐藏">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-              </button>
+          </label>
+          <label>
+            <span>Model <em class="saved-flash" aria-live="polite">已保存</em></span>
+            <input type="text" id="llmModel" placeholder="qwen-turbo" />
+          </label>
+          <label>
+            <span>API Key <em class="saved-flash" aria-live="polite">已保存</em></span>
+            <div class="api-key-field api-key-row">
+              <input type="password" id="llmApiKey" placeholder="sk-..." autocomplete="off" />
+              <button type="button" class="ghost-btn" id="apiKeyToggle" title="显示 / 隐藏">👁</button>
+              <button type="button" class="ghost-btn" id="apiKeyClear" title="清空">✕</button>
             </div>
-            <div class="api-key-hint">
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              sessionStorage · 关 tab 即清 · 永不写 localStorage
-            </div>
-          </div>
-          <div class="settings-row">
-            <label>交易日</label>
-            <input type="date" id="tradeDate" class="text-input" />
-          </div>
+          </label>
         </div>
+        <p class="drawer-hint">Provider / Model / API Key 自动保存到 localStorage (跨 tab 持久); 发送时走 <code>X-LLM-*</code> header 临时覆盖, 不入 <code>os.environ</code> 也不进后端日志。</p>
       </div>
     </div>
   </aside>
 
-  <!-- ═══════════════════ 5 步 onboarding 浮层 ═══════════════════ -->
-  <aside class="onboarding-backdrop" id="onboardingModal" hidden>
-    <div class="onboarding-card" role="dialog" aria-modal="true">
-      <header class="onboarding-header">
-        <div>
-          <span style="font-size: 10px; font-weight: 600; letter-spacing: 0.10em; text-transform: uppercase; color: var(--brand); font-family: var(--font-sans); display: block; margin-bottom: 4px;">欢迎</span>
-          <h2>钱盾 · 圆桌会议</h2>
+  <!-- ═══════════════════ 浮层: 5 步新手引导 (QW-5) ═══════════════════ -->
+  <div class="onboarding-modal" id="onboardingModal" hidden aria-hidden="true">
+    <div class="onboarding-backdrop"></div>
+    <div class="onboarding-card">
+      <button class="onboarding-close" type="button" id="onboardingCloseBtn" aria-label="关闭">×</button>
+      <div class="onboarding-steps">
+        <div class="onboarding-step is-active">
+          <span class="onboarding-num">01</span>
+          <h3>输入问题, 或选快捷任务</h3>
+          <p>底部输入框支持自由提问; 也可以直接点热门 ETF / 今日热点 / 板块扫描 / 数据健康。</p>
         </div>
-        <button class="onboarding-close" id="onboardingCloseBtn">×</button>
-      </header>
-      <ol class="onboarding-steps">
-        <li class="onboarding-step is-active" data-step="1">
-          <div class="onboarding-num">1</div>
-          <h3>输入问题</h3>
-          <p>在底部输入框描述你的分析诉求, 例如 "今天市场热点" 或 "分析 000001.SZ"。</p>
-        </li>
-        <li class="onboarding-step" data-step="2">
-          <div class="onboarding-num">2</div>
-          <h3>预检</h3>
-          <p>点击"预检"先看意图和数据范围, 这一步不调用 LLM, 零成本。</p>
-        </li>
-        <li class="onboarding-step" data-step="3">
-          <div class="onboarding-num">3</div>
-          <h3>看路线</h3>
-          <p>查看系统选择的圆桌席位、数据源和质量评估, 确认后再启动。</p>
-        </li>
-        <li class="onboarding-step" data-step="4">
-          <div class="onboarding-num">4</div>
-          <h3>勾选采集</h3>
-          <p>勾选"允许真实采集", 圆桌会调用供应商和 LLM, 产生费用。</p>
-        </li>
-        <li class="onboarding-step" data-step="5">
-          <div class="onboarding-num">5</div>
-          <h3>看裁定</h3>
-          <p>等待席位 + 主持人发言, 在底部看到最终裁定和成本摘要。</p>
-        </li>
-      </ol>
+        <div class="onboarding-step">
+          <span class="onboarding-num">02</span>
+          <h3>理解"预检 vs 正式分析"</h3>
+          <p>未勾选"允许真实采集"时, 只走低成本预检, 不调供应商和 LLM; 勾选后才进入正式分析, 需确认付费。</p>
+        </div>
+        <div class="onboarding-step">
+          <span class="onboarding-num">03</span>
+          <h3>看路线与圆桌席位发言</h3>
+          <p>每个 Agent 围绕证据 (引用 ev_xxxxx) 给出观点; 不可补造外部数据, 缺失就说"数据不足"。</p>
+        </div>
+        <div class="onboarding-step">
+          <span class="onboarding-num">04</span>
+          <h3>勾选采集并关注风控仪表盘</h3>
+          <p>右栏风控仪表盘是实时计算的: 单票上限 / 行业集中度 / 估值分位 / 止损线 / 单日回撤。超阈值会标红。</p>
+        </div>
+        <div class="onboarding-step">
+          <span class="onboarding-num">05</span>
+          <h3>看裁定: 研究输出, 不是下单指令</h3>
+          <p>圆桌结论仅供参考, 系统不下单、不接券商接口; 真要操作请走自己的券商 App。</p>
+        </div>
+      </div>
       <div class="onboarding-dots" id="onboardingDots">
-        <span class="is-active"></span><span></span><span></span><span></span><span></span>
+        <span class="is-active"></span>
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
       </div>
-      <footer class="onboarding-footer">
-        <button class="btn-secondary onboarding-prev" id="onboardingPrevBtn" disabled>上一步</button>
-        <button class="btn-primary onboarding-next" id="onboardingNextBtn">下一步</button>
-      </footer>
+      <div class="onboarding-actions">
+        <button class="ghost-btn" type="button" id="onboardingPrevBtn">上一步</button>
+        <button class="primary-btn" type="button" id="onboardingNextBtn">下一步</button>
+      </div>
     </div>
-  </aside>
-
-  <!-- Vendor fallback toast (filled by console.js) -->
-  <div class="vendor-fallback-toast" id="vendorFallbackToast" hidden></div>
-
-  <script src="/static/console.js"></script>
+  </div>
 </body>
+<script src="/static/console.js" defer></script>
 </html>

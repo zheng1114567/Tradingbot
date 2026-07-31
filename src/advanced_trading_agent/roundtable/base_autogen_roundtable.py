@@ -19,6 +19,7 @@ Shared behaviour:
 * AutoGen failure & Moderator JSON failure both **fall back to WATCH +
   warning**, never raise. (Red lines 1 & 2)
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -117,8 +118,12 @@ class BaseRoundtableResult:
         return {
             "provider": self.provider,
             "mode": self.mode,
-            "agent_outputs": [item.model_dump(mode="json") for item in self.agent_outputs],
-            "dialogue_records": [item.model_dump(mode="json") for item in self.dialogue_records],
+            "agent_outputs": [
+                item.model_dump(mode="json") for item in self.agent_outputs
+            ],
+            "dialogue_records": [
+                item.model_dump(mode="json") for item in self.dialogue_records
+            ],
             "round_history": self.round_history,
             "summary": self.summary,
             "raw_messages": self.raw_messages,
@@ -149,7 +154,9 @@ def _model_for_source(source: str, team_agents: list[Any]) -> str:
     for agent in team_agents or []:
         if getattr(agent, "name", "") != source:
             continue
-        client = getattr(agent, "_model_client", None) or getattr(agent, "model_client", None)
+        client = getattr(agent, "_model_client", None) or getattr(
+            agent, "model_client", None
+        )
         model = getattr(client, "model", None)
         if model:
             return str(model)
@@ -226,7 +233,9 @@ class BaseAutoGenRoundtable(ABC):
         self.provider = provider or cfg.get("llm_provider", "deepseek")
         self.model = model or cfg.get("deep_think_llm", "deepseek-chat")
         self.timeout_seconds = (
-            timeout_seconds if timeout_seconds is not None else cfg.get("autogen_timeout", 120.0)
+            timeout_seconds
+            if timeout_seconds is not None
+            else cfg.get("autogen_timeout", 120.0)
         )
         self.max_turns = max_turns or cfg.get("autogen_max_turns", 20)
 
@@ -252,7 +261,7 @@ class BaseAutoGenRoundtable(ABC):
             "必须写出证据、反对意见和需要人工审批的条件；不要虚构外部行情。"
             "在发言末尾追加一个 JSON 块，例如：\n"
             "```json\n"
-            "{\"agent\": \"<YourName>\", \"stance\": \"<support|caution|block>\", \"reasons\": [\"<r1>\", \"<r2>\"]}\n"
+            '{"agent": "<YourName>", "stance": "<support|caution|block>", "reasons": ["<r1>", "<r2>"]}\n'
             "```"
         )
 
@@ -312,9 +321,7 @@ class BaseAutoGenRoundtable(ABC):
                         )
                     )
         except asyncio.TimeoutError:
-            logger.error(
-                "AutoGen roundtable timeout after %ss", self.timeout_seconds
-            )
+            logger.error("AutoGen roundtable timeout after %ss", self.timeout_seconds)
             return self._build_fallback_result(
                 reason=f"timeout_{int(self.timeout_seconds)}s",
                 status=RoundtableStatus.FAILED,
@@ -322,7 +329,9 @@ class BaseAutoGenRoundtable(ABC):
                 raw_messages=raw_messages,
                 **kwargs,
             )
-        except Exception as exc:  # pragma: no cover - exercised via tests via monkeypatch
+        except (
+            Exception
+        ) as exc:  # pragma: no cover - exercised via tests via monkeypatch
             logger.error("AutoGen roundtable stream failed: %s", exc)
             return self._build_fallback_result(
                 reason=f"autogen_stream_error: {type(exc).__name__}: {exc}",
@@ -346,6 +355,167 @@ class BaseAutoGenRoundtable(ABC):
                 **kwargs,
             )
 
+    async def run_stream(self, **kwargs: Any):
+        """Streaming variant of :meth:`run` that yields events as they happen.
+
+        Yields ``(kind, payload)`` tuples. ``kind`` is one of:
+
+        * ``"speaking"`` — payload ``{"agent": source}``: this agent just
+          started producing tokens. Use to render a "正在发言" pulse on the
+          UI so the user knows which seat is currently generating.
+        * ``"done_speaking"`` — payload ``{"agent": source}``: the agent's
+          generation finished. The next ``"speak"`` event carries the full
+          message text.
+        * ``"speak"`` — payload ``{"agent": source, "text": ..., "call_id":
+          ...}``: complete message for the agent. Web console forwards this
+          as ``agent_speak`` SSE.
+        * ``"status"`` — payload ``{"status": "completed"|"timeout"|"failed",
+          ...}``: run-level status, emitted at the end.
+        * ``"result"`` — payload: the parsed :class:`BaseRoundtableResult`
+          (or subclass-specific result). Emitted last.
+
+        Internally temporarily flips each agent's ``model_client_stream`` to
+        ``True`` so the LLM client emits token-stream chunks. The flag is
+        restored on exit so the blocking :meth:`run` keeps its original
+        behaviour. If a model client does not support streaming, the
+        ``"speaking"`` markers are silently skipped and ``"speak"`` markers
+        still fire on the resulting ``TextMessage``.
+        """
+        from autogen_agentchat.teams import RoundRobinGroupChat
+
+        # Tone AutoGen's log noise down before importing anything else.
+        for noisy in ("autogen_core", "autogen_core.events", "autogen_agentchat"):
+            logging.getLogger(noisy).setLevel(logging.WARNING)
+
+        model_client = self._build_model_client()
+        agents = self._build_agents(model_client, **kwargs)
+
+        # Temporarily enable token streaming on every agent that supports it
+        # so the UI can show "正在发言" while the LLM is generating.
+        prev_stream_states: list[tuple[Any, bool]] = []
+        for agent in agents:
+            if hasattr(agent, "_model_client_stream"):
+                prev_stream_states.append((agent, agent._model_client_stream))
+                agent._model_client_stream = True
+
+        team = RoundRobinGroupChat(agents, max_turns=self.max_turns)
+        task = self._build_task_prompt(**kwargs)
+
+        agent_started_at: dict[str, float] = {}
+        raw_messages: list[dict[str, Any]] = []
+        last_speaking_source: str | None = None
+        _STREAMING_CHUNK = "ModelClientStreamingChunkEvent"
+
+        def _flush_speaker() -> Any:
+            nonlocal last_speaking_source
+            if last_speaking_source:
+                payload = {"agent": last_speaking_source}
+                last_speaking_source = None
+                return ("done_speaking", payload)
+            return None
+
+        try:
+            async with asyncio.timeout(self.timeout_seconds):
+                async for event in team.run_stream(task=task):
+                    source = str(getattr(event, "source", "") or "")
+                    event_type = type(event).__name__
+                    serialized = self._serialize_event(
+                        event,
+                        agent_started_at=agent_started_at,
+                        team_agents=agents,
+                    )
+                    raw_messages.append(serialized)
+
+                    if event_type == _STREAMING_CHUNK and source:
+                        # First chunk from a new source = "started speaking"
+                        if source != last_speaking_source:
+                            flushed = _flush_speaker()
+                            if flushed is not None:
+                                yield flushed
+                            last_speaking_source = source
+                            yield ("speaking", {"agent": source})
+                        # Drop chunk content; we only need the start signal
+                        continue
+
+                    if event_type == "TextMessage" and source:
+                        if source == last_speaking_source:
+                            flushed = _flush_speaker()
+                            if flushed is not None:
+                                yield flushed
+                        content = (serialized.get("content") or "").strip()
+                        if content and content != "TERMINATE":
+                            yield (
+                                "speak",
+                                {
+                                    "agent": source,
+                                    "text": content,
+                                    "call_id": serialized.get("call_id", ""),
+                                    "model": serialized.get("model", ""),
+                                    "token_usage": serialized.get("token_usage", {}),
+                                    "ts": serialized.get("ts", ""),
+                                },
+                            )
+                        continue
+
+                    # Other event types (ToolCall*, etc.) — intentionally
+                    # not forwarded: too noisy and not user-facing.
+        except asyncio.TimeoutError:
+            logger.error("AutoGen roundtable timeout after %ss", self.timeout_seconds)
+            flushed = _flush_speaker()
+            if flushed is not None:
+                yield flushed
+            yield ("status", {"status": "timeout"})
+            result = self._build_fallback_result(
+                reason=f"timeout_{int(self.timeout_seconds)}s",
+                status=RoundtableStatus.FAILED,
+                error_code="timeout",
+                raw_messages=raw_messages,
+                **kwargs,
+            )
+            yield ("result", result)
+            return
+        except (
+            Exception
+        ) as exc:  # pragma: no cover - exercised via tests via monkeypatch
+            logger.error("AutoGen roundtable stream failed: %s", exc)
+            flushed = _flush_speaker()
+            if flushed is not None:
+                yield flushed
+            yield ("status", {"status": "failed", "error": str(exc)})
+            result = self._build_fallback_result(
+                reason=f"autogen_stream_error: {type(exc).__name__}: {exc}",
+                status=RoundtableStatus.FAILED,
+                error_code="autogen_stream_error",
+                raw_messages=raw_messages,
+                **kwargs,
+            )
+            yield ("result", result)
+            return
+        finally:
+            # Restore agents' original model_client_stream setting so the
+            # blocking :meth:`run` keeps its previous behaviour.
+            for agent, prev in prev_stream_states:
+                agent._model_client_stream = prev
+
+        flushed = _flush_speaker()
+        if flushed is not None:
+            yield flushed
+
+        try:
+            result = self._parse_output(raw_messages, **kwargs)
+            yield ("status", {"status": "completed"})
+        except Exception as exc:
+            logger.error("Moderator parse failed: %s", exc)
+            result = self._build_fallback_result(
+                reason=f"moderator_parse_error: {type(exc).__name__}: {exc}",
+                status=RoundtableStatus.FAILED,
+                error_code="moderator_parse_error",
+                raw_messages=raw_messages,
+                **kwargs,
+            )
+            yield ("status", {"status": "failed", "error": str(exc)})
+        yield ("result", result)
+
     def _build_fallback_result(
         self,
         *,
@@ -366,7 +536,9 @@ class BaseAutoGenRoundtable(ABC):
         # Default the error code from the leading segment of ``reason``
         # so historical callers that pass only ``reason`` keep a usable
         # ``error_code`` for the audit trail.
-        inferred_code = error_code or (reason.split(":", 1)[0].strip() if reason else "")
+        inferred_code = error_code or (
+            reason.split(":", 1)[0].strip() if reason else ""
+        )
         result = BaseRoundtableResult(
             summary=f"AutoGen roundtable {status.value}: {reason}",
             raw_messages=list(raw_messages or []),
@@ -467,7 +639,9 @@ class BaseAutoGenRoundtable(ABC):
         current_round = 1
         recent: list[str] = []
         for msg in raw_messages:
-            content = _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            content = (
+                _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            )
             if not content:
                 continue
             source = str(msg.get("source") or "")
@@ -516,7 +690,9 @@ class BaseAutoGenRoundtable(ABC):
             speaker = _speaker_label(source)
             if speaker == "Moderator" or speaker in seen:
                 continue
-            content = _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            content = (
+                _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            )
             if not content:
                 continue
             outputs.append(
@@ -593,7 +769,9 @@ class BaseAutoGenRoundtable(ABC):
         transcript_lines: list[str] = []
         for msg in raw_messages:
             source = _speaker_label(str(msg.get("source") or ""))
-            content = _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            content = (
+                _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
+            )
             if not content or source == "Moderator":
                 continue
             transcript_lines.append(f"[{source}] {content[:240]}")
@@ -601,8 +779,8 @@ class BaseAutoGenRoundtable(ABC):
 
         prompt = (
             "对以下每个 agent 发言给出 stance (support|caution|block)。"
-            "仅输出 JSON: {\"Market\": \"...\", \"Event\": \"...\", "
-            "\"Analysis\": \"...\", \"Risk\": \"...\"}。\n"
+            '仅输出 JSON: {"Market": "...", "Event": "...", '
+            '"Analysis": "...", "Risk": "..."}。\n'
             f"发言:\n{transcript}"
         )
         try:

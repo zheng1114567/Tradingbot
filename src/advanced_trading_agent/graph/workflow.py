@@ -17,6 +17,7 @@ START
 矛盾检测使用 ContradictionDetector (8 个确定性模式 + LLM 语义),
 检测结果直接传递给 System Agent 作为裁定参考, 不再启动多轮辩论子图。
 """
+
 from __future__ import annotations
 
 import logging
@@ -34,10 +35,9 @@ from ..agents import (
     create_memory_agent,
     create_report_agent,
 )
-from ..agents.contract import basic_self_check, build_agent_update, build_node_audit_update
+from ..agents.contract import basic_self_check, build_agent_update
 from ..agents.schemas import BacktestReport, Confidence
 from ..agents.system_agent import create_system_agent
-from ..config import config
 from ..data_agent.data_agent import DataAgent, DataAgentRequest
 from ..llm.client import LLMClient
 from .conditional import (
@@ -65,6 +65,7 @@ def _build_single_ticker_roundtable(*args: Any, **kwargs: Any) -> Any:
     """
     try:
         from ..roundtable.single_ticker_autogen import SingleTickerAutoGenRoundtable
+
         return SingleTickerAutoGenRoundtable(*args, **kwargs)
     except Exception as exc:  # pragma: no cover - optional dep
         logger.warning("SingleTickerAutoGenRoundtable unavailable: %s", exc)
@@ -137,9 +138,9 @@ def create_workflow() -> StateGraph:
 
     # System Agent (三个内部节点: init + round2_judge + final)
     sa = create_system_agent(llm)
-    sa_init = sa["init"]          # 数据质量 + Memory + 硬风控1检查
+    sa_init = sa["init"]  # 数据质量 + Memory + 硬风控1检查
     sa_round2_judge = sa["round2_judge"]  # 判断是否进 Round 2
-    sa_final = sa["final"]        # 最终裁定
+    sa_final = sa["final"]  # 最终裁定
 
     # Report Agent (无 LLM)
     approval_node = create_approval_agent()
@@ -257,12 +258,16 @@ class TradingSystem:
         tier1["_errors"] = result.final_data.get("errors", [])
         return tier1, tier2
 
-    def analyze(self, ticker: str, trade_date: str | None = None,
-                tier1_data: dict[str, Any] | None = None,
-                tier2_data: dict[str, Any] | None = None,
-                skip_backtest: bool = False,
-                use_multi_agent: bool = True,
-                **kwargs: Any) -> tuple[dict[str, Any], str]:
+    def analyze(
+        self,
+        ticker: str,
+        trade_date: str | None = None,
+        tier1_data: dict[str, Any] | None = None,
+        tier2_data: dict[str, Any] | None = None,
+        skip_backtest: bool = False,
+        use_multi_agent: bool = True,
+        **kwargs: Any,
+    ) -> tuple[dict[str, Any], str]:
         """运行分析工作流
 
         Args:
@@ -370,7 +375,8 @@ class TradingSystem:
         if use_multi_agent and final_state is not None:
             try:
                 roundtable = _build_single_ticker_roundtable(
-                    ticker=ticker, trade_date=trade_date,
+                    ticker=ticker,
+                    trade_date=trade_date,
                     tier1_data=init_state.get("tier1_data") or {},
                     tier2_data=init_state.get("tier2_data") or {},
                 )

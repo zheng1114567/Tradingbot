@@ -8,10 +8,10 @@ Event Agent 工具箱 — 事件分析专用
 4. get_calendar_events() — 财经日历事件
 5. analyze_transmission_chain() — 事件传导链分析 (LLM辅助)
 """
+
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
 from typing import Any
 
 from langchain_core.tools import tool
@@ -36,8 +36,9 @@ class EventTools:
     def __init__(self):
         self.cache = CacheManager()
 
-    def search_cailianshe_news(self, keyword: str,
-                                 days_back: int = 3) -> list[dict[str, Any]]:
+    def search_cailianshe_news(
+        self, keyword: str, days_back: int = 3
+    ) -> list[dict[str, Any]]:
         """搜索财经新闻 (akshare 全球财经资讯)
 
         使用 akshare 的 stock_info_global() 获取全球财经资讯,
@@ -50,6 +51,7 @@ class EventTools:
 
         try:
             import akshare as ak
+
             fn = _first_available_akshare_function(
                 ak,
                 "stock_info_global_em",
@@ -67,10 +69,7 @@ class EventTools:
             if df is not None and not df.empty:
                 records = df.to_dict("records")
                 # 关键词过滤
-                filtered = [
-                    r for r in records
-                    if keyword.lower() in str(r).lower()
-                ]
+                filtered = [r for r in records if keyword.lower() in str(r).lower()]
                 result = filtered[:20]
                 self.cache.set(cache_key, result)
                 return result
@@ -80,16 +79,18 @@ class EventTools:
             logger.warning("新闻搜索失败: %s", e)
         return []
 
-    def search_eastmoney_news(self, keyword: str,
-                               days_back: int = 3) -> list[dict[str, Any]]:
+    def search_eastmoney_news(
+        self, keyword: str, days_back: int = 3
+    ) -> list[dict[str, Any]]:
         """搜索 A 股个股新闻资讯 (akshare stock_info_global)
 
         与 search_news 使用相同数据源, 提供别名方便后续扩展。
         """
         return self.search_cailianshe_news(keyword, days_back)
 
-    def get_company_announcements(self, code: str,
-                                   days_back: int = 30) -> list[dict[str, Any]]:
+    def get_company_announcements(
+        self, code: str, days_back: int = 30
+    ) -> list[dict[str, Any]]:
         """获取公司公告 (A股特有: 巨潮资讯/交易所公告)"""
         cache_key = f"announcements:{code}:{days_back}"
         cached = self.cache.get(cache_key)
@@ -98,6 +99,7 @@ class EventTools:
 
         try:
             import akshare as ak
+
             fn = _first_available_akshare_function(
                 ak,
                 "stock_individual_notice_report",
@@ -108,7 +110,9 @@ class EventTools:
                 logger.info("akshare announcement function unavailable")
                 return []
             if getattr(fn, "__name__", "") == "stock_individual_notice_report":
-                df = call_with_vendor_guard("akshare", lambda: fn(security=code, symbol="全部"))
+                df = call_with_vendor_guard(
+                    "akshare", lambda: fn(security=code, symbol="全部")
+                )
             elif getattr(fn, "__name__", "") == "stock_notice_report":
                 df = call_with_vendor_guard("akshare", lambda: fn(symbol="全部"))
             else:
@@ -121,9 +125,9 @@ class EventTools:
             logger.warning("公告获取失败 %s: %s", code, e)
         return []
 
-    def get_calendar_events(self,
-                             start_date: str | None = None,
-                             end_date: str | None = None) -> list[dict[str, Any]]:
+    def get_calendar_events(
+        self, start_date: str | None = None, end_date: str | None = None
+    ) -> list[dict[str, Any]]:
         """获取财经日历事件
 
         包括: 宏观经济数据公布, 央行决议, 重要会议等
@@ -136,6 +140,7 @@ class EventTools:
 
         try:
             import akshare as ak
+
             fn = _first_available_akshare_function(
                 ak,
                 "stock_info_global_em",
@@ -186,6 +191,7 @@ class EventTools:
 # 函数接口 (用于 LangChain Tool)
 _tools = EventTools()
 
+
 @tool
 def search_news(keyword: str, days_back: int = 3) -> str:
     """搜索 A 股财经新闻"""
@@ -193,11 +199,13 @@ def search_news(keyword: str, days_back: int = 3) -> str:
     results.extend(_tools.search_eastmoney_news(keyword, days_back))
     return str(results[:10])
 
+
 @tool
 def get_announcements(code: str, days_back: int = 30) -> str:
     """获取公司公告"""
     results = _tools.get_company_announcements(code, days_back)
     return str(results[:10])
+
 
 @tool
 def get_calendar(start_date: str | None = None, end_date: str | None = None) -> str:

@@ -4,6 +4,7 @@
 - Conversation history: stored for follow-up Q&A context
 - Both use the same JSONL store, distinguished by the ``kind`` field.
 """
+
 from __future__ import annotations
 
 import json
@@ -43,7 +44,9 @@ class MemoryStore:
     # Trading decision memory (Phase A → B)
     # ------------------------------------------------------------------
 
-    def store_decision(self, ticker: str, trade_date: str, decision: SystemDecision) -> None:
+    def store_decision(
+        self, ticker: str, trade_date: str, decision: SystemDecision
+    ) -> None:
         """Phase A: store a pending decision for later reflection."""
         from ..strategy_rules import current_rulebook
 
@@ -91,8 +94,10 @@ class MemoryStore:
                 if outcome is None:
                     continue
                 reflection = self._build_reflection(
-                    entry=entry, outcome=outcome,
-                    as_of=as_of or datetime.now().date().isoformat(), llm=llm,
+                    entry=entry,
+                    outcome=outcome,
+                    as_of=as_of or datetime.now().date().isoformat(),
+                    llm=llm,
                 )
                 entry["pending"] = False
                 entry["outcome"] = outcome
@@ -103,10 +108,13 @@ class MemoryStore:
                 atomic_write_jsonl(self._path, entries)
         return resolved
 
-    def get_context(self, ticker: str, n_same: int = 5, as_of: str | None = None) -> str:
+    def get_context(
+        self, ticker: str, n_same: int = 5, as_of: str | None = None
+    ) -> str:
         """Return point-in-time resolved historical context as formatted text."""
         entries = [
-            e for e in self.load_entries()
+            e
+            for e in self.load_entries()
             if not e.get("pending") and self._visible_as_of(e, as_of)
         ]
         same = [e for e in reversed(entries) if e["ticker"] == ticker][:n_same]
@@ -175,7 +183,8 @@ class MemoryStore:
         entries = [e for e in self.load() if e.get("kind") == "conversation"]
         if target:
             entries = [
-                e for e in entries
+                e
+                for e in entries
                 if target in str(e.get("target", ""))
                 or target in str(e.get("question", ""))
             ]
@@ -221,29 +230,41 @@ class MemoryStore:
 
         Older groups beyond ``MAX_CONVERSATIONS`` are dropped.
         """
-        groups: dict[str, list[dict[str, Any]]] = {}
-        for entry in self.load():
+        groups: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        for idx, entry in enumerate(self.load()):
             if entry.get("kind") != "conversation":
                 continue
             cid = self._conversation_id(entry)
-            groups.setdefault(cid, []).append(entry)
+            groups.setdefault(cid, []).append((idx, entry))
 
         summaries: list[dict[str, Any]] = []
-        for cid, items in groups.items():
-            items.sort(key=lambda e: str(e.get("created_at", "")))
+        for cid, indexed_items in groups.items():
+            indexed_items.sort(
+                key=lambda pair: (str(pair[1].get("created_at", "")), pair[0])
+            )
+            items = [entry for _, entry in indexed_items]
             first_q = items[0].get("question", "") or ""
             title = first_q if len(first_q) <= 20 else first_q[:24] + "..."
-            summaries.append({
-                "id": cid,
-                "title": title,
-                "count": len(items),
-                "first_active": items[0].get("created_at", ""),
-                "last_active": items[-1].get("created_at", ""),
-                "trade_dates": sorted({
-                    str(e.get("trade_date", "")) for e in items if e.get("trade_date")
-                }),
-            })
-        summaries.sort(key=lambda s: s["last_active"], reverse=True)
+            summaries.append(
+                {
+                    "id": cid,
+                    "title": title,
+                    "count": len(items),
+                    "first_active": items[0].get("created_at", ""),
+                    "last_active": items[-1].get("created_at", ""),
+                    "_last_seq": indexed_items[-1][0],
+                    "trade_dates": sorted(
+                        {
+                            str(e.get("trade_date", ""))
+                            for e in items
+                            if e.get("trade_date")
+                        }
+                    ),
+                }
+            )
+        summaries.sort(key=lambda s: (s["last_active"], s["_last_seq"]), reverse=True)
+        for summary in summaries:
+            summary.pop("_last_seq", None)
         return summaries[:MAX_CONVERSATIONS]
 
     def get_conversation(self, conversation_id: str) -> list[dict[str, Any]]:
@@ -259,13 +280,15 @@ class MemoryStore:
                 continue
             if self._conversation_id(entry) != conversation_id:
                 continue
-            result.append({
-                "ts": entry.get("created_at", ""),
-                "role": "assistant",
-                "question": entry.get("question", ""),
-                "answer": entry.get("answer", ""),
-                "trade_date": entry.get("trade_date", ""),
-            })
+            result.append(
+                {
+                    "ts": entry.get("created_at", ""),
+                    "role": "assistant",
+                    "question": entry.get("question", ""),
+                    "answer": entry.get("answer", ""),
+                    "trade_date": entry.get("trade_date", ""),
+                }
+            )
         result.sort(key=lambda e: e["ts"])
         return result
 
@@ -313,17 +336,21 @@ class MemoryStore:
 
         Decision entries are never evicted by this method.
         """
-        conv_index: dict[str, str] = {}
+        conv_index: dict[str, tuple[str, int]] = {}
         for idx, e in enumerate(entries):
             if e.get("kind") == "conversation":
-                conv_index.setdefault(self._conversation_id(e), str(e.get("created_at", "")))
+                conv_index.setdefault(
+                    self._conversation_id(e),
+                    (str(e.get("created_at", "")), idx),
+                )
         if len(conv_index) <= MAX_CONVERSATIONS:
             return
-        # Newest groups by first_active timestamp
+        # Newest groups by first_active timestamp, then original write order.
         sorted_ids = sorted(conv_index.items(), key=lambda kv: kv[1], reverse=True)
         keep_ids = {cid for cid, _ in sorted_ids[:MAX_CONVERSATIONS]}
         entries[:] = [
-            e for e in entries
+            e
+            for e in entries
             if e.get("kind") != "conversation" or self._conversation_id(e) in keep_ids
         ]
 
@@ -402,10 +429,12 @@ class MemoryStore:
             f"\n是否命中: {hit}"
         )
         try:
-            content = llm.chat([
-                ("system", "你是交易系统复盘员，只做事后归因，不改写历史决策。"),
-                ("human", prompt),
-            ])
+            content = llm.chat(
+                [
+                    ("system", "你是交易系统复盘员，只做事后归因，不改写历史决策。"),
+                    ("human", prompt),
+                ]
+            )
             parsed = json.loads(str(content))
             if isinstance(parsed, dict) and parsed.get("lesson"):
                 base["lesson"] = str(parsed["lesson"])
@@ -418,7 +447,9 @@ class MemoryStore:
         excess = float(outcome.get("excess_return", 0) or 0)
         if hit:
             return f"{decision} 决策命中，事后超额收益 {excess:+.2%}。"
-        return f"{decision} 决策未命中，事后超额收益 {excess:+.2%}，后续同类信号需降权。"
+        return (
+            f"{decision} 决策未命中，事后超额收益 {excess:+.2%}，后续同类信号需降权。"
+        )
 
     @staticmethod
     def _visible_as_of(entry: dict[str, Any], as_of: str | None) -> bool:
@@ -444,23 +475,33 @@ def create_memory_agent(llm: LLMClient):
         store = MemoryStore()
         context = store.get_context(ticker, as_of=trade_date)
         entries = store.load_entries()
-        same_ticker = [e for e in entries if e["ticker"] == ticker and not e.get("pending")]
+        same_ticker = [
+            e for e in entries if e["ticker"] == ticker and not e.get("pending")
+        ]
 
         from .contract import basic_self_check, build_node_audit_update
 
         recall = MemoryRecall(
             success_cases=[
-                {"date": e["date"], "reasons": e.get("decision_data", {}).get("reasons", [])}
-                for e in same_ticker[:3] if e["decision"] == "推荐"
+                {
+                    "date": e["date"],
+                    "reasons": e.get("decision_data", {}).get("reasons", []),
+                }
+                for e in same_ticker[:3]
+                if e["decision"] == "推荐"
             ],
             failure_cases=[
-                {"date": e["date"], "reasons": e.get("decision_data", {}).get("objections", [])}
-                for e in same_ticker[:3] if e["decision"] in ("拒绝", "观察")
+                {
+                    "date": e["date"],
+                    "reasons": e.get("decision_data", {}).get("objections", []),
+                }
+                for e in same_ticker[:3]
+                if e["decision"] in ("拒绝", "观察")
             ],
             agent_accuracy={},
             historical_warnings=[],
-            reasoning=f"召回 {sum(1 for e in same_ticker if e['decision']=='推荐')} 成功, "
-                      f"{sum(1 for e in same_ticker if e['decision'] in ('拒绝','观察'))} 失败",
+            reasoning=f"召回 {sum(1 for e in same_ticker if e['decision'] == '推荐')} 成功, "
+            f"{sum(1 for e in same_ticker if e['decision'] in ('拒绝', '观察'))} 失败",
         )
 
         return build_node_audit_update(

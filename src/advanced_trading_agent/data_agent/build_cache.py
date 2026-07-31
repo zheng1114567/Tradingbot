@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import shutil
+import threading as _threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -42,13 +43,13 @@ try:
     from .collector import _ensure_baostock_session  # type: ignore
 except ImportError:  # pragma: no cover - collector import failure is non-fatal here
     _ensure_baostock_session = None  # type: ignore
-import threading as _threading
 _BAOSTOCK_CALL_LOCK = _threading.Lock()
 _BAOSTOCK_WORKERS = 4
 
 
 def _vendor_jitter(min_seconds: float = 0.8, max_seconds: float = 2.0) -> None:
     import random
+
     time.sleep(random.uniform(min_seconds, max_seconds))
 
 
@@ -83,8 +84,11 @@ def build(
 
     # 1. Board index (sector → stocks) via efinance
     board_index = _cache_board_index(cache_dir)
-    logger.info("Board index: %d sectors, %d stock-sector pairs",
-                len(board_index), sum(len(v) for v in board_index.values()))
+    logger.info(
+        "Board index: %d sectors, %d stock-sector pairs",
+        len(board_index),
+        sum(len(v) for v in board_index.values()),
+    )
 
     # 2. Sector ranking via efinance probe aggregation
     sector_ranking = _cache_sector_ranking(cache_dir, board_index, td)
@@ -147,7 +151,11 @@ def ensure_scan_cache(
     if not gaps and not force_news:
         logger.info("Scan cache ready for %s → %s", td, cache_dir)
         return cache_dir
-    logger.info("Scan cache missing for %s (%s); refreshing on startup.", td, ", ".join(gaps) if gaps else "force_news")
+    logger.info(
+        "Scan cache missing for %s (%s); refreshing on startup.",
+        td,
+        ", ".join(gaps) if gaps else "force_news",
+    )
     return build(
         trade_date=td,
         output_dir=output_dir,
@@ -176,7 +184,11 @@ def cache_news_for_ticker(
     if path.exists() and not force:
         return path
 
-    records = [record for record in _fetch_news_records(ticker, keyword=keyword, limit=limit) if not is_noise_news_record(record)]
+    records = [
+        record
+        for record in _fetch_news_records(ticker, keyword=keyword, limit=limit)
+        if not is_noise_news_record(record)
+    ]
     atomic_write_text(path, json.dumps(records, ensure_ascii=False, indent=2))
     logger.info("News cache saved: %s (%d records)", path, len(records))
     return path
@@ -202,10 +214,16 @@ def cache_news_for_sector(
     if path.exists() and not force:
         return path
 
-    direct_records = _fetch_sector_news_records(sector_name, limit=max(20, per_ticker_limit))
+    direct_records = _fetch_sector_news_records(
+        sector_name, limit=max(20, per_ticker_limit)
+    )
     if direct_records:
-        atomic_write_text(path, json.dumps(direct_records, ensure_ascii=False, indent=2))
-        logger.info("Sector news cache saved: %s (%d direct records)", path, len(direct_records))
+        atomic_write_text(
+            path, json.dumps(direct_records, ensure_ascii=False, indent=2)
+        )
+        logger.info(
+            "Sector news cache saved: %s (%d direct records)", path, len(direct_records)
+        )
         return path
 
     if constituent_tickers is None:
@@ -220,7 +238,9 @@ def cache_news_for_sector(
         else:
             constituent_tickers = []
 
-    constituent_tickers = list(dict.fromkeys((constituent_tickers or [])[:constituent_limit]))
+    constituent_tickers = list(
+        dict.fromkeys((constituent_tickers or [])[:constituent_limit])
+    )
     aggregated: list[dict[str, Any]] = []
     seen: set[str] = set()
     for ticker in constituent_tickers:
@@ -328,8 +348,11 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
         )
         return 0
 
-    logger.info("Batch news caching: %d tickers, %d sectors...",
-                len(target_tickers), len(hot_sector_names))
+    logger.info(
+        "Batch news caching: %d tickers, %d sectors...",
+        len(target_tickers),
+        len(hot_sector_names),
+    )
 
     # 3. Cache per-ticker news
     cached_count = 0
@@ -339,9 +362,15 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
             cached_count += 1
             continue
         try:
-            records = [record for record in _fetch_news_records(ticker, keyword=None, limit=10) if not is_noise_news_record(record)]
+            records = [
+                record
+                for record in _fetch_news_records(ticker, keyword=None, limit=10)
+                if not is_noise_news_record(record)
+            ]
             if records:
-                atomic_write_text(path, json.dumps(records, ensure_ascii=False, indent=2))
+                atomic_write_text(
+                    path, json.dumps(records, ensure_ascii=False, indent=2)
+                )
                 cached_count += 1
         except Exception as exc:
             logger.debug("News cache failed for %s: %s", ticker, exc)
@@ -358,13 +387,17 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
 
         direct_records = _fetch_sector_news_records(sector_name, limit=10)
         if direct_records:
-            atomic_write_text(sec_path, json.dumps(direct_records, ensure_ascii=False, indent=2))
+            atomic_write_text(
+                sec_path, json.dumps(direct_records, ensure_ascii=False, indent=2)
+            )
             sector_cached += 1
             continue
 
         # Reuse the sector→ticker mapping from hot_sector_constituents
         try:
-            hsc_data = json.loads((cache_dir / f"hot_sector_constituents_{td}.json").read_text("utf-8"))
+            hsc_data = json.loads(
+                (cache_dir / f"hot_sector_constituents_{td}.json").read_text("utf-8")
+            )
             tickers = hsc_data.get(sector_name, [])[:3]
         except Exception:
             continue
@@ -381,10 +414,16 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
                 except Exception:
                     records = []
             else:
-                records = [record for record in _fetch_news_records(ticker, keyword=None, limit=5) if not is_noise_news_record(record)]
+                records = [
+                    record
+                    for record in _fetch_news_records(ticker, keyword=None, limit=5)
+                    if not is_noise_news_record(record)
+                ]
                 if records:
                     ticker_path.parent.mkdir(parents=True, exist_ok=True)
-                    atomic_write_text(ticker_path, json.dumps(records, ensure_ascii=False, indent=2))
+                    atomic_write_text(
+                        ticker_path, json.dumps(records, ensure_ascii=False, indent=2)
+                    )
 
             for rec in records:
                 if is_noise_news_record(rec):
@@ -393,17 +432,21 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
                 if not key or key in seen_urls:
                     continue
                 seen_urls.add(key)
-                aggregated.append({
-                    **rec,
-                    "sector_name": sector_name,
-                    "related_ticker": ticker,
-                    "news_scope": "sector",
-                    "event_type": rec.get("event_type", "板块新闻"),
-                    "direct_beneficiaries": [sector_name],
-                })
+                aggregated.append(
+                    {
+                        **rec,
+                        "sector_name": sector_name,
+                        "related_ticker": ticker,
+                        "news_scope": "sector",
+                        "event_type": rec.get("event_type", "板块新闻"),
+                        "direct_beneficiaries": [sector_name],
+                    }
+                )
 
         if aggregated:
-            atomic_write_text(sec_path, json.dumps(aggregated, ensure_ascii=False, indent=2))
+            atomic_write_text(
+                sec_path, json.dumps(aggregated, ensure_ascii=False, indent=2)
+            )
             sector_cached += 1
 
     _write_news_cache_status(
@@ -423,7 +466,9 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
         force=force,
     )
 
-    logger.info("Batch news cached: %d ticker news, %d sector news", cached_count, sector_cached)
+    logger.info(
+        "Batch news cached: %d ticker news, %d sector news", cached_count, sector_cached
+    )
     return cached_count
 
 
@@ -447,7 +492,10 @@ def _write_news_cache_status(
         "status": "complete",
         "created_at": date.today().isoformat(),
     }
-    atomic_write_text(directory / "_cache_status.json", json.dumps(payload, ensure_ascii=False, indent=2))
+    atomic_write_text(
+        directory / "_cache_status.json",
+        json.dumps(payload, ensure_ascii=False, indent=2),
+    )
 
 
 def cache_risk_snapshot(
@@ -509,8 +557,12 @@ def ensure_candidate_daily_cache(
     cache_dir = Path(output_dir or config.get("results_dir")) / "local_cache"
     daily_dir = cache_dir / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
-    global_daily_dir = Path.home() / ".advanced_trading_agent" / "results" / "local_cache" / "daily"
-    start_date = (date.fromisoformat(trade_date) - timedelta(days=days_back)).isoformat()
+    global_daily_dir = (
+        Path.home() / ".advanced_trading_agent" / "results" / "local_cache" / "daily"
+    )
+    start_date = (
+        date.fromisoformat(trade_date) - timedelta(days=days_back)
+    ).isoformat()
 
     statuses: list[dict[str, Any]] = []
     for ticker in list(dict.fromkeys(tickers)):
@@ -524,29 +576,47 @@ def ensure_candidate_daily_cache(
         }
 
         if _daily_file_covers(target, trade_date):
-            status.update({"status": "cache_hit", "source": "project_cache", "record_count": _daily_record_count(target)})
+            status.update(
+                {
+                    "status": "cache_hit",
+                    "source": "project_cache",
+                    "record_count": _daily_record_count(target),
+                }
+            )
             statuses.append(status)
             continue
 
         global_source = global_daily_dir / target.name
         if _daily_file_covers(global_source, trade_date):
             shutil.copy2(global_source, target)
-            status.update({"status": "copied", "source": "global_cache", "record_count": _daily_record_count(target)})
+            status.update(
+                {
+                    "status": "copied",
+                    "source": "global_cache",
+                    "record_count": _daily_record_count(target),
+                }
+            )
             statuses.append(status)
             continue
 
-        fetched = _fetch_candidate_daily(ticker, start_date=start_date, end_date=trade_date)
+        fetched = _fetch_candidate_daily(
+            ticker, start_date=start_date, end_date=trade_date
+        )
         if fetched:
             import pandas as pd
 
             pd.DataFrame(fetched).to_parquet(target, index=False)
-            status.update({
-                "status": "fetched",
-                "source": str(fetched[0].get("data_source") or "vendor"),
-                "record_count": len(fetched),
-            })
+            status.update(
+                {
+                    "status": "fetched",
+                    "source": str(fetched[0].get("data_source") or "vendor"),
+                    "record_count": len(fetched),
+                }
+            )
         else:
-            status.update({"status": "unavailable", "error": "no vendor returned daily data"})
+            status.update(
+                {"status": "unavailable", "error": "no vendor returned daily data"}
+            )
         statuses.append(status)
         _vendor_jitter(min_sleep_seconds, max_sleep_seconds)
 
@@ -570,19 +640,96 @@ def _cache_board_index(cache_dir: Path) -> dict[str, list[dict[str, str]]]:
 
     # Probe stocks — diverse set across sectors
     codes = [
-        '000001', '000002', '000858', '002415', '300750', '600519', '601398',
-        '600036', '000333', '002594', '300059', '600030', '601857', '688981',
-        '000725', '002230', '600276', '601318', '000651', '603259', '600900',
-        '300124', '601012', '600104', '000568', '002475', '300433', '600809',
-        '002714', '300498', '600585', '000063', '688111', '601899', '600050',
-        '002352', '300015', '600887', '601088', '600028', '000792', '600941',
-        '600000', '600016', '600031', '600048', '600085', '600111', '600150',
-        '600196', '600309', '600406', '600436', '600438', '600570', '600588',
-        '600690', '600703', '600745', '600837', '600893', '601006', '601111',
-        '601166', '601328', '601668', '601939', '603160', '603288', '603501',
-        '603986', '688008', '688012', '688036', '688126', '688169', '688187',
-        '000066', '000876', '000895', '002007', '002049', '002142', '002241',
-        '002271', '002304', '002460', '300003', '300347', '300760',
+        "000001",
+        "000002",
+        "000858",
+        "002415",
+        "300750",
+        "600519",
+        "601398",
+        "600036",
+        "000333",
+        "002594",
+        "300059",
+        "600030",
+        "601857",
+        "688981",
+        "000725",
+        "002230",
+        "600276",
+        "601318",
+        "000651",
+        "603259",
+        "600900",
+        "300124",
+        "601012",
+        "600104",
+        "000568",
+        "002475",
+        "300433",
+        "600809",
+        "002714",
+        "300498",
+        "600585",
+        "000063",
+        "688111",
+        "601899",
+        "600050",
+        "002352",
+        "300015",
+        "600887",
+        "601088",
+        "600028",
+        "000792",
+        "600941",
+        "600000",
+        "600016",
+        "600031",
+        "600048",
+        "600085",
+        "600111",
+        "600150",
+        "600196",
+        "600309",
+        "600406",
+        "600436",
+        "600438",
+        "600570",
+        "600588",
+        "600690",
+        "600703",
+        "600745",
+        "600837",
+        "600893",
+        "601006",
+        "601111",
+        "601166",
+        "601328",
+        "601668",
+        "601939",
+        "603160",
+        "603288",
+        "603501",
+        "603986",
+        "688008",
+        "688012",
+        "688036",
+        "688126",
+        "688169",
+        "688187",
+        "000066",
+        "000876",
+        "000895",
+        "002007",
+        "002049",
+        "002142",
+        "002241",
+        "002271",
+        "002304",
+        "002460",
+        "300003",
+        "300347",
+        "300760",
     ]
     codes = list(dict.fromkeys(codes))
 
@@ -597,11 +744,13 @@ def _cache_board_index(cache_dir: Path) -> dict[str, list[dict[str, str]]]:
             for _, row in df.iterrows():
                 board_name = str(row.get("板块名称", ""))
                 if board_name:
-                    board_index[board_name].append({
-                        "code": code,
-                        "name": name,
-                        "sector": board_name,
-                    })
+                    board_index[board_name].append(
+                        {
+                            "code": code,
+                            "name": name,
+                            "sector": board_name,
+                        }
+                    )
             done += 1
         except Exception:
             continue
@@ -610,7 +759,9 @@ def _cache_board_index(cache_dir: Path) -> dict[str, list[dict[str, str]]]:
     # Convert to regular dict for JSON
     result = {k: v for k, v in board_index.items()}
     atomic_write_text(path, json.dumps(result, ensure_ascii=False, indent=2))
-    logger.info("Board index saved: %d boards from %d stocks queried", len(result), done)
+    logger.info(
+        "Board index saved: %d boards from %d stocks queried", len(result), done
+    )
     return result
 
 
@@ -629,9 +780,13 @@ def _cache_sector_ranking(
         return []
 
     # Get board change % from probe stocks
-    probe_codes = list(dict.fromkeys(
-        c for stocks in board_index.values() for c in [s["code"] for s in stocks[:1]]
-    ))[:60]
+    probe_codes = list(
+        dict.fromkeys(
+            c
+            for stocks in board_index.values()
+            for c in [s["code"] for s in stocks[:1]]
+        )
+    )[:60]
 
     board_changes: dict[str, list[float]] = defaultdict(list)
     for code in probe_codes:
@@ -655,13 +810,15 @@ def _cache_sector_ranking(
     for name, changes in board_changes.items():
         if len(changes) >= 2:
             avg = sum(changes) / len(changes)
-            rankings.append({
-                "sector_name": name,
-                "change_pct": round(avg, 2),
-                "strength_score": round(avg, 2),
-                "data_source": "efinance_cached",
-                "rank": 0,
-            })
+            rankings.append(
+                {
+                    "sector_name": name,
+                    "change_pct": round(avg, 2),
+                    "strength_score": round(avg, 2),
+                    "data_source": "efinance_cached",
+                    "rank": 0,
+                }
+            )
 
     rankings.sort(key=lambda x: x["change_pct"], reverse=True)
     for i, r in enumerate(rankings):
@@ -704,7 +861,11 @@ def _cache_industry_map(cache_dir: Path) -> dict[str, str]:
                     mapping[ticker] = industry
 
         atomic_write_text(path, json.dumps(mapping, ensure_ascii=False))
-        logger.info("Industry map: %d stocks → %d industries", len(mapping), len(set(mapping.values())))
+        logger.info(
+            "Industry map: %d stocks → %d industries",
+            len(mapping),
+            len(set(mapping.values())),
+        )
         return mapping
     except Exception as exc:
         logger.warning("baostock industry map failed: %s", exc)
@@ -749,6 +910,7 @@ def _cache_daily_snapshot(
 
     try:
         from mootdx.quotes import Quotes
+
         client = Quotes.factory(market="std")
         cached = _cache_via_mootdx(client, tickers, daily_dir, trade_date)
         if cached > 0:
@@ -759,7 +921,9 @@ def _cache_daily_snapshot(
     return 0
 
 
-def _cache_via_mootdx(client: Any, tickers: list[str], daily_dir: Path, trade_date: str) -> int:
+def _cache_via_mootdx(
+    client: Any, tickers: list[str], daily_dir: Path, trade_date: str
+) -> int:
     """Download daily data via mootdx TCP protocol."""
     cached = 0
     for ticker in tickers:
@@ -785,7 +949,9 @@ def _cache_via_mootdx(client: Any, tickers: list[str], daily_dir: Path, trade_da
 
 
 def _cache_via_baostock(
-    tickers: list[str], daily_dir: Path, trade_date: str,
+    tickers: list[str],
+    daily_dir: Path,
+    trade_date: str,
     days_back: int = 60,
 ) -> int:
     """Download daily data via baostock (fallback)."""
@@ -796,7 +962,9 @@ def _cache_via_baostock(
         return 0
 
     if _ensure_baostock_session is None:
-        logger.warning("baostock collector not available, skipping baostock daily cache")
+        logger.warning(
+            "baostock collector not available, skipping baostock daily cache"
+        )
         return 0
 
     end_dt = date.fromisoformat(trade_date)
@@ -830,10 +998,12 @@ def _cache_via_baostock(
             with _BAOSTOCK_CALL_LOCK:
                 bs = _ensure_baostock_session()
                 rs = bs.query_history_k_data_plus(
-                    code, "date,code,open,high,low,close,preclose,volume,amount,pctChg,turn",
+                    code,
+                    "date,code,open,high,low,close,preclose,volume,amount,pctChg,turn",
                     start_date=start_dt.isoformat(),
                     end_date=end_dt.isoformat(),
-                    frequency="d", adjustflag="2",
+                    frequency="d",
+                    adjustflag="2",
                 )
                 if rs.error_code != "0":
                     return False
@@ -859,7 +1029,9 @@ def _cache_via_baostock(
     return cached
 
 
-def _fetch_candidate_daily(ticker: str, *, start_date: str, end_date: str) -> list[dict[str, Any]]:
+def _fetch_candidate_daily(
+    ticker: str, *, start_date: str, end_date: str
+) -> list[dict[str, Any]]:
     from .collector import get_daily_baostock, get_daily_mootdx
 
     last_error: Exception | None = None
@@ -870,9 +1042,16 @@ def _fetch_candidate_daily(ticker: str, *, start_date: str, end_date: str) -> li
                 return rows
         except Exception as exc:
             last_error = exc
-            logger.warning("Candidate daily fetch failed for %s via %s: %s", ticker, fetcher.__name__, exc)
+            logger.warning(
+                "Candidate daily fetch failed for %s via %s: %s",
+                ticker,
+                fetcher.__name__,
+                exc,
+            )
     if last_error:
-        logger.debug("No candidate daily data for %s; last error=%s", ticker, last_error)
+        logger.debug(
+            "No candidate daily data for %s; last error=%s", ticker, last_error
+        )
     return []
 
 
@@ -938,16 +1117,18 @@ def _cache_dragon_tiger(cache_dir: Path, trade_date: str) -> int:
 
         records: list[dict[str, Any]] = []
         for _, row in df.iterrows():
-            records.append({
-                "code": str(row.get("股票代码", "")),
-                "name": str(row.get("股票名称", "")),
-                "date": str(row.get("上榜日期", "")),
-                "close": float(row.get("收盘价", 0) or 0),
-                "change_pct": float(row.get("涨跌幅", 0) or 0),
-                "turnover": float(row.get("换手率", 0) or 0),
-                "net_buy": float(row.get("龙虎榜净买额", 0) or 0),
-                "reason": str(row.get("上榜原因", "")),
-            })
+            records.append(
+                {
+                    "code": str(row.get("股票代码", "")),
+                    "name": str(row.get("股票名称", "")),
+                    "date": str(row.get("上榜日期", "")),
+                    "close": float(row.get("收盘价", 0) or 0),
+                    "change_pct": float(row.get("涨跌幅", 0) or 0),
+                    "turnover": float(row.get("换手率", 0) or 0),
+                    "net_buy": float(row.get("龙虎榜净买额", 0) or 0),
+                    "reason": str(row.get("上榜原因", "")),
+                }
+            )
 
         atomic_write_text(path, json.dumps(records, ensure_ascii=False))
         logger.info("Dragon-tiger: %d records saved", len(records))
@@ -971,9 +1152,13 @@ def _cache_limit_up(cache_dir: Path, trade_date: str) -> dict[str, Any]:
         data = route_to_vendor("get_limit_up_tiers", trade_date=trade_date)
         if isinstance(data, dict):
             atomic_write_text(path, json.dumps(data, ensure_ascii=False, default=str))
-            logger.info("Limit-up: %d first, %d second, %d third+, %d stocks",
-                        data.get("first_board", 0), data.get("second_board", 0),
-                        data.get("third_plus", 0), len(data.get("stocks", [])))
+            logger.info(
+                "Limit-up: %d first, %d second, %d third+, %d stocks",
+                data.get("first_board", 0),
+                data.get("second_board", 0),
+                data.get("third_plus", 0),
+                len(data.get("stocks", [])),
+            )
             return data
     except Exception as exc:
         logger.warning("Limit-up failed: %s", exc)
@@ -991,7 +1176,9 @@ def _cache_limit_up(cache_dir: Path, trade_date: str) -> dict[str, Any]:
     return fallback
 
 
-def _cache_hot_sector_constituents(cache_dir: Path, trade_date: str) -> dict[str, list[str]]:
+def _cache_hot_sector_constituents(
+    cache_dir: Path, trade_date: str
+) -> dict[str, list[str]]:
     """Build hot sector→tickers mapping by querying constituents per sector.
 
     Public A-share sources are slow and fragile when queried per stock. This
@@ -1013,7 +1200,11 @@ def _cache_hot_sector_constituents(cache_dir: Path, trade_date: str) -> dict[str
         return {}
     try:
         ranking = json.loads(ranking_path.read_text("utf-8"))
-        hot_sector_names = [str(s.get("sector_name") or "") for s in ranking[:10] if s.get("sector_name")]
+        hot_sector_names = [
+            str(s.get("sector_name") or "")
+            for s in ranking[:10]
+            if s.get("sector_name")
+        ]
     except Exception as exc:
         logger.warning("Failed to parse sector ranking: %s", exc)
         return {}
@@ -1056,15 +1247,23 @@ def _fetch_sector_constituent_tickers(sector_name: str, trade_date: str) -> list
             try:
                 records = impl(sector_name)
             except Exception as exc:
-                logger.debug("constituent fetch failed for %s via %s: %s", sector_name, vendor, exc)
+                logger.debug(
+                    "constituent fetch failed for %s via %s: %s",
+                    sector_name,
+                    vendor,
+                    exc,
+                )
                 continue
         except Exception as exc:
-            logger.debug("constituent fetch failed for %s via %s: %s", sector_name, vendor, exc)
+            logger.debug(
+                "constituent fetch failed for %s via %s: %s", sector_name, vendor, exc
+            )
             continue
         tickers = [
             str(record.get("code") or record.get("股票代码") or "")
             for record in records or []
-            if isinstance(record, dict) and (record.get("code") or record.get("股票代码"))
+            if isinstance(record, dict)
+            and (record.get("code") or record.get("股票代码"))
         ]
         if tickers:
             return tickers
@@ -1082,7 +1281,9 @@ def _read_board_index(cache_dir: Path) -> dict[str, list[dict[str, Any]]]:
     return data if isinstance(data, dict) else {}
 
 
-def _lookup_board_index_tickers(board_index: dict[str, list[dict[str, Any]]], sector_name: str) -> list[str]:
+def _lookup_board_index_tickers(
+    board_index: dict[str, list[dict[str, Any]]], sector_name: str
+) -> list[str]:
     constituents = board_index.get(sector_name, [])
     if not constituents:
         for board_name, records in board_index.items():
@@ -1167,11 +1368,13 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
 
         code = str(row.get("code", parquet_path.stem.replace("_", ".")))
         name = str(row.get("name", ""))
-        top_stocks.append({
-            "code": code,
-            "name": name,
-            "net_buy": amount,  # proxy: turnover amount as pseudo northbound interest
-        })
+        top_stocks.append(
+            {
+                "code": code,
+                "name": name,
+                "net_buy": amount,  # proxy: turnover amount as pseudo northbound interest
+            }
+        )
 
     top_stocks.sort(key=lambda x: x["net_buy"], reverse=True)
     top20 = top_stocks[:20]
@@ -1184,7 +1387,9 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
     return not _cache_gaps(cache_dir, trade_date)
 
 
-def _cache_gaps(cache_dir: Path, trade_date: str, *, require_news: bool = False) -> list[str]:
+def _cache_gaps(
+    cache_dir: Path, trade_date: str, *, require_news: bool = False
+) -> list[str]:
     required = [
         ("board_index", cache_dir / "board_index.json"),
         ("sector_ranking", cache_dir / f"sector_ranking_{trade_date}.json"),
@@ -1240,7 +1445,9 @@ def _print_cache_gaps(cache_dir: Path, trade_date: str) -> None:
         print(f"Optional cache gaps: {', '.join(optional_only)}")
 
 
-def _load_latest_risk_snapshot(cache_dir: Path, *, exclude_trade_date: str) -> dict[str, Any] | None:
+def _load_latest_risk_snapshot(
+    cache_dir: Path, *, exclude_trade_date: str
+) -> dict[str, Any] | None:
     snapshots = sorted(cache_dir.glob("risk_*.json"), reverse=True)
     for path in snapshots:
         if path.stem == f"risk_{exclude_trade_date}":
@@ -1309,7 +1516,9 @@ def _fetch_news_records(
     try:
         sina_impl = get_vendor_impl("get_news", "sina")
         if sina_impl is not None:
-            sina_data = sina_impl(code=ticker, keyword=keyword, limit=limit - len(merged))
+            sina_data = sina_impl(
+                code=ticker, keyword=keyword, limit=limit - len(merged)
+            )
             if isinstance(sina_data, list):
                 _add(sina_data)
     except Exception:
@@ -1340,14 +1549,18 @@ def _fetch_sector_news_records(
             if not key or key in seen_urls:
                 continue
             seen_urls.add(key)
-            merged.append({
-                **record,
-                "sector_name": record.get("sector_name") or query,
-                "news_scope": record.get("news_scope") or "sector",
-                "event_type": record.get("event_type", "板块新闻"),
-                "direct_beneficiaries": record.get("direct_beneficiaries") or [query],
-                "sector_match_mode": record.get("sector_match_mode") or "direct_keyword",
-            })
+            merged.append(
+                {
+                    **record,
+                    "sector_name": record.get("sector_name") or query,
+                    "news_scope": record.get("news_scope") or "sector",
+                    "event_type": record.get("event_type", "板块新闻"),
+                    "direct_beneficiaries": record.get("direct_beneficiaries")
+                    or [query],
+                    "sector_match_mode": record.get("sector_match_mode")
+                    or "direct_keyword",
+                }
+            )
             if len(merged) >= limit:
                 break
 
@@ -1362,7 +1575,9 @@ def _fetch_sector_news_records(
             if isinstance(data, list):
                 _add(data)
         except Exception as exc:
-            logger.debug("sector news fetch failed for %s via %s: %s", query, vendor, exc)
+            logger.debug(
+                "sector news fetch failed for %s via %s: %s", query, vendor, exc
+            )
             continue
 
     return merged[:limit]
@@ -1394,7 +1609,9 @@ def _fetch_first_available(method: str, **kwargs: Any) -> list[Any]:
             if isinstance(data, list) and data:
                 return data
         except Exception as exc:
-            logger.warning("risk cache fetch failed for %s via %s: %s", method, vendor, exc)
+            logger.warning(
+                "risk cache fetch failed for %s via %s: %s", method, vendor, exc
+            )
             continue
     return []
 
@@ -1420,40 +1637,71 @@ def _run_signal_computation(cache_dir: Path, trade_date: str) -> None:
             bearish = sum(1 for r in results.values() if r.composite <= 45)
             logger.info(
                 "Signals computed: %d tickers (%d bullish, %d bearish, %d neutral)",
-                len(results), bullish, bearish,
+                len(results),
+                bullish,
+                bearish,
                 len(results) - bullish - bearish,
             )
         else:
             logger.warning("No signals computed (cache data may be insufficient)")
     except ImportError:
-        logger.warning("short_term_signals module not available, skipping signal computation")
+        logger.warning(
+            "short_term_signals module not available, skipping signal computation"
+        )
     except Exception as exc:
         logger.warning("Signal computation failed: %s", exc)
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"
+    )
 
-    parser = argparse.ArgumentParser(description="Build local data cache for offline use")
+    parser = argparse.ArgumentParser(
+        description="Build local data cache for offline use"
+    )
     parser.add_argument("--date", "-d", help="Trade date (default: today)")
     parser.add_argument("--output-dir", "-o", help="Output directory")
-    parser.add_argument("--days-back", type=int, default=60,
-                        help="Days of daily data to cache (default: 60, for signal computation)")
-    parser.add_argument("--compute-signals", action="store_true", default=True,
-                        help="Compute short-term signals after caching (default: True)")
-    parser.add_argument("--no-signals", action="store_false", dest="compute_signals",
-                        help="Skip signal computation")
-    parser.add_argument("--no-news", action="store_false", dest="refresh_news",
-                        help="Skip daily news pre-cache refresh")
-    parser.add_argument("--force-news", action="store_true",
-                        help="Re-fetch today's cached news files even if they already exist")
+    parser.add_argument(
+        "--days-back",
+        type=int,
+        default=60,
+        help="Days of daily data to cache (default: 60, for signal computation)",
+    )
+    parser.add_argument(
+        "--compute-signals",
+        action="store_true",
+        default=True,
+        help="Compute short-term signals after caching (default: True)",
+    )
+    parser.add_argument(
+        "--no-signals",
+        action="store_false",
+        dest="compute_signals",
+        help="Skip signal computation",
+    )
+    parser.add_argument(
+        "--no-news",
+        action="store_false",
+        dest="refresh_news",
+        help="Skip daily news pre-cache refresh",
+    )
+    parser.add_argument(
+        "--force-news",
+        action="store_true",
+        help="Re-fetch today's cached news files even if they already exist",
+    )
     args = parser.parse_args()
 
-    build(trade_date=args.date, output_dir=args.output_dir,
-          days_back=args.days_back, compute_signals=args.compute_signals,
-          refresh_news=args.refresh_news, force_news=args.force_news)
+    build(
+        trade_date=args.date,
+        output_dir=args.output_dir,
+        days_back=args.days_back,
+        compute_signals=args.compute_signals,
+        refresh_news=args.refresh_news,
+        force_news=args.force_news,
+    )
 
 
 if __name__ == "__main__":
     main()
-

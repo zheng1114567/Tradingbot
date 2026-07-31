@@ -30,6 +30,17 @@ htmlcov/
 data/cache/
 data/results/
 data/memory/
+out/
+*.log
+out.txt
+err.txt
+data/idempotency/
+data/smoke/
+web-server.*
+web-server2.*
+build_cache_*.log.err
+build_cache_*.log.out
+.mavis_state/
 
 # Local-only tools
 local_cache/

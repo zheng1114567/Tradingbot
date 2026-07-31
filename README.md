@@ -18,7 +18,15 @@
 >
 > 设置示例:
 >
+> ```powershell
+> # Windows (PowerShell) — 生成 32 字节（64 hex）随机 token（兼容 PS 5.1 / 7+）
+> $bytes = [byte[]]::new(32); (New-Object Random).NextBytes($bytes)
+> $env:ATA_WEB_AUTH_TOKEN = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+> python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766
+> ```
+>
 > ```bash
+> # macOS / Linux (bash) — 需要 openssl
 > export ATA_WEB_AUTH_TOKEN="$(openssl rand -hex 32)"
 > python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766
 > ```
@@ -60,44 +68,57 @@
 
 ## 快速开始
 
+> **先创建并激活 venv**，再装包。完整命令表见 [AGENTS.md §4 / §8](./AGENTS.md)，
+> Windows / macOS · Linux 双平台都覆盖。
+>
+> ```powershell
+> # Windows (PowerShell) — 一行激活 venv
+> $env:Path = ".\.venv\Scripts;$env:Path"
+> ```
+> ```bash
+> # macOS / Linux (bash)
+> source .venv/bin/activate
+> ```
+
 ### 安装
 
-```bash
-git clone <your-repo-url>
-cd Tradingbot
-pip install -e .
-pip install -e ".[data,anthropic]"  # 数据 + LLM 依赖
-```
+| 步骤 | Windows (PowerShell) | macOS · Linux (bash) |
+|------|----------------------|----------------------|
+| 克隆 | `git clone <your-repo-url>` | `git clone <your-repo-url>` |
+| 进入目录 | `cd Tradingbot` | `cd Tradingbot` |
+| 创建 venv | `python -m venv .venv` | `python3 -m venv .venv` |
+| 激活 venv | `$env:Path = ".\.venv\Scripts;$env:Path"` | `source .venv/bin/activate` |
+| 装核心包 | `pip install -e .` | `pip install -e .` |
+| 装数据 + LLM 扩展 | `pip install -e ".[data,anthropic]"` | `pip install -e ".[data,anthropic]"` |
 
 ### 配置
 
-```bash
-cp .env.example .env
-# 编辑 .env，填入 LLM API Key（至少一个）
-```
+| 步骤 | Windows (PowerShell) | macOS · Linux (bash) |
+|------|----------------------|----------------------|
+| 复制示例配置 | `Copy-Item .env.example .env` | `cp .env.example .env` |
+| 编辑 | 用任意编辑器打开 `.env`，填入 LLM API Key（至少一个） | 同左 |
 
 支持多种 LLM 供应商：DeepSeek、Qwen、OpenAI、Anthropic、Kimi、GLM
 
 ### 运行
 
-```bash
-# 生成每日板块 ETF 观察池（默认输出 Markdown）
-python -m advanced_trading_agent.main --date 2026-07-15
+> **Web console 是唯一对外入口**。CLI (`python -m advanced_trading_agent.main`)
+> 与 REPL (`interactive_cli.py`) 已于 2026-07-31 删除，详见
+> `docs/research/launch-readiness-2026-07-31.md` § 12。
+>
+> 启动前请确认 venv 已激活（见上）。Windows 上若不激活 venv，会落到
+> 系统 Python（常见是 miniconda），web console 会因 `_ssl` DLL 加载失败而 ImportError。
 
-# JSON 输出（便于程序消费）
-python -m advanced_trading_agent.main --sector-etf-analyze --date 2026-07-15 --json
-
-# 扫描全市场板块
-python -m advanced_trading_agent.main --sector-etf-scan --date 2026-07-15 --scan-top-n 8
-
-# 分析指定板块
-python -m advanced_trading_agent.main --sector-etf-analyze --sector 半导体 --date 2026-07-15
-
-# 自然语言问答
-python -m advanced_trading_agent.main --ask "半导体板块为什么不好" --date 2026-07-15
-
-# Web 圆桌 Console（唯一保留的 Web UI）
+```powershell
+# Windows (PowerShell)
 python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766
+python -m advanced_trading_agent.data_agent.build_cache --date 2026-07-15
+```
+
+```bash
+# macOS / Linux (bash)
+python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766
+python -m advanced_trading_agent.data_agent.build_cache --date 2026-07-15
 ```
 
 ---
@@ -139,9 +160,18 @@ data/results/data_agent_runs/<date>_<ticker>_<timestamp>/
 
 ```
 src/advanced_trading_agent/
-├── main.py                    入口 CLI
+├── main.py                    入口薄壳（re-export 业务函数，供 web/console 与测试用）
 ├── config.py                  全局配置 (env 覆盖)
 ├── pipeline.py                数据采集 + 工作流编排
+├── core/                      核心层（point-in-time / cache / data-quality / 业务函数）
+│   ├── cli_helpers.py         业务函数（analyze/scan/sector_etf/ask/review/data/portfolio/strategy）
+│   ├── _common.py             共享 helper（setup_logging / compact_exception / get_llm）
+│   ├── atomic_write.py        原子写
+│   ├── cache_manager.py       缓存管理
+│   ├── data_quality.py        数据质量检查
+│   ├── point_in_time.py       时点正确性
+│   ├── audit.py               审计
+│   └── vendor.py              供应商路由
 ├── graph/                     LangGraph 工作流
 │   ├── workflow.py            核心工作流图
 │   ├── sector_etf_workflow.py 板块ETF流水线

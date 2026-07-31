@@ -1,0 +1,210 @@
+# 钱盾 · 圆桌 · AI Agent 上下文快照
+
+> **目的**：让 AI Agent（Claude / Codex / Cursor / Mavis / 子 agent）或新人在 **5 分钟内**
+> 知道项目长啥样、在干啥、有啥坑、哪些不能动。不用从零扫代码。
+>
+> **维护人**：Mavis / 人类作者
+> **更新规则**：每完成一个 Layer / 改一个核心架构时更新"§ 6 当前状态"；每加新规约时更新"§ 7 不变量"
+> **被谁读**：所有发任务给子 agent 时必读；新协作者第一份必读
+
+---
+
+## 1. 项目一句话
+
+A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，多智能体（12 Agent + 圆桌 7 角色）盘后生成观察池，三层硬风控不可覆盖，单租户、不接实盘、研究辅助性质。
+
+**唯一对外入口**：`python -m advanced_trading_agent.web.console`（Web console）。CLI / REPL 已于 2026-07-31 全删。
+
+---
+
+## 2. 架构速记
+
+```
+入口层     web/console.py (FastAPI, 唯一对外入口)
+             │
+扫描层     data_agent/scanner.py (4 通道) + data_agent/local_cache.py (JSON/Parquet)
+             │
+数据层     data_agent/data_agent.py (6 阶段: input→raw→cleaned→analysis→payload→final)
+             │
+决策层     graph/workflow.py (LangGraph 15 节点) + roundtable/ (AutoGen 4 类圆桌)
+             │
+风控层     risk/hard_risk.py (代码层) + risk/soft_risk.py (LLM 软风控)
+             │
+账户层     account/ (paper account) + execution/ (matcher) + backtest/
+             │
+记忆层     agents/memory_agent.py (JSONL 延迟反思)
+```
+
+**关键不变量**：数据采集/清洗/因子必须确定性执行；LLM 只在 tier1/tier2 已就绪后才介入。
+
+---
+
+## 3. 必读（按时间预算）
+
+| 时间 | 必读 |
+|------|------|
+| 5 分钟 | **本文件** |
+| 30 分钟 | 本文件 + `AGENTS.md` + `docs/research/launch-readiness-2026-07-31.md`（主报告）|
+| 2 小时 | 上面 + `量化交易方案设计.md`（设计文档 52k）|
+| 深度 | 上面 + 关键文件（见 § 4）|
+
+---
+
+## 4. 关键文件位置（按"想改什么"分组）
+
+| 想改什么 | 必读 |
+|---------|------|
+| Agent prompt / spec | `src/advanced_trading_agent/agents/specs.py`（v2 6 段结构） + `agents/contract.py`（ReAct 构造） + `agents/schemas.py`（Pydantic 输出）|
+| 圆桌 | `src/advanced_trading_agent/roundtable/base_autogen_roundtable.py`（基类） + `etf_watchlist_autogen.py` / `market_hotspot_autogen.py` / `single_ticker_autogen.py` |
+| 风控 | `src/advanced_trading_agent/risk/hard_risk.py`（**单一事实源，不可改不改**）+ `soft_risk.py` |
+| 数据采集 | `src/advanced_trading_agent/data_agent/scanner.py`（扫描）+ `collector.py`（供应商适配）+ `vendor_router.py`（回退链）+ `local_cache.py`（缓存）|
+| LLM | `src/advanced_trading_agent/llm/client.py`（重试+熔断+多 provider）+ `provider_registry.py` |
+| Web 后端 | `src/advanced_trading_agent/web/console.py`（主入口）+ `metrics.py`（prometheus）+ `security.py`（鉴权+限流）|
+| Web 前端 | `src/advanced_trading_agent/web/templates/base.html` + `static/app.css` + `static/console.js`（单页 SPA，Layer 2-F 会拆 5 tab）|
+| 纸面账户 | `src/advanced_trading_agent/account/store.py`（in-memory + JSONL）+ `paper_broker.py` + `execution/matcher.py` |
+| 回测 | `src/advanced_trading_agent/backtest/engine.py` + `portfolio.py` + `sector_backtest.py` |
+
+**修改某个模块前，先 grep 一下"谁 import 它"** — 改 spec.py / hard_risk.py / web/console.py 这种核心文件会触发大面积更新。
+
+---
+
+## 5. 关键命令
+
+> **先激活 venv**：`$env:Path = ".\.venv\Scripts;$env:Path"`（Windows） /
+> `source .venv/bin/activate`（macOS / Linux）。完整命令表见 [AGENTS.md §4 / §8](../AGENTS.md)。
+>
+> 下面的命令都假设 venv 已激活。
+
+| 场景 | Windows (PowerShell) | macOS · Linux (bash) |
+|------|----------------------|----------------------|
+| 启动 web console | `python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766` | `python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766` |
+| 跑默认单测 | `pytest -m "not live and not network" --tb=short -q` | `pytest -m "not live and not network" --tb=short -q` |
+| 跑单个用例 | `pytest tests/test_<file>.py -v` | `pytest tests/test_<file>.py -v` |
+| 静态检查 | `ruff check .` | `ruff check .` |
+| 格式校验 | `ruff format --check .` | `ruff format --check .` |
+| /healthz | `irm http://127.0.0.1:8766/healthz` | `curl -sf http://127.0.0.1:8766/healthz` |
+| /readyz | `irm http://127.0.0.1:8766/readyz` | `curl -sf http://127.0.0.1:8766/readyz` |
+| /metrics（带 token）| `irm -Headers @{Authorization="Bearer $env:ATA_WEB_AUTH_TOKEN"} http://127.0.0.1:8766/api/v1/system/metrics` | `curl -sf -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8766/api/v1/system/metrics` |
+| e2e 烟测 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke.ps1` | `bash scripts/smoke.sh` |
+
+---
+
+## 6. 当前状态（最近 3 次重要改动）
+
+### 2026-07-31 · lint + 烟测收尾
+- **ruff 0 errors**：原 45 个错（`ruff check . --fix` 自动修 38，手补 6 个 F841）→ 当前 `ruff check .` 干净
+- **smoke 端口预清**：`scripts/smoke.ps1` / `smoke.sh` 启动前自动 kill 占用端口的旧进程；解决 `[Errno 10048]` 复现问题
+- **§5 改写为双平台命令表**：与 `AGENTS.md` v1.1 对齐（PowerShell / bash 双列）
+
+### 2026-07-31 · 上线前整改 (Layer 0 + 1 + 2)
+- **12 Agent spec 全部升级 v2 6 段**：`specs.py` 加 9 字段，12 agent 全部 v2.0.0（含 4 个新增 system / memory / report / approval）
+- **删 CLI**：`src/advanced_trading_agent/cli/` (11 文件) + `interactive_cli.py` 物理删除；`main.py` 改成薄壳 re-export；业务函数迁到 `core/cli_helpers.py`
+- **Web 可观测**：`/healthz` `/readyz` `/api/v1/system/metrics` + `X-Request-Id` 中间件 + `web/metrics.py` 模块
+- **LLM 加固**：`retry_with_backoff`（指数退避 + jitter）+ `CircuitBreaker`（closed/open/half_open）
+- **部署**：`Dockerfile`（多阶段 + 非 root）+ `docker-compose.yml`（必设 token）+ `.env.example`（6 分组）
+- **Harness**：`harness/{contracts,workflows}/` 脚手架 + `.pre-commit-config.yaml` + PR/Issue 模板 + 4 份 ADR
+- **API v1**：`/api/*` 全部迁移到 `/api/v1/*`（roundtable / portfolio / risk / data / memory / system）；旧路径 301 redirect；统一 `{ok, data, meta}` 响应；12 种错误码；POST 幂等键
+- **e2e 烟测**：`scripts/smoke.sh` + `scripts/smoke.ps1` + `.github/workflows/smoke.yml`
+- **UI 拆 5 tab**：圆桌 / 账户 / 风控 / 数据 / 复盘（Layer 2-F+C 完成时）
+
+### 2026-07-12 · Phase 0.5
+- A 股特化 Agent：hot_money / policy / unlock / risk
+- scan + collect 合并
+
+### 2026-07-11 · Phase 0
+- DataAgent 6 阶段流水线
+- 多供应商回退链（akshare → eastmoney → efinance → local_cache）
+- LocalCache JSON + Parquet
+
+---
+
+## 7. 不变量 / 已知坑（**改前必读**）
+
+### 7.1 硬风控
+- `risk/hard_risk.py` 是**单一事实源**，LLM 不可覆写
+- 改硬风控逻辑**必须**写 ADR（参见 `docs/ADR/`）
+
+### 7.2 LLM
+- LLM api_key 永不入 git；`ATA_LLM_CIRCUIT_*` 走 env
+- LLM 工具调用走 `tool_nodes/registry.py` 白名单；调用未注册工具 = 拒答
+- 熔断器开启时不发请求，抛 `CircuitOpenError`
+
+### 7.3 Agent spec
+- 每个 Agent **必须**在 `agents/specs.py` 注册 `AgentSkillSpec`
+- v2 6 段：role_contract / input_contract / output_contract / boundary_rules / failure_modes / reject_phrases + few_shot_examples
+- `version` 字段：破坏性变更 +1.0，向后兼容 +0.1
+
+### 7.4 圆桌
+- 每个 Agent 第一行必须写 `role=XXX`（与 display_name 一致）
+- 引用证据必须用 `[ev_xxxxx]` ID；裸字符串引用 → 拒答
+- Risk Manager 只能输出 `neutral / downgrade / veto`
+
+### 7.5 状态
+- LangGraph state 字段白名单：`agent_evidence` / `agent_tool_calls` / `agent_self_checks`
+- 扩 state 字段会破坏 LangGraph 兼容性
+
+### 7.6 数据
+- 北向资金数据**依赖** push2.eastmoney.com，无替代源
+- ST/停牌名单**部分**（仅 5 只启发式黑名单）
+- 日线走 mootdx TCP（绕过 HTTP DPI）
+- 新闻缓存薄（样本 ~50 条）
+
+### 7.7 部署
+- 生产环境**必设** `ATA_WEB_AUTH_TOKEN`，未设仅 loopback 通过
+- Dockerfile 走 `requirements.lock`（不用 `requirements.txt`，锁版本）
+- docker-compose 必设 token 用 `${VAR:?msg}` 语法
+
+---
+
+## 8. 给子 agent 派任务的标准结构
+
+发任务给子 agent 时，按以下顺序组织 prompt：
+
+```
+## 任务
+[一句话说明要做什么]
+
+## 工作目录
+[绝对路径]
+
+## 必读（按优先级）
+1. harness/AGENT_CONTEXT.md（5 分钟）
+2. [本任务相关的具体文件]
+
+## 要做的事
+[步骤化清单，每步验收标准]
+
+## 不要做
+[明确禁区，避免越权]
+
+## 验收标准
+- [ ] 测试通过
+- [ ] ruff 干净
+- [ ] 不破已有测试
+
+## 完成后
+[≤N 行的回报模板]
+```
+
+**关键原则**：
+- 永远先让子 agent 读 `harness/AGENT_CONTEXT.md`，不重复列项目背景
+- "必读"只列**本任务**新增/重点看的文件
+- "不要做"必须明确（避免子 agent 越权改其他模块）
+- 验证项具体到命令（`pytest tests/test_xxx.py -v`），不只是"测试通过"
+
+---
+
+## 9. 已知待办（按优先级）
+
+| 优先级 | 任务 | 状态 |
+|--------|------|------|
+| P0 | Layer 1-E API v1 改造 | Layer 1 跑中 |
+| P0 | Layer 1-G e2e 烟测 + ADR | Layer 1 跑中 |
+| P0 | Layer 2-F+C UI 拆 5 tab + scan 实时进度 | E 完成后启动 |
+| P2 | 清理项目遗留 ruff 错（autogen F821 / E701 一行多 if）| ✅ 2026-07-31 完成（0 errors） |
+| P2 | docs/API.md 文档化所有端点 | E 完成后 |
+| P2 | 北向资金接付费源 | 不在本轮 |
+
+---
+
+**最后更新**：2026-07-31（§5 改写为 Windows + macOS / Linux 双平台命令表；§6 / §9 同步 lint 收尾状态）· 维护人：Mavis + author

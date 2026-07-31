@@ -1,0 +1,1373 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>钱盾 · 圆桌 — 黄白暖色 v4</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=DM+Serif+Display&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* ═══════════════════════════════════════════════════════
+   钱盾 · 圆桌 v4 — 黄白暖色调 (Claude.ai 风格)
+   ═══════════════════════════════════════════════════════ */
+
+:root {
+  /* 暖米白基底 */
+  --bg-0: #faf6ed;        /* 页面底 — 奶油米 */
+  --bg-1: #ffffff;        /* 卡片白 */
+  --bg-2: #f5efe1;        /* 暖白表面 */
+  --bg-3: #ece4d0;        /* 高亮层 */
+
+  --line: rgba(101, 78, 50, 0.10);
+  --line-strong: rgba(101, 78, 50, 0.18);
+  --line-soft: rgba(101, 78, 50, 0.05);
+
+  --ink-0: #2b1f14;       /* 主文本 — 深暖褐 */
+  --ink-1: #4a3a2a;       /* 副文本 */
+  --ink-2: #8a7864;       /* 暖灰 */
+  --ink-3: #b8a890;       /* 暖浅灰 */
+
+  /* 主色: 深赤陶 (Claude 招牌, 稳重) */
+  --brand: #c75f3c;
+  --brand-bright: #e08560;
+  --brand-dim: #9a4828;
+  --brand-glow: rgba(199, 95, 60, 0.14);
+
+  /* 状态色 — 暖化低饱和 */
+  --green: #5a7052;
+  --green-soft: rgba(90, 112, 82, 0.12);
+  --amber: #a87a3e;
+  --amber-soft: rgba(168, 122, 62, 0.13);
+  --red: #a04338;
+  --red-soft: rgba(160, 67, 56, 0.12);
+  --blue: #5a7a8a;
+  --blue-soft: rgba(90, 122, 138, 0.12);
+  --violet: #7a5a7a;
+  --violet-soft: rgba(122, 90, 122, 0.12);
+
+  --shadow-sm: 0 1px 2px rgba(101, 78, 50, 0.06);
+  --shadow: 0 4px 16px -2px rgba(101, 78, 50, 0.10);
+  --shadow-lg: 0 18px 40px -12px rgba(101, 78, 50, 0.16);
+
+  --font-sans: 'Outfit', system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: 'DM Serif Display', 'Times New Roman', serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+*::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg-0);
+  color: var(--ink-0);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+  min-width: 1280px;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(199, 95, 60, 0.05), transparent 70%);
+  background-attachment: fixed;
+}
+button { cursor: pointer; border: 0; background: transparent; padding: 0; font: inherit; color: inherit; }
+input, textarea, select { font: inherit; color: inherit; background: transparent; border: 0; outline: 0; }
+a { color: inherit; text-decoration: none; }
+
+/* ═════════ 顶栏 ═════════ */
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 60px; padding: 0 24px;
+  background: rgba(250, 246, 237, 0.85);
+  backdrop-filter: blur(20px) saturate(140%);
+  border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 30;
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-mark {
+  width: 36px; height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--brand) 0%, var(--brand-dim) 100%);
+  display: grid; place-items: center;
+  color: #faf6ed;
+  font-weight: 800; font-size: 18px;
+  box-shadow: 0 4px 12px rgba(199, 95, 60, 0.30), inset 0 1px 0 rgba(255, 240, 220, 0.3);
+}
+.brand-text { display: flex; flex-direction: column; line-height: 1.1; }
+.brand-text strong { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.brand-text small { font-size: 11px; color: var(--ink-2); font-weight: 500; }
+
+.topbar-center { display: flex; align-items: center; gap: 8px; }
+.status-cluster {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px; font-weight: 500;
+  color: var(--ink-1);
+}
+.status-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+  animation: pulse-soft 2s ease-in-out infinite;
+}
+@keyframes pulse-soft {
+  0%, 100% { box-shadow: 0 0 0 3px var(--green-soft); }
+  50% { box-shadow: 0 0 0 6px transparent; }
+}
+.session-id, .cost-pill {
+  font-family: var(--font-mono);
+  font-size: 11px; font-weight: 500;
+  padding: 6px 10px;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-1);
+}
+.session-id strong { color: var(--ink-0); font-weight: 600; }
+.cost-pill strong { color: var(--amber); font-weight: 600; margin-left: 4px; }
+
+.topbar-actions { display: flex; align-items: center; gap: 4px; }
+.icon-btn {
+  width: 34px; height: 34px;
+  border-radius: 8px;
+  display: grid; place-items: center;
+  color: var(--ink-1);
+  transition: all 0.15s;
+}
+.icon-btn:hover { background: var(--bg-2); color: var(--ink-0); }
+.divider-v { width: 1px; height: 20px; background: var(--line); margin: 0 8px; }
+
+/* ═════════ Tab 导航 ═════════ */
+.tab-nav {
+  display: flex; gap: 4px;
+  padding: 0 24px;
+  background: rgba(250, 246, 237, 0.7);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+}
+.tab-link {
+  position: relative;
+  display: flex; align-items: center; gap: 8px;
+  padding: 14px 16px;
+  font-size: 13px; font-weight: 500;
+  color: var(--ink-2);
+  transition: color 0.15s;
+}
+.tab-link:hover { color: var(--ink-1); }
+.tab-link.is-active { color: var(--ink-0); font-weight: 600; }
+.tab-link.is-active::after {
+  content: "";
+  position: absolute; left: 16px; right: 16px; bottom: -1px;
+  height: 2px;
+  background: var(--brand);
+  border-radius: 2px 2px 0 0;
+  box-shadow: 0 0 12px var(--brand-glow);
+}
+.tab-link .tab-num {
+  font-family: var(--font-mono);
+  font-size: 10px; padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg-2);
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.tab-link.is-active .tab-num { background: var(--brand-glow); color: var(--brand); }
+
+/* ═════════ 主区 ═════════ */
+.workspace {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 20px 24px 280px;
+  display: flex; flex-direction: column;
+  gap: 14px;
+}
+
+/* ═════════ 路线判定 + 5步进度 ═════════ */
+.route-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 20px;
+  background: linear-gradient(180deg, var(--bg-1) 0%, #fdfaf3 100%);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  gap: 24px;
+}
+.route-summary { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+.route-icon {
+  width: 40px; height: 40px;
+  border-radius: 10px;
+  background: var(--brand-glow);
+  border: 1px solid rgba(199, 95, 60, 0.30);
+  display: grid; place-items: center;
+  color: var(--brand);
+  flex-shrink: 0;
+}
+.route-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.eyebrow {
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--brand);
+}
+.route-info strong {
+  font-size: 18px; font-weight: 700;
+  letter-spacing: -0.01em;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  color: var(--ink-0);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.route-info small { font-size: 12px; color: var(--ink-2); }
+.phase-track { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.phase-step {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-2);
+  font-size: 11px; font-weight: 500;
+  color: var(--ink-2);
+}
+.phase-step .num {
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 600;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--bg-3); color: var(--ink-2);
+}
+.phase-step.is-active {
+  background: var(--brand-glow);
+  border-color: rgba(199, 95, 60, 0.40);
+  color: var(--brand);
+}
+.phase-step.is-active .num { background: var(--brand); color: #faf6ed; }
+.phase-step.is-done {
+  background: var(--green-soft);
+  border-color: rgba(90, 112, 82, 0.30);
+  color: var(--green);
+}
+.phase-step.is-done .num { background: var(--green); color: #faf6ed; }
+.phase-arrow { color: var(--ink-3); font-size: 12px; }
+.route-timer {
+  font-family: var(--font-mono);
+  font-size: 12px; font-weight: 500;
+  color: var(--ink-1);
+  padding: 6px 10px;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: flex; align-items: center; gap: 6px;
+  flex-shrink: 0;
+}
+.route-timer strong { color: var(--brand); }
+
+/* ═════════ 主舞台 grid ═════════ */
+.stage-grid {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 16px;
+}
+@media (max-width: 480px) { .stage-grid { grid-template-columns: 1fr; } }
+
+/* ═════════ 玻璃卡 (浅色版) ═════════ */
+.glass {
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.glass-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.glass-header h3 {
+  margin: 0; font-size: 13px; font-weight: 600;
+  display: flex; align-items: center; gap: 8px;
+  letter-spacing: -0.005em;
+  color: var(--ink-0);
+}
+.glass-header .eyebrow { color: var(--ink-3); }
+.glass-body { padding: 18px; }
+
+/* ═════════ 证据看板 ═════════ */
+.evidence-section { display: flex; flex-direction: column; gap: 16px; }
+.live-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px;
+  background: var(--green-soft);
+  border: 1px solid rgba(90, 112, 82, 0.25);
+  border-radius: 999px;
+  font-size: 10px; font-weight: 600;
+  color: var(--green);
+}
+.live-badge .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--green); animation: pulse-soft 1.5s infinite; }
+
+.metric-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+.metric-card {
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 4px;
+  overflow: hidden;
+}
+.metric-card.featured {
+  grid-column: span 2;
+  background: linear-gradient(135deg, rgba(199, 95, 60, 0.06) 0%, var(--bg-2) 100%);
+  border-color: rgba(199, 95, 60, 0.20);
+}
+.metric-label {
+  font-size: 10px; font-weight: 600;
+  color: var(--ink-2);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.metric-value {
+  font-family: var(--font-mono);
+  font-size: 22px; font-weight: 600;
+  color: var(--ink-0);
+  letter-spacing: -0.02em;
+}
+.metric-delta { font-size: 11px; font-weight: 500; font-family: var(--font-mono); }
+.metric-delta.up { color: var(--green); }
+.metric-delta.down { color: var(--red); }
+.metric-spark { margin-top: 6px; height: 28px; }
+
+.section-label {
+  font-size: 10px; font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  margin-bottom: 8px;
+}
+.sector-list { display: flex; flex-direction: column; gap: 6px; }
+.sector-row {
+  display: grid;
+  grid-template-columns: 1fr 60px 60px;
+  gap: 8px; align-items: center;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.sector-name { font-size: 12px; font-weight: 500; color: var(--ink-0); }
+.sector-bar { height: 4px; background: var(--bg-3); border-radius: 2px; overflow: hidden; }
+.sector-bar-fill { height: 100%; background: linear-gradient(90deg, var(--brand) 0%, var(--brand-bright) 100%); border-radius: 2px; }
+.sector-bar-fill.down { background: linear-gradient(90deg, var(--red) 0%, #c46656 100%); }
+.sector-pct { font-family: var(--font-mono); font-size: 12px; font-weight: 600; text-align: right; }
+.sector-pct.up { color: var(--green); }
+.sector-pct.down { color: var(--red); }
+
+.coverage-card {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+}
+.coverage-info { display: flex; align-items: center; gap: 12px; }
+.coverage-icon {
+  width: 36px; height: 36px;
+  border-radius: 8px;
+  background: var(--green-soft);
+  color: var(--green);
+  display: grid; place-items: center;
+}
+.coverage-text { display: flex; flex-direction: column; gap: 1px; }
+.coverage-text strong { font-size: 12px; font-weight: 600; color: var(--ink-0); }
+.coverage-text small { font-size: 11px; color: var(--ink-2); }
+.coverage-score {
+  font-family: var(--font-mono);
+  font-size: 22px; font-weight: 600;
+  color: var(--green);
+  letter-spacing: -0.02em;
+}
+.coverage-score small { color: var(--ink-2); font-weight: 500; font-size: 14px; }
+
+/* ═════════ 圆桌视图 (浅色版) ═════════ */
+.roundtable-card { display: flex; flex-direction: column; }
+.roundtable-card .glass-header { flex-shrink: 0; }
+.roundtable-stage {
+  position: relative;
+  flex: 1;
+  min-height: 460px;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(199, 95, 60, 0.06) 0%, transparent 60%),
+    radial-gradient(circle at 50% 50%, rgba(245, 239, 225, 0.4) 0%, #fbf6eb 70%);
+  overflow: hidden;
+}
+.roundtable-stage::before {
+  content: "";
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 320px; height: 320px;
+  border-radius: 50%;
+  border: 1px dashed rgba(101, 78, 50, 0.18);
+  pointer-events: none;
+}
+.roundtable-stage::after {
+  content: "";
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 200px; height: 200px;
+  border-radius: 50%;
+  border: 1px solid rgba(199, 95, 60, 0.18);
+  pointer-events: none;
+}
+
+/* 中心议题 */
+.table-core {
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 160px; height: 160px;
+  margin: -80px 0 0 -80px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #ffffff 0%, #faf3e3 100%);
+  border: 1px solid rgba(101, 78, 50, 0.12);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center;
+  box-shadow: 0 8px 32px rgba(101, 78, 50, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  z-index: 5;
+}
+.table-core::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, var(--brand) 0deg, transparent 60deg, transparent 300deg, var(--brand) 360deg);
+  opacity: 0.30;
+  z-index: -1;
+  animation: spin-slow 8s linear infinite;
+}
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+.core-eyebrow {
+  font-size: 9px; font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--brand);
+  text-transform: uppercase;
+}
+.core-title {
+  font-size: 15px; font-weight: 400;
+  font-family: var(--font-serif);
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--ink-0);
+  margin-top: 4px;
+  padding: 0 16px;
+}
+.core-meta {
+  font-size: 10px; font-weight: 500;
+  color: var(--ink-2);
+  margin-top: 6px;
+  font-family: var(--font-mono);
+}
+.core-status {
+  margin-top: 8px;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px;
+  background: var(--green-soft);
+  border-radius: 999px;
+  font-size: 9px; font-weight: 600;
+  color: var(--green);
+}
+.core-status .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--green); animation: pulse-soft 1.5s infinite; }
+
+/* 席位 */
+.seat {
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 88px; height: 80px;
+  margin: -40px 0 0 -44px;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  z-index: 3;
+}
+.seat-avatar {
+  position: relative;
+  width: 52px; height: 52px;
+  border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 14px; font-weight: 700;
+  color: #faf6ed;
+  background: var(--bg-3);
+  border: 2px solid var(--bg-1);
+  box-shadow: 0 4px 12px rgba(101, 78, 50, 0.15);
+  transition: all 0.3s;
+}
+.seat.is-active .seat-avatar {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px var(--brand-glow), 0 4px 16px rgba(199, 95, 60, 0.25);
+  transform: scale(1.08);
+}
+.seat.is-active::before {
+  content: "";
+  position: absolute;
+  top: -6px; left: 50%;
+  transform: translateX(-50%);
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 8px var(--brand);
+  animation: pulse-strong 1.2s ease-in-out infinite;
+  z-index: 4;
+}
+@keyframes pulse-strong {
+  0%, 100% { transform: translateX(-50%) scale(1); opacity: 1; }
+  50% { transform: translateX(-50%) scale(1.5); opacity: 0.6; }
+}
+.seat.is-done .seat-avatar { border-color: var(--green); opacity: 0.75; }
+.seat-name {
+  font-size: 11px; font-weight: 600;
+  color: var(--ink-1);
+  text-align: center;
+  line-height: 1.1;
+}
+.seat.is-active .seat-name { color: var(--brand); }
+.seat-role-tag {
+  font-size: 9px; font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-2);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  border: 1px solid var(--line-soft);
+}
+.seat.is-active .seat-role-tag { background: var(--brand-glow); color: var(--brand); border-color: rgba(199, 95, 60, 0.25); }
+
+/* 角色色 (暖化, 浅色背景下饱和度提高一点) */
+.seat[data-role="host"] .seat-avatar { background: linear-gradient(135deg, #d4c8b8 0%, #8a7864 100%); color: #2b1f14; }
+.seat[data-role="market"] .seat-avatar { background: linear-gradient(135deg, #5a7a8a 0%, #3a5260 100%); }
+.seat[data-role="event"] .seat-avatar { background: linear-gradient(135deg, #c4925a 0%, #8a6332 100%); color: #faf6ed; }
+.seat[data-role="analysis"] .seat-avatar { background: linear-gradient(135deg, #c75f3c 0%, #9a4828 100%); color: #faf6ed; }
+.seat[data-role="auditor"] .seat-avatar { background: linear-gradient(135deg, #a87a3e 0%, #75532a 100%); color: #faf6ed; }
+.seat[data-role="risk"] .seat-avatar { background: linear-gradient(135deg, #a04338 0%, #6e2a22 100%); }
+.seat[data-role="verdict"] .seat-avatar { background: linear-gradient(135deg, #5a7052 0%, #3a4a32 100%); color: #faf6ed; }
+.seat[data-role="news"] .seat-avatar { background: linear-gradient(135deg, #7a5a7a 0%, #4a3a4a 100%); }
+.seat[data-role="system"] .seat-avatar { background: linear-gradient(135deg, #6a5a4a 0%, #4a3a2a 100%); }
+
+/* 6 席位位置 (顶 0°, 顺时针) — 半径 ~155px */
+.seat-1 { transform: translate(0, -155px); }
+.seat-2 { transform: translate(135px, -78px); }
+.seat-3 { transform: translate(135px, 78px); }
+.seat-4 { transform: translate(0, 155px); }
+.seat-5 { transform: translate(-135px, 78px); }
+.seat-6 { transform: translate(-135px, -78px); }
+
+/* ═════════ 实时状态条 ═════════ */
+.live-status-bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 16px;
+  background: linear-gradient(90deg, rgba(199, 95, 60, 0.05) 0%, var(--bg-1) 100%);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  border-radius: 10px;
+}
+.live-status-icon {
+  width: 32px; height: 32px;
+  border-radius: 8px;
+  background: var(--brand-glow);
+  color: var(--brand);
+  display: grid; place-items: center;
+  flex-shrink: 0;
+}
+.live-status-text { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.live-status-text strong { font-size: 13px; font-weight: 600; color: var(--ink-0); }
+.live-status-text small { font-size: 11px; color: var(--ink-2); }
+.live-status-progress {
+  font-family: var(--font-mono);
+  font-size: 11px; font-weight: 500;
+  color: var(--brand);
+  display: flex; align-items: center; gap: 8px;
+}
+.live-progress-bar {
+  width: 80px; height: 4px;
+  background: var(--bg-3);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.live-progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--brand) 0%, var(--brand-bright) 100%);
+  border-radius: 2px;
+  width: 60%;
+  box-shadow: 0 0 8px var(--brand-glow);
+}
+
+/* ═════════ 发言流 ═════════ */
+.discussion-section .glass-body { padding: 0; }
+.speech-list { display: flex; flex-direction: column; }
+.speech {
+  display: flex; gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line-soft);
+  position: relative;
+}
+.speech:last-child { border-bottom: 0; }
+.speech.active { background: rgba(199, 95, 60, 0.04); }
+.speech.active::before {
+  content: "";
+  position: absolute; left: 0; top: 0; bottom: 0;
+  width: 2px;
+  background: var(--brand);
+  box-shadow: 0 0 8px var(--brand-glow);
+}
+.speech-avatar {
+  width: 32px; height: 32px;
+  border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 12px; font-weight: 700;
+  color: #faf6ed;
+  flex-shrink: 0;
+  box-shadow: 0 1px 3px rgba(101, 78, 50, 0.12);
+}
+.speech-avatar[data-role="host"] { background: linear-gradient(135deg, #d4c8b8 0%, #8a7864 100%); color: #2b1f14; }
+.speech-avatar[data-role="market"] { background: linear-gradient(135deg, #5a7a8a 0%, #3a5260 100%); }
+.speech-avatar[data-role="analysis"] { background: linear-gradient(135deg, #c75f3c 0%, #9a4828 100%); }
+.speech-avatar[data-role="risk"] { background: linear-gradient(135deg, #a04338 0%, #6e2a22 100%); }
+.speech-avatar[data-role="event"] { background: linear-gradient(135deg, #c4925a 0%, #8a6332 100%); }
+
+.speech-body { flex: 1; min-width: 0; }
+.speech-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.speech-name { font-size: 12px; font-weight: 600; color: var(--ink-0); }
+.speech-role {
+  font-size: 10px; font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+}
+.speech-time {
+  font-size: 11px; color: var(--ink-3);
+  font-family: var(--font-mono);
+  margin-left: auto;
+}
+.speech-content {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-1);
+}
+.speech-content strong { color: var(--ink-0); font-weight: 600; }
+.speech-content .up { color: var(--green); font-weight: 600; }
+.speech-content .warn { color: var(--amber); font-weight: 600; }
+.speech-content .ev-ref {
+  display: inline-flex; align-items: center;
+  font-family: var(--font-mono);
+  font-size: 11px; font-weight: 500;
+  padding: 1px 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  color: var(--ink-1);
+  margin: 0 2px;
+}
+.speech-actions {
+  display: flex; gap: 14px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.speech-action { display: flex; align-items: center; gap: 4px; transition: color 0.15s; cursor: pointer; }
+.speech-action:hover { color: var(--ink-1); }
+.speech-confidence {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-2);
+}
+.confidence-bar { width: 32px; height: 3px; background: var(--bg-3); border-radius: 2px; overflow: hidden; }
+.confidence-bar-fill { height: 100%; background: var(--brand); border-radius: 2px; }
+
+.speech-typing {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 18px;
+  background: rgba(199, 95, 60, 0.05);
+}
+.typing-indicator { display: flex; gap: 3px; }
+.typing-dot {
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: typing 1.4s infinite;
+}
+.typing-dot:nth-child(2) { animation-delay: 0.2s; }
+.typing-dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes typing {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+.typing-text { font-size: 12px; color: var(--ink-2); }
+.typing-text strong { color: var(--brand); font-weight: 600; }
+
+/* ═════════ 裁定结果 ═════════ */
+.verdict-card {
+  border: 1px solid rgba(90, 112, 82, 0.25);
+  background: linear-gradient(180deg, rgba(90, 112, 82, 0.05) 0%, var(--bg-1) 100%);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.verdict-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px;
+}
+.verdict-head-left { display: flex; align-items: center; gap: 10px; }
+.verdict-icon {
+  width: 28px; height: 28px;
+  border-radius: 8px;
+  background: var(--green-soft);
+  color: var(--green);
+  display: grid; place-items: center;
+}
+.verdict-title { display: flex; flex-direction: column; gap: 1px; }
+.verdict-title strong { font-size: 13px; font-weight: 600; color: var(--ink-0); }
+.verdict-title small { font-size: 11px; color: var(--ink-2); }
+.verdict-head-right { display: flex; align-items: center; gap: 8px; }
+.verdict-score {
+  font-family: var(--font-mono);
+  font-size: 16px; font-weight: 700;
+  color: var(--green);
+  letter-spacing: -0.02em;
+}
+.verdict-score small { color: var(--ink-2); font-weight: 500; font-size: 12px; }
+.expand-btn {
+  width: 28px; height: 28px;
+  border-radius: 6px;
+  display: grid; place-items: center;
+  color: var(--ink-2);
+}
+.expand-btn:hover { background: var(--bg-2); color: var(--ink-0); }
+.verdict-tags { display: flex; gap: 6px; padding: 0 16px 12px; flex-wrap: wrap; }
+.verdict-tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px; font-weight: 500;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  color: var(--ink-1);
+}
+.verdict-tag.green { background: var(--green-soft); border-color: rgba(90, 112, 82, 0.30); color: var(--green); }
+.verdict-tag.amber { background: var(--amber-soft); border-color: rgba(168, 122, 62, 0.30); color: var(--amber); }
+.verdict-tag .tag-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+
+/* ═════════ 输入栏 ═════════ */
+.input-bar {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  z-index: 25;
+  padding: 12px 24px 16px;
+  background: linear-gradient(180deg, transparent 0%, var(--bg-0) 30%);
+  pointer-events: none;
+}
+.input-bar-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  display: flex; flex-direction: column; gap: 10px;
+  pointer-events: auto;
+}
+.cost-guard {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(255, 253, 248, 0.95);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  gap: 16px;
+  box-shadow: 0 2px 12px rgba(101, 78, 50, 0.08);
+}
+.toggle { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+.toggle input { display: none; }
+.toggle-track {
+  width: 32px; height: 18px;
+  background: var(--bg-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  position: relative;
+  transition: all 0.2s;
+}
+.toggle-knob {
+  position: absolute;
+  top: 1px; left: 1px;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--ink-2);
+  transition: all 0.2s;
+}
+.toggle input:checked + .toggle-track {
+  background: var(--brand);
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand-glow);
+}
+.toggle input:checked + .toggle-track .toggle-knob {
+  background: #faf6ed;
+  transform: translateX(14px);
+}
+.toggle-label { display: flex; flex-direction: column; gap: 0; }
+.toggle-label strong { font-size: 12px; font-weight: 600; color: var(--ink-0); }
+.toggle-label small { font-size: 10px; color: var(--ink-2); }
+
+.quick-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 10px;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px; font-weight: 500;
+  color: var(--ink-1);
+  transition: all 0.15s;
+}
+.chip:hover { background: var(--bg-2); border-color: var(--line-strong); color: var(--ink-0); }
+.chip-cost {
+  font-family: var(--font-mono);
+  font-size: 10px; font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--amber);
+}
+.chip-cost.is-free { color: var(--green); }
+
+.input-row {
+  display: flex; align-items: flex-end; gap: 10px;
+  padding: 10px 12px;
+  background: rgba(255, 253, 248, 0.95);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 -2px 16px rgba(101, 78, 50, 0.10);
+}
+.input-row:focus-within {
+  border-color: rgba(199, 95, 60, 0.45);
+  box-shadow: 0 -2px 16px rgba(101, 78, 50, 0.10), 0 0 0 3px var(--brand-glow);
+}
+.input-row textarea {
+  flex: 1; min-height: 24px; max-height: 120px;
+  resize: none; font-size: 13px; line-height: 1.5; color: var(--ink-0);
+}
+.input-row textarea::placeholder { color: var(--ink-3); }
+.input-actions { display: flex; gap: 6px; }
+.btn-ghost {
+  height: 32px; padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12px; font-weight: 500;
+  color: var(--ink-1);
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+}
+.btn-ghost:hover { background: var(--bg-2); color: var(--ink-0); }
+.btn-primary {
+  height: 32px; padding: 0 14px;
+  border-radius: 8px;
+  font-size: 12px; font-weight: 600;
+  background: linear-gradient(180deg, var(--brand) 0%, var(--brand-dim) 100%);
+  color: #faf6ed;
+  display: inline-flex; align-items: center; gap: 6px;
+  box-shadow: 0 2px 8px rgba(199, 95, 60, 0.25), inset 0 1px 0 rgba(255, 240, 220, 0.2);
+}
+.btn-primary:hover { box-shadow: 0 4px 16px rgba(199, 95, 60, 0.30), inset 0 1px 0 rgba(255, 240, 220, 0.2); }
+.btn-primary:disabled, .btn-primary.is-locked {
+  background: var(--bg-3);
+  color: var(--ink-3);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.input-hint {
+  font-size: 10px;
+  color: var(--ink-3);
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 4px;
+}
+.input-hint kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--ink-1);
+}
+
+/* ═════════ 设计预览横幅 (右下角) ═════════ */
+.preview-banner {
+  position: fixed;
+  bottom: 16px; right: 16px;
+  z-index: 100;
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 14px;
+  background: rgba(255, 253, 248, 0.95);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-size: 11px; font-weight: 500;
+  color: var(--ink-1);
+  box-shadow: 0 4px 16px rgba(101, 78, 50, 0.10);
+}
+.preview-banner strong { color: var(--brand); font-weight: 600; }
+
+/* ═════════ 响应式 (mockup 强制桌面) ═════════ */
+@media (max-width: 480px) {
+  .stage-grid { grid-template-columns: 1fr; }
+  .route-bar { flex-direction: column; align-items: stretch; }
+  .topbar-center { display: none; }
+  .workspace { padding: 16px 16px 280px; }
+}
+</style>
+</head>
+<body>
+
+<!-- 设计预览横幅 -->
+<div class="preview-banner">
+  <span style="color: var(--brand);">●</span>
+  <strong>v4 设计预览</strong> · 黄白暖色调
+</div>
+
+<!-- 顶栏 -->
+<header class="topbar">
+  <a class="brand" href="#">
+    <span class="brand-mark">盾</span>
+    <span class="brand-text">
+      <strong>钱盾</strong>
+      <small>ETF 观察池圆桌</small>
+    </span>
+  </a>
+
+  <div class="topbar-center">
+    <div class="status-cluster">
+      <span class="status-dot"></span>
+      <span>实时 · SSE 已连接</span>
+    </div>
+    <div class="session-id">
+      <span style="color: var(--ink-3);">会话</span>
+      <strong>9f3a7c2b</strong>
+    </div>
+    <div class="cost-pill">
+      今日消耗 <strong>¥0.1247</strong>
+    </div>
+  </div>
+
+  <div class="topbar-actions">
+    <button class="icon-btn" title="审计" aria-label="审计">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+    </button>
+    <button class="icon-btn" title="记忆" aria-label="记忆">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12c0 4.97-4.03 9-9 9-1.74 0-3.36-.49-4.74-1.34L3 21l1.34-4.26A8.96 8.96 0 0 1 3 12c0-4.97 4.03-9 9-9s9 4.03 9 9z"/></svg>
+    </button>
+    <button class="icon-btn" title="日志" aria-label="日志">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>
+    </button>
+    <div class="divider-v"></div>
+    <button class="icon-btn" title="设置" aria-label="设置">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- Tab 导航 -->
+<nav class="tab-nav">
+  <a class="tab-link is-active" href="#">圆桌 <span class="tab-num">5</span></a>
+  <a class="tab-link" href="#">账户 <span class="tab-num">2</span></a>
+  <a class="tab-link" href="#">风控</a>
+  <a class="tab-link" href="#">数据</a>
+  <a class="tab-link" href="#">复盘</a>
+</nav>
+
+<!-- 主区 -->
+<main class="workspace">
+
+  <!-- 路线判定 + 5步进度 -->
+  <section class="route-bar">
+    <div class="route-summary">
+      <div class="route-icon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+      </div>
+      <div class="route-info">
+        <span class="eyebrow">路线判定</span>
+        <strong>市场热点分析</strong>
+        <small>2026-07-30 · 已识别 5 个数据源 · 估算 3 分钟 · 中等风险</small>
+      </div>
+    </div>
+
+    <div class="phase-track">
+      <div class="phase-step is-done">
+        <span class="num">✓</span><span>上下文</span>
+      </div>
+      <span class="phase-arrow">→</span>
+      <div class="phase-step is-active">
+        <span class="num">02</span><span>数据</span>
+      </div>
+      <span class="phase-arrow">→</span>
+      <div class="phase-step">
+        <span class="num">03</span><span>圆桌</span>
+      </div>
+      <span class="phase-arrow">→</span>
+      <div class="phase-step">
+        <span class="num">04</span><span>风控</span>
+      </div>
+      <span class="phase-arrow">→</span>
+      <div class="phase-step">
+        <span class="num">05</span><span>裁定</span>
+      </div>
+    </div>
+
+    <div class="route-timer">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <span><strong>01:42</strong> / 03:00</span>
+    </div>
+  </section>
+
+  <!-- 实时状态条 -->
+  <div class="live-status-bar">
+    <div class="live-status-icon">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6m11-11h-6m-6 0H1"/></svg>
+    </div>
+    <div class="live-status-text">
+      <strong>市场分析席正在发言</strong>
+      <small>采集 187 / 312 条数据 · 6 个 ETF 候选 · SSE 实时推流中</small>
+    </div>
+    <div class="live-status-progress">
+      <span>60%</span>
+      <div class="live-progress-bar"><div class="live-progress-bar-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- 主舞台: 证据 + 圆桌 -->
+  <div class="stage-grid">
+
+    <!-- 左: 证据看板 -->
+    <aside class="evidence-section">
+      <div class="glass">
+        <header class="glass-header">
+          <div>
+            <div class="eyebrow">证据看板</div>
+            <h3>市场快照</h3>
+          </div>
+          <span class="live-badge"><span class="dot"></span>实时</span>
+        </header>
+        <div class="glass-body">
+          <div class="metric-grid">
+            <div class="metric-card featured">
+              <div class="metric-label">
+                <span>上证指数</span>
+                <span class="metric-delta up">+1.24%</span>
+              </div>
+              <div class="metric-value">3,427.86</div>
+              <div class="metric-spark">
+                <svg width="100%" height="100%" viewBox="0 0 200 28" preserveAspectRatio="none">
+                  <defs>
+                    <linearGradient id="spark1" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#c75f3c" stop-opacity="0.32"/>
+                      <stop offset="100%" stop-color="#c75f3c" stop-opacity="0"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M0,20 L20,18 L40,22 L60,16 L80,14 L100,17 L120,10 L140,12 L160,8 L180,5 L200,3" fill="none" stroke="#c75f3c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M0,20 L20,18 L40,22 L60,16 L80,14 L100,17 L120,10 L140,12 L160,8 L180,5 L200,3 L200,28 L0,28 Z" fill="url(#spark1)"/>
+                </svg>
+              </div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label"><span>涨停家数</span></div>
+              <div class="metric-value">47 <span style="font-size: 12px; color: var(--ink-2); font-weight: 500;">只</span></div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label"><span>主力净流入</span></div>
+              <div class="metric-value" style="color: var(--green);">+128<span style="font-size: 12px; color: var(--ink-2); font-weight: 500;">亿</span></div>
+            </div>
+          </div>
+
+          <div class="section-label">Top 板块</div>
+          <div class="sector-list">
+            <div class="sector-row">
+              <span class="sector-name">半导体</span>
+              <div class="sector-bar"><div class="sector-bar-fill" style="width: 92%"></div></div>
+              <span class="sector-pct up">+3.42%</span>
+            </div>
+            <div class="sector-row">
+              <span class="sector-name">新能源</span>
+              <div class="sector-bar"><div class="sector-bar-fill" style="width: 68%"></div></div>
+              <span class="sector-pct up">+2.18%</span>
+            </div>
+            <div class="sector-row">
+              <span class="sector-name">医药</span>
+              <div class="sector-bar"><div class="sector-bar-fill" style="width: 45%"></div></div>
+              <span class="sector-pct up">+1.34%</span>
+            </div>
+            <div class="sector-row">
+              <span class="sector-name">银行</span>
+              <div class="sector-bar"><div class="sector-bar-fill down" style="width: 22%;"></div></div>
+              <span class="sector-pct down">-0.62%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass">
+        <header class="glass-header">
+          <div>
+            <div class="eyebrow">数据源健康</div>
+            <h3>供应商覆盖</h3>
+          </div>
+        </header>
+        <div class="glass-body">
+          <div class="coverage-card">
+            <div class="coverage-info">
+              <div class="coverage-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+              </div>
+              <div class="coverage-text">
+                <strong>实时数据可用</strong>
+                <small>5/6 供应商在线 · 1 个延迟</small>
+              </div>
+            </div>
+            <div class="coverage-score">92<small>/100</small></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右: 圆桌视图 -->
+    <article class="glass roundtable-card">
+      <header class="glass-header">
+        <div>
+          <div class="eyebrow">圆桌会议</div>
+          <h3>席位发言 <span style="color: var(--brand); font-family: var(--font-mono); font-weight: 500;">· 6/8 参与</span></h3>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2);">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span style="font-family: var(--font-mono);">01:42</span>
+        </div>
+      </header>
+
+      <div class="roundtable-stage">
+        <div class="table-core">
+          <span class="core-eyebrow">议题</span>
+          <span class="core-title">今日市场热点 ETF</span>
+          <span class="core-meta">roundtable 03/05</span>
+          <span class="core-status">
+            <span class="dot"></span>进行中
+          </span>
+        </div>
+
+        <div class="seat seat-1 is-active" data-role="analysis">
+          <div class="seat-avatar">A</div>
+          <span class="seat-name">市场分析</span>
+          <span class="seat-role-tag">分析</span>
+        </div>
+
+        <div class="seat seat-2" data-role="host">
+          <div class="seat-avatar">H</div>
+          <span class="seat-name">主持人</span>
+          <span class="seat-role-tag">主持</span>
+        </div>
+
+        <div class="seat seat-3 is-done" data-role="event">
+          <div class="seat-avatar">E</div>
+          <span class="seat-name">事件</span>
+          <span class="seat-role-tag">事件</span>
+        </div>
+
+        <div class="seat seat-4" data-role="verdict">
+          <div class="seat-avatar">V</div>
+          <span class="seat-name">裁定</span>
+          <span class="seat-role-tag">裁定</span>
+        </div>
+
+        <div class="seat seat-5" data-role="risk">
+          <div class="seat-avatar">R</div>
+          <span class="seat-name">风控</span>
+          <span class="seat-role-tag">风控</span>
+        </div>
+
+        <div class="seat seat-6 is-done" data-role="market">
+          <div class="seat-avatar">M</div>
+          <span class="seat-name">行情</span>
+          <span class="seat-role-tag">行情</span>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <!-- 发言流 -->
+  <section class="glass discussion-section">
+    <header class="glass-header">
+      <div>
+        <div class="eyebrow">圆桌讨论</div>
+        <h3>实时发言 <span style="color: var(--ink-2); font-family: var(--font-mono); font-weight: 500;">· 8 条</span></h3>
+      </div>
+      <div style="display: flex; gap: 6px;">
+        <button class="chip" style="font-size: 11px;">只看风险 <span class="chip-cost">2</span></button>
+        <button class="chip" style="font-size: 11px;">只看裁定</button>
+      </div>
+    </header>
+
+    <div class="speech-list">
+      <div class="speech">
+        <div class="speech-avatar" data-role="host">H</div>
+        <div class="speech-body">
+          <div class="speech-head">
+            <span class="speech-name">主持人</span>
+            <span class="speech-role">HOST</span>
+            <span class="speech-time">01:18</span>
+          </div>
+          <div class="speech-content">
+            各位，今天盘后任务是 <strong>扫描 ETF 板块热点</strong>。我会先让行情席汇报指数和涨停结构，市场分析席做板块归因，风控席评估集中度，最后由裁定席出 ETF 推荐。
+          </div>
+        </div>
+      </div>
+
+      <div class="speech">
+        <div class="speech-avatar" data-role="market">M</div>
+        <div class="speech-body">
+          <div class="speech-head">
+            <span class="speech-name">行情席</span>
+            <span class="speech-role">MARKET</span>
+            <span class="speech-time">01:24</span>
+            <span class="speech-confidence">
+              <span>置信</span>
+              <div class="confidence-bar"><div class="confidence-bar-fill" style="width: 88%"></div></div>
+              <span style="color: var(--brand);">0.88</span>
+            </span>
+          </div>
+          <div class="speech-content">
+            上证 <span class="up">+1.24%</span> 收 3,427.86，<strong>成交 8,142 亿</strong>。涨停 47 只集中在半导体（17）、新能源（11）、医药（8）。跌停 6 只。领涨：北方华创 +10%、中芯国际 +8.4%。
+            <span class="ev-ref">ev_001</span><span class="ev-ref">ev_002</span>
+          </div>
+          <div class="speech-actions">
+            <span class="speech-action">展开 ▾</span>
+            <span class="speech-action">引用</span>
+            <span class="speech-action">展开证据</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="speech">
+        <div class="speech-avatar" data-role="event">E</div>
+        <div class="speech-body">
+          <div class="speech-head">
+            <span class="speech-name">事件席</span>
+            <span class="speech-role">EVENT</span>
+            <span class="speech-time">01:31</span>
+          </div>
+          <div class="speech-content">
+            三条驱动事件：① <strong>国务院半导体扶持政策</strong>（昨盘后）② <strong>美联储 9 月降息预期上调至 65%</strong> ③ 苹果产业链 Q3 备货超预期。
+            <span class="ev-ref">ev_007</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="speech active">
+        <div class="speech-avatar" data-role="analysis">A</div>
+        <div class="speech-body">
+          <div class="speech-head">
+            <span class="speech-name">市场分析席</span>
+            <span class="speech-role">ANALYSIS</span>
+            <span class="speech-time">01:42</span>
+            <span class="speech-confidence">
+              <span>置信</span>
+              <div class="confidence-bar"><div class="confidence-bar-fill" style="width: 76%; background: var(--amber);"></div></div>
+              <span style="color: var(--amber);">0.76</span>
+            </span>
+          </div>
+          <div class="speech-content">
+            归因到板块：<strong>半导体</strong>贡献 +0.62%（最大），新能源 +0.31%，医药 +0.18%。但需注意半导体板块<span class="warn">短期超买</span>，RSI 已达 78，估值分位 92%。建议<strong>重点跟踪但谨慎追高</strong>。
+          </div>
+        </div>
+      </div>
+
+      <div class="speech-typing">
+        <div class="speech-avatar" data-role="risk" style="width: 24px; height: 24px; font-size: 10px;">R</div>
+        <div class="typing-indicator">
+          <span class="typing-dot"></span>
+          <span class="typing-dot"></span>
+          <span class="typing-dot"></span>
+        </div>
+        <div class="typing-text"><strong>风控席</strong> 正在评估组合集中度…</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 裁定结果 -->
+  <article class="verdict-card">
+    <header class="verdict-header">
+      <div class="verdict-head-left">
+        <div class="verdict-icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        </div>
+        <div class="verdict-title">
+          <strong>裁定结果 (中间态)</strong>
+          <small>等风控席复核后更新</small>
+        </div>
+      </div>
+      <div class="verdict-head-right">
+        <span class="verdict-score">7.8<small>/10</small></span>
+        <button class="expand-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="verdict-tags">
+      <span class="verdict-tag green"><span class="tag-dot"></span>半导体 ETF (159813)</span>
+      <span class="verdict-tag amber"><span class="tag-dot"></span>RSI 超买警示</span>
+      <span class="verdict-tag">持仓上限 8%</span>
+      <span class="verdict-tag">回撤熔断 -5%</span>
+    </div>
+  </article>
+
+</main>
+
+<!-- 输入栏 -->
+<footer class="input-bar">
+  <div class="input-bar-inner">
+
+    <div class="cost-guard">
+      <label class="toggle">
+        <input type="checkbox" checked>
+        <span class="toggle-track"><span class="toggle-knob"></span></span>
+        <span class="toggle-label">
+          <strong>允许真实采集 (Live Mode)</strong>
+          <small>已解锁 · 正式分析会调用供应商和 LLM</small>
+        </span>
+      </label>
+
+      <div class="quick-actions">
+        <button class="chip">热门 ETF <span class="chip-cost">¥0.5</span></button>
+        <button class="chip">今日热点 <span class="chip-cost">¥0.05</span></button>
+        <button class="chip">板块扫描 <span class="chip-cost">¥0.1</span></button>
+        <button class="chip">数据健康 <span class="chip-cost is-free">¥0</span></button>
+      </div>
+    </div>
+
+    <div class="input-row">
+      <textarea placeholder="输入问题, 启动圆桌会议... (按 / 聚焦)">分析今天半导体板块的持续性</textarea>
+      <div class="input-actions">
+        <button class="btn-ghost">预检</button>
+        <button class="btn-primary">
+          发送
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="input-hint">
+      <span><kbd>Enter</kbd> 发送</span>
+      <span><kbd>Shift</kbd>+<kbd>Enter</kbd> 换行</span>
+      <span><kbd>/</kbd> 聚焦输入</span>
+      <span><kbd>Esc</kbd> 关闭抽屉</span>
+      <span style="margin-left: auto; color: var(--ink-2);">成本: deepseek-chat · 本次预估 ¥0.15</span>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

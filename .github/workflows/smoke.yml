@@ -1,0 +1,41 @@
+name: Smoke E2E
+
+on:
+  schedule:
+    - cron: '0 14 * * 1-5'  # 每个交易日收盘后 22:00 北京时间 (UTC+8)
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # 用 ${{ github.run_id }} 拿到一个本次 run 内唯一的 token，
+      # 不依赖 shell expansion（在 env: 块里 $(...) 不会被展开）
+      ATA_WEB_AUTH_TOKEN: smoke-token-ci-${{ github.run_id }}
+      ATA_RESULTS_DIR: ${{ github.workspace }}/.smoke_ata/results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install -U pip
+          pip install -e ".[dev,data,autogen]"
+      - name: Build cache (one-time data prep)
+        run: |
+          python -m advanced_trading_agent.data_agent.build_cache --date "$(date -u +%F)" || \
+            echo "::warning::build_cache failed, smoke will run with empty cache"
+      - name: Run smoke
+        run: |
+          chmod +x scripts/smoke.sh
+          bash scripts/smoke.sh
+      - name: Upload smoke log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-log
+          path: .smoke_ata/
+          retention-days: 7

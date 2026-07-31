@@ -16,6 +16,7 @@ System Agent — 组长与裁判
 借鉴 TradingAgents' portfolio_manager.py 的裁定模式,
 但硬风控由代码执行, LLM 不可覆盖。
 """
+
 from __future__ import annotations
 
 import logging
@@ -47,7 +48,8 @@ logger = logging.getLogger(__name__)
 _DECISION_RANK = {
     DecisionType.REJECT: 0,
     DecisionType.WATCH: 1,
-    DecisionType.RECOMMEND: 2,
+    DecisionType.NEUTRAL: 2,  # v2 新增（ADR-0011 §决策 2）— NEUTRAL 在 WATCH 之上
+    DecisionType.RECOMMEND: 3,
 }
 
 
@@ -131,25 +133,38 @@ def _build_system_rubric(
 
     market_score = 0
     if market_rpt:
-        if market_rpt.market_state in ("冰点", "高潮") or market_rpt.capital_confirmation in ("资金背离", "资金不足"):
+        if market_rpt.market_state in (
+            "冰点",
+            "高潮",
+        ) or market_rpt.capital_confirmation in ("资金背离", "资金不足"):
             market_score = 1 if market_rpt.position_cap > 0 else 0
-            objections.append(f"市场/资金约束: {market_rpt.market_state}, {market_rpt.capital_confirmation}")
+            objections.append(
+                f"市场/资金约束: {market_rpt.market_state}, {market_rpt.capital_confirmation}"
+            )
         else:
             market_score = 2
-            support.append(f"市场环境可交易: {market_rpt.market_state}, {market_rpt.capital_confirmation}")
+            support.append(
+                f"市场环境可交易: {market_rpt.market_state}, {market_rpt.capital_confirmation}"
+            )
     else:
         objections.append("缺少市场报告")
 
     event_score = 0
     if event_rpt:
-        if event_rpt.direction == "利好" and event_rpt.chain_quality == "direct" and event_rpt.confidence >= 0.6:
+        if (
+            event_rpt.direction == "利好"
+            and event_rpt.chain_quality == "direct"
+            and event_rpt.confidence >= 0.6
+        ):
             event_score = 2
             support.append(f"事件链条直接且偏利好: {event_rpt.event_type}")
         elif event_rpt.direction == "利好" and event_rpt.chain_quality != "weak":
             event_score = 1
             objections.append("事件存在但置信度/链条强度不足")
         else:
-            objections.append(f"事件不支持推荐: {event_rpt.direction}/{event_rpt.chain_quality}")
+            objections.append(
+                f"事件不支持推荐: {event_rpt.direction}/{event_rpt.chain_quality}"
+            )
     else:
         objections.append("缺少事件报告")
 
@@ -201,10 +216,7 @@ def _build_system_rubric(
     ):
         risk_score = 0
         forced_downgrades.extend(
-            risk1_reasons
-            + risk2.get("reasons", [])
-            + overlay_reasons
-            + risk3_reasons
+            risk1_reasons + risk2.get("reasons", []) + overlay_reasons + risk3_reasons
             or ["硬风控否决"]
         )
     elif (
@@ -215,10 +227,7 @@ def _build_system_rubric(
     ):
         risk_score = 1
         forced_downgrades.extend(
-            risk1_reasons
-            + risk2.get("reasons", [])
-            + risk3_reasons
-            + overlay_reasons
+            risk1_reasons + risk2.get("reasons", []) + risk3_reasons + overlay_reasons
         )
 
     if soft_assessment.signal in (SignalType.AVOID, SignalType.SELL):
@@ -233,7 +242,14 @@ def _build_system_rubric(
     if round2_final_pressure == "downgrade":
         forced_downgrades.append("Round 2 Moderator 要求降级")
 
-    total_score = market_score + event_score + analysis_score + backtest_score + memory_score + risk_score
+    total_score = (
+        market_score
+        + event_score
+        + analysis_score
+        + backtest_score
+        + memory_score
+        + risk_score
+    )
     if risk_score == 0:
         recommendation_floor = DecisionType.REJECT
     elif total_score >= 9 and not forced_downgrades:
@@ -265,13 +281,21 @@ def _enforce_rubric_floor(decision: SystemDecision, rubric: SystemRubric) -> boo
     decision.decision = rubric.recommendation_floor
     if rubric.recommendation_floor == DecisionType.REJECT:
         decision.position = 0
-        decision.risk_verdict = RiskVerdict.SOFT_VETO if rubric.risk_score > 0 else RiskVerdict.HARD_VETO
+        decision.risk_verdict = (
+            RiskVerdict.SOFT_VETO if rubric.risk_score > 0 else RiskVerdict.HARD_VETO
+        )
     elif rubric.recommendation_floor == DecisionType.WATCH:
         decision.position = 0
 
-    reason = f"结构化rubric限制: {original.value} 降级为 {rubric.recommendation_floor.value}"
+    reason = (
+        f"结构化rubric限制: {original.value} 降级为 {rubric.recommendation_floor.value}"
+    )
     decision.reasons = [reason, *decision.reasons]
-    decision.objections = [*decision.objections, *rubric.objections, *rubric.forced_downgrades]
+    decision.objections = [
+        *decision.objections,
+        *rubric.objections,
+        *rubric.forced_downgrades,
+    ]
     decision.risk_details = [*decision.risk_details, *rubric.forced_downgrades]
     return True
 
@@ -294,7 +318,9 @@ def _hard_veto_reasons(*checks: dict[str, Any]) -> list[str]:
 # ============================================================
 
 
-def _collect_risk_inputs(state: dict[str, Any], ticker: str, llm: LLMClient) -> RiskInputs:
+def _collect_risk_inputs(
+    state: dict[str, Any], ticker: str, llm: LLMClient
+) -> RiskInputs:
     """Build the :class:`RiskInputs` bundle for the final decision.
 
     Runs :class:`HardRiskController.check_all` (position overlay) and
@@ -325,12 +351,16 @@ def _collect_risk_inputs(state: dict[str, Any], ticker: str, llm: LLMClient) -> 
 
     soft_assessment = SoftRiskController().assess_all(
         holding_days=tier1_risk.get("holding_days", soft_state.get("holding_days", 0)),
-        current_return=tier1_risk.get("current_return", soft_state.get("current_return", 0)),
+        current_return=tier1_risk.get(
+            "current_return", soft_state.get("current_return", 0)
+        ),
         portfolio_drawdown=tier1_risk.get(
             "portfolio_drawdown",
             soft_state.get("portfolio_drawdown", 0),
         ),
-        half_life_days=tier1_risk.get("half_life_days", soft_state.get("half_life_days")),
+        half_life_days=tier1_risk.get(
+            "half_life_days", soft_state.get("half_life_days")
+        ),
         invalid_conditions=tier1_risk.get(
             "invalid_conditions",
             soft_state.get("invalid_conditions"),
@@ -405,9 +435,7 @@ def _format_round2_context(state: dict[str, Any]) -> Round2Context:
             parts.append(table_summary)
         for rec in contradiction_records:
             if rec.get("id") in unresolved_ids:
-                parts.append(
-                    f"  - 未解决 [{rec['id']}]: {rec.get('description', '')}"
-                )
+                parts.append(f"  - 未解决 [{rec['id']}]: {rec.get('description', '')}")
         if not moderator.get("converged", True):
             parts.append("  - Round 2 辩论未收敛")
         has_conflicts = bool(unresolved_ids) or not moderator.get("converged", True)
@@ -448,12 +476,12 @@ def _build_final_decision_prompt(
 {agent_summary}
 
 ## Round 2 争议
-{round2_ctx.summary or '无明显矛盾'}
+{round2_ctx.summary or "无明显矛盾"}
 
 ## Round 2 元数据
-provider={round2_ctx.provider or 'none'}
+provider={round2_ctx.provider or "none"}
 final_pressure={round2_ctx.final_pressure}
-fallback_reason={round2_ctx.fallback_reason or 'none'}
+fallback_reason={round2_ctx.fallback_reason or "none"}
 
 ## Round 2 圆桌要求
 如果圆桌仍存在未消除分歧, 最终裁定必须降级或写入反对意见。
@@ -770,7 +798,10 @@ def create_system_agent(llm: LLMClient):
 
         risks = _collect_risk_inputs(state, ticker, llm)
         agent_summary = _format_agent_summary(
-            market_rpt, event_rpt, analysis_rpt, backtest_rpt,
+            market_rpt,
+            event_rpt,
+            analysis_rpt,
+            backtest_rpt,
         )
         round2_ctx = _format_round2_context(state)
 
@@ -820,8 +851,12 @@ def create_system_agent(llm: LLMClient):
 
         # ---- Phase 4: assemble audit envelope ----------------------------
         evidence, warnings = _build_final_evidence(
-            decision, rubric, risks, round2_ctx,
-            is_veto=is_veto, rubric_downgraded=rubric_downgraded,
+            decision,
+            rubric,
+            risks,
+            round2_ctx,
+            is_veto=is_veto,
+            rubric_downgraded=rubric_downgraded,
         )
         return build_node_audit_update(
             sender="System Final Decision",
@@ -848,4 +883,8 @@ def create_system_agent(llm: LLMClient):
             ),
         )
 
-    return {"init": init_node, "round2_judge": round2_judge_node, "final": final_decision_node}
+    return {
+        "init": init_node,
+        "round2_judge": round2_judge_node,
+        "final": final_decision_node,
+    }

@@ -36,9 +36,11 @@ dev = [
 # 免费数据源
 akshare = ["akshare>=1.14.0"]
 baostock = ["baostock>=0.8.9"]
+tushare = ["tushare>=1.4.0"]
 data = [
     "akshare>=1.14.0",
     "baostock>=0.8.9",
+    "tushare>=1.4.0",
 ]
 # LLM 供应商
 anthropic = ["anthropic>=0.84.0", "langchain-anthropic>=1.0.0"]
@@ -54,7 +56,8 @@ include = ["advanced_trading_agent*"]
 [project.scripts]
 build-cache = "advanced_trading_agent.data_agent.build_cache:main"
 dataagent = "advanced_trading_agent.data_agent.cli:main"
-trading-agent = "advanced_trading_agent.main:main"
+# NOTE: `trading-agent` script removed 2026-07-31 — CLI/REPL 入口已删除,
+# 所有用户场景走 web console (见 docs/research/launch-readiness-2026-07-31.md § 12).
 console = "advanced_trading_agent.web.console:main"
 
 [tool.setuptools.package-data]
@@ -62,6 +65,7 @@ console = "advanced_trading_agent.web.console:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers"
 markers = [
     "live: requires live API keys",
@@ -69,3 +73,12 @@ markers = [
     "e2e: end-to-end test",
     "slow: slow test",
 ]
+
+# tests/fixtures/ 是数据 fixture（JSON 格式），不是代码。
+# ruff format 默认对 .json 用 JSON5/JSONC（带尾逗号）会破坏标准 JSON，
+# 所以把 fixtures 整体从 ruff 工具链排除。
+[tool.ruff]
+extend-exclude = ["tests/fixtures", "*.json"]
+
+[tool.ruff.format]
+exclude = ["tests/fixtures", "*.json"]

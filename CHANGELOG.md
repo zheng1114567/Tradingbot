@@ -1,0 +1,171 @@
+# Changelog
+
+本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
+仓库规约见 [AGENTS.md § 6 必守工程实践](./AGENTS.md)。
+
+## [Unreleased]
+
+### Added
+- **feat(decision): SystemDecision 加 NEUTRAL 枚举（数据不足语义）**（P0 prefactor，issue 0001，ADR-0011 + ADR-0008 v2 V3 规则 18-20 + ADR-0009 v2 决策 6）
+  - `DecisionType` 加 `NEUTRAL` 枚举值（rank=2，RECOMMEND=3, WATCH=1, REJECT=0；NEUTRAL 在 WATCH 之上给用户更强的"不要交易"提示）
+  - `SystemDecision` 字段加 `neutral_sources: list[str]` + `data_dimensions_degraded: list[str]`（`default_factory=list` 隔离，跨实例不共享）
+  - `system_agent._DECISION_RANK` 加 `NEUTRAL: 2`，`RECOMMEND` rank 2 → 3
+  - `config.py` 加 `roundtable_config.roundtable_neutral_priority=True` + `neutral_skip_attribution=True` + `strategy_rules.rubric_thresholds.neutral_floor=0`
+  - `specs.py` system Agent spec `output_contract` 加 NEUTRAL 行为约束（reasoning 必写 data_status 来源 + position=None + alpha_source=[]）
+  - `specs.py` memory Agent spec `output_contract` 加 NEUTRAL 跳过 signal_attribution
+  - 新增 `tests/test_neutral_decision_path.py`（11 个测试，3 类：rank/fields、position=None、config flags）
+  - 新增 `tests/fixtures/roundtable_neutral_prefactor.json`（最小 NEUTRAL 决策数据形状）
+  - ADR-0008 v2 / ADR-0009 v2 / ADR-0011 状态"草案"→"接受" + 实施状态"P0 已落地 2026-08-01"
+  - **retro-compat**：所有现有测试（701 个）通过，NEUTRAL 是新枚举值不破坏历史 JSONL 读取
+  - **P0 边界**：仅 schema / spec / config 准备，未实现 `vote_aggregator.aggregate_with_neutral_check` 与 `memory_agent` skip_attribution 早返（这两块属于 issue 0005 S4）
+
+### Changed
+- **docs: AGENTS.md §4 / §8 改写为 Windows + macOS / Linux 双平台命令表**（v1.0 → v1.1）
+  - §4 必做测试：`bash` 代码块替换为 PowerShell / bash 双列命令表；e2e 烟测改用 `scripts\smoke.ps1`（PowerShell）与 `scripts\smoke.sh`（bash）
+  - §8 常用命令：所有命令拆为 Windows (PowerShell) / macOS · Linux (bash) 两列；启动 web 时明确先激活 venv
+  - 新增 §8.1 Windows 特别注意：venv 优先级、ExecutionPolicy、`pwsh` vs `powershell`、Tee-Object 日志写法
+  - §11 版本号 v1.0 → v1.1
+- **lint: ruff check 通过**（45 → 0 errors）
+  - 38 个 F401 / F841 / E / W 类由 `ruff check . --fix` 自动修复
+  - 6 个 F841 手动清理：`tests/test_workflow.py:112,120` 删除未用 `wf = create_workflow()`；`tests/test_market_hotspot_e2e.py:48,56` 删除未用 `last_event_at`；`tests/test_market_hotspot_autogen.py:75,82` 删除未用 `captured` / `started_at`；`tests/test_system_agent_helpers.py:367` 删除未用 `rubric = _format_round2_context({})`
+- **docs: harness/AGENT_CONTEXT.md §5 同步改写为双平台命令表**
+  - 与 AGENTS.md v1.1 对齐：启动 / 测试 / lint / curl / 烟测全部 PowerShell + bash 双列
+  - PowerShell 用 `irm`（`Invoke-RestMethod`）替代 `curl`
+  - §6 新增「2026-07-31 · lint + 烟测收尾」条目；§9 P2 ruff 错标记 ✅ 完成；最后更新时间注明
+- **docs: README.md 全面对齐双平台命令**
+  - 顶部 AUTH_TOKEN 安全提示：PowerShell 块生成 32 字节 token（兼容 PS 5.1，不依赖 `[Convert]::ToHexString`），bash 块保留 `openssl rand -hex 32`
+  - 「快速开始」加 venv 创建/激活步骤：Windows `python -m venv .venv` + `$env:Path = ".\.venv\Scripts;$env:Path"`；macOS / Linux `python3 -m venv .venv` + `source .venv/bin/activate`
+  - 「安装」改为 6 行双平台表格：克隆 / 进入 / 建 venv / 激活 / 装核心 / 装扩展
+  - 「配置」改为双平台表格：`Copy-Item` vs `cp`
+  - 「运行」拆为 PowerShell / bash 两个独立代码块，并加 venv 未激活会 ImportError 的提醒
+- **fix: .env 修复 provider / model 与 key 不一致**
+  - 根因：`ATA_LLM_PROVIDER=qwen` 但只设了 `DEEPSEEK_API_KEY`，`ATA_LLM_MODEL` 未设走默认 `qwen-flash`
+  - 修复：`ATA_LLM_PROVIDER=deepseek`、`ATA_LLM_MODEL=deepseek-chat`、`ATA_DEEP_THINK_LLM=deepseek-chat`、`ATA_QUICK_THINK_LLM=deepseek-chat`；`# DASHSCOPE_API_KEY=` 留切回 qwen 的提示
+  - 影响：web console 调 LLM 终于通了（之前是「no apikey」→ SSE error → 「运行异常 / 错误：查看下方裁定区」）
+- **feat: market_hotspot 圆桌 4 → 5 圆桌（加 Event_Agent 显式吃新闻/事件）**
+  - 之前 4 个 specialist: Market_Agent / Analysis_Agent / Auditor_Agent / Risk_Agent
+  - 加 Event_Agent: 专门看 `local_cache/sector_news/<date>/*.json` + `local_cache/news/<date>/*.json`，从「新闻驱动」角度评估板块轮动
+  - 新增 `_load_news_context(trade_date)` helper，5 板块 + 5 个股新闻注入 system_message
+  - `_SPEAKER_REMAP` / `MARKET_HOTSPOT_TEAM_SIZE` 同步: 4 → 5
+  - `RoundtableAgentOutput.agent: Literal["Market", "Event", "Analysis", "Risk"]` schema 之前已预留 Event，**只缺接线**——本次补上
+  - 测试更新: `_fake_stream` 加 Event_Agent 事件；断言 5 agents 都发话
+- **fix: `_build_agents` `change_pct` 字段 None 触发 `NoneType.__format__`**
+  - 之前 `g.get('change_pct', 0):+.1f%` 在 value 是 None 时不会触发 default 0，崩溃
+  - 修复: `(g.get('change_pct') or 0):+.1f%` 显式 None → 0 fallback
+  - 影响: 之前 round 在 2026-07-15 数据下巧合不崩，今天 2026-07-31 有 ticker `change_pct=None` 暴露了 bug
+- **feat: ETF 候选池注入真数字 (Risk Agent 硬风控落地)**
+  - 新增 `_load_etf_spot_map(trade_date)` 读 `local_cache/etf/etf_spot_<date>.json` 建 `code → spot` 索引
+  - `_build_etf_pool_context` 加 2 列: 成交额(万) / 折溢价(%)，数字来自 etf_spot 真数据
+  - Risk_Agent 之前输出「流动性 ≥ 500 万元/日 **未核实**」——现在拿到数字直接做表判断
+  - 没数据的 fallback: 显示 "成交 -" / "折溢 -" (不静默, 不崩)
+  - `tests/test_etf_spot_enrichment.py`: 7 个用例覆盖 happy path / 缺数据 / null 字段 / 旧 format
+  - 实测: Risk Agent 表格化输出 159852.SZ 成交 13.8亿 / 588790.SH 3.5亿 + 折溢价 +0.00% / +0.01% → 两条候选都 ✅ 通过
+
+### Added
+- **scripts/smoke.{ps1,sh} 启动前端口预清**
+  - `smoke.ps1`：用 `Get-NetTCPConnection` 找占用 `$Port` 的 PID，`Stop-Process -Force` 杀掉再启动
+  - `smoke.sh`：用 `lsof -ti:$PORT`（或 `fuser` 兜底）查 PID，`kill -9` 杀掉再启动
+  - 解决 "smoke 跑过一次后端口残留、第二次启动报 `[Errno 10048]`" 的问题
+- **scripts/preflight_check.py** — 启动 web / 跑 e2e 之前先校验 LLM 配置
+  - 查 LLM provider 是否在白名单、所选 provider 对应的 API key env 是否在 .env / 进程环境里
+  - 抓占位符（`your_key_here` / `changeme` / `<...>` 等）、形态校验（key 长度/前缀）
+  - 可选 `--check-llm` 真调一次 LLM 验 key 有效；`--strict` 让 WARN 也算失败
+  - 跨平台：CWD 优先找 `.env`，找不到用脚本所在项目根；进程 env 覆盖 .env（CI 友好）
+  - 退出码：0 通过 / 1 ERROR / 2 --strict 下 WARN
+  - `tests/test_preflight_check.py` 9 个用例：happy path / provider-key 错配 / 占位符 / 未知 provider / strict / env 优先 / 数据目录不可写 / placeholder helper
+- **Web console: LLM 三件套（Provider / Model / API Key）实时自动保存到 localStorage**
+  - 升级前：API key 走 `sessionStorage`（关 tab 即清），只在 `blur` / `change` 触发；Provider / Model 完全不持久化
+  - 升级后：三件套统一走 `localStorage` 跨 tab 持久；`input` 事件 + 250ms debounce 实时保存；右上角「已保存」徽章 1.2s 闪烁反馈
+  - 新增「✕」清空按钮（API key 专用）：清输入 + 删 localStorage + 复位显示
+  - `console.js` 新增 `_autoSaveLlm(inputEl, storageKey, onChange)` 通用 helper + `_debounce` / `_flashSaved` 工具
+  - `base.html` LLM 设置抽屉三个 label 都加 `<em class="saved-flash">已保存</em>`；API Key 行加 `#apiKeyClear` 按钮；hint 文案说明 localStorage + X-LLM-* header 临时覆盖
+  - `app.css` 新增 `.saved-flash` 样式：暖陶色徽章、淡入淡出、`pointer-events: none` 不挡输入
+- **Tushare Pro 数据源**（[ADR-0005](./docs/ADR/0005-tushare-vendor.md)）
+  - 新增 `tushare>=1.4.0` 依赖（`pyproject.toml` 新增 `tushare` extra，加入 `data` extra）
+  - 新增 `TUSHARE_TOKEN` 配置项（`.env.example`）
+  - `data_agent/vendor_router.py` 的 `DataVendor` 枚举加 `TUSHARE`
+  - `data_agent/vendor_throttle.py` 加 tushare 节流（0.4s 最小间隔 / jitter 0.1-0.3）
+  - `data_agent/collector.py` 新增 4 个 vendor 实现：
+    - `get_daily_tushare` — A 股日线（默认前复权，复用 Tushare 复权因子）
+    - `get_etf_universe_tushare` — ETF 基础信息（`fund_basic(market="E")`）
+    - `get_etf_daily_tushare` — ETF 日线（不应用复权）
+    - `get_financial_tushare` — 财务指标快照（`fina_indicator(limit=8)`）
+  - `config.py` 的 `data_vendors` 链：market_data / fundamental_data / etf_data 加 tushare 作为兜底
+  - `tests/test_tushare_collectors.py` — 9 个单测覆盖归一化、复权、单位换算、vendor 注册、env 文档
+- **后端: 风控仪表盘 / KPI 证据网格**（v5 UI 配套）
+  - `GET /api/v1/risk/snapshot` — 综合分（0-100）+ 5 项指标（单票仓位 / 行业集中度 / 估值分位 / 止损线 / 单日最大回撤）+ 阈值
+  - SSE `evidence_kpi` 事件 — 8 KPI 网格（领涨板块 / 涨停家数 / 主力净流入 / 板块新闻 / 北向资金 / 龙虎榜 / 涨跌停比 / 数据覆盖），在 `data_source` 事件之后 emit
+  - `console.py` 新增 `_KPI_DEFS` 与 `_evidence_kpi_from_data_items()` helper
+- **4 Tab UI 升级（v5 暖色风格）**
+  - 账户 Tab：4 个 stat grid（总资产 / 现金 / 累计盈亏 / 持仓委托）+ 现金占比进度条 + 持仓表 + 委托表 + PnL 卡片
+  - 风控 Tab：4 项硬风控阈值 stat grid（单票 / 行业 / 总仓位 / 现金占比）+ 流动性 + 冲击成本 + 数据源健康表 + 硬风控不可覆盖说明
+  - 数据 Tab：保持实时扫描（SSE）+ 数据源健康表
+  - 复盘 Tab：决策卡片（红/绿/黄左边框按 推荐/拒绝/观察 区分）+ 近期会话表
+  - 新增 ~400 行 v5 CSS（`.v5-stat-grid` / `.v5-table` / `.v5-decision` / `.v5-side` / `.v5-status` / `.v5-meter`）
+  - 8 个 console.js v5 renderer 替换默认 JSON dump
+  - `console.js` `hydrateBody` / `hydrateTab` 通过 `window.__v5.tabRenderers` 路由表按 endpoint 选 renderer
+- **后端: `/api/v1/data/health` 修复** — 之前用 `JSONResponse(content=..., default=str)`，Starlette 的 `JSONResponse.__init__` 不接受 `default` 关键字参数 → 500。改为 `jsonable_encoder(...)` 包装
+- **后端: `loadStatus` envelope 解包** — `console.js` 的 `loadStatus` 之前没解 envelope，导致 `d.llm_provider` 是 undefined。已加 `const d = (env && env.ok && env.data) ? env.data : env;`
+
+
+### Changed
+- **Web UI v5 升级**（暖色升级 + 中密度）
+  - 顶栏：状态/会话/成本三组从左侧移到品牌右侧；新增 4 个顶栏 icon-btn（审计/记忆/日志/设置）+ 主题切换 + 新对话
+  - 圆桌 Tab 改两栏布局：左侧主流程（证据看板 / 圆桌视图 / 对话流 / 裁定 / ETF 推荐），右侧侧栏（风控仪表盘 / 数据源状态）
+  - 证据看板新增 8 KPI 网格（领涨板块 / 涨停家数 / 主力净流入 / 板块新闻 / 北向资金 / 龙虎榜 / 涨跌停比 / 数据覆盖），由后端 `evidence_kpi` SSE 事件驱动
+  - 风控仪表盘：综合分（0-100）+ 5 项指标（单票仓位 / 行业集中度 / 估值分位 / 止损线 / 单日最大回撤），由后端 `GET /api/v1/risk/snapshot` 驱动
+  - 数据源列表：每条供应商一行，含延迟与状态色点；每 5 分钟自动刷新
+  - 圆桌对话气泡：角色色条（moderator=brand / risk=red / evidence=blue）+ 衬线标题 + 证据 ID pill 引用
+  - 底部输入区：Live Mode 切换 + 4 个快捷任务 chip + 主按钮（预检 / 发送）+ 完整快捷键提示（Enter / Shift+Enter / `/` / Esc / r / n）
+  - 移动端断点升级到 768/480 px；KPI 网格 4→2→1 列
+  - 衬线字体 `DM Serif Display` 用于标题（路线判定、裁定、ETF 推荐、对话席位），无衬线 `Outfit` 用于正文，等宽 `JetBrains Mono` 用于数据
+  - 暗色模式完整适配，所有面板/侧栏/KPI 网格都有 `--bg-X` 变量切换
+
+### Added
+- **后端 API**: `GET /api/v1/risk/snapshot` — 综合风险分 + 5 项风控指标，前端 v5 侧栏风控仪表盘使用
+- **SSE 事件**: `evidence_kpi` — 在 `data_source` 事件后 emit，携带 8 KPI 网格数据（领涨板块/涨停家数/主力净流入/板块新闻/北向资金/龙虎榜/涨跌停比/数据覆盖）；后端 helper 在 `web/console.py::_evidence_kpi_from_data_items`
+- **Mockup 设计稿**: `docs/mockups/roundtable-v5.html` — 可在浏览器中打开，用于设计评审与未来回归
+
+### Deprecated
+- （待添加）
+
+### Removed
+- （待添加）
+
+### Fixed
+- 修复 Web console 启动回归：清理风险快照未使用变量，并恢复启动 smoke 覆盖的 `/healthz`、`/readyz`、metrics 和首页路径。
+- 修复记忆会话高频写入时裁剪顺序不稳定、纸面账户合成代码卖出回归、scanner 新闻正文 enrichment 测试域名提前失败，以及 onboarding/API Key 模板标记漂移。
+- 修复 Web console 正式圆桌完成后历史对话未写入记忆抽屉的问题。
+- 修复夜间模式按钮只切换状态但页面没有暗色主题样式的问题。
+- 修复 Windows `scripts/smoke.ps1`：避免覆盖 PowerShell 只读 `$Host` 变量，规范化 `Path`/`PATH` 双键环境，使用仓库内 `data/smoke` 运行目录，并正确校验 `/healthz` HTTP 状态。
+- 修复 pytest 无法收集 `tests/test_hourly_debug_daemon.py` 的问题：显式将仓库根目录加入 pytest `pythonpath`，使顶层 `scripts` 辅助包可导入。
+
+### Security
+- （待添加）
+
+## [0.2.0] - 2026-07-31
+
+### Added
+- **Harness 脚手架**：`harness/` 目录为 AI Agent 与人类开发者共用脚手架
+  - `harness/README.md` — 脚手架说明（与 [AGENTS.md § 3 规约](./AGENTS.md) 对齐）
+  - `harness/contracts/agent_spec.template.py` — `AgentSkillSpec` v2 6 段模板（参考 `src/advanced_trading_agent/agents/specs.py`）
+  - `harness/contracts/prompt_checklist.md` — 16 项 prompt 检查表
+  - `harness/contracts/api_design_checklist.md` — 15 项 API 设计检查表
+  - `harness/workflows/new_agent.md` — 7 步加新 Agent 流程
+  - `harness/workflows/new_endpoint.md` — 5 步加新 API 端点流程
+  - `harness/workflows/new_prompt.md` — 3 步改 / 加新 prompt 流程
+- **工程化文件**
+  - `.pre-commit-config.yaml` — ruff (check + format) + check-yaml + check-toml + detect-private-key + end-of-file-fixer + trailing-whitespace + mixed-line-ending
+  - `.github/PULL_REQUEST_TEMPLATE.md` — PR 4 段模板（为什么 / 改了什么 / 怎么测 / 风险）
+  - `.github/ISSUE_TEMPLATE/bug.md` — Bug 报告模板（重现 / 期望 / 实际 / 环境）
+  - `.github/ISSUE_TEMPLATE/feature.md` — Feature 提案模板（动机 / 方案 / 替代方案）
+  - `docs/ADR/0000-template.md` — ADR 模板（状态 / 上下文 / 决策 / 影响）
+
+### Notes
+- 本版本不涉及 `src/` 业务代码改动，回归测试面为 0
+- `version` 字段语义化：起步 1.0.0，破坏性变更 +1.0，向后兼容 +0.1
+- ADR 编号从 0001 起，模板占 0000，禁止复用
+- Issue / PR 模板与 `harness/workflows/*.md` 流程一一对应
+
+[Unreleased]: https://example.com/advanced_trading_agent/compare/v0.2.0...HEAD
+[0.2.0]: https://example.com/advanced_trading_agent/releases/tag/v0.2.0

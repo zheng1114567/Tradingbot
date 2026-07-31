@@ -6,6 +6,7 @@
 2. .env 文件覆盖
 3. TRADINGAGENTS_* / ATA_* 环境变量覆盖
 """
+
 from __future__ import annotations
 
 import os
@@ -20,7 +21,9 @@ from typing import Any
 # ============================================================
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-_ATA_HOME = Path(os.getenv("ATA_HOME", os.path.join(Path.home(), ".advanced_trading_agent")))
+_ATA_HOME = Path(
+    os.getenv("ATA_HOME", os.path.join(Path.home(), ".advanced_trading_agent"))
+)
 
 # TRADINGAGENTS_* 保持向后兼容, ATA_* 是新的前缀
 _ENV_OVERRIDES = {
@@ -48,11 +51,13 @@ _BOOL_FALSE = ("false", "0", "no", "off")
 _VALID_PROVIDERS = frozenset({"qwen", "deepseek", "openai", "kimi", "glm", "anthropic"})
 
 # Config keys whose values are file-system paths — auto-expand ~ on env-var overrides
-_PATH_KEYS = frozenset({
-    "results_dir",
-    "data_cache_dir",
-    "memory_path",
-})
+_PATH_KEYS = frozenset(
+    {
+        "results_dir",
+        "data_cache_dir",
+        "memory_path",
+    }
+)
 
 
 def _load_dotenv() -> None:
@@ -118,7 +123,9 @@ class Config:
             "project_dir": str(_PROJECT_ROOT),
             "results_dir": os.getenv("ATA_RESULTS_DIR", str(_ATA_HOME / "results")),
             "data_cache_dir": os.getenv("ATA_DATA_CACHE_DIR", str(_ATA_HOME / "cache")),
-            "memory_path": os.getenv("ATA_MEMORY_PATH", str(_ATA_HOME / "memory" / "memory.jsonl")),
+            "memory_path": os.getenv(
+                "ATA_MEMORY_PATH", str(_ATA_HOME / "memory" / "memory.jsonl")
+            ),
             "strategy_audit_queue_path": os.getenv(
                 "ATA_STRATEGY_AUDIT_QUEUE_PATH",
                 str(_ATA_HOME / "memory" / "strategy_audit_queue.jsonl"),
@@ -135,35 +142,35 @@ class Config:
             "output_language": "Chinese",
             # 数据
             "data_vendors": {
-                "market_data": "local_cache,akshare,mootdx,baostock",  # 本地缓存优先，akshare 作为显式在线源
-                "fundamental_data": "local_cache,baostock",  # 季度财务快照，命中缓存优先
+                "market_data": "local_cache,akshare,mootdx,baostock,tushare",  # 本地缓存优先，akshare 作为显式在线源；tushare 提供复权因子
+                "fundamental_data": "local_cache,baostock,tushare",  # 季度财务快照，命中缓存优先；tushare 财务三表是公认标准
                 "news_data": "local_cache,eastmoney_global,akshare,eastmoney,sina,cls",  # 支持板块关键词与个股新闻 fallback
                 "capital_flow": "local_cache",
                 "a_share_specific": "local_cache,akshare,efinance,eastmoney",
-                "etf_data": "local_cache,akshare,sina,eastmoney",
+                "etf_data": "local_cache,akshare,sina,eastmoney,tushare",  # tushare 补 ETF 基础信息
                 "analysis": "baostock",
                 "risk_data": "local_cache,baostock",
             },
             # 风控
             "risk_config": {
-                "max_single_position_pct": 0.10,     # 单票 ≤ 10%
-                "max_sector_pct": 0.30,             # 单板块 ≤ 30%
-                "max_total_pct": 0.60,              # 总仓位 ≤ 60%
-                "min_daily_volume_cny": 10_000_000, # 日成交额 ≥ 1000万
-                "impact_cost_threshold": 0.30,      # 冲击成本 > 预期收益 30%  veto
-                "stop_loss_pct": -0.07,             # 止损 -7%
-                "take_profit_pct": 0.15,            # 止盈 15%
-                "max_holding_days": 20,              # 最长持有天数
+                "max_single_position_pct": 0.10,  # 单票 ≤ 10%
+                "max_sector_pct": 0.30,  # 单板块 ≤ 30%
+                "max_total_pct": 0.60,  # 总仓位 ≤ 60%
+                "min_daily_volume_cny": 10_000_000,  # 日成交额 ≥ 1000万
+                "impact_cost_threshold": 0.30,  # 冲击成本 > 预期收益 30%  veto
+                "stop_loss_pct": -0.07,  # 止损 -7%
+                "take_profit_pct": 0.15,  # 止盈 15%
+                "max_holding_days": 20,  # 最长持有天数
             },
             # 回测
             "backtest_config": {
                 "default_holding_days": [1, 3, 5, 10, 20],
                 "primary_holding_days": 5,
                 "benchmark": "000300.SH",  # 沪深300
-                "slippage_bps": 3,         # 滑点 3bp
-                "stamp_tax_bps": 10,       # 印花税 10bp (卖出)
-                "commission_bps": 3,       # 佣金 3bp
-                "min_sample_size": 30,     # 最小样本量
+                "slippage_bps": 3,  # 滑点 3bp
+                "stamp_tax_bps": 10,  # 印花税 10bp (卖出)
+                "commission_bps": 3,  # 佣金 3bp
+                "min_sample_size": 30,  # 最小样本量
             },
             # 复盘与策略校准
             "review_config": {
@@ -182,7 +189,15 @@ class Config:
                     "recommend_min_total": 9,
                     "watch_below_total": 9,
                     "reject_on_risk_score": 0,
+                    "neutral_floor": 0,  # v2 新增（ADR-0011 §决策 6）— data 不足时 floor=NEUTRAL
                 },
+            },
+            # 圆桌（v2 — ADR-0008 v2 / ADR-0009 v2 / ADR-0011 联动）
+            "roundtable_config": {
+                "roundtable_max_rounds": 3,  # ADR-0008 v2 §决策 1
+                "roundtable_min_consensus_pct": 0.60,  # ADR-0008 v2 §决策 2
+                "roundtable_neutral_priority": True,  # v2 新增 — NEUTRAL 优先于加权
+                "neutral_skip_attribution": True,  # v2 新增 — NEUTRAL 跳过归因
             },
         }
 
@@ -197,7 +212,10 @@ class Config:
             try:
                 value = _coerce_env(raw, self._config.get(config_key))
                 # Validate provider whitelist
-                if config_key == "llm_provider" and str(value).lower() not in _VALID_PROVIDERS:
+                if (
+                    config_key == "llm_provider"
+                    and str(value).lower() not in _VALID_PROVIDERS
+                ):
                     raise ValueError(
                         f"Unsupported LLM provider: {value!r}. "
                         f"Must be one of: {', '.join(sorted(_VALID_PROVIDERS))}"

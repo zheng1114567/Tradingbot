@@ -7,6 +7,7 @@ Agent 输出 Schema — 重写版
 
 借鉴 TradingAgents' schemas.py 的 Pydantic 结构化输出模式
 """
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -20,8 +21,17 @@ from pydantic import BaseModel, Field
 # 通用类型
 # ============================================================
 
+
 class DecisionType(str, Enum):
+    """系统最终决策类型 — v2 加 NEUTRAL 态（ADR-0011 §决策 1）
+
+    rank 顺序: RECOMMEND(3) > NEUTRAL(2) > WATCH(1) > REJECT(0)
+    NEUTRAL 在 WATCH 之上: WATCH 至少有数据, NEUTRAL 是"没数据",
+    给用户更强的"不要交易"提示。
+    """
+
     RECOMMEND = "推荐"
+    NEUTRAL = "中性"  # v2 新增 — 数据不足
     WATCH = "观察"
     REJECT = "拒绝"
 
@@ -42,12 +52,18 @@ class Confidence(str, Enum):
 # Market Agent
 # ============================================================
 
+
 class MarketReport(BaseModel):
     """市场温度分析报告"""
+
     market_state: str = Field(description="市场情绪: 冰点/低迷/正常/温热/高潮")
     position_cap: float = Field(ge=0, le=1, description="建议组合仓位上限")
-    capital_confirmation: str = Field(description="资金确认: 资金确认/资金背离/资金不足")
-    sector_preference: list[str] = Field(default_factory=list, description="当前适合进攻的板块")
+    capital_confirmation: str = Field(
+        description="资金确认: 资金确认/资金背离/资金不足"
+    )
+    sector_preference: list[str] = Field(
+        default_factory=list, description="当前适合进攻的板块"
+    )
     risk_warning: str | None = Field(default=None, description="市场风险警告")
     reasoning: str = Field(description="核心判断逻辑")
 
@@ -66,14 +82,20 @@ class MarketReport(BaseModel):
 # Event Agent
 # ============================================================
 
+
 class EventReport(BaseModel):
     """事件分析报告"""
+
     event_id: str = Field(description="事件ID")
-    event_type: Literal["政策", "订单", "业绩", "合规", "情绪", "供给冲击"] = Field(description="事件类型")
+    event_type: Literal["政策", "订单", "业绩", "合规", "情绪", "供给冲击"] = Field(
+        description="事件类型"
+    )
     direction: Literal["利好", "利空", "中性"] = Field(description="方向")
     confidence: float = Field(ge=0, le=1, description="置信度")
     transmission_path: str = Field(description="传导路径")
-    direct_beneficiaries: list[str] = Field(default_factory=list, description="直接受益标的")
+    direct_beneficiaries: list[str] = Field(
+        default_factory=list, description="直接受益标的"
+    )
     half_life_days: int | None = Field(default=None, description="半衰期(交易日)")
     invalid_conditions: list[str] = Field(default_factory=list, description="证伪条件")
     evidence_level: str = Field(description="证据等级: 公告/权威媒体/行业媒体/社交传闻")
@@ -99,8 +121,10 @@ class EventReport(BaseModel):
 # Analysis Agent
 # ============================================================
 
+
 class StockRanking(BaseModel):
     """个股排序"""
+
     code: str
     name: str
     composite_score: float = Field(ge=0, le=10)
@@ -110,11 +134,16 @@ class StockRanking(BaseModel):
 
 class AnalysisReport(BaseModel):
     """因子分析报告"""
+
     sector_score: float | None = Field(default=None, description="板块综合评分")
-    stock_rankings: list[StockRanking] = Field(default_factory=list, description="个股排序")
+    stock_rankings: list[StockRanking] = Field(
+        default_factory=list, description="个股排序"
+    )
     factor_explanation: str = Field(description="主要驱动因子说明")
     timing_filter: str | None = Field(default=None, description="择时过滤条件")
-    factor_warnings: list[str] = Field(default_factory=list, description="因子失效/拥挤提醒")
+    factor_warnings: list[str] = Field(
+        default_factory=list, description="因子失效/拥挤提醒"
+    )
     reasoning: str = Field(description="分析逻辑")
 
     def to_markdown(self) -> str:
@@ -126,7 +155,9 @@ class AnalysisReport(BaseModel):
             lines.append(f"**个股Top {len(self.stock_rankings)}**:")
             for s in self.stock_rankings:
                 warnings = f" ⚠{','.join(s.warnings)}" if s.warnings else ""
-                lines.append(f"  {s.name}({s.code}): {s.composite_score:.1f}分 - {s.main_driver}{warnings}")
+                lines.append(
+                    f"  {s.name}({s.code}): {s.composite_score:.1f}分 - {s.main_driver}{warnings}"
+                )
         if self.timing_filter:
             lines.append(f"**择时条件**: {self.timing_filter}")
         if self.factor_warnings:
@@ -139,8 +170,10 @@ class AnalysisReport(BaseModel):
 # Backtest Agent
 # ============================================================
 
+
 class BacktestReport(BaseModel):
     """回测验证报告"""
+
     sample_size: int = Field(description="样本数")
     win_rate: float = Field(ge=0, le=1, description="胜率")
     avg_excess_return: float = Field(description="平均超额收益率")
@@ -166,9 +199,17 @@ class BacktestReport(BaseModel):
 # System Agent
 # ============================================================
 
+
 class SystemDecision(BaseModel):
-    """系统最终裁定 — 所有 Agent 的综合结果"""
-    decision: DecisionType = Field(description="推荐/观察/拒绝")
+    """系统最终裁定 — 所有 Agent 的综合结果
+
+    v2 字段（ADR-0011 §决策 3）：
+    - neutral_sources: 导致 NEUTRAL 决策的 Agent key 列表
+    - data_dimensions_degraded: 降级的数据维度清单
+    - NEUTRAL 决策时 position 强制 None（不是 0）
+    """
+
+    decision: DecisionType = Field(description="推荐/中性/观察/拒绝")
     position: float | None = Field(default=None, ge=0, le=1, description="建议仓位")
     alpha_source: list[str] = Field(description="Alpha 来源")
     horizon_days: int = Field(default=5, description="评估周期")
@@ -178,6 +219,15 @@ class SystemDecision(BaseModel):
     risk_verdict: RiskVerdict = Field(default=RiskVerdict.PASS, description="风控结果")
     risk_details: list[str] = Field(default_factory=list, description="风控详情")
     reasoning: str = Field(description="裁定逻辑")
+    # v2 新增（ADR-0011 §决策 3）— P0 prefactor 只加 schema，不强制业务逻辑
+    neutral_sources: list[str] = Field(
+        default_factory=list,
+        description="导致 NEUTRAL 的 Agent key 列表（如 ['industry_quality', 'policy']）",
+    )
+    data_dimensions_degraded: list[str] = Field(
+        default_factory=list,
+        description="降级的数据维度（如 ['申万 5 年 PE 分位', 'policy 政策原文']）",
+    )
 
     def to_markdown(self) -> str:
         return (
@@ -191,6 +241,7 @@ class SystemDecision(BaseModel):
 
 class SystemRubric(BaseModel):
     """系统裁定前的结构化评分表"""
+
     market_score: int = Field(ge=0, le=2, description="市场环境评分")
     event_score: int = Field(ge=0, le=2, description="事件链条评分")
     analysis_score: int = Field(ge=0, le=2, description="因子/排序评分")
@@ -201,19 +252,27 @@ class SystemRubric(BaseModel):
     recommendation_floor: DecisionType = Field(description="规则给出的最高裁定等级")
     support: list[str] = Field(default_factory=list, description="支持项")
     objections: list[str] = Field(default_factory=list, description="反对项")
-    forced_downgrades: list[str] = Field(default_factory=list, description="强制降级原因")
+    forced_downgrades: list[str] = Field(
+        default_factory=list, description="强制降级原因"
+    )
 
 
 # ============================================================
 # Memory Agent
 # ============================================================
 
+
 class MemoryRecall(BaseModel):
     """Memory 召回结果"""
+
     success_cases: list[dict] = Field(default_factory=list, description="相似成功案例")
     failure_cases: list[dict] = Field(default_factory=list, description="相似失败案例")
-    agent_accuracy: dict[str, float] = Field(default_factory=dict, description="Agent历史准确率")
-    historical_warnings: list[str] = Field(default_factory=list, description="历史误判提醒")
+    agent_accuracy: dict[str, float] = Field(
+        default_factory=dict, description="Agent历史准确率"
+    )
+    historical_warnings: list[str] = Field(
+        default_factory=list, description="历史误判提醒"
+    )
     reasoning: str = Field(description="分析逻辑")
 
 
@@ -221,8 +280,10 @@ class MemoryRecall(BaseModel):
 # Report Agent
 # ============================================================
 
+
 class FinalReport(BaseModel):
     """最终报告"""
+
     code: str = Field(description="标的代码")
     name: str = Field(description="标的名称")
     trade_date: str = Field(description="交易日")
@@ -268,13 +329,15 @@ class FinalReport(BaseModel):
             lines.append("**失效条件**:")
             lines.extend(f"- {c}" for c in self.invalid_conditions)
             lines.append("")
-        lines.extend([
-            f"**风控**: {self.risk_verdict}",
-            "",
-            "---",
-            "## 复盘字段",
-            f"- 评估周期: {self.horizon_days}天",
-            f"- 主要Alpha: {'/'.join(self.alpha_source) if self.alpha_source else '无'}",
-            "- 需追踪: 1/3/5/10日超额收益",
-        ])
+        lines.extend(
+            [
+                f"**风控**: {self.risk_verdict}",
+                "",
+                "---",
+                "## 复盘字段",
+                f"- 评估周期: {self.horizon_days}天",
+                f"- 主要Alpha: {'/'.join(self.alpha_source) if self.alpha_source else '无'}",
+                "- 需追踪: 1/3/5/10日超额收益",
+            ]
+        )
         return "\n".join(lines)

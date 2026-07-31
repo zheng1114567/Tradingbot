@@ -292,6 +292,21 @@ def test_web_path_uses_analyze_multi_agent(monkeypatch):
         "advanced_trading_agent.web.console._persist_conversation_history",
         lambda *args, **kwargs: None,
     )
+    # 项目只 ETF/板块/热点（0 0 0 intent 6 位股票代码 → open + 拒绝）。
+    # 这里 mock classify 强制走 ticker 路径, 单独保留对个股路径 + use_multi_agent 的覆盖。
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._classify_roundtable_intent",
+        lambda q, td: {
+            "intent": "ticker",
+            "label": "单票分析",
+            "ticker": "000001.SZ",
+            "sector": None,
+            "data_scope": "ticker",
+            "route": "DataAgent.run",
+            "data_plan": ["日线行情", "资金流", "新闻事件", "因子", "风控"],
+            "reason": "测试 mock: 强制 ticker intent",
+        },
+    )
 
     events = list(console.run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
 

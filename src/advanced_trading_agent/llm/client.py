@@ -238,6 +238,35 @@ def clear_thread_api_key(env_var_name: str | None = None) -> None:
         del async_store[name]
 
 
+# ── Per-thread LLM provider/model override ────────────────────────────
+# web.console._apply_llm_overrides calls these so a single request can
+# force a different provider/model without touching os.environ. The
+# resolve_openai_compatible_settings() helper consults these values
+# before falling back to the config file.
+_thread_llm_overrides: dict[str, str] = {}
+
+
+def set_thread_llm_overrides(
+    provider: str | None = None, model: str | None = None
+) -> None:
+    """Install per-request provider/model overrides (thread-local)."""
+    if provider is not None:
+        _thread_llm_overrides["provider"] = str(provider)
+    if model is not None:
+        _thread_llm_overrides["model"] = str(model)
+
+
+def clear_thread_llm_overrides() -> None:
+    """Drop per-thread provider/model overrides."""
+    _thread_llm_overrides.pop("provider", None)
+    _thread_llm_overrides.pop("model", None)
+
+
+def get_thread_llm_overrides() -> dict[str, str]:
+    """Return a copy of the current per-thread provider/model overrides."""
+    return dict(_thread_llm_overrides)
+
+
 def get_thread_api_key(env_var_name: str) -> str | None:
     """Return the per-thread key for *env_var_name* or ``None``."""
     name = str(env_var_name)

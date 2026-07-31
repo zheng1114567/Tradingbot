@@ -21,6 +21,7 @@ with the front-end ``console.js`` consumer.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -160,6 +161,20 @@ _SECURITY_HEADERS = {
 }
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+
+
+def _is_loopback_request(request: Request) -> bool:
+    """基于 socket peer 判断本机访问, 不受 Host 头欺骗。
+
+    修复 Phase 0.4: 旧实现读 Host 头, 攻击者 curl 加 ``Host: localhost`` 即可
+    绕过所有 IP 限制 / 鉴权。改用 ``request.client.host`` 是 transport 层真实对端。
+    """
+    if not request.client or not request.client.host:
+        return False
+    return request.client.host in _LOOPBACK_HOSTS
+
+
 def _is_same_origin(request: Request) -> bool:
     origin = request.headers.get("origin")
     if not origin:
@@ -169,6 +184,39 @@ def _is_same_origin(request: Request) -> bool:
         bool(parsed.scheme and parsed.netloc)
         and parsed.netloc.lower() == request.headers.get("host", "").lower()
     )
+
+
+def _request_auth_token(request: Request) -> str:
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return (
+        request.headers.get("X-ATA-Web-Auth-Token")
+        or request.cookies.get("ata_web_auth_token")
+        or ""
+    )
+
+
+def _auth_failure(request: Request) -> JSONResponse | None:
+    if not request.url.path.startswith("/api/"):
+        return None
+    configured = os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip()
+    if configured:
+        # 修复 Phase 0.4: 用 hmac.compare_digest 防止时序攻击
+        if hmac.compare_digest(
+            _request_auth_token(request).encode("utf-8"), configured.encode("utf-8")
+        ):
+            return None
+        return JSONResponse(
+            status_code=401, content={"detail": "missing or invalid ATA_WEB_AUTH_TOKEN"}
+        )
+    if _is_loopback_request(request):
+        return None
+    return JSONResponse(
+        status_code=403,
+        content={"detail": "ATA_WEB_AUTH_TOKEN is required for non-local API access"},
+    )
+
 
 def _with_security_headers(response: Response) -> Response:
     for key, value in _SECURITY_HEADERS.items():
@@ -192,6 +240,9 @@ async def _security_middleware(request: Request, call_next):
         request.headers.get("X-Request-ID") or uuid.uuid4().hex
     )
     request.state.request_id = request_id
+    auth_response = _auth_failure(request)
+    if auth_response is not None:
+        return _with_request_id(_with_security_headers(auth_response), request_id)
     if request.method.upper() in _UNSAFE_METHODS and not _is_same_origin(request):
         return _with_request_id(
             _with_security_headers(
@@ -1060,12 +1111,39 @@ def _extract_ticker(question: str) -> str | None:
 # 项目只分析 ETF/板块/热点：6 位代码落在这些前缀里 → 当作 ETF sector 处理；
 # 落在 60x/688x/000-002x/300x → 股票代码 → 显式拒绝。
 _ETF_PREFIXES_SH: tuple[str, ...] = (
-    "510", "511", "512", "513", "514", "515", "516", "517", "518",
-    "560", "561", "562", "563", "588",
+    "510",
+    "511",
+    "512",
+    "513",
+    "514",
+    "515",
+    "516",
+    "517",
+    "518",
+    "560",
+    "561",
+    "562",
+    "563",
+    "588",
 )
 _ETF_PREFIXES_SZ: tuple[str, ...] = (
-    "159", "160", "161", "162", "163", "164", "165", "166", "167", "168", "169",
-    "184", "185", "186", "187", "188", "189",
+    "159",
+    "160",
+    "161",
+    "162",
+    "163",
+    "164",
+    "165",
+    "166",
+    "167",
+    "168",
+    "169",
+    "184",
+    "185",
+    "186",
+    "187",
+    "188",
+    "189",
 )
 
 
@@ -2133,6 +2211,36 @@ def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
     except Exception as exc:  # pragma: no cover - production runtime
         logger.warning("sector ETF system unavailable: %s", exc)
         return None
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Tenant banner (P0-3)
+# ═══════════════════════════════════════════════════════════════
+
+
+def _print_tenant_banner() -> None:
+    """Emit a startup banner warning when the auth token is missing.
+
+    修复 Phase 0.4: 当 ``ATA_ENV=production`` 且 ``ATA_WEB_AUTH_TOKEN`` 未设置时
+    启动失败（fail-closed），不再仅打印 WARNING。
+    """
+    import os as _os
+
+    has_token = bool(_os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip())
+    env = _os.environ.get("ATA_ENV", "development").lower()
+    if env == "production" and not has_token:
+        logger.error(
+            "FATAL: ATA_ENV=production requires ATA_WEB_AUTH_TOKEN. Refusing to start."
+        )
+        raise SystemExit(1)
+    if not has_token:
+        logger.warning(
+            "ATA_WEB_AUTH_TOKEN 未设置 — web console 仅适合本机开发访问, "
+            "生产环境必须显式设置该 token 并通过请求头或 cookie 传入。"
+        )
+
+
+_print_tenant_banner()
 
 
 # ═══════════════════════════════════════════════════════════════

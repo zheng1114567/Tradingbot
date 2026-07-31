@@ -1,7 +1,16 @@
 """Shared test fixtures."""
+
 from __future__ import annotations
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _strip_web_token_for_test(monkeypatch):
+    """Loopback-first 测试模式: 清掉 ATA_WEB_AUTH_TOKEN, 让 _auth_failure
+    走 loopback bypass 分支。Tests 显式传 token 时仍可触发 token 路径。"""
+    monkeypatch.delenv("ATA_WEB_AUTH_TOKEN", raising=False)
+    yield
 
 
 @pytest.fixture(autouse=True)

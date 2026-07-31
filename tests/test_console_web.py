@@ -1045,6 +1045,23 @@ def test_data_audit_endpoint_streams_sse_text(monkeypatch):
 
 
 def test_ticker_roundtable_stream_keeps_only_agents_with_speech(monkeypatch):
+    # 覆盖: 项目只 ETF/板块/热点（_classify_roundtable_intent 会把 6 位
+    # 股票代码改成 open + 拒绝）。个股路径仍存在, 单独 mock classify
+    # 才能继续校验"个股路径下 agent_speak 事件过滤"逻辑。
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._classify_roundtable_intent",
+        lambda q, td: {
+            "intent": "ticker",
+            "label": "单票分析",
+            "ticker": "000001.SZ",
+            "sector": None,
+            "data_scope": "ticker",
+            "route": "DataAgent.run",
+            "data_plan": ["日线行情", "资金流", "新闻事件", "因子", "风控"],
+            "reason": "测试 mock: 强制 ticker intent",
+        },
+    )
+
     class FakeWorkflow:
         def stream(self, state):
             yield {"System Init": {}}

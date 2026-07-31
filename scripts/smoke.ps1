@@ -3,9 +3,10 @@
 $ErrorActionPreference = 'Stop'
 
 # ── 参数 ──
-$env:ATA_WEB_AUTH_TOKEN = if ($env:ATA_WEB_AUTH_TOKEN) { $env:ATA_WEB_AUTH_TOKEN } else { "smoke-token-$((Get-Date).Ticks)" }
+$AuthToken = if ($env:ATA_WEB_AUTH_TOKEN) { $env:ATA_WEB_AUTH_TOKEN } else { "smoke-token-$((Get-Date).Ticks)" }
+$env:ATA_WEB_AUTH_TOKEN = $AuthToken
 $WebHost = if ($env:ATA_WEB_HOST) { $env:ATA_WEB_HOST } else { '127.0.0.1' }
-$Port = if ($env:ATA_WEB_PORT) { $env:ATA_WEB_PORT } else { '8766' }
+$Port = if ($env:ATA_WEB_PORT) { $env:ATA_WEB_PORT } else { '8767' }
 $BaseUrl = "http://${WebHost}:${Port}"
 
 # ── 烟测运行目录：不要依赖用户 home 目录可写 ──
@@ -91,7 +92,10 @@ try {
     foreach ($t in $tests) {
         Write-Host "→ Test: $($t.Name)" -ForegroundColor Yellow
         $headers = @{}
-        if ($t.Auth) { $headers['Authorization'] = "Bearer $env:ATA_WEB_AUTH_TOKEN" }
+        if ($t.Auth) {
+            $headers['Authorization'] = "Bearer $AuthToken"
+            $headers['X-ATA-Web-Auth-Token'] = $AuthToken
+        }
         try {
             $resp = Invoke-WebRequest -Uri "$BaseUrl$($t.Path)" -Headers $headers -UseBasicParsing -TimeoutSec 30
             $body = $resp.Content
@@ -116,6 +120,85 @@ try {
                 $fail++
             }
         }
+    }
+
+    Write-Host "→ Test: Round 2 decision scenarios" -ForegroundColor Yellow
+    $ScenarioScript = @'
+from advanced_trading_agent.roundtable.contradiction_detector import ContradictionDetector
+from advanced_trading_agent.roundtable.vote_aggregator import aggregate_with_neutral_check
+
+
+def stance(agent, pressure, confidence=1.0, **extra):
+    row = {
+        "agent": agent,
+        "pressure": pressure,
+        "confidence": confidence,
+        "reasoning": f"{agent} {pressure}",
+    }
+    row.update(extra)
+    return row
+
+
+case1 = aggregate_with_neutral_check(
+    [
+        stance("hedger", "upgrade"),
+        stance(
+            "industry_quality",
+            "neutral",
+            0.0,
+            data_status="insufficient",
+            data_dimensions_degraded=["申万 mapping 缺失"],
+        ),
+    ],
+    {},
+)
+assert case1["decision"] == "NEUTRAL"
+
+case2 = aggregate_with_neutral_check(
+    [
+        stance("policy", "upgrade"),
+        stance(
+            "etf_microstructure",
+            "neutral",
+            0.0,
+            data_status="insufficient",
+            data_dimensions_degraded=["ETF 流动性 < 5000万"],
+        ),
+    ],
+    {},
+)
+assert case2["decision"] == "NEUTRAL"
+
+four_up = [
+    stance("hedger", "upgrade"),
+    stance("policy", "upgrade"),
+    stance("unlock", "upgrade"),
+    stance("risk", "upgrade"),
+]
+case3 = aggregate_with_neutral_check(four_up, {"pre_roundtable_evidence": {"data_status": "ok"}})
+assert case3["decision"] == "RECOMMEND"
+
+split = [
+    stance("hedger", "upgrade", 0.8),
+    stance("policy", "downgrade", 0.8),
+    stance("unlock", "upgrade", 0.7),
+    stance("risk", "downgrade", 0.7),
+]
+case4 = aggregate_with_neutral_check(split, {})
+records = ContradictionDetector().detect(roundtable_stances=split)
+assert case4["decision"] == "WATCH"
+assert {record.id for record in records} & {
+    "p1_hedger_policy_extreme",
+    "p3_unlocks_risk_divergence",
+}
+'@
+    $ScenarioScript | & $PythonExe -
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "  ✓ Round 2 scenarios: NEUTRAL/NEUTRAL/RECOMMEND/WATCH" -ForegroundColor Green
+        $pass++
+    } else {
+        Write-Host "  ✗ Round 2 decision scenarios failed" -ForegroundColor Red
+        $fail++
     }
 
     if ($fail -eq 0) {

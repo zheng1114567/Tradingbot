@@ -1678,17 +1678,19 @@
   function syncRoundSeat(ev, status) {
     const map = $('roundtableMap');
     const slug = eventSlug(ev);
+    const seatMeta = roundSeatMeta(ev);
     let seat = document.getElementById('round-seat-' + slug);
     if (!seat) {
       seat = document.createElement('article');
       seat.id = 'round-seat-' + slug;
       seat.className = 'round-seat';
       seat.dataset.role = ev.role || 'specialist';
-      const label = ev.label || ev.agent || 'Agent';
+      seat.dataset.agent = seatMeta.agent;
+      const label = seatMeta.label;
       const badge = (label || 'A').trim().slice(0, 1);
       seat.innerHTML = `<div class="round-seat-avatar">${esc(ev.icon || badge)}</div>
         <strong>${esc(label)}</strong>
-        <span>${esc(ev.agent || '')}</span>
+        <span>${esc(seatMeta.subtitle)}</span>
         <small class="round-seat-state">待发言</small>
         <p class="round-seat-quote">等待发言内容。</p>`;
       map.appendChild(seat);
@@ -1696,11 +1698,47 @@
     }
     seat.classList.remove('is-done');
     seat.classList.add('is-active');
+    // v2 (issue 0002 S1) — NEUTRAL 决策灰显 (ADR-0011 §决策 2 + issue 0002 acceptance 5)
+    // 通过 ev.stance === 'neutral' 触发, 颜色 #6c757d 在 app.css .round-seat.is-neutral 定义
+    applyRoundSeatStance(seat, ev.stance);
     const state = seat.querySelector('.round-seat-state');
     if (state) state.textContent = status === 'thinking' ? '读取证据' : '陈述观点';
     const quote = seat.querySelector('.round-seat-quote');
     if (quote) quote.textContent = compactSpeech(ev.text || '', 78);
     layoutRoundSeats();
+  }
+
+  function roundSeatMeta(ev) {
+    const raw = String(ev?.agent || ev?.label || '').toLowerCase().replace(/[\s-]+/g, '_');
+    const aliases = {
+      hotmoney: ['hedger', 'Hedger', '宏观对冲 / 海外联动'],
+      hot_money: ['hedger', 'Hedger', '宏观对冲 / 海外联动'],
+      hedger: ['hedger', 'Hedger', '宏观对冲 / 海外联动'],
+      policy: ['policy', 'Policy', '政策视角'],
+      unlock: ['unlock', 'Unlocks', '资金与解禁视角'],
+      unlocks: ['unlock', 'Unlocks', '资金与解禁视角'],
+      risk: ['risk', 'Risk', '风险视角'],
+      risk_manager: ['risk', 'Risk', '风险视角'],
+      industry_quality: ['industry_quality', 'Industry Quality', 'Round 1 evidence'],
+      etf_microstructure: ['etf_microstructure', 'ETF Microstructure', 'Round 1 evidence'],
+    };
+    const found = aliases[raw] || ['', ev?.label || ev?.agent || 'Agent', ev?.agent || ''];
+    return { agent: found[0] || raw || 'agent', label: found[1], subtitle: found[2] };
+  }
+
+  /* v2 (issue 0002 S1) — 根据 Agent 立场应用 round-seat 视觉状态
+     stance='neutral' → 灰色 (#6c757d), 提示"数据不足"语义 (ADR-0011)
+     stance='downgrade' → 红色 (复用 is-failed)
+     stance='upgrade' / 其他 → 不变 (默认 brand 颜色) */
+  function applyRoundSeatStance(seat, stance) {
+    if (!seat) return;
+    // 清掉旧状态, 再按当前 stance 重设
+    seat.classList.remove('is-neutral', 'is-failed');
+    if (stance === 'neutral' || stance === '中性') {
+      seat.classList.add('is-neutral');
+    } else if (stance === 'downgrade' || stance === '拒绝') {
+      seat.classList.add('is-failed');
+    }
   }
 
   function layoutRoundSeats() {
@@ -3057,7 +3095,13 @@
     }
     el.innerHTML = items.map(it => {
       const dec = String(it.decision || '-');
-      const decCls = dec === '推荐' ? 'is-pos' : dec === '拒绝' ? 'is-neg' : 'is-warn';
+      const decCls = (dec === '推荐' || dec === 'RECOMMEND')
+        ? 'is-pos'
+        : (dec === '中性' || dec === 'NEUTRAL')
+          ? 'is-neutral'
+          : (dec === '拒绝' || dec === 'REJECT')
+            ? 'is-neg'
+            : 'is-warn';
       const ticker = it.ticker || '-';
       const date = it.date || '';
       const riskV = String(it.risk_verdict || it.decision_data?.risk_verdict || '-');

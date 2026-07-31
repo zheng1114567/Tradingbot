@@ -162,6 +162,12 @@ class Config:
                 "take_profit_pct": 0.15,  # 止盈 15%
                 "max_holding_days": 20,  # 最长持有天数
             },
+            # ETF 执行性阈值（Round 2 / issue 0003）
+            "etf_execution_thresholds": {
+                "min_avg_daily_turnover_cny": 50_000_000,
+                "min_fund_size_cny": 100_000_000,
+                "max_tracking_error": 0.005,
+            },
             # 回测
             "backtest_config": {
                 "default_holding_days": [1, 3, 5, 10, 20],

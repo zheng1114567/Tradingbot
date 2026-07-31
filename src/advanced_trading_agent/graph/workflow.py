@@ -43,9 +43,11 @@ from ..agents.contract import (
 )
 from ..agents.schemas import BacktestReport, Confidence
 from ..agents.system_agent import create_system_agent
+from ..agents import etf_execution
 from ..data_agent import industry_mapping
 from ..data_agent.data_agent import DataAgent, DataAgentRequest
 from ..llm.client import LLMClient
+from ..tool_nodes.pre_roundtable_evidence import collect_pre_roundtable_evidence
 from .conditional import (
     after_market,
     after_risk_check_1,
@@ -255,6 +257,118 @@ def industry_quality_node(state: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def etf_microstructure_node(state: dict[str, Any]) -> dict[str, Any]:
+    """ETF microstructure evidence node (issue 0003 S2, deterministic)."""
+    from ..roundtable.schemas import AgentStance
+
+    tier2_data = state.get("tier2_data") or {}
+    micro = tier2_data.get("etf_microstructure") or {}
+    ticker: str = state.get("company_of_interest", "unknown")
+    trade_date: str = state.get("trade_date", "unknown")
+
+    if any(
+        key in micro
+        for key in ("avg_daily_turnover_cny", "fund_size_cny", "tracking_error")
+    ):
+        report = etf_execution.build_etf_execution_report(
+            ticker,
+            avg_daily_turnover_cny=micro.get("avg_daily_turnover_cny"),
+            fund_size_cny=micro.get("fund_size_cny"),
+            tracking_error=micro.get("tracking_error"),
+        )
+        tool_calls = ["tier2_data.etf_microstructure"]
+    else:
+        report = etf_execution.check_etf_execution(ticker)
+        tool_calls = [
+            "akshare.fund_etf_fund_info_em",
+            "akshare.fund_etf_hist_em",
+            "agents.etf_execution.check_etf_execution",
+        ]
+
+    if report.data_status == "insufficient":
+        pressure = "neutral"
+        confidence = 0.0
+        neutral = True
+    elif report.data_status == "degraded":
+        pressure = "downgrade"
+        confidence = 0.4
+        neutral = False
+    else:
+        pressure = "neutral"
+        confidence = 0.2
+        neutral = False
+
+    stance = AgentStance(
+        pressure=pressure,  # type: ignore[arg-type]
+        confidence=confidence,
+        evidence_ids=[],
+        reasoning=(
+            f"[{ticker}/{trade_date}] ETF 执行性 data_status={report.data_status}; "
+            f"avg_turnover={report.avg_daily_turnover_cny}; "
+            f"fund_size={report.fund_size_cny}; tracking_error={report.tracking_error}; "
+            f"{'; '.join(report.reasons)}"
+        ),
+        changed_from_previous=False,
+    )
+    evidence = [
+        f"etf_code={ticker}",
+        f"data_status={report.data_status}",
+        f"avg_daily_turnover_cny={report.avg_daily_turnover_cny}",
+        f"fund_size_cny={report.fund_size_cny}",
+        f"tracking_error={report.tracking_error}",
+        *report.data_dimensions_degraded,
+    ]
+    warnings = list(report.data_dimensions_degraded)
+    return build_node_audit_update(
+        sender="ETF Microstructure Agent",
+        evidence=evidence,
+        tool_calls=tool_calls,
+        self_check=basic_self_check(
+            evidence=evidence,
+            passed_rules=["etf_execution_thresholds_checked"],
+            warnings=warnings,
+            confidence=report.data_status,
+        ),
+        etf_microstructure_report=report.to_dict(),
+        etf_microstructure_stance=stance,
+        etf_microstructure_data_status=report.data_status,
+        etf_microstructure_data_dimensions_degraded=report.data_dimensions_degraded,
+        etf_microstructure_neutral_triggered=neutral,
+    )
+
+
+def pre_roundtable_evidence_node(state: dict[str, Any]) -> dict[str, Any]:
+    """Collect Round 1 evidence status before Round 2 voting."""
+    report = collect_pre_roundtable_evidence(state)
+    payload = report.to_dict()
+    tier2_data = dict(state.get("tier2_data") or {})
+    tier2_data["pre_roundtable_evidence"] = payload
+
+    evidence = [
+        f"data_status={report.data_status}",
+        f"neutral_sources={','.join(report.neutral_sources) or 'none'}",
+        f"degraded_dimensions={len(report.data_dimensions_degraded)}",
+        *report.evidence_refs,
+    ]
+    warnings = list(report.data_dimensions_degraded)
+    if report.data_status == "insufficient":
+        warnings.append("pre_roundtable_evidence 触发 NEUTRAL 优先路径")
+
+    return build_node_audit_update(
+        sender="Pre Roundtable Evidence",
+        evidence=evidence,
+        tool_calls=["pre_roundtable_evidence"],
+        self_check=basic_self_check(
+            evidence=evidence,
+            passed_rules=["pre_roundtable_evidence_collected"],
+            warnings=warnings,
+            confidence=report.data_status,
+        ),
+        tier2_data=tier2_data,
+        pre_roundtable_evidence_report=payload,
+    )
+
+
 def _build_single_ticker_roundtable(*args: Any, **kwargs: Any) -> Any:
     """Factory hook for the AutoGen single-ticker roundtable.
 
@@ -400,13 +514,18 @@ def create_workflow() -> StateGraph:
         {"backtest": "Backtest Agent", "skip_backtest": "Skip Backtest"},
     )
 
-    # Round 1 完成 → Industry Quality (issue 0002 S1, evidence only) → 硬风控2
+    # Round 1 完成 → Industry Quality → ETF Microstructure
+    # → Pre Roundtable Evidence → 硬风控2
     # 注意: industry_quality_node 是纯代码节点 (无 LLM), mapping 缺失时
     # 直接触发 NEUTRAL 决策路径 (ADR-0011 §决策 4), 不进 4 席圆桌
     workflow.add_node("Industry Quality", industry_quality_node)
+    workflow.add_node("ETF Microstructure", etf_microstructure_node)
+    workflow.add_node("Pre Roundtable Evidence", pre_roundtable_evidence_node)
     workflow.add_edge("Backtest Agent", "Industry Quality")
     workflow.add_edge("Skip Backtest", "Industry Quality")
-    workflow.add_edge("Industry Quality", "Risk Check 2")
+    workflow.add_edge("Industry Quality", "ETF Microstructure")
+    workflow.add_edge("ETF Microstructure", "Pre Roundtable Evidence")
+    workflow.add_edge("Pre Roundtable Evidence", "Risk Check 2")
 
     # Round 2 Judge → Risk Check 3 (矛盾检测结果直接传给 System Agent)
     workflow.add_edge("Risk Check 2", "Round 2 Judge")

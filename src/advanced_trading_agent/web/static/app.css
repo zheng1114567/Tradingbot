@@ -673,8 +673,26 @@ a { color: inherit; text-decoration: none; }
   box-shadow: 0 0 0 3px var(--brand-soft);
   color: var(--ink-0);
 }
+.round-seat[data-agent="hedger"] { border-color: #0d6efd; }
+.round-seat[data-agent="policy"] { border-color: #6f42c1; }
+.round-seat[data-agent="unlock"] { border-color: #fd7e14; }
+.round-seat[data-agent="risk"] { border-color: #dc3545; }
 .round-seat.is-done { opacity: 0.65; }
 .round-seat.is-failed { border-color: var(--red); color: var(--red); }
+/* v2 (issue 0002 S1) — NEUTRAL 决策灰显 (ADR-0011 §决策 2: rank order 提示)
+   颜色 #6c757d 是 Tailwind / Bootstrap 灰色档位, 与 is-done 区分 (is-done 仅降透明度)
+   用于: industry_quality 申万 mapping 缺失 → stance=neutral + data_status=insufficient */
+.round-seat.is-neutral {
+  background: var(--bg-2);
+  border-color: #6c757d;
+  color: #6c757d;
+  opacity: 0.85;
+}
+.round-seat.is-neutral strong,
+.round-seat.is-neutral span,
+.round-seat.is-neutral .seat-name,
+.round-seat.is-neutral .round-seat-state,
+.round-seat.is-neutral .round-seat-quote { color: #6c757d; }
 .speaker-grid { display: none; } /* v5: 圆桌视图与发言合并到 roundtable-map */
 .roundtable-map { min-height: 320px; }
 
@@ -2003,6 +2021,7 @@ a { color: inherit; text-decoration: none; }
 .v5-decision-badge.is-pos { background: var(--green-soft); color: var(--green); }
 .v5-decision-badge.is-neg { background: var(--red-soft); color: var(--red); }
 .v5-decision-badge.is-warn { background: color-mix(in srgb, #d4a017 15%, var(--bg-2)); color: #8a6d10; }
+.v5-decision-badge.is-neutral { background: color-mix(in srgb, #6c757d 14%, var(--bg-2)); color: #6c757d; }
 .v5-decision-risk { color: var(--ink-3); font-size: 11px; margin-left: auto; }
 .v5-decision-reasoning {
   margin: 6px 0 0;

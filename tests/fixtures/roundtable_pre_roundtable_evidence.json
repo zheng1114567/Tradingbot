@@ -1,0 +1,66 @@
+{
+  "_comment": "S4 fixture: industry_quality 数据不足 + etf_microstructure 正常 + 4 席一致看多，最终仍强制 NEUTRAL。",
+  "_issue_ref": "docs/issues/2026-08-round2-revision/0005-s4-pre-roundtable-evidence-node.md",
+  "ticker": "512880",
+  "trade_date": "2026-08-01",
+  "industry_quality": {
+    "stance": "neutral",
+    "data_status": "insufficient",
+    "data_dimensions_degraded": [
+      "申万 mapping 缺失: 中证光伏产业 → 申万 ???"
+    ]
+  },
+  "etf_microstructure": {
+    "stance": "neutral",
+    "data_status": "ok",
+    "data_dimensions_degraded": []
+  },
+  "pre_roundtable_evidence": {
+    "data_status": "insufficient",
+    "neutral_sources": [
+      "industry_quality"
+    ],
+    "data_dimensions_degraded": [
+      "申万 mapping 缺失: 中证光伏产业 → 申万 ???"
+    ],
+    "evidence_refs": [
+      "state.industry_quality_stance",
+      "state.etf_microstructure_stance"
+    ]
+  },
+  "roundtable_stances": [
+    {
+      "agent": "hedger",
+      "pressure": "upgrade",
+      "confidence": 1.0
+    },
+    {
+      "agent": "policy",
+      "pressure": "upgrade",
+      "confidence": 1.0
+    },
+    {
+      "agent": "unlock",
+      "pressure": "upgrade",
+      "confidence": 1.0
+    },
+    {
+      "agent": "risk",
+      "pressure": "upgrade",
+      "confidence": 1.0
+    }
+  ],
+  "system_decision": {
+    "decision": "NEUTRAL",
+    "position": null,
+    "alpha_source": [],
+    "risk_verdict": "PASS",
+    "neutral_sources": [
+      "industry_quality"
+    ],
+    "data_dimensions_degraded": [
+      "申万 mapping 缺失: 中证光伏产业 → 申万 ???"
+    ],
+    "reasoning": "pre_roundtable_evidence.data_status=insufficient，覆盖四席看多并强制 NEUTRAL。"
+  }
+}

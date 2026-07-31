@@ -30,8 +30,11 @@ from ..tool_nodes.registry import get_allowed_tool_names
 
 
 _AGENT_KEY_ALIASES: dict[str, str] = {
+    "hedger": "hot_money",
+    "hedger_agent": "hot_money",
     "hotmoney": "hot_money",
     "hot_money": "hot_money",
+    "unlocks": "unlock",
     "riskmanager": "risk",
     "risk_manager": "risk",
     "memory": "memory",
@@ -68,8 +71,8 @@ class AgentSkillSpec:
     reject_phrases: tuple[str, ...] = field(default_factory=tuple)
     few_shot_examples: tuple[str, ...] = field(default_factory=tuple)
     # ── v2 (round-2 revision) — voting weight for 4 席圆桌 ──
-    # ADR-0009 v2 §决策 1 + 改动 9: 4 个圆桌 Agent 加 weight 字段
-    # (hot_money=1.0 / policy=1.5 / unlock=1.5 / risk=1.5)
+    # ADR-0009 v2 §决策 1 + issue 0004: 4 个圆桌 Agent 加 weight 字段
+    # H/P/U/R = Hedger 0.20 / Policy 0.15 / Unlocks 0.15 / Risk 0.05
     # 其他 6 个 Round 1 Agent (market / event / analysis / backtest /
     # industry_quality / etf_microstructure) 默认 0.0 = 不投票, 只前序 evidence
     # issue 0002 例外: industry_quality 因 Q1 拍板降级 weight=0.10 (评审建议)
@@ -327,6 +330,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
         key="risk",
         display_name="Risk Manager",
         version="2.0.0",
+        weight=0.05,
         description="硬/软风控 + 流动性 + 冲击成本 + 数据质量, 三视角复核",
         fallback_system_prompt=(
             "你是 A 股风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
@@ -378,31 +382,32 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "反例: 硬风控 1 失败 → 任何视角都得 HARD_VETO, 不得降级",
         ),
     ),
-    # ── 6. hot_money (圆桌) ────────────────────────────────
+    # ── 6. hedger / hot_money (圆桌 H 席; key 保持 hot_money 兼容旧数据) ──
     "hot_money": AgentSkillSpec(
         key="hot_money",
-        display_name="HotMoney Specialist",
+        display_name="Hedger",
         version="2.0.0",
-        description="龙虎榜 + 涨停梯队 + 短线资金拥挤度, 仅筹码面/情绪面",
+        weight=0.20,
+        description="对冲视角：宏观对冲 / 海外联动 / 风险偏好变化",
         fallback_system_prompt=(
-            "你是 A 股游资追踪师。只分析龙虎榜、涨停梯队、连板情况和短线资金拥挤度。"
+            "你是 A 股对冲视角分析师。只分析宏观对冲、海外联动、风险偏好与资金博弈。"
             '没有对应数据时必须说"数据不足"。不做基本面分析。'
         ),
         react_prompt=(
-            "你是 A 股游资追踪师。先用工具检查龙虎榜、涨停池和短线情绪指标，"
-            "再输出游资信号。只关注筹码面和情绪面，不做企业价值判断。"
+            "你是 A 股对冲视角分析师。先检查海外联动、宏观风险偏好、短线资金博弈，"
+            "再输出对最终推荐的 upgrade/neutral/downgrade 压力。"
         ),
-        roundtable_focus="龙虎榜、涨停梯队、连板、高位接力、短线资金拥挤",
+        roundtable_focus="宏观对冲、海外联动、风险偏好、短线资金博弈",
         role_contract=(
-            "你是 A 股游资追踪师, 只看『龙虎榜 / 涨停梯队 / 连板 / 短线拥挤度』。"
-            "不做企业价值、不做行业前景、不做政策影响判断。"
+            "你是 Hedger, 只看『宏观对冲 / 海外联动 / 风险偏好 / 短线资金博弈』。"
+            "不重复 Policy 的政策判断, 不重复 Unlocks 的供给冲击, 不做行业估值。"
         ),
         input_contract=(
             "- tier1.dragon_tiger + tier1.limit_up\n"
             "- 工具: get_dragon_tiger / get_limit_up_tiers / get_short_term_crowding"
         ),
         output_contract=(
-            "HotMoneyReport schema: tier_summary: str, leaders: list[{code, name, signal}], "
+            "HedgerStance schema: tier_summary: str, leaders: list[{code, name, signal}], "
             "congestion ∈ {low,medium,high,extreme}, high_board_risk: bool, "
             "data_status ∈ {ok,partial,insufficient}, reasoning: str"
         ),
@@ -427,11 +432,12 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "反例: 涨停 80 只 + 连板 ≥ 5 + 拥挤度 extreme → high_board_risk=true, 降级",
         ),
     ),
-    # ── 7. policy (圆桌) ───────────────────────────────────
+    # ── 7. policy (圆桌 P 席) ──────────────────────────────
     "policy": AgentSkillSpec(
         key="policy",
-        display_name="Policy Specialist",
+        display_name="Policy",
         version="2.0.0",
+        weight=0.15,
         description="政策级别 + 传导路径 + 半衰期 + 定价状态",
         fallback_system_prompt=(
             "你是 A 股政策分析师。只分析政策级别、传导路径、半衰期和定价状态。"
@@ -443,8 +449,8 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
         ),
         roundtable_focus="政策级别、政策传导、政策半衰期、是否已定价",
         role_contract=(
-            "你是 A 股政策分析师, 只评估『政策级别 / 传导路径 / 半衰期 / 是否已定价』。"
-            "不做企业价值、不做筹码面、不做市场温度判断。"
+            "你是 Policy, 只评估『政策级别 / 传导路径 / 半衰期 / 是否已定价』。"
+            "不重复 Hedger 的宏观资金判断, 不重复 Event 的新闻摘录, 不做市场温度判断。"
         ),
         input_contract=(
             "- 政策原文 / 政策事件列表\n"
@@ -477,11 +483,12 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "反例: 部委级 + 连续大涨 → 降 half_life ≤ 5, priced_status=已定价, 强制 neutral",
         ),
     ),
-    # ── 8. unlock (圆桌) ───────────────────────────────────
+    # ── 8. unlock (圆桌 U 席) ──────────────────────────────
     "unlock": AgentSkillSpec(
         key="unlock",
-        display_name="Unlock Specialist",
+        display_name="Unlocks",
         version="2.0.0",
+        weight=0.15,
         description="限售解禁 + 减持压力 + 供给冲击, 仅风险侧",
         fallback_system_prompt=(
             "你是 A 股解禁监控师。只提出限售解禁、减持压力和供给冲击风险。"
@@ -493,9 +500,9 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
         ),
         roundtable_focus="限售解禁、减持压力、供给冲击、是否需要降级或 veto",
         role_contract=(
-            "你是 A 股解禁监控师, 只关注『限售解禁 / 减持压力 / 供给冲击』。"
+            "你是 Unlocks, 只关注『限售解禁 / 减持压力 / 供给冲击』。"
             "不做基本面、不做估值、不做企业价值判断。"
-            "只输出降级或 veto 建议, 不得建议买入。"
+            "不重复 Hedger 的短线资金博弈; 只输出中性、降级或 veto, 不得建议买入。"
         ),
         input_contract=(
             "- tier1.unlock_calendar + tier1.shareholder_reduction\n"
@@ -789,6 +796,66 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "反例: 中证光伏产业 → 申万 ??? (mapping 缺失) → "
             "stance=neutral + confidence=0.0 + data_status=insufficient + "
             "neutral_triggered=True (触发 ADR-0011 NEUTRAL 决策)",
+        ),
+    ),
+    # ── 14. etf_microstructure (Round 1 evidence) ──────────
+    "etf_microstructure": AgentSkillSpec(
+        key="etf_microstructure",
+        display_name="ETF Microstructure Agent",
+        version="1.0.0",
+        weight=0.20,
+        description="ETF 流动性 / 规模 / 跟踪误差执行性检查, 数据不足时触发 NEUTRAL",
+        fallback_system_prompt=(
+            "你是 ETF 执行性分析师。只评估 ETF 成交额、规模、折溢价和跟踪误差。"
+            '流动性与规模同时不足时必须说"ETF 执行性数据不足"并报 NEUTRAL。'
+            "不做收益预测、不做买卖建议。"
+        ),
+        react_prompt=(
+            "你是 ETF 执行性分析师。先检查 ETF 近 20 日平均成交额、基金规模和跟踪误差，"
+            "再输出 AgentStance。流动性 < 5000万 且 规模 < 1亿时，"
+            "必须报 stance=neutral + data_status=insufficient。"
+        ),
+        roundtable_focus="(Round 1 evidence only — 不进 4 席圆桌)",
+        role_contract=(
+            "你是 ETF Microstructure Agent, 钱盾·Round 1 的 evidence Agent。"
+            "职责: 1) 检查 ETF 流动性 2) 检查基金规模 3) 检查跟踪误差 "
+            "4) 执行性不足 → 强制 stance=neutral + data_status=insufficient"
+        ),
+        input_contract=(
+            "- tier2.etf_microstructure.avg_daily_turnover_cny: 近 20 日平均成交额\n"
+            "- tier2.etf_microstructure.fund_size_cny: ETF 基金规模\n"
+            "- tier2.etf_microstructure.tracking_error: 年化跟踪误差\n"
+            "- 工具/代码: agents.etf_execution.check_etf_execution\n"
+            "- 阈值: 流动性 < 5000万 且 规模 < 1亿 → insufficient; 跟踪误差 > 0.5% → degraded"
+        ),
+        output_contract=(
+            "AgentStance schema (roundtable/schemas.py): pressure ∈ {upgrade, neutral, downgrade}, "
+            "confidence ∈ [0,1], reasoning 必含流动性/规模/跟踪误差。附带 state 字段: "
+            "etf_microstructure_data_status, etf_microstructure_data_dimensions_degraded, "
+            "etf_microstructure_neutral_triggered"
+        ),
+        boundary_rules=(
+            "1. 流动性 < 5000万 且 规模 < 1亿 → stance=NEUTRAL + data_status=insufficient",
+            "2. 跟踪误差 > 0.5% → data_status=degraded, stance 至少 neutral/downgrade",
+            "3. 任一核心执行性数据缺失 → data_status=insufficient, 必须说数据不足",
+            "4. ETF 执行性检查不做收益预测、不做仓位建议、不覆盖硬风控",
+        ),
+        failure_modes=(
+            "IF akshare ETF 数据不可用 → data_status=insufficient, stance=neutral",
+            "IF 成交额或规模字段无法解析 → data_status=insufficient, stance=neutral",
+            "IF 跟踪误差缺失但流动性/规模通过 → data_status=ok, reasoning 注明缺失",
+        ),
+        reject_phrases=(
+            "建议买入",
+            "流动性一定足够",
+            "无冲击成本",
+            "稳赚",
+            "忽略规模",
+        ),
+        few_shot_examples=(
+            "正例: 成交额 2亿 + 规模 20亿 + 跟踪误差 0.2% → data_status=ok, stance=neutral",
+            "反例: 成交额 2000万 + 规模 6000万 → data_status=insufficient, stance=neutral",
+            "反例: 成交额 1亿 + 规模 5亿 + 跟踪误差 0.8% → data_status=degraded, stance=downgrade",
         ),
     ),
     # ── end specialists ────────────────────────────────────

@@ -17,7 +17,7 @@ from typing import Any, Callable
 from ..config import config
 from ..core.atomic_write import atomic_write_jsonl
 from ..llm.client import LLMClient
-from .schemas import MemoryRecall, SystemDecision
+from .schemas import DecisionType, MemoryRecall, SystemDecision
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +51,33 @@ class MemoryStore:
         from ..strategy_rules import current_rulebook
 
         fingerprint = current_rulebook().fingerprint
+        if decision.decision == DecisionType.NEUTRAL:
+            event = {
+                "kind": "decision_event",
+                "event_type": "neutral_decision",
+                "date": trade_date,
+                "ticker": ticker,
+                "decision": decision.decision.value,
+                "neutral_sources": list(decision.neutral_sources),
+                "data_dimensions_degraded": list(decision.data_dimensions_degraded),
+                "decision_data": decision.model_dump(mode="json"),
+                "rulebook_fingerprint": fingerprint,
+                "updated_at": datetime.now().isoformat(),
+            }
+            with self._lock:
+                entries = self.load()
+                if any(
+                    e.get("kind") == "decision_event"
+                    and e.get("event_type") == "neutral_decision"
+                    and e.get("date") == trade_date
+                    and e.get("ticker") == ticker
+                    for e in entries
+                ):
+                    return
+                entries.append(event)
+                atomic_write_jsonl(self._path, entries)
+            return
+
         entry = {
             "kind": "decision",
             "date": trade_date,

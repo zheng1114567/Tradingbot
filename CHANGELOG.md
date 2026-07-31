@@ -18,6 +18,16 @@
   - ADR-0008 v2 / ADR-0009 v2 / ADR-0011 状态"草案"→"接受" + 实施状态"P0 已落地 2026-08-01"
   - **retro-compat**：所有现有测试（701 个）通过，NEUTRAL 是新枚举值不破坏历史 JSONL 读取
   - **P0 边界**：仅 schema / spec / config 准备，未实现 `vote_aggregator.aggregate_with_neutral_check` 与 `memory_agent` skip_attribution 早返（这两块属于 issue 0005 S4）
+- **feat(roundtable): industry_quality Agent 端到端 NEUTRAL 路径**（issue 0002）
+  - 新增申万 ↔ 中证静态映射、industry_quality spec/workflow node/fixture/tests；mapping 缺失输出 `data_status=insufficient` + NEUTRAL。
+- **feat(roundtable): etf_microstructure Agent 端到端 NEUTRAL 路径**（issue 0003）
+  - 新增 ETF 执行性阈值、`check_etf_execution`、workflow node、console 灰显、fixture/tests；流动性与规模不足触发 NEUTRAL。
+- **feat(roundtable): 4 席 H/P/U/R 加权投票与 6 pattern 矛盾检测**（issue 0004）
+  - `aggregate_with_neutral_check` 完整实现 0.55 权重、±0.20 normalized 阈值、60% consensus；`contradiction_detector` 改为 H/P/U/R 6 pattern。
+- **feat(roundtable): pre_roundtable_evidence 节点 + NEUTRAL 优先路径**（issue 0005）
+  - 新增 deterministic tool_node，workflow 在 Round 1 后汇总 data_status；System Agent 读取 insufficient report 后强制 `DecisionType.NEUTRAL`。
+- **feat(roundtable): Round 2 e2e smoke + memory NEUTRAL 归因隔离**（issue 0006）
+  - `scripts/smoke.{ps1,sh}` 增加四场景 deterministic smoke；`memory_agent.store_decision` 对 NEUTRAL 仅写 event，不进入 pending decision/auto-review。
 
 ### Changed
 - **docs: AGENTS.md §4 / §8 改写为 Windows + macOS / Linux 双平台命令表**（v1.0 → v1.1）

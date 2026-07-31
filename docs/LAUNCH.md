@@ -10,7 +10,8 @@
 - [ ] `ruff check .` 无 error
 - [ ] `ruff format --check .` 无 diff
 - [ ] `pytest -m "not live and not network and not e2e and not slow"` 全过
-- [ ] `bash scripts/smoke.sh` 全过（待写）
+- [ ] `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke.ps1` 全过（Windows，默认临时端口 8767）
+- [ ] `bash scripts/smoke.sh` 全过（Git Bash / Linux / macOS，默认临时端口 8767，含 Round 2 四场景）
 - [ ] `python -m build --wheel` 成功
 - [ ] CI 全绿（GitHub Actions）
 
@@ -22,6 +23,7 @@
 - [ ] 可选：`ATA_LLM_PROVIDER` / `ATA_LLM_MODEL`
 - [ ] 缓存目录可写：`ATA_DATA_CACHE_DIR` / `ATA_RESULTS_DIR`
 - [ ] 端口未占用：`8766`（默认）
+- [ ] 如本机已有 dev console 占用 `8766`，smoke 脚本无需停止它；脚本默认使用 `8767`，也可用 `ATA_WEB_PORT` 覆盖
 
 ### 1.3 数据
 
@@ -51,6 +53,14 @@
 - [ ] `/readyz` 返回 200 且 `checks.{memory, cache, llm}` 都是 `ok`
 - [ ] `/api/v1/system/metrics` 返回 prometheus 格式（v1 启用后）
 - [ ] 启动日志带 `request_id` 格式（v1 启用后）
+
+### 1.7 Round 2 W1-W3 排期
+
+| 周期 | 交付 | 验收 |
+|------|------|------|
+| W1 | P0 NEUTRAL schema + S1 industry_quality | mapping 缺失触发 NEUTRAL，fixture/单测全过 |
+| W2 | S2 etf_microstructure + S3 H/P/U/R 投票与 6 pattern | ETF 执行性不足触发 NEUTRAL，四席一致/矛盾场景可复现 |
+| W3 | S4 pre_roundtable_evidence + S5 smoke/文档/归因隔离 | 四场景 smoke 通过，NEUTRAL 不进 signal_attribution |
 
 ## 2. 上线步骤
 
@@ -190,6 +200,8 @@ python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766
 | LLM 调用成功率 | prometheus | > 95% |
 | 硬风控 veto 率 | prometheus | < 20% |
 | 缓存命中率 | prometheus | > 80% |
+| NEUTRAL 决策占比 | prometheus / audit | < 10% |
+| memory_agent.attribution_skip_count | prometheus / audit | 与 NEUTRAL 决策数一致 |
 
 ### 5.2 业务
 
@@ -199,6 +211,8 @@ python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766
 | 平均 LLM token/次 | 成本 |
 | 圆桌平均时长 | 体验 |
 | 风控 veto 原因分布 | 策略校准 |
+| neutral_sources 分布 | 定位 industry_quality / etf_microstructure 数据缺口 |
+| data_dimensions_degraded TopN | 数据源补齐优先级 |
 
 ## 6. 应急
 
@@ -207,5 +221,5 @@ python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766
 
 ---
 
-**最后更新**：2026-07-31
+**最后更新**：2026-08-01
 **配套**：[AGENTS.md](../AGENTS.md) · [API.md](API.md) · [RUNBOOK.md](RUNBOOK.md)

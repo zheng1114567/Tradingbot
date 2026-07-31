@@ -59,10 +59,12 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 - 引用证据必须用 `[ev_xxxxx]` ID
 - 不得补造外部数据，缺失必须说"数据不足"
 - Risk Manager 只能输出 neutral / downgrade / veto
+- ADR-0011 / ADR-0008 v2 规则 18-20：任一 Round 1 evidence Agent 报 `stance=neutral` 且 `data_status=insufficient` → 最终裁定强制 NEUTRAL；NEUTRAL 不参与 consensus，不进入 memory signal_attribution
 
 ### 3.5 工具白名单
 - 每个 Agent 的工具在 `tool_nodes/registry.py` 注册
 - 调用未注册工具 = 拒答
+- `pre_roundtable_evidence` 是 Round 1 后、Round 2 前的确定性 tool_node，用于合并 data_status / degraded dimensions 并触发 NEUTRAL 优先路径
 
 ### 3.6 配置分层
 - 核心配置：`config.py` 读 env
@@ -192,9 +194,9 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 
 ## 11. 版本
 
-- 本规约版本：v1.1
+- 本规约版本：v1.2
 - 创建日期：2026-07-31
-- 最近更新：2026-07-31（§4 / §8 改写为 Windows + macOS / Linux 双平台命令表；新增 §8.1 Windows 注意事项）
+- 最近更新：2026-08-01（§3.4 引用 ADR-0011 NEUTRAL 触发规则；§3.5 加 pre_roundtable_evidence 工具白名单说明）
 - 下次评审：Phase 1 完成后
 
 ---

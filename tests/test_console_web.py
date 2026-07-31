@@ -1456,6 +1456,7 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "setActivePage" in template
     assert "ticker_coverage" in template
     assert "逐票覆盖" in template
+
     assert "collection_meta" in template
     assert "排名池" in template
     assert "入围池" in template
@@ -1536,6 +1537,20 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "当前对话没有可召回记忆" in template
     assert "本地缓存就绪度" in template
     assert "readinessStatusLabel" in template
+
+
+def test_console_rendering_supports_neutral_gray_state():
+    """Round 2 UI must render NEUTRAL separately from WATCH."""
+    js = (console.static_dir / "console.js").read_text(encoding="utf-8")
+    css = (console.static_dir / "app.css").read_text(encoding="utf-8")
+
+    assert "industry_quality: ['industry_quality', 'Industry Quality'" in js
+    assert "etf_microstructure: ['etf_microstructure', 'ETF Microstructure'" in js
+    assert "dec === '中性' || dec === 'NEUTRAL'" in js
+    assert "? 'is-neutral'" in js
+    assert ".round-seat.is-neutral" in css
+    assert ".v5-decision-badge.is-neutral" in css
+    assert "#6c757d" in css
 
 
 # ═══════════════════════════════════════════════════════════════

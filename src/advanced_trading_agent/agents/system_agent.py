@@ -629,6 +629,45 @@ def _apply_soft_assessment_override(
             decision.reasons = ["软风控建议减仓，推荐降级为观察", *decision.reasons]
 
 
+def _pre_roundtable_report_from_state(state: dict[str, Any]) -> dict[str, Any]:
+    """Extract the pre-roundtable evidence report from state or tier2_data."""
+    report = state.get("pre_roundtable_evidence_report")
+    if isinstance(report, dict):
+        return report
+    tier2 = state.get("tier2_data") or {}
+    report = tier2.get("pre_roundtable_evidence")
+    return report if isinstance(report, dict) else {}
+
+
+def _apply_pre_roundtable_neutral_override(
+    decision: SystemDecision,
+    pre_report: dict[str, Any],
+) -> bool:
+    """Force NEUTRAL when pre-roundtable evidence reports insufficient data."""
+    if pre_report.get("data_status") != "insufficient":
+        return False
+
+    neutral_sources = [str(x) for x in pre_report.get("neutral_sources", [])]
+    degraded = [str(x) for x in pre_report.get("data_dimensions_degraded", [])]
+    source_text = ", ".join(neutral_sources) if neutral_sources else "unknown"
+
+    decision.decision = DecisionType.NEUTRAL
+    decision.position = None
+    decision.alpha_source = []
+    decision.neutral_sources = neutral_sources
+    decision.data_dimensions_degraded = degraded
+    decision.reasons = [
+        f"数据不足触发 NEUTRAL: {source_text}",
+        *decision.reasons,
+    ]
+    decision.objections = [*decision.objections, *degraded]
+    decision.reasoning = (
+        f"pre_roundtable_evidence.data_status=insufficient; "
+        f"neutral_sources={neutral_sources}; data_dimensions_degraded={degraded}"
+    )
+    return True
+
+
 def _build_final_evidence(
     decision: SystemDecision,
     rubric: SystemRubric,
@@ -649,6 +688,8 @@ def _build_final_evidence(
         f"risk1_verdict={risks.risk_check_1.get('verdict', 'PASS')}",
         f"risk_overlay_verdict={risks.risk_overlay.get('verdict', 'PASS')}",
         f"alpha_sources={len(decision.alpha_source)}",
+        f"neutral_sources={len(decision.neutral_sources)}",
+        f"data_dimensions_degraded={len(decision.data_dimensions_degraded)}",
         f"reasons={len(decision.reasons)}",
         f"objections={len(decision.objections)}",
     ]
@@ -841,12 +882,17 @@ def create_system_agent(llm: LLMClient):
 
         # ---- Phase 3: post-LLM overrides (HARD > SOFT > soft_assess) -----
         is_veto = _apply_hard_veto_override(decision, risks)
+        is_neutral = False
         if not is_veto:
             _apply_soft_veto_override(decision, risks)
             _apply_soft_assessment_override(decision, risks.soft_assessment)
+            is_neutral = _apply_pre_roundtable_neutral_override(
+                decision,
+                _pre_roundtable_report_from_state(state),
+            )
 
         rubric_downgraded = False
-        if not is_veto:
+        if not is_veto and not is_neutral:
             rubric_downgraded = _enforce_rubric_floor(decision, rubric)
 
         # ---- Phase 4: assemble audit envelope ----------------------------

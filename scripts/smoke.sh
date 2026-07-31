@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Git Bash launched from PowerShell may inherit a Windows-only PATH. Ensure
+# POSIX tools used below (date/sleep/curl/grep) are discoverable.
+if [ -d "/usr/bin" ]; then
+    export PATH="/usr/bin:/bin:$PATH"
+fi
+
 # ════════════════════════════════════════════════════════════
 # 钱盾·圆桌 e2e 烟测
 # 验证：1) web 起来  2) /healthz 通  3) /readyz 通  4) /api/v1/system/metrics 通
@@ -10,11 +16,29 @@ set -euo pipefail
 
 # ── 参数 ──
 HOST="${ATA_WEB_HOST:-127.0.0.1}"
-PORT="${ATA_WEB_PORT:-8766}"
+PORT="${ATA_WEB_PORT:-8767}"
 TOKEN="${ATA_WEB_AUTH_TOKEN:-}"
 BASE_URL="http://${HOST}:${PORT}"
 TIMEOUT="${SMOKE_TIMEOUT:-30}"
 STARTUP_WAIT="${SMOKE_STARTUP_WAIT:-5}"
+export ATA_WEB_AUTH_TOKEN="${TOKEN:-smoke-token-$(date +%s)}"
+
+# ── 烟测运行目录：不要依赖用户 home 目录可写 ──
+SMOKE_DIR="${ATA_SMOKE_DIR:-data/smoke}"
+mkdir -p "$SMOKE_DIR/cache" "$SMOKE_DIR/results"
+export ATA_MEMORY_PATH="${ATA_MEMORY_PATH:-$SMOKE_DIR/memory.jsonl}"
+export ATA_DATA_CACHE_DIR="${ATA_DATA_CACHE_DIR:-$SMOKE_DIR/cache}"
+export ATA_RESULTS_DIR="${ATA_RESULTS_DIR:-$SMOKE_DIR/results}"
+
+# ── 颜色 ──
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+pass() { echo -e "${GREEN}✓ $1${NC}"; }
+fail() { echo -e "${RED}✗ $1${NC}"; exit 1; }
+info() { echo -e "${YELLOW}→ $1${NC}"; }
 
 # ── 跨平台 Python venv 路径探测 ──
 if [ -x ".venv/Scripts/python.exe" ]; then
@@ -42,16 +66,6 @@ elif command -v fuser >/dev/null 2>&1; then
     fi
 fi
 
-# ── 颜色 ──
-GREEN='\033[0;32m'
-RED='\033[0;31m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
-
-pass() { echo -e "${GREEN}✓ $1${NC}"; }
-fail() { echo -e "${RED}✗ $1${NC}"; exit 1; }
-info() { echo -e "${YELLOW}→ $1${NC}"; }
-
 # ── 1. 启动 web console（后台） ──
 info "Preflight check (provider / api key / data dirs)"
 PREFLIGHT_ARGS=("scripts/preflight_check.py" "--no-color")
@@ -69,7 +83,6 @@ fi
 pass "preflight 通过"
 
 info "Starting web console at $BASE_URL (python=$PYTHON)"
-export ATA_WEB_AUTH_TOKEN="${TOKEN:-smoke-token-$(date +%s)}"
 "$PYTHON" -m advanced_trading_agent.web.console --host "$HOST" --port "$PORT" &
 PID=$!
 trap 'kill "$PID" 2>/dev/null || true' EXIT
@@ -88,7 +101,7 @@ fi
 
 # ── 3. /readyz ──
 info "Test: /readyz"
-if curl -sf --max-time "$TIMEOUT" "$BASE_URL/readyz" | grep -q '"ok": true'; then
+if curl -sf --max-time "$TIMEOUT" "$BASE_URL/readyz" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'; then
   pass "/readyz ok"
 else
   fail "/readyz not ready"
@@ -97,6 +110,7 @@ fi
 # ── 4. /api/v1/system/metrics (auth) ──
 info "Test: /api/v1/system/metrics"
 if curl -sf --max-time "$TIMEOUT" -H "Authorization: Bearer $ATA_WEB_AUTH_TOKEN" \
+    -H "X-ATA-Web-Auth-Token: $ATA_WEB_AUTH_TOKEN" \
     "$BASE_URL/api/v1/system/metrics" | grep -q "process_start_time_seconds"; then
   pass "/api/v1/system/metrics returns Prometheus format"
 else
@@ -126,6 +140,83 @@ if curl -sf --max-time "$TIMEOUT" "$BASE_URL/openapi.json" > /dev/null 2>&1; the
   pass "/openapi.json available"
 else
   info "/openapi.json not available (Layer 1-E 还没启 OpenAPI)"
+fi
+
+# ── 8. Round 2 四场景（deterministic, no LLM/network） ──
+info "Test: Round 2 decision scenarios"
+if "$PYTHON" - <<'PY'
+from advanced_trading_agent.roundtable.contradiction_detector import ContradictionDetector
+from advanced_trading_agent.roundtable.vote_aggregator import aggregate_with_neutral_check
+
+
+def stance(agent, pressure, confidence=1.0, **extra):
+    row = {
+        "agent": agent,
+        "pressure": pressure,
+        "confidence": confidence,
+        "reasoning": f"{agent} {pressure}",
+    }
+    row.update(extra)
+    return row
+
+
+case1 = aggregate_with_neutral_check(
+    [
+        stance("hedger", "upgrade"),
+        stance(
+            "industry_quality",
+            "neutral",
+            0.0,
+            data_status="insufficient",
+            data_dimensions_degraded=["申万 mapping 缺失"],
+        ),
+    ],
+    {},
+)
+assert case1["decision"] == "NEUTRAL"
+
+case2 = aggregate_with_neutral_check(
+    [
+        stance("policy", "upgrade"),
+        stance(
+            "etf_microstructure",
+            "neutral",
+            0.0,
+            data_status="insufficient",
+            data_dimensions_degraded=["ETF 流动性 < 5000万"],
+        ),
+    ],
+    {},
+)
+assert case2["decision"] == "NEUTRAL"
+
+four_up = [
+    stance("hedger", "upgrade"),
+    stance("policy", "upgrade"),
+    stance("unlock", "upgrade"),
+    stance("risk", "upgrade"),
+]
+case3 = aggregate_with_neutral_check(four_up, {"pre_roundtable_evidence": {"data_status": "ok"}})
+assert case3["decision"] == "RECOMMEND"
+
+split = [
+    stance("hedger", "upgrade", 0.8),
+    stance("policy", "downgrade", 0.8),
+    stance("unlock", "upgrade", 0.7),
+    stance("risk", "downgrade", 0.7),
+]
+case4 = aggregate_with_neutral_check(split, {})
+records = ContradictionDetector().detect(roundtable_stances=split)
+assert case4["decision"] == "WATCH"
+assert {record.id for record in records} & {
+    "p1_hedger_policy_extreme",
+    "p3_unlocks_risk_divergence",
+}
+PY
+then
+  pass "Round 2 scenarios: NEUTRAL/NEUTRAL/RECOMMEND/WATCH"
+else
+  fail "Round 2 decision scenarios failed"
 fi
 
 echo

@@ -1,0 +1,38 @@
+{
+  "_comment": "S3 fixture: 4 席 H/P/U/R 一致看多，无矛盾，aggregate_with_neutral_check 输出 RECOMMEND。",
+  "ticker": "510300",
+  "trade_date": "2026-08-01",
+  "roundtable_stances": [
+    {
+      "agent": "hedger",
+      "pressure": "upgrade",
+      "confidence": 1.0,
+      "reasoning": "role=Hedger 宏观对冲与海外联动支持。"
+    },
+    {
+      "agent": "policy",
+      "pressure": "upgrade",
+      "confidence": 1.0,
+      "reasoning": "role=Policy 政策导向支持。"
+    },
+    {
+      "agent": "unlock",
+      "pressure": "upgrade",
+      "confidence": 1.0,
+      "reasoning": "role=Unlocks 解禁与减持压力可控。"
+    },
+    {
+      "agent": "risk",
+      "pressure": "upgrade",
+      "confidence": 1.0,
+      "reasoning": "role=Risk 风险检查通过。"
+    }
+  ],
+  "expected_aggregate": {
+    "decision": "RECOMMEND",
+    "weighted_score": 0.55,
+    "normalized_score": 1.0,
+    "consensus_pct": 1.0,
+    "neutral_sources": []
+  }
+}

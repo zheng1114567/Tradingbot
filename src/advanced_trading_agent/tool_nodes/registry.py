@@ -14,6 +14,7 @@ from .market_tools import (
     get_northbound_flow,
     get_sector_rotation,
 )
+from .pre_roundtable_evidence import collect_pre_roundtable_evidence
 
 
 _TOOLS_BY_NAME: dict[str, Any] = {
@@ -30,6 +31,7 @@ _TOOLS_BY_NAME: dict[str, Any] = {
     "check_crowding": check_crowding,
     "run_backtest": run_backtest,
     "find_similar": find_similar,
+    "pre_roundtable_evidence": collect_pre_roundtable_evidence,
 }
 
 
@@ -48,6 +50,7 @@ AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
     "policy": ("search_news", "get_announcements", "get_calendar"),
     "unlock": ("get_announcements", "get_calendar"),
     "risk": (),
+    "system": ("pre_roundtable_evidence",),
 }
 
 

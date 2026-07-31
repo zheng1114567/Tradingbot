@@ -1,36 +1,110 @@
-"""Vote Aggregator — 圆桌加权投票聚合器 (Round 2 / issue 0002 S1 stub).
+"""Roundtable vote aggregation with NEUTRAL priority.
 
-S1 范围（issue 0002 §"绝对不要做"）：
-- **只**准备 ``aggregate_with_neutral_check`` 函数签名
-- **不**实现 NEUTRAL 优先路径逻辑（0005 S4 完整实现）
-- **不**实现 4 席圆桌加权（hot_money / policy / unlock / risk）— 0004 S3
-- **不**实现 hard_veto 短路（复用 system_agent 现有 _apply_hard_veto_override）
-
-设计依据：
-- ADR-0009 v2 §决策 1：软加权层 vote_aggregator.py
-  - 每 Agent 输出 stance ∈ {upgrade, neutral, downgrade} + confidence ∈ [0,1]
-  - stance_score 映射：upgrade=+1, neutral=0, downgrade=-1
-  - 单 Agent 贡献 = weight × stance_score × confidence
-  - 总分 = Σ 贡献 ∈ [-5.5, +5.5]
-- ADR-0009 v2 §决策 6：NEUTRAL 优先路径（v2 新增，与 ADR-0011 联动）
-  - 触发条件：Round 1 6 Agent 里任一 Agent stance=neutral ∧ data_status=insufficient
-  - 优先于软加权映射（决策 1 阈值 ±1.1）
-- ADR-0011 §决策 4：NEUTRAL 触发条件（vote_aggregator 实现）
-- ADR-0008 v2 V3 规则 17-20：soft veto 必入 top_contributors / DATA_INSUFFICIENT_NEUTRAL /
-  CONSENSUS_EXCLUDE_NEUTRAL / NEUTRAL_NO_ATTRIBUTION
-
-完整实现在 0005 S4。S1 stub 仅：
-- 声明函数签名
-- 接受所有参数
-- 返回合规 dict (含 7 个 ADR-0009 v2 §决策 6 规定的字段)
-- **不**抛 NotImplementedError (让 system_agent 等 caller 可安全调用, 避免 700 测试崩)
-
-回滚 = 删这个文件
+The function returns a stable dict because existing callers and fixtures store
+JSON-shaped audit payloads. It accepts either dict-like stances or Pydantic
+stance objects enriched with an ``agent`` field by the caller.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+STANCE_SCORE = {"upgrade": 1.0, "neutral": 0.0, "downgrade": -1.0}
+DEFAULT_WEIGHTS = {
+    "hedger": 0.20,
+    "hot_money": 0.20,  # legacy key for Hedger
+    "policy": 0.15,
+    "unlock": 0.15,
+    "unlocks": 0.15,
+    "risk": 0.05,
+}
+
+
+def _canonical_agent(agent: str) -> str:
+    normalized = agent.strip().lower().replace(" ", "_").replace("-", "_")
+    aliases = {
+        "hedger_agent": "hedger",
+        "hotmoney": "hot_money",
+        "hot_money_specialist": "hot_money",
+        "policy_specialist": "policy",
+        "unlock_specialist": "unlock",
+        "unlocks": "unlock",
+        "risk_manager": "risk",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def _get(item: Any, key: str, default: Any = None) -> Any:
+    if isinstance(item, dict):
+        return item.get(key, default)
+    return getattr(item, key, default)
+
+
+def _pressure(item: Any) -> str:
+    value = _get(item, "pressure", _get(item, "stance", "neutral"))
+    if hasattr(value, "value"):
+        value = value.value
+    text = str(value or "neutral").lower()
+    if text in {"推荐", "看多", "bullish", "positive"}:
+        return "upgrade"
+    if text in {"拒绝", "看空", "bearish", "negative", "veto"}:
+        return "downgrade"
+    return text if text in STANCE_SCORE else "neutral"
+
+
+def _confidence(item: Any) -> float:
+    try:
+        return max(0.0, min(1.0, float(_get(item, "confidence", 1.0) or 0.0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _data_status_for(agent: str, item: Any, tier2_data: dict[str, Any]) -> str:
+    explicit = _get(item, "data_status")
+    if explicit:
+        return str(explicit)
+    block = tier2_data.get(agent) or {}
+    if isinstance(block, dict) and block.get("data_status"):
+        return str(block["data_status"])
+    key = f"{agent}_data_status"
+    if tier2_data.get(key):
+        return str(tier2_data[key])
+    return ""
+
+
+def _degraded_for(agent: str, item: Any, tier2_data: dict[str, Any]) -> list[str]:
+    explicit = _get(item, "data_dimensions_degraded")
+    if isinstance(explicit, list):
+        return [str(x) for x in explicit]
+    block = tier2_data.get(agent) or {}
+    if isinstance(block, dict) and isinstance(
+        block.get("data_dimensions_degraded"), list
+    ):
+        return [str(x) for x in block["data_dimensions_degraded"]]
+    key = f"{agent}_data_dimensions_degraded"
+    value = tier2_data.get(key)
+    return [str(x) for x in value] if isinstance(value, list) else []
+
+
+def _pre_roundtable_report(tier2_data: dict[str, Any]) -> dict[str, Any]:
+    report = tier2_data.get("pre_roundtable_evidence")
+    return report if isinstance(report, dict) else {}
+
+
+def _neutral_result(
+    neutral_sources: list[str],
+    data_dimensions_degraded: list[str],
+) -> dict[str, Any]:
+    return {
+        "weighted_score": 0.0,
+        "normalized_score": 0.0,
+        "consensus_pct": 0.0,
+        "decision": "NEUTRAL",
+        "top_contributors": [],
+        "veto_sources": [],
+        "neutral_sources": neutral_sources,
+        "data_dimensions_degraded": data_dimensions_degraded,
+    }
 
 
 def aggregate_with_neutral_check(
@@ -40,63 +114,111 @@ def aggregate_with_neutral_check(
     weights: dict[str, float] | None = None,
     min_consensus_pct: float = 0.60,
 ) -> dict[str, Any]:
-    """vote_aggregator v2 — NEUTRAL 优先路径 (S1 stub).
+    """Aggregate four-seat roundtable stances.
 
-    **S1 stub 实现**：返回默认 NEUTRAL dict, 不做实际加权。
-    完整实现在 0005 (S4)。Caller 拿到的 dict shape 必须稳定, 否则 system_agent
-    等下游会 KeyError。
-
-    Args:
-        stance_list: 各 Agent 的 AgentStance list (roundtable/schemas.py)
-            S1 stub 不读
-        tier2_data: tier2 数据 (含 industry_quality / policy / unlock 等 state)
-            S1 stub 不读
-        weights: {agent_key: weight} — 4 席圆桌权重 (默认 ADR-0009 v2 标准)
-            S1 stub 不读
-        min_consensus_pct: MIN_CONSENSUS_PCT 阈值 (默认 0.60, ADR-0008 v2)
-            S1 stub 不读
-
-    Returns:
-        dict with 7 keys (per ADR-0009 v2 §决策 6 AggregateResult):
-            - weighted_score: float (S1 stub → 0.0)
-            - normalized_score: float (S1 stub → 0.0)
-            - consensus_pct: float (S1 stub → 0.0, NEUTRAL 不参与 consensus)
-            - decision: str (S1 stub → "NEUTRAL", 严格保守)
-            - top_contributors: list[dict] (S1 stub → [])
-            - veto_sources: list[dict] (S1 stub → [])
-            - neutral_sources: list[str] (S1 stub → [])
+    NEUTRAL has priority when any evidence source reports
+    ``data_status=insufficient``. Otherwise the weighted vote uses H/P/U/R
+    weights summing to 0.55 and maps normalized scores >= +0.20 to
+    RECOMMEND, <= -0.20 to REJECT, and the middle band to WATCH.
     """
-    # S1 stub — 默认返回 NEUTRAL (严格保守, 让 system_agent 知道是 stub 状态)
-    # S4 完整实现时会:
-    #   1. 检查 stance_list 里有无 stance=neutral + data_status=insufficient
-    #   2. 有 → 直接返回 NEUTRAL (覆盖加权映射)
-    #   3. 没有 → 跑 4 席加权 (hot_money 1.0 + policy 1.5 + unlock 1.5 + risk 1.5)
-    #   4. 检查 hard_veto 短路 (复用 system_agent 现有机制, 不分裂)
+    tier2_data = tier2_data or {}
+    effective_weights = dict(DEFAULT_WEIGHTS)
+    if weights:
+        for key, value in weights.items():
+            effective_weights[_canonical_agent(key)] = float(value)
+
+    neutral_sources: list[str] = []
+    data_dimensions_degraded: list[str] = []
+
+    pre_report = _pre_roundtable_report(tier2_data)
+    if pre_report.get("data_status") == "insufficient":
+        neutral_sources.extend(str(x) for x in pre_report.get("neutral_sources", []))
+        data_dimensions_degraded.extend(
+            str(x) for x in pre_report.get("data_dimensions_degraded", [])
+        )
+
+    for item in stance_list:
+        agent = _canonical_agent(str(_get(item, "agent", _get(item, "agent_key", ""))))
+        pressure = _pressure(item)
+        data_status = _data_status_for(agent, item, tier2_data)
+        if pressure == "neutral" and data_status == "insufficient":
+            source = agent or "unknown"
+            if source not in neutral_sources:
+                neutral_sources.append(source)
+            data_dimensions_degraded.extend(_degraded_for(agent, item, tier2_data))
+
+    if neutral_sources:
+        return _neutral_result(neutral_sources, data_dimensions_degraded)
+
+    weighted_score = 0.0
+    top_contributors: list[dict[str, Any]] = []
+    directional: list[str] = []
+    veto_sources: list[dict[str, Any]] = []
+
+    for item in stance_list:
+        raw_agent = str(_get(item, "agent", _get(item, "agent_key", "")))
+        agent = _canonical_agent(raw_agent)
+        if not agent:
+            continue
+        weight = effective_weights.get(agent)
+        if weight is None:
+            continue
+        pressure = _pressure(item)
+        confidence = _confidence(item)
+        contribution = weight * STANCE_SCORE[pressure] * confidence
+        weighted_score += contribution
+        if pressure != "neutral":
+            directional.append(pressure)
+        contributor = {
+            "agent": agent,
+            "pressure": pressure,
+            "confidence": confidence,
+            "weight": weight,
+            "contribution": contribution,
+            "reasoning": str(_get(item, "reasoning", "")),
+        }
+        top_contributors.append(contributor)
+        if pressure == "downgrade" or str(_get(item, "veto", "")).upper().endswith(
+            "VETO"
+        ):
+            veto_sources.append(contributor)
+
+    total_weight = sum(
+        effective_weights[key] for key in ("hedger", "policy", "unlock", "risk")
+    )
+    normalized_score = weighted_score / total_weight if total_weight else 0.0
+    if directional:
+        up = directional.count("upgrade")
+        down = directional.count("downgrade")
+        consensus_pct = max(up, down) / len(directional)
+    else:
+        consensus_pct = 0.0
+
+    if normalized_score >= 0.20 and consensus_pct >= min_consensus_pct:
+        decision = "RECOMMEND"
+    elif normalized_score <= -0.20 and consensus_pct >= min_consensus_pct:
+        decision = "REJECT"
+    else:
+        decision = "WATCH"
+
+    top_contributors.sort(key=lambda row: abs(float(row["contribution"])), reverse=True)
     return {
-        "weighted_score": 0.0,
-        "normalized_score": 0.0,
-        "consensus_pct": 0.0,
-        "decision": "NEUTRAL",
-        "top_contributors": [],
-        "veto_sources": [],
+        "weighted_score": weighted_score,
+        "normalized_score": normalized_score,
+        "consensus_pct": consensus_pct,
+        "decision": decision,
+        "top_contributors": top_contributors,
+        "veto_sources": veto_sources,
         "neutral_sources": [],
+        "data_dimensions_degraded": [],
     }
 
 
-# ============================================================
-# S1 stub: 配套 dataclass (供 type hint / 测试, S4 完整实现)
-# ============================================================
-
-
 def _default_weights() -> dict[str, float]:
-    """Return the ADR-0009 v2 §决策 1 default 4 席 weights.
-
-    S1 stub: 只在测试里被引用, 不进生产路径。S4 完整实现时会合并 env override
-    (ATA_VOTE_WEIGHTS__hot_money=2.0 等)。
-    """
+    """Return default H/P/U/R weights for tests and docs."""
     return {
-        "hot_money": 1.0,
-        "policy": 1.5,
-        "unlock": 1.5,
-        "risk": 1.5,
+        "hedger": 0.20,
+        "policy": 0.15,
+        "unlock": 0.15,
+        "risk": 0.05,
     }

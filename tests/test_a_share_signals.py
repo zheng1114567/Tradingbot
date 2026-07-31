@@ -7,7 +7,6 @@ live in test_roundtable_specialists.py.
 
 from __future__ import annotations
 
-import pytest
 
 from advanced_trading_agent.data_agent.a_share_signals import AShareSignalBuilder
 
@@ -15,6 +14,7 @@ from advanced_trading_agent.data_agent.a_share_signals import AShareSignalBuilde
 # ====================================================================
 # AShareSignalBuilder — HotMoney
 # ====================================================================
+
 
 class TestHotMoneySignal:
     """HotMoney signal computation under various data conditions."""
@@ -42,7 +42,10 @@ class TestHotMoneySignal:
         """No limit-up stocks, no dragon-tiger → signal=absent."""
         tier2 = self._tier2(
             limit_up_summary={
-                "first_board": 0, "second_board": 0, "third_plus": 0, "stocks": [],
+                "first_board": 0,
+                "second_board": 0,
+                "third_plus": 0,
+                "stocks": [],
             },
             dragon_tiger=[],
         )
@@ -56,7 +59,9 @@ class TestHotMoneySignal:
         """Target ticker is on limit-up list with 1 board → confirmed."""
         tier2 = self._tier2(
             limit_up_summary={
-                "first_board": 1, "second_board": 0, "third_plus": 0,
+                "first_board": 1,
+                "second_board": 0,
+                "third_plus": 0,
                 "stocks": [{"code": "000001", "name": "平安银行", "board_count": 1}],
             },
             dragon_tiger=[{"code": "000001", "net_buy": 3000000}],
@@ -70,7 +75,9 @@ class TestHotMoneySignal:
         """Target ticker with 2 boards → speculative + warning."""
         tier2 = self._tier2(
             limit_up_summary={
-                "first_board": 0, "second_board": 1, "third_plus": 0,
+                "first_board": 0,
+                "second_board": 1,
+                "third_plus": 0,
                 "stocks": [{"code": "000001", "board_count": 2}],
             },
         )
@@ -84,7 +91,9 @@ class TestHotMoneySignal:
         """Target ticker with 3+ boards → overheated + dragon_tiger warning."""
         tier2 = self._tier2(
             limit_up_summary={
-                "first_board": 0, "second_board": 0, "third_plus": 1,
+                "first_board": 0,
+                "second_board": 0,
+                "third_plus": 1,
                 "stocks": [{"code": "000001", "board_count": 4}],
             },
             dragon_tiger=[{"code": "000001", "net_buy": 10000000}],
@@ -100,7 +109,10 @@ class TestHotMoneySignal:
         """Dragon-tiger net buy > 0 promotes absent → confirmed, even when <2 records."""
         tier2 = self._tier2(
             limit_up_summary={
-                "first_board": 5, "second_board": 1, "third_plus": 0, "stocks": [],
+                "first_board": 5,
+                "second_board": 1,
+                "third_plus": 0,
+                "stocks": [],
             },
             # Only 1 dragon-tiger record → dt_active=False (<2),
             # but net_buy > 0 should still boost signal
@@ -127,7 +139,9 @@ class TestHotMoneySignal:
         """Market-wide limit-up > 50 adds overheat warning."""
         tier2 = self._tier2(
             limit_up_summary={
-                "first_board": 30, "second_board": 15, "third_plus": 10,
+                "first_board": 30,
+                "second_board": 15,
+                "third_plus": 10,
                 "stocks": [],
             },
             dragon_tiger=[],
@@ -140,7 +154,10 @@ class TestHotMoneySignal:
         """Dragon-tiger records without net_buy → no crash, no boost."""
         tier2 = self._tier2(
             limit_up_summary={
-                "first_board": 1, "second_board": 0, "third_plus": 0, "stocks": [],
+                "first_board": 1,
+                "second_board": 0,
+                "third_plus": 0,
+                "stocks": [],
             },
             dragon_tiger=[{"code": "000001", "name": "平安银行"}],
         )
@@ -161,7 +178,9 @@ class TestHotMoneySignal:
         """Ticker not found in limit-up stocks → board_count=0."""
         tier2 = self._tier2(
             limit_up_summary={
-                "first_board": 3, "second_board": 0, "third_plus": 0,
+                "first_board": 3,
+                "second_board": 0,
+                "third_plus": 0,
                 "stocks": [{"code": "600000", "board_count": 1}],
             },
             data_summary={"ticker": "000001"},
@@ -176,8 +195,14 @@ class TestHotMoneySignal:
         result = AShareSignalBuilder.build(tier2)
         hm = result["hot_money"]
         expected_keys = {
-            "signal", "score", "limit_up_count", "board_count",
-            "dragon_tiger_active", "warnings", "evidence", "data_status",
+            "signal",
+            "score",
+            "limit_up_count",
+            "board_count",
+            "dragon_tiger_active",
+            "warnings",
+            "evidence",
+            "data_status",
         }
         assert expected_keys.issubset(hm.keys())
         assert isinstance(hm["warnings"], list)

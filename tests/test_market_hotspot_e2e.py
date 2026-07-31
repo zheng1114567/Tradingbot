@@ -8,6 +8,7 @@ and asserts:
   4. the verdict text contains "不构成交易建议"
   5. total elapsed < 300s
 """
+
 import json
 import os
 import re
@@ -22,7 +23,9 @@ pytestmark = [pytest.mark.network, pytest.mark.e2e]
 
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 if not DEEPSEEK_API_KEY:
-    pytest.skip("DEEPSEEK_API_KEY not set; live E2E test skipped", allow_module_level=True)
+    pytest.skip(
+        "DEEPSEEK_API_KEY not set; live E2E test skipped", allow_module_level=True
+    )
 
 URL = "http://127.0.0.1:8771/api/rt"
 PAYLOAD = {
@@ -45,7 +48,6 @@ def main() -> int:
         headers={"Content-Type": "application/json"},
     )
     events: list[dict] = []
-    last_event_at = started
     try:
         with request.urlopen(req, timeout=300) as resp:
             buf = b""
@@ -53,14 +55,13 @@ def main() -> int:
                 chunk = resp.read(4096)
                 if not chunk:
                     break
-                last_event_at = time.time()
                 buf += chunk
                 while True:
                     sep = buf.find(b"\n\n")
                     if sep < 0:
                         break
                     block = buf[: sep + 2].decode("utf-8", errors="replace")
-                    buf = buf[sep + 2:]
+                    buf = buf[sep + 2 :]
                     for line in block.splitlines():
                         if not line.startswith("data: "):
                             continue
@@ -71,9 +72,9 @@ def main() -> int:
                         events.append(ev)
                         elapsed = time.time() - started
                         print(
-                            f"[{elapsed:6.1f}s] {ev.get('type','?'):<28} "
-                            f"agent={ev.get('agent','')[:24]:<24} "
-                            f"len={len(str(ev.get('text','')))}",
+                            f"[{elapsed:6.1f}s] {ev.get('type', '?'):<28} "
+                            f"agent={ev.get('agent', '')[:24]:<24} "
+                            f"len={len(str(ev.get('text', '')))}",
                             flush=True,
                         )
     except HTTPError as e:
@@ -101,11 +102,15 @@ def main() -> int:
     etf_ev = etf_events[0]
     items = etf_ev.get("items") or []
     print(f"  items: {len(items)}; codes: {[i.get('code') for i in items]}")
-    print(f"  disclaimer: {etf_ev.get('disclaimer','')!r}")
+    print(f"  disclaimer: {etf_ev.get('disclaimer', '')!r}")
 
     # 3. at least one valid ETF code
-    valid = [i for i in items if re.match(r"^5\d{5}\.SH$", str(i.get("code", "")))
-             or re.match(r"^1\d{5}\.SZ$", str(i.get("code", "")))]
+    valid = [
+        i
+        for i in items
+        if re.match(r"^5\d{5}\.SH$", str(i.get("code", "")))
+        or re.match(r"^1\d{5}\.SZ$", str(i.get("code", "")))
+    ]
     assert valid, f"no valid ETF code in {items}"
     print(f"  valid codes: {[i.get('code') for i in valid]}")
 

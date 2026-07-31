@@ -1,7 +1,8 @@
 """回测引擎测试"""
+
 import pytest
 import pandas as pd
-from datetime import date, timedelta
+from datetime import date
 from advanced_trading_agent.backtest.engine import BacktestEngine, BacktestResult
 from advanced_trading_agent.backtest.metrics import PerformanceMetrics
 
@@ -55,18 +56,20 @@ class TestBacktestEngine:
 
     def test_limit_up_blocks_trade(self):
         """涨停时买入不可成交"""
-        df = pd.DataFrame({
-            "trade_date": pd.date_range("2026-01-01", periods=5, freq="B"),
-            "open": [10.0] * 5,
-            "close": [11.0] + [10.5] * 4,
-            "high": [11.0] * 5,
-            "low": [9.9] * 5,
-            "volume": [1e7] * 5,
-            "amount": [1e8] * 5,
-            "pct_chg": [10.0, 0.0, 0.0, 0.0, 0.0],
-            "is_limit_up": [False, True, False, False, False],
-            "is_limit_down": [False] * 5,
-        })
+        df = pd.DataFrame(
+            {
+                "trade_date": pd.date_range("2026-01-01", periods=5, freq="B"),
+                "open": [10.0] * 5,
+                "close": [11.0] + [10.5] * 4,
+                "high": [11.0] * 5,
+                "low": [9.9] * 5,
+                "volume": [1e7] * 5,
+                "amount": [1e8] * 5,
+                "pct_chg": [10.0, 0.0, 0.0, 0.0, 0.0],
+                "is_limit_up": [False, True, False, False, False],
+                "is_limit_down": [False] * 5,
+            }
+        )
         engine = BacktestEngine()
         result = engine.run_single(df, date(2026, 1, 1), "000001.SZ")
         assert not result.tradable
@@ -77,21 +80,41 @@ class TestMetrics:
 
     def test_win_rate(self):
         results = [
-            BacktestResult(run_date=date.today(), target_date=date.today(),
-                           code="A", decision="推荐", returns={5: 0.01}),
-            BacktestResult(run_date=date.today(), target_date=date.today(),
-                           code="B", decision="推荐", returns={5: -0.01}),
-            BacktestResult(run_date=date.today(), target_date=date.today(),
-                           code="C", decision="推荐", returns={5: 0.02}),
+            BacktestResult(
+                run_date=date.today(),
+                target_date=date.today(),
+                code="A",
+                decision="推荐",
+                returns={5: 0.01},
+            ),
+            BacktestResult(
+                run_date=date.today(),
+                target_date=date.today(),
+                code="B",
+                decision="推荐",
+                returns={5: -0.01},
+            ),
+            BacktestResult(
+                run_date=date.today(),
+                target_date=date.today(),
+                code="C",
+                decision="推荐",
+                returns={5: 0.02},
+            ),
         ]
         wr = PerformanceMetrics.win_rate(results, 5)
         assert wr == 2 / 3
 
     def test_summary(self):
         results = [
-            BacktestResult(run_date=date.today(), target_date=date.today(),
-                           code="A", decision="推荐", tradable=True,
-                           returns={1: 0.01, 3: 0.02, 5: 0.03, 10: 0.05}),
+            BacktestResult(
+                run_date=date.today(),
+                target_date=date.today(),
+                code="A",
+                decision="推荐",
+                tradable=True,
+                returns={1: 0.01, 3: 0.02, 5: 0.03, 10: 0.05},
+            ),
         ]
         summary = PerformanceMetrics.summary(results)
         assert summary["total_signals"] == 1

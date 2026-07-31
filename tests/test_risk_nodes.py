@@ -1,9 +1,13 @@
 """Tests for risk node factory functions."""
+
 from __future__ import annotations
 
-import pytest
 
-from advanced_trading_agent.graph.risk_nodes import create_risk_check_1, create_risk_check_2, create_risk_check_3
+from advanced_trading_agent.graph.risk_nodes import (
+    create_risk_check_1,
+    create_risk_check_2,
+    create_risk_check_3,
+)
 
 
 class TestRiskCheck1:
@@ -116,7 +120,11 @@ class TestRiskCheck2:
         state = {
             "company_of_interest": "000001.SZ",
             "tier1_data": {"risk": {"daily_volume_cny": 100_000_000}},
-            "tier2_data": {"price_data": [{"close": 11.0, "pre_close": 10.0, "amount": 100_000_000}]},
+            "tier2_data": {
+                "price_data": [
+                    {"close": 11.0, "pre_close": 10.0, "amount": 100_000_000}
+                ]
+            },
         }
         result = node(state)
         verdict = result["risk_check_2"]["verdict"]
@@ -128,7 +136,9 @@ class TestRiskCheck2:
         state = {
             "company_of_interest": "000001.SZ",
             "tier1_data": {"risk": {"daily_volume_cny": 1_000_000}},
-            "tier2_data": {"price_data": [{"close": 10.0, "pre_close": 10.0, "amount": 1_000_000}]},
+            "tier2_data": {
+                "price_data": [{"close": 10.0, "pre_close": 10.0, "amount": 1_000_000}]
+            },
         }
         result = node(state)
         verdict = result["risk_check_2"]["verdict"]

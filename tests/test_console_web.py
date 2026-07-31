@@ -1,7 +1,8 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -274,6 +275,48 @@ def test_market_hotspot_query_stays_market_wide(monkeypatch):
         "advanced_trading_agent.web.console._ensure_market_hotspot_cache",
         lambda trade_date: cache_ensures.append(trade_date),
     )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console.require_llm_api_key",
+        lambda provider: ("test-key", "TEST_API_KEY"),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._run_market_hotspot_roundtable",
+        lambda *args, **kwargs: iter(
+            [
+                {
+                    "type": "agent_speak",
+                    "agent": "Market Analyst",
+                    "text": "市场热点扫描显示新能源与半导体靠前。",
+                    "phase": "discussion",
+                    "role": "market",
+                    "seat_id": "market",
+                    "status": "speaking",
+                },
+                {
+                    "type": "agent_done",
+                    "agent": "Market Analyst",
+                    "phase": "discussion",
+                    "seat_id": "market",
+                },
+                {
+                    "type": "agent_speak",
+                    "agent": "Market Risk Analyst",
+                    "text": "风险侧维持中性观察。",
+                    "phase": "risk",
+                    "role": "risk",
+                    "seat_id": "risk",
+                    "status": "speaking",
+                },
+                {
+                    "type": "agent_done",
+                    "agent": "Market Risk Analyst",
+                    "phase": "risk",
+                    "seat_id": "risk",
+                },
+                {"type": "verdict", "text": "热点候选: 300750.SZ / 688012.SH"},
+            ]
+        ),
+    )
 
     events = list(
         run_roundtable(
@@ -511,7 +554,9 @@ def test_market_data_quality_treats_successful_fallback_as_resolved():
     assert snapshot["unresolved_error_count"] == 0
     assert snapshot["method_summary"]["get_news"]["status"] == "ok"
     assert source_items["供应商错误"]["status"] == "ok"
-    assert not any(item["title"] == "处理供应商错误或限流" for item in snapshot["remediation"])
+    assert not any(
+        item["title"] == "处理供应商错误或限流" for item in snapshot["remediation"]
+    )
 
 
 def test_market_data_quality_audit_lists_missing_hotspot_methods():
@@ -624,7 +669,9 @@ def test_market_data_quality_audit_explains_collected_candidate_scope():
         },
     )
 
-    audit = _format_data_quality_audit(bundle, {"hot_sectors": [{"sector_name": "新能源"}]})
+    audit = _format_data_quality_audit(
+        bundle, {"hot_sectors": [{"sector_name": "新能源"}]}
+    )
 
     assert "候选采集策略" in audit
     assert "全市场排名池 12 只" in audit
@@ -794,16 +841,30 @@ def test_sector_etf_preview_does_not_require_stock_daily_cache(monkeypatch):
     assert "个股日线" not in joined
 
 
-def test_sector_etf_live_events_keep_etf_data_scope(monkeypatch):
+def test_sector_etf_live_events_keep_etf_data_scope(tmp_path, monkeypatch):
+    from advanced_trading_agent.agents.memory_agent import MemoryStore
+    from advanced_trading_agent.config import config
+
+    old_path = config.get("memory_path")
+    config.update({"memory_path": str(tmp_path / "memory.jsonl")})
     monkeypatch.setattr(
         console,
         "_runtime_context_status",
         lambda: {"memory": {"entries": 0}},
     )
     monkeypatch.setattr(console, "_dialog_memory_context", lambda *args, **kwargs: "")
+    analyze_calls = []
 
     class FakeSectorETFTradingSystem:
         def analyze(self, sector, *, question=None, trade_date=None, store_memory=True):
+            analyze_calls.append(
+                {
+                    "sector": sector,
+                    "question": question,
+                    "trade_date": trade_date,
+                    "store_memory": store_memory,
+                }
+            )
             return (
                 {
                     "sector_evidence": {
@@ -826,19 +887,74 @@ def test_sector_etf_live_events_keep_etf_data_scope(monkeypatch):
         FakeSectorETFTradingSystem,
     )
 
-    events = list(run_roundtable("半导体板块为什么不好？", trade_date="2026-07-24"))
+    try:
+        events = list(
+            run_roundtable(
+                "半导体板块为什么不好？",
+                trade_date="2026-07-24",
+                conversation_id="conv-sector",
+            )
+        )
+        entries = MemoryStore().get_conversation("conv-sector")
+    finally:
+        config.update({"memory_path": old_path})
     data_events = [event for event in events if event["type"] == "data_source"]
     joined = json.dumps(data_events, ensure_ascii=False)
 
     assert data_events
     assert all(event.get("data_scope") == "sector_etf" for event in data_events)
     assert not any(
-        str(event.get("event_id", "")).startswith("data:ticker:")
-        for event in events
+        str(event.get("event_id", "")).startswith("data:ticker:") for event in events
     )
     assert "ETF日线" in joined
     assert "个股日线" not in joined
     assert "候选逐票" not in joined
+    assert analyze_calls[0]["store_memory"] is False
+    assert len(entries) == 1
+    assert entries[0]["question"] == "半导体板块为什么不好？"
+    assert entries[0]["answer"] == "fake report"
+
+
+def test_market_hotspot_verdict_persists_to_conversation_history(tmp_path, monkeypatch):
+    from advanced_trading_agent.agents.memory_agent import MemoryStore
+    from advanced_trading_agent.config import config
+
+    old_path = config.get("memory_path")
+    config.update({"memory_path": str(tmp_path / "memory.jsonl")})
+    monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
+    monkeypatch.setattr(console, "_knowledge_snippets", lambda question: [])
+    monkeypatch.setattr(console, "_collect_data", lambda question, td: ("ctx", []))
+    monkeypatch.setattr(
+        console,
+        "_run_market_hotspot_roundtable",
+        lambda *args, **kwargs: iter(
+            [
+                {
+                    "type": "verdict",
+                    "text": "## 市场热点\n\n半导体和机器人进入观察池。",
+                    "metadata": {"mode": "market_hotspot_roundtable"},
+                }
+            ]
+        ),
+    )
+
+    try:
+        events = list(
+            run_roundtable(
+                "今天市场热点",
+                trade_date="2026-07-15",
+                conversation_id="conv-ui-history",
+            )
+        )
+        entries = MemoryStore().get_conversation("conv-ui-history")
+    finally:
+        config.update({"memory_path": old_path})
+
+    assert any(event["type"] == "verdict" for event in events)
+    assert len(entries) == 1
+    assert entries[0]["question"] == "今天市场热点"
+    assert "半导体和机器人进入观察池" in entries[0]["answer"]
+    assert entries[0]["trade_date"] == "2026-07-15"
 
 
 def test_data_audit_endpoint_streams_sse_text(monkeypatch):
@@ -876,17 +992,25 @@ def test_data_audit_endpoint_streams_sse_text(monkeypatch):
     )
     monkeypatch.setattr(console, "_scan_market_hotspots", fake_scan_market_hotspots)
 
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    get_response = client.get("/api/rt/audit", params={"trade_date": "2026-07-15"})
+    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
+    client = TestClient(
+        app,
+        headers={
+            "Origin": "http://testserver",
+            "Authorization": "Bearer test-token",
+        },
+    )
+    endpoint = "/api/v1/roundtable/audit"
+    get_response = client.get(endpoint, params={"trade_date": "2026-07-15"})
     # Without live_confirmed, audit is locked
     locked_response = client.post(
-        "/api/rt/audit",
+        endpoint,
         json={"trade_date": "2026-07-15", "live_confirmed": False},
     )
     assert console._LIVE_RUN_LOCK.acquire(blocking=False)
     try:
         busy_response = client.post(
-            "/api/rt/audit",
+            endpoint,
             json={
                 "trade_date": "2026-07-15",
                 "live_confirmed": True,
@@ -903,7 +1027,7 @@ def test_data_audit_endpoint_streams_sse_text(monkeypatch):
     assert scan_calls == []
 
     response = client.post(
-        "/api/rt/audit",
+        endpoint,
         json={
             "trade_date": "2026-07-15",
             "live_confirmed": True,
@@ -996,8 +1120,12 @@ def test_ticker_roundtable_stream_keeps_only_agents_with_speech(monkeypatch):
             aggregated.setdefault("round2_state", {})
             return aggregated, aggregated.get("final_report", "")
 
-    monkeypatch.setattr(
-        "advanced_trading_agent.graph.workflow.TradingSystem", FakeTradingSystem
+    fake_workflow_module = ModuleType("advanced_trading_agent.graph.workflow")
+    fake_workflow_module.TradingSystem = FakeTradingSystem
+    monkeypatch.setitem(
+        sys.modules,
+        "advanced_trading_agent.graph.workflow",
+        fake_workflow_module,
     )
     monkeypatch.setattr(
         "advanced_trading_agent.web.console._runtime_context_status",
@@ -1005,6 +1133,21 @@ def test_ticker_roundtable_stream_keeps_only_agents_with_speech(monkeypatch):
     )
     monkeypatch.setattr(
         "advanced_trading_agent.web.console._knowledge_snippets", lambda question: []
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console.require_llm_api_key",
+        lambda provider: ("test-key", "TEST_API_KEY"),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._collect_data",
+        lambda question, td: (
+            "标的数据 000001.SZ",
+            [{"name": "标的数据 000001.SZ", "status": "ok", "count": 1}],
+        ),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._persist_conversation_history",
+        lambda *args, **kwargs: None,
     )
 
     events = list(run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
@@ -1016,7 +1159,9 @@ def test_ticker_roundtable_stream_keeps_only_agents_with_speech(monkeypatch):
         "Market Agent",
         "System Final Decision",
     }
-    assert not any(event["agent"] in {"System Init", "Risk Check 2"} for event in agent_events)
+    assert not any(
+        event["agent"] in {"System Init", "Risk Check 2"} for event in agent_events
+    )
 
 
 def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
@@ -1028,12 +1173,20 @@ def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
 
     monkeypatch.setattr(console, "run_roundtable", fake_run_roundtable)
 
-    client = TestClient(app, headers={"Origin": "http://testserver"})
+    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
+    client = TestClient(
+        app,
+        headers={
+            "Origin": "http://testserver",
+            "Authorization": "Bearer test-token",
+        },
+    )
+    endpoint = "/api/v1/roundtable/run"
     get_response = client.get(
-        "/api/rt", params={"q": "分析市场热点", "trade_date": "2026-07-15"}
+        endpoint, params={"q": "分析市场热点", "trade_date": "2026-07-15"}
     )
     locked_response = client.post(
-        "/api/rt",
+        endpoint,
         json={"q": "分析市场热点", "trade_date": "2026-07-15", "live_confirmed": False},
     )
 
@@ -1043,7 +1196,7 @@ def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
     assert calls == []
 
     unlocked_response = client.post(
-        "/api/rt",
+        endpoint,
         json={
             "q": "分析市场热点",
             "trade_date": "2026-07-15",
@@ -1055,8 +1208,16 @@ def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
     assert unlocked_response.status_code == 200
     assert '"type": "verdict"' in unlocked_response.text
     assert calls == [
-        (("分析市场热点",), {"trade_date": "2026-07-15", "conversation_id": "conv_test",
-          "provider": None, "model": None, "api_key": None})
+        (
+            ("分析市场热点",),
+            {
+                "trade_date": "2026-07-15",
+                "conversation_id": "conv_test",
+                "provider": None,
+                "model": None,
+                "api_key": None,
+            },
+        )
     ]
 
 
@@ -1077,7 +1238,9 @@ def test_live_roundtable_errors_no_api_key_before_data_collection(monkeypatch):
     finally:
         config.update({"llm_provider": old_provider})
 
-    assert any(event["type"] == "error" and "no apikey" in event["message"] for event in events)
+    assert any(
+        event["type"] == "error" and "no apikey" in event["message"] for event in events
+    )
     assert not any(event["type"] == "data_start" for event in events)
 
 
@@ -1093,24 +1256,159 @@ def test_console_security_defaults_and_removed_destructive_routes():
     assert "script-src 'self'" in csp
     assert "script-src 'self' 'unsafe-inline'" not in csp
 
-    assert client.get("/docs").status_code == 404
-    assert client.get("/openapi.json").status_code == 404
+
+def test_market_hotspot_yields_agent_speaking_sse(monkeypatch):
+    """The market-hotspot SSE stream must surface an ``agent_speaking``
+    marker (per-agent "正在发言" pulse) BEFORE the corresponding
+    ``agent_speak`` text event arrives. This is what lets the dashboard
+    show the user the system is alive while the LLM is still generating.
+    """
+
+    # Build a fake roundtable whose async stream yields the same shape
+    # BaseAutoGenRoundtable.run_stream() emits.
+    class _FakeRoundtable:
+        def __init__(self):
+            self.run_stream_called = False
+
+        def run_stream(self, **_kwargs):
+            self.run_stream_called = True
+
+            async def _gen():
+                yield ("speaking", {"agent": "Market_Agent"})
+                yield ("speaking", {"agent": "Analysis_Agent"})
+                yield (
+                    "speak",
+                    {
+                        "agent": "Market_Agent",
+                        "text": "半导体动量强。",
+                        "call_id": "call-1",
+                        "model": "deepseek-chat",
+                        "token_usage": {},
+                        "ts": "2026-07-15T10:00:00Z",
+                    },
+                )
+                yield (
+                    "speak",
+                    {
+                        "agent": "Analysis_Agent",
+                        "text": "动量因子支持。",
+                        "call_id": "call-2",
+                        "model": "deepseek-chat",
+                        "token_usage": {},
+                        "ts": "2026-07-15T10:00:01Z",
+                    },
+                )
+                yield ("status", {"status": "completed"})
+                # Result that the web console will pick up.
+                yield (
+                    "result",
+                    SimpleNamespace(
+                        etf_recommendations=[],
+                        verdict="最终保留半导体。",
+                        summary="半导体轮动。",
+                        disclaimer="不构成交易建议。",
+                        warnings=[],
+                        llm_provider="deepseek",
+                        model="deepseek-chat",
+                        mode="market_hotspot_roundtable",
+                        status=console.RoundtableStatus.COMPLETED,
+                        raw_messages=[],
+                    ),
+                )
+
+            return _gen()
+
+    fake_rt = _FakeRoundtable()
+    monkeypatch.setattr(
+        "advanced_trading_agent.roundtable.market_hotspot_autogen."
+        "MarketHotspotAutogenRoundtable",
+        lambda: fake_rt,
+    )
+
+    events = list(
+        console._run_market_hotspot_roundtable(
+            "市场热点",
+            trade_date="2026-07-15",
+            data_context="ctx",
+            data_items=[],
+        )
+    )
+
+    assert fake_rt.run_stream_called, "stream variant should be used"
+    speaking_events = [e for e in events if e["type"] == "agent_speaking"]
+    assert len(speaking_events) == 2
+    assert speaking_events[0]["agent"] == "Market Agent"
+    assert speaking_events[1]["agent"] == "Analysis Agent"
+    # The speaking marker for an agent arrives before its speak marker.
+    agent_first_speaking = {
+        e["agent"]: next(
+            i
+            for i, ev in enumerate(events)
+            if ev["type"] == "agent_speaking" and ev["agent"] == e["agent"]
+        )
+        for e in speaking_events
+    }
+    agent_first_speak = {
+        e["agent"]: next(
+            i
+            for i, ev in enumerate(events)
+            if ev["type"] == "agent_speak" and ev["agent"] == e["agent"]
+        )
+        for e in events
+        if e["type"] == "agent_speak"
+    }
+    for agent in agent_first_speaking:
+        assert agent_first_speaking[agent] < agent_first_speak[agent], (
+            f"{agent}: speaking must arrive before speak"
+        )
+    assert {e.get("call_id") for e in events if e["type"] == "agent_speak"} == {
+        "call-1",
+        "call-2",
+    }
+    # Final etf_recommendation + verdict still arrive.
+    assert any(e["type"] == "etf_recommendation" for e in events)
+    assert any(e["type"] == "verdict" for e in events)
+
+
+def test_console_security_defaults_and_removed_destructive_routes_continued(
+    monkeypatch,
+):
+    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
+    client = TestClient(
+        app,
+        headers={
+            "Origin": "http://testserver",
+            "Authorization": "Bearer test-token",
+        },
+    )
+
+    assert client.get("/docs").status_code == 200
+    assert client.get("/openapi.json").status_code == 200
     assert client.post("/api/memory/clear").status_code == 404
     assert client.get("/api/rt/demo", params={"q": "分析市场热点"}).status_code == 404
 
 
-def test_csrf_allows_same_origin_with_port_and_rejects_cross_origin():
+def test_csrf_allows_same_origin_with_port_and_rejects_cross_origin(monkeypatch):
+    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
     client = TestClient(app)
 
     same_origin = client.post(
-        "/api/rt",
+        "/api/v1/roundtable/run",
         json={"q": "分析市场热点", "live_confirmed": False},
-        headers={"Host": "testserver:8000", "Origin": "http://testserver:8000"},
+        headers={
+            "Host": "testserver:8000",
+            "Origin": "http://testserver:8000",
+            "Authorization": "Bearer test-token",
+        },
     )
     cross_origin = client.post(
-        "/api/rt",
+        "/api/v1/roundtable/run",
         json={"q": "分析市场热点", "live_confirmed": False},
-        headers={"Host": "testserver:8000", "Origin": "http://evil.example"},
+        headers={
+            "Host": "testserver:8000",
+            "Origin": "http://evil.example",
+            "Authorization": "Bearer test-token",
+        },
     )
 
     assert same_origin.status_code == 200
@@ -1121,7 +1419,7 @@ def test_csrf_allows_same_origin_with_port_and_rejects_cross_origin():
 def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     template = TEMPLATES.get_template("base.html").render()
     assert 'rel="icon"' in template
-    assert '<script src="/static/console.js"></script>' in template
+    assert '<script src="/static/console.js" defer></script>' in template
     assert "\n  <script>\n" not in template
     template += "\n" + (console.static_dir / "console.js").read_text(encoding="utf-8")
 
@@ -1184,14 +1482,19 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "renderSourcePlan" in template
     assert "renderProgressPlan" in template
     assert "renderProgressFromItems" in template
-    assert "updateCollectionStepsFromItems(ev.items || [], ev.status || 'ok', ev.data_scope || '')" in template
+    assert (
+        "updateCollectionStepsFromItems(ev.items || [], ev.status || 'ok', ev.data_scope || '')"
+        in template
+    )
     assert "dataScope === 'sector_etf'" in template
     assert "progress-row" in template
     assert "新对话" in template
     assert "清空记忆" not in template
     assert "/api/memory/clear" not in template
     assert "conversation_id" in template
-    assert "/api/rt/preview" in template
+    assert "/api/v1/roundtable/preview" in template
+    assert "/api/v1/roundtable/run" in template
+    assert "/api/v1/roundtable/audit" in template
     assert "previewRoute()" in template
     assert "previewBtn" in template
     assert "/api/rt/demo" not in template
@@ -1241,12 +1544,24 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
 
 
 @pytest.fixture
-def conversation_client():
+def conversation_client(monkeypatch):
     """A FastAPI test client with same-origin headers (CSRF middleware is
     permissive on the loopback test host) and a private memory.jsonl so we
     don't perturb other tests.
     """
-    return TestClient(app, headers={"Origin": "http://testserver"})
+    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
+    return TestClient(
+        app,
+        headers={
+            "Origin": "http://testserver",
+            "Authorization": "Bearer test-token",
+        },
+    )
+
+
+def _api_payload(response):
+    body = response.json()
+    return body.get("data", body)
 
 
 @pytest.fixture
@@ -1299,9 +1614,9 @@ def seed_conversations(tmp_path, monkeypatch):
 
 
 def test_api_list_returns_seeded_conversations(conversation_client, seed_conversations):
-    response = conversation_client.get("/api/conversations")
+    response = conversation_client.get("/api/v1/roundtable/conversations")
     assert response.status_code == 200
-    payload = response.json()
+    payload = _api_payload(response)
     assert "items" in payload
     ids = {it["id"] for it in payload["items"]}
     assert ids == {"conv-A", "conv-B"}
@@ -1317,9 +1632,9 @@ def test_api_list_returns_seeded_conversations(conversation_client, seed_convers
 
 
 def test_api_get_returns_qa_detail(conversation_client, seed_conversations):
-    response = conversation_client.get("/api/conversations/conv-A")
+    response = conversation_client.get("/api/v1/roundtable/conversations/conv-A")
     assert response.status_code == 200
-    items = response.json()["items"]
+    items = _api_payload(response)["items"]
     # Two entries, oldest first
     assert [it["question"] for it in items] == ["A1", "A2"]
     for it in items:
@@ -1331,38 +1646,44 @@ def test_api_get_returns_qa_detail(conversation_client, seed_conversations):
 
 def test_api_delete_removes_conversation(conversation_client, seed_conversations):
     # Sanity: A is currently there
-    list_resp = conversation_client.get("/api/conversations")
-    assert "conv-A" in {it["id"] for it in list_resp.json()["items"]}
+    list_resp = conversation_client.get("/api/v1/roundtable/conversations")
+    assert "conv-A" in {it["id"] for it in _api_payload(list_resp)["items"]}
 
-    response = conversation_client.delete("/api/conversations/conv-A")
+    response = conversation_client.delete("/api/v1/roundtable/conversations/conv-A")
     assert response.status_code == 204
     assert response.text == ""
 
     # Now A is gone, B remains
-    list_resp = conversation_client.get("/api/conversations")
-    remaining = {it["id"] for it in list_resp.json()["items"]}
+    list_resp = conversation_client.get("/api/v1/roundtable/conversations")
+    remaining = {it["id"] for it in _api_payload(list_resp)["items"]}
     assert "conv-A" not in remaining
     assert "conv-B" in remaining
 
 
 def test_api_delete_unknown_id_returns_404(conversation_client, seed_conversations):
-    response = conversation_client.delete("/api/conversations/does-not-exist")
+    response = conversation_client.delete(
+        "/api/v1/roundtable/conversations/does-not-exist"
+    )
     assert response.status_code == 404
     body = response.json()
-    assert "detail" in body
-    assert "does-not-exist" in body["detail"] or "not found" in body["detail"].lower()
+    message = body.get("error", {}).get("message") or body.get("detail", "")
+    assert "not found" in message.lower()
 
 
 def test_api_get_unknown_id_returns_empty(conversation_client, seed_conversations):
-    response = conversation_client.get("/api/conversations/no-such-conv")
+    response = conversation_client.get("/api/v1/roundtable/conversations/no-such-conv")
     assert response.status_code == 200
-    assert response.json() == {"items": []}
+    assert _api_payload(response) == {"items": []}
 
 
 def test_api_list_isolates_conversations(conversation_client, seed_conversations):
     """Regression guard: A and B must not leak entries into each other."""
-    a = conversation_client.get("/api/conversations/conv-A").json()["items"]
-    b = conversation_client.get("/api/conversations/conv-B").json()["items"]
+    a = _api_payload(
+        conversation_client.get("/api/v1/roundtable/conversations/conv-A")
+    )["items"]
+    b = _api_payload(
+        conversation_client.get("/api/v1/roundtable/conversations/conv-B")
+    )["items"]
     assert [it["question"] for it in a] == ["A1", "A2"]
     assert [it["question"] for it in b] == ["B1", "B2", "B3"]
     assert not any("B" in it["question"] for it in a)

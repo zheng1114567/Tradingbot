@@ -1,8 +1,8 @@
 """供应商路由测试 — 测试免费数据源错误处理和降级链."""
+
 import pytest
 from advanced_trading_agent.config import config
 from advanced_trading_agent.data_agent.vendor_router import (
-    DataVendor,
     VendorRateLimitError,
     VendorNotConfiguredError,
     NoMarketDataError,
@@ -40,6 +40,7 @@ class TestVendorChain:
     def test_simple_success(self):
         def impl(code):
             return {"price": 10}
+
         register_vendor_impl("test_method", "akshare", impl)
         result = route_to_vendor("test_method", code="000001")
         assert result == {"price": 10}
@@ -47,9 +48,11 @@ class TestVendorChain:
     def test_fallback_on_rate_limit(self):
         """频道限制时应尝试下一个供应商 (未知方法默认链为 akshare)"""
         results = []
+
         def primary_akshare(code):
             results.append("akshare")
             raise VendorRateLimitError("rate limit", vendor="akshare")
+
         register_vendor_impl("test_fallback_method", "akshare", primary_akshare)
         # 默认链只有 akshare, 失败后无其他 vendor → 抛异常
         with pytest.raises(VendorFatalError):
@@ -59,6 +62,7 @@ class TestVendorChain:
     def test_fallback_on_not_configured(self):
         def primary(code):
             raise VendorNotConfiguredError("no key", vendor="primary")
+
         register_vendor_impl("test_method", "akshare", primary)
         # 只有 akshare 被尝试，它抛异常后没有其他 vendor
         with pytest.raises(VendorFatalError):
@@ -67,6 +71,7 @@ class TestVendorChain:
     def test_no_data_returns_sentinel(self):
         def primary(code):
             raise NoMarketDataError("no data", symbol="000001", vendor="akshare")
+
         register_vendor_impl("test_method", "akshare", primary)
         result = route_to_vendor("test_method", code="000001")
         assert "NO_DATA_AVAILABLE" in str(result)
@@ -74,6 +79,7 @@ class TestVendorChain:
     def test_all_vendors_fail_fatal(self):
         def primary(code):
             raise VendorRateLimitError("limit", vendor="akshare")
+
         register_vendor_impl("test_method", "akshare", primary)
         with pytest.raises(VendorFatalError):
             route_to_vendor("test_method", code="000001")
@@ -81,6 +87,7 @@ class TestVendorChain:
     def test_none_return_treated_as_no_data(self):
         def primary(code):
             return None
+
         register_vendor_impl("test_method", "akshare", primary)
         result = route_to_vendor("test_method", code="000001")
         assert "NO_DATA_AVAILABLE" in str(result)
@@ -93,26 +100,71 @@ class TestVendorChain:
     def test_multiple_fallbacks(self):
         """多个降级链应依次尝试 (通过配置链)"""
         order = []
+
         def a(code):
             order.append("a")
             raise VendorRateLimitError("limit", vendor="a")
+
         def b(code):
             order.append("b")
             raise VendorRateLimitError("limit", vendor="b")
+
         def c(code):
             order.append("c")
             return {"ok": True}
+
         # 使用名为 "get_daily" 的方法，它匹配 market_data 分类的链
         register_vendor_impl("get_daily", "akshare", a)
         register_vendor_impl("get_daily", "baostock", b)
         register_vendor_impl("get_daily", "baostock_backup", c)
         original = config.get("data_vendors").copy()
-        config.update({"data_vendors": {"market_data": "akshare,baostock,baostock_backup"}})
+        config.update(
+            {"data_vendors": {"market_data": "akshare,baostock,baostock_backup"}}
+        )
         try:
             result = route_to_vendor("get_daily", code="x")
             assert result == {"ok": True}
         finally:
             config.update({"data_vendors": original})
+
+    def test_daily_fallback_continues_after_cache_miss_and_akshare_disconnect(self):
+        """local_cache 无数据、akshare 断连时仍应继续尝试后备行情源。"""
+        trace = []
+        order = []
+
+        def local_cache(code):
+            order.append("local_cache")
+            raise NoMarketDataError(
+                f"No cached daily data for {code}",
+                symbol=code,
+                vendor="local_cache",
+            )
+
+        def akshare(code):
+            order.append("akshare")
+            raise RuntimeError(
+                "akshare daily failed for 000001.SZ: "
+                "RemoteDisconnected('Remote end closed connection without response')"
+            )
+
+        def mootdx(code):
+            order.append("mootdx")
+            return [{"code": code, "close": 10.0, "data_source": "mootdx"}]
+
+        register_vendor_impl("get_daily", "local_cache", local_cache)
+        register_vendor_impl("get_daily", "akshare", akshare)
+        register_vendor_impl("get_daily", "mootdx", mootdx)
+        original = config.get("data_vendors").copy()
+        config.update({"data_vendors": {"market_data": "local_cache,akshare,mootdx"}})
+
+        try:
+            result = route_to_vendor("get_daily", code="000001.SZ", _route_trace=trace)
+        finally:
+            config.update({"data_vendors": original})
+
+        assert result == [{"code": "000001.SZ", "close": 10.0, "data_source": "mootdx"}]
+        assert order == ["local_cache", "akshare", "mootdx"]
+        assert [row["status"] for row in trace] == ["no_data", "error", "success"]
 
     def test_route_trace_records_attempts(self):
         trace = []
@@ -146,7 +198,9 @@ class TestVendorChain:
 
         def eastmoney(code):
             calls["eastmoney"] += 1
-            raise RuntimeError("ProxyError: Remote end closed connection without response")
+            raise RuntimeError(
+                "ProxyError: Remote end closed connection without response"
+            )
 
         def sina(code):
             calls["sina"] += 1
@@ -159,8 +213,12 @@ class TestVendorChain:
 
         try:
             for _ in range(3):
-                assert route_to_vendor("get_news", code="000001.SZ") == [{"code": "000001.SZ", "source": "sina"}]
-            assert route_to_vendor("get_news", code="000001.SZ", _route_trace=trace) == [{"code": "000001.SZ", "source": "sina"}]
+                assert route_to_vendor("get_news", code="000001.SZ") == [
+                    {"code": "000001.SZ", "source": "sina"}
+                ]
+            assert route_to_vendor(
+                "get_news", code="000001.SZ", _route_trace=trace
+            ) == [{"code": "000001.SZ", "source": "sina"}]
         finally:
             config.update({"data_vendors": original})
 
@@ -178,14 +236,27 @@ class TestVendorChain:
         assert chain[:4] == ["local_cache", "akshare", "mootdx", "baostock"]
         # 注册 mock 到链中的第一个供应商
         first_vendor = chain[0]
+
         def mock_impl(code):
             return {"mock": "data"}
+
         register_vendor_impl("get_daily", first_vendor, mock_impl)
         result = route_to_vendor("get_daily", code="000001.SZ")
         assert result == {"mock": "data"}
 
     def test_configured_chains_are_free_only(self):
-        free_vendors = {"local_cache", "akshare", "mootdx", "baostock", "eastmoney", "efinance", "sina", "cls", "tencent", "eastmoney_global"}
+        free_vendors = {
+            "local_cache",
+            "akshare",
+            "mootdx",
+            "baostock",
+            "eastmoney",
+            "efinance",
+            "sina",
+            "cls",
+            "tencent",
+            "eastmoney_global",
+        }
         for method in [
             "get_daily",
             "get_capital_flow",
@@ -203,8 +274,20 @@ class TestVendorChain:
             assert set(chain) <= free_vendors
 
     def test_news_and_sector_have_free_fallbacks(self):
-        assert get_vendor_chain("get_news") == ["local_cache", "eastmoney_global", "akshare", "eastmoney", "sina", "cls"]
-        assert get_vendor_chain("get_sector") == ["local_cache", "akshare", "efinance", "eastmoney"]
+        assert get_vendor_chain("get_news") == [
+            "local_cache",
+            "eastmoney_global",
+            "akshare",
+            "eastmoney",
+            "sina",
+            "cls",
+        ]
+        assert get_vendor_chain("get_sector") == [
+            "local_cache",
+            "akshare",
+            "efinance",
+            "eastmoney",
+        ]
 
     def test_default_vendor_registration_covers_tool_methods(self):
         ensure_default_vendor_registration()
@@ -247,14 +330,17 @@ class TestVendorImplRegistration:
     def test_register_and_retrieve(self):
         def impl(code):
             pass
+
         register_vendor_impl("test", "vendor", impl)
         assert get_vendor_impl("test", "vendor") is impl
 
     def test_register_overwrite(self):
         def impl1(code):
             pass
+
         def impl2(code):
             pass
+
         register_vendor_impl("test", "vendor", impl1)
         register_vendor_impl("test", "vendor", impl2)
         assert get_vendor_impl("test", "vendor") is impl2

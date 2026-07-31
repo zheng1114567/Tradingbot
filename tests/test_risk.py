@@ -1,10 +1,12 @@
 """风控模块测试"""
-import pytest
+
 from advanced_trading_agent.risk.hard_risk import (
-    HardRiskController, RiskVerdict, RiskVerdictType,
+    HardRiskController,
+    RiskVerdictType,
 )
 from advanced_trading_agent.risk.soft_risk import (
-    SoftRiskController, SoftRiskAssessment, SignalType,
+    SoftRiskController,
+    SignalType,
 )
 
 
@@ -20,7 +22,9 @@ class TestHardRisk:
         assert "ST" in str(verdict.reasons)
 
     def test_suspension_veto(self):
-        verdict = self.controller.check_suspension("600001.SH", suspended_list=["600001.SH"])
+        verdict = self.controller.check_suspension(
+            "600001.SH", suspended_list=["600001.SH"]
+        )
         assert verdict.verdict == RiskVerdictType.HARD_VETO
 
     def test_limit_up_veto(self):
@@ -90,13 +94,15 @@ class TestSoftRisk:
 
     def test_normal_pass(self):
         result = self.controller.assess_all(
-            holding_days=3, current_return=0.02,
+            holding_days=3,
+            current_return=0.02,
             portfolio_drawdown=-0.03,
         )
         assert result.signal in (SignalType.BUY, SignalType.WATCH)
 
     def test_half_life_expired(self):
         result = self.controller.check_half_life(
-            half_life_days=5, holding_days=10,
+            half_life_days=5,
+            holding_days=10,
         )
         assert result.signal == SignalType.REDUCE

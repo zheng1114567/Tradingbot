@@ -6,12 +6,11 @@ focus on the gating logic (skip when nothing pending, run when there is)
 and on the format helper, not on the underlying review engine — that
 already has its own coverage in tests/test_pipeline.py.
 """
+
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 
-import pytest
 
 from advanced_trading_agent.agents.auto_review import (
     format_review_status_line,
@@ -112,11 +111,20 @@ def test_run_skips_when_env_disabled(tmp_path, monkeypatch):
 
 def test_format_review_status_line_variants():
     """The format helper renders all three status branches."""
-    assert "skipped" in format_review_status_line({"status": "skipped", "reason": "no_pending_entries"})
-    assert "resolved 3" in format_review_status_line(
-        {"status": "ok", "resolved_count": 3, "remaining_pending": 1, "summary_path": "/tmp/x.md"}
+    assert "skipped" in format_review_status_line(
+        {"status": "skipped", "reason": "no_pending_entries"}
     )
-    assert "failed: boom" in format_review_status_line({"status": "error", "error": "boom"})
+    assert "resolved 3" in format_review_status_line(
+        {
+            "status": "ok",
+            "resolved_count": 3,
+            "remaining_pending": 1,
+            "summary_path": "/tmp/x.md",
+        }
+    )
+    assert "failed: boom" in format_review_status_line(
+        {"status": "error", "error": "boom"}
+    )
 
 
 def test_jsonl_writes_are_atomic(tmp_path):
@@ -125,7 +133,11 @@ def test_jsonl_writes_are_atomic(tmp_path):
     store = MemoryStore(path=str(path))
     _seed_pending_decision(store, ticker="000001.SZ", trade_date="2026-07-10")
     assert path.exists()
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows = [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
     assert len(rows) == 1
     assert rows[0]["pending"] is True
     assert rows[0]["ticker"] == "000001.SZ"

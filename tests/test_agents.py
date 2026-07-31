@@ -6,12 +6,12 @@
 - 测试正常路径 (LLM 成功)
 - 测试降级路径 (LLM 异常 → 规则兜底)
 """
+
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from advanced_trading_agent.config import config
@@ -23,7 +23,6 @@ from advanced_trading_agent.agents.schemas import (
     EventReport,
     FinalReport,
     MarketReport,
-    MemoryRecall,
     RiskVerdict,
     StockRanking,
     SystemDecision,
@@ -41,6 +40,7 @@ from advanced_trading_agent.agents.report_agent import create_report_agent
 # ============================================================
 # Mock LLM
 # ============================================================
+
 
 class MockLLM:
     """Mock LLMClient — chat 方法返回预设 Pydantic 对象"""
@@ -67,7 +67,6 @@ class MockLLM:
 
     def as_langchain_chat_model(self):
         """Return a mock LangChain-compatible model for create_react_agent."""
-        from unittest.mock import MagicMock
         return MagicMock()
 
 
@@ -79,30 +78,50 @@ def _default_for(model_class):
     if model_class not in _DEFAULTS:
         _DEFAULTS[model_class] = {
             MarketReport: MarketReport(
-                market_state="正常", position_cap=0.6,
-                capital_confirmation="资金确认", reasoning="mock",
+                market_state="正常",
+                position_cap=0.6,
+                capital_confirmation="资金确认",
+                reasoning="mock",
             ),
             EventReport: EventReport(
-                event_id="mock_e1", event_type="政策", direction="利好",
-                confidence=0.6, transmission_path="mock", evidence_level="权威媒体",
-                pricing_status="未定价", chain_quality="direct", reasoning="mock",
+                event_id="mock_e1",
+                event_type="政策",
+                direction="利好",
+                confidence=0.6,
+                transmission_path="mock",
+                evidence_level="权威媒体",
+                pricing_status="未定价",
+                chain_quality="direct",
+                reasoning="mock",
             ),
             AnalysisReport: AnalysisReport(
-                factor_explanation="mock", reasoning="mock",
+                factor_explanation="mock",
+                reasoning="mock",
                 stock_rankings=[
-                    StockRanking(code="000001.SZ", name="测试股",
-                                 composite_score=7.5, main_driver="mock因子")
+                    StockRanking(
+                        code="000001.SZ",
+                        name="测试股",
+                        composite_score=7.5,
+                        main_driver="mock因子",
+                    )
                 ],
             ),
             BacktestReport: BacktestReport(
-                sample_size=30, win_rate=0.55, avg_excess_return=0.02,
-                confidence=Confidence.MEDIUM, reasoning="mock",
+                sample_size=30,
+                win_rate=0.55,
+                avg_excess_return=0.02,
+                confidence=Confidence.MEDIUM,
+                reasoning="mock",
             ),
             SystemDecision: SystemDecision(
-                decision=DecisionType.RECOMMEND, position=0.1,
-                alpha_source=["mock"], horizon_days=5,
-                reasons=["mock支持"], objections=[],
-                risk_verdict=RiskVerdict.PASS, reasoning="mock",
+                decision=DecisionType.RECOMMEND,
+                position=0.1,
+                alpha_source=["mock"],
+                horizon_days=5,
+                reasons=["mock支持"],
+                objections=[],
+                risk_verdict=RiskVerdict.PASS,
+                reasoning="mock",
             ),
         }[model_class]
     return _DEFAULTS[model_class].model_copy(deep=True)
@@ -111,6 +130,7 @@ def _default_for(model_class):
 # ============================================================
 # 共享 Fixtures
 # ============================================================
+
 
 @pytest.fixture
 def mock_llm():
@@ -146,6 +166,7 @@ def base_state():
 # Market Agent 测试
 # ============================================================
 
+
 class TestMarketAgent:
     """Market Agent — 市场温度分析"""
 
@@ -166,30 +187,40 @@ class TestMarketAgent:
         assert obj.position_cap == 0.6
 
     def test_market_frozen_caps_position(self, mock_llm, base_state):
-        state = {**base_state, "tier1_data": {
-            **base_state["tier1_data"],
-            "sentiment": {"sentiment": "冰点", "sentiment_score": 10},
-        }}
+        state = {
+            **base_state,
+            "tier1_data": {
+                **base_state["tier1_data"],
+                "sentiment": {"sentiment": "冰点", "sentiment_score": 10},
+            },
+        }
         node = create_market_agent(mock_llm)
         result = node(state)
         obj = result["market_report_obj"]
         assert obj.position_cap == 0.2
 
     def test_market_high_caps_position(self, mock_llm, base_state):
-        state = {**base_state, "tier1_data": {
-            **base_state["tier1_data"],
-            "sentiment": {"sentiment": "高潮", "sentiment_score": 90},
-        }}
+        state = {
+            **base_state,
+            "tier1_data": {
+                **base_state["tier1_data"],
+                "sentiment": {"sentiment": "高潮", "sentiment_score": 90},
+            },
+        }
         node = create_market_agent(mock_llm)
         result = node(state)
         obj = result["market_report_obj"]
         assert obj.position_cap == 0.3
 
     def test_too_high_capped_by_rules(self, mock_llm, base_state):
-        llm = MockLLM(return_value=MarketReport(
-            market_state="低迷", position_cap=0.99,
-            capital_confirmation="资金背离", reasoning="test",
-        ))
+        llm = MockLLM(
+            return_value=MarketReport(
+                market_state="低迷",
+                position_cap=0.99,
+                capital_confirmation="资金背离",
+                reasoning="test",
+            )
+        )
         node = create_market_agent(llm)
         result = node(base_state)
         obj = result["market_report_obj"]
@@ -199,6 +230,7 @@ class TestMarketAgent:
 # ============================================================
 # Event Agent 测试
 # ============================================================
+
 
 class TestEventAgent:
     """Event Agent — 事件分析"""
@@ -219,10 +251,20 @@ class TestEventAgent:
         assert obj.chain_quality == "weak"
 
     def test_with_tier2_events(self, mock_llm, base_state):
-        state = {**base_state, "tier2_data": {
-            "events": [{"event_id": "e1", "event_type": "政策", "summary": "降准",
-                        "direction": "利好", "confidence": 0.8}],
-        }}
+        state = {
+            **base_state,
+            "tier2_data": {
+                "events": [
+                    {
+                        "event_id": "e1",
+                        "event_type": "政策",
+                        "summary": "降准",
+                        "direction": "利好",
+                        "confidence": 0.8,
+                    }
+                ],
+            },
+        }
         node = create_event_agent(mock_llm)
         result = node(state)
         obj = result["event_report_obj"]
@@ -232,6 +274,7 @@ class TestEventAgent:
 # ============================================================
 # Analysis Agent 测试
 # ============================================================
+
 
 class TestAnalysisAgent:
     """Analysis Agent — 因子分析"""
@@ -256,11 +299,20 @@ class TestAnalysisAgent:
         assert len(obj.stock_rankings) == 0
 
     def test_deterministic_ranking_used(self, mock_llm, base_state):
-        llm = MockLLM(return_value=AnalysisReport(
-            factor_explanation="test", reasoning="test",
-            stock_rankings=[StockRanking(code="X", name="LLM虚构",
-                                         composite_score=9.9, main_driver="虚构")],
-        ))
+        llm = MockLLM(
+            return_value=AnalysisReport(
+                factor_explanation="test",
+                reasoning="test",
+                stock_rankings=[
+                    StockRanking(
+                        code="X",
+                        name="LLM虚构",
+                        composite_score=9.9,
+                        main_driver="虚构",
+                    )
+                ],
+            )
+        )
         node = create_analysis_agent(llm)
         result = node(base_state)
         obj = result["analysis_report_obj"]
@@ -270,13 +322,15 @@ class TestAnalysisAgent:
     def test_negative_factor_score_is_clamped(self, mock_llm, base_state):
         class MockTools:
             def get_factor_data(self, code: str, top_n: int = 20):
-                return [{
-                    "code": code,
-                    "name": "负分样本",
-                    "composite_score": -0.5,
-                    "quality_score": 1,
-                    "growth_score": 2,
-                }]
+                return [
+                    {
+                        "code": code,
+                        "name": "负分样本",
+                        "composite_score": -0.5,
+                        "quality_score": 1,
+                        "growth_score": 2,
+                    }
+                ]
 
         node = create_analysis_agent(mock_llm, tools=MockTools())
         result = node(base_state)
@@ -288,6 +342,7 @@ class TestAnalysisAgent:
 # ============================================================
 # Backtest Agent 测试
 # ============================================================
+
 
 class TestBacktestAgent:
     """Backtest Agent — 回测验证"""
@@ -308,18 +363,27 @@ class TestBacktestAgent:
         assert obj.confidence == Confidence.LOW
 
     def test_with_backtest_samples(self, mock_llm, base_state):
-        state = {**base_state, "tier2_data": {
-            "backtest_samples": [{
-                "sample_size": 50, "win_rate": 0.6,
-                "avg_excess_return": 0.03, "confidence": "high",
-            }],
-        }}
+        state = {
+            **base_state,
+            "tier2_data": {
+                "backtest_samples": [
+                    {
+                        "sample_size": 50,
+                        "win_rate": 0.6,
+                        "avg_excess_return": 0.03,
+                        "confidence": "high",
+                    }
+                ],
+            },
+        }
         node = create_backtest_agent(mock_llm)
         result = node(state)
         obj = result["backtest_report_obj"]
         assert isinstance(obj, BacktestReport)
 
-    def test_backtest_error_does_not_create_fake_sample(self, mock_llm_fail, base_state):
+    def test_backtest_error_does_not_create_fake_sample(
+        self, mock_llm_fail, base_state
+    ):
         class ErrorTools:
             def run_backtest(self, ticker, trade_date):
                 return {"sample_size": 0, "error": "无价格数据"}
@@ -330,11 +394,17 @@ class TestBacktestAgent:
         obj = result["backtest_report_obj"]
         assert obj.sample_size == 0
         assert obj.confidence == Confidence.LOW
+
     def test_confidence_capped_when_low_samples(self, mock_llm, base_state):
-        llm = MockLLM(return_value=BacktestReport(
-            sample_size=5, win_rate=0.6, avg_excess_return=0.02,
-            confidence=Confidence.HIGH, reasoning="mock",
-        ))
+        llm = MockLLM(
+            return_value=BacktestReport(
+                sample_size=5,
+                win_rate=0.6,
+                avg_excess_return=0.02,
+                confidence=Confidence.HIGH,
+                reasoning="mock",
+            )
+        )
         node = create_backtest_agent(llm)
         result = node(base_state)
         obj = result["backtest_report_obj"]
@@ -344,6 +414,7 @@ class TestBacktestAgent:
 # ============================================================
 # System Agent 测试
 # ============================================================
+
 
 class TestSystemAgent:
     """System Agent — 初始化+裁定"""
@@ -356,10 +427,13 @@ class TestSystemAgent:
         assert result["system_state"] == "running"
 
     def test_init_node_winter_mode(self, mock_llm, base_state):
-        state = {**base_state, "tier1_data": {
-            **base_state["tier1_data"],
-            "sentiment": {"sentiment": "冰点", "sentiment_score": 8},
-        }}
+        state = {
+            **base_state,
+            "tier1_data": {
+                **base_state["tier1_data"],
+                "sentiment": {"sentiment": "冰点", "sentiment_score": 8},
+            },
+        }
         sa = create_system_agent(mock_llm)
         result = sa["init"](state)
         assert result["tier1_data"].get("winter_mode") is True
@@ -374,18 +448,28 @@ class TestSystemAgent:
         state = {
             **base_state,
             "market_report_obj": MarketReport(
-                market_state="正常", position_cap=0.6,
-                capital_confirmation="资金背离", reasoning="test",
+                market_state="正常",
+                position_cap=0.6,
+                capital_confirmation="资金背离",
+                reasoning="test",
             ),
             "event_report_obj": EventReport(
-                event_id="e1", event_type="政策", direction="利好",
-                confidence=0.8, transmission_path="直接受益",
-                evidence_level="权威媒体", pricing_status="未定价",
-                chain_quality="direct", reasoning="test",
+                event_id="e1",
+                event_type="政策",
+                direction="利好",
+                confidence=0.8,
+                transmission_path="直接受益",
+                evidence_level="权威媒体",
+                pricing_status="未定价",
+                chain_quality="direct",
+                reasoning="test",
             ),
             "backtest_report_obj": BacktestReport(
-                sample_size=30, win_rate=0.6, avg_excess_return=0.02,
-                confidence=Confidence.MEDIUM, reasoning="test",
+                sample_size=30,
+                win_rate=0.6,
+                avg_excess_return=0.02,
+                confidence=Confidence.MEDIUM,
+                reasoning="test",
             ),
         }
         sa = create_system_agent(mock_llm)
@@ -408,16 +492,18 @@ class TestSystemAgent:
         assert result["system_state"] == "completed"
 
     def test_final_rubric_downgrades_weak_recommendation(self, mock_llm, base_state):
-        llm = MockLLM(return_value=SystemDecision(
-            decision=DecisionType.RECOMMEND,
-            position=0.1,
-            alpha_source=["mock"],
-            horizon_days=5,
-            reasons=["LLM wants to recommend"],
-            objections=[],
-            risk_verdict=RiskVerdict.PASS,
-            reasoning="mock",
-        ))
+        llm = MockLLM(
+            return_value=SystemDecision(
+                decision=DecisionType.RECOMMEND,
+                position=0.1,
+                alpha_source=["mock"],
+                horizon_days=5,
+                reasons=["LLM wants to recommend"],
+                objections=[],
+                risk_verdict=RiskVerdict.PASS,
+                reasoning="mock",
+            )
+        )
         sa = create_system_agent(llm)
         state = {
             **base_state,
@@ -426,20 +512,24 @@ class TestSystemAgent:
         result = sa["final"](state)
         decision = result["system_decision_obj"]
         assert decision.decision == DecisionType.WATCH
-        assert result["system_rubric"]["recommendation_floor"] == DecisionType.WATCH.value
+        assert (
+            result["system_rubric"]["recommendation_floor"] == DecisionType.WATCH.value
+        )
         assert "结构化rubric限制" in decision.reasons[0]
 
     def test_final_round2_downgrade_pressure_blocks_recommendation(self, base_state):
-        llm = MockLLM(return_value=SystemDecision(
-            decision=DecisionType.RECOMMEND,
-            position=0.1,
-            alpha_source=["mock"],
-            horizon_days=5,
-            reasons=["LLM wants to recommend"],
-            objections=[],
-            risk_verdict=RiskVerdict.PASS,
-            reasoning="mock",
-        ))
+        llm = MockLLM(
+            return_value=SystemDecision(
+                decision=DecisionType.RECOMMEND,
+                position=0.1,
+                alpha_source=["mock"],
+                horizon_days=5,
+                reasons=["LLM wants to recommend"],
+                objections=[],
+                risk_verdict=RiskVerdict.PASS,
+                reasoning="mock",
+            )
+        )
         sa = create_system_agent(llm)
         state = {
             **base_state,
@@ -470,7 +560,9 @@ class TestSystemAgent:
 
         assert decision.decision == DecisionType.WATCH
         assert "Round 2 Moderator 要求降级" in decision.objections
-        assert result["system_rubric"]["recommendation_floor"] == DecisionType.WATCH.value
+        assert (
+            result["system_rubric"]["recommendation_floor"] == DecisionType.WATCH.value
+        )
 
     def test_final_decision_llm_fallback(self, mock_llm_fail, base_state):
         sa = create_system_agent(mock_llm_fail)
@@ -496,16 +588,18 @@ class TestSystemAgent:
         assert decision.risk_verdict == RiskVerdict.HARD_VETO
 
     def test_final_risk_check_1_soft_veto_blocks_recommendation(self, base_state):
-        llm = MockLLM(return_value=SystemDecision(
-            decision=DecisionType.RECOMMEND,
-            position=0.1,
-            alpha_source=["mock"],
-            horizon_days=5,
-            reasons=["LLM wants to recommend"],
-            objections=[],
-            risk_verdict=RiskVerdict.PASS,
-            reasoning="mock",
-        ))
+        llm = MockLLM(
+            return_value=SystemDecision(
+                decision=DecisionType.RECOMMEND,
+                position=0.1,
+                alpha_source=["mock"],
+                horizon_days=5,
+                reasons=["LLM wants to recommend"],
+                objections=[],
+                risk_verdict=RiskVerdict.PASS,
+                reasoning="mock",
+            )
+        )
         sa = create_system_agent(llm)
         state = {
             **base_state,
@@ -527,19 +621,23 @@ class TestSystemAgent:
         assert decision.decision == DecisionType.WATCH
         assert decision.risk_verdict == RiskVerdict.SOFT_VETO
         assert "风险基础数据缺失，无法确认 ST/停牌/退市状态" in decision.objections
-        assert result["system_rubric"]["recommendation_floor"] == DecisionType.WATCH.value
+        assert (
+            result["system_rubric"]["recommendation_floor"] == DecisionType.WATCH.value
+        )
 
     def test_final_position_and_sector_risk_caps_recommendation(self, base_state):
-        llm = MockLLM(return_value=SystemDecision(
-            decision=DecisionType.RECOMMEND,
-            position=0.2,
-            alpha_source=["mock"],
-            horizon_days=5,
-            reasons=["LLM wants to recommend"],
-            objections=[],
-            risk_verdict=RiskVerdict.PASS,
-            reasoning="mock",
-        ))
+        llm = MockLLM(
+            return_value=SystemDecision(
+                decision=DecisionType.RECOMMEND,
+                position=0.2,
+                alpha_source=["mock"],
+                horizon_days=5,
+                reasons=["LLM wants to recommend"],
+                objections=[],
+                risk_verdict=RiskVerdict.PASS,
+                reasoning="mock",
+            )
+        )
         sa = create_system_agent(llm)
         state = {
             **base_state,
@@ -575,6 +673,7 @@ class TestSystemAgent:
 # Report Agent 测试
 # ============================================================
 
+
 class TestReportAgent:
     """Report Agent — 报告输出"""
 
@@ -583,10 +682,14 @@ class TestReportAgent:
         state = {
             **base_state,
             "system_decision_obj": SystemDecision(
-                decision=DecisionType.RECOMMEND, position=0.1,
-                alpha_source=["因子"], horizon_days=5,
-                reasons=["好"], objections=[],
-                risk_verdict=RiskVerdict.PASS, reasoning="test",
+                decision=DecisionType.RECOMMEND,
+                position=0.1,
+                alpha_source=["因子"],
+                horizon_days=5,
+                reasons=["好"],
+                objections=[],
+                risk_verdict=RiskVerdict.PASS,
+                reasoning="test",
             ),
         }
         result = node(state)
@@ -646,7 +749,15 @@ class TestReportAgent:
                     "active": True,
                     "round_count": 8,
                     "max_rounds": 8,
-                    "contradiction_records": [{"id": "ct_0", "description": "Market/Event conflict", "agents_involved": [], "detection_method": "pattern", "severity": "medium"}],
+                    "contradiction_records": [
+                        {
+                            "id": "ct_0",
+                            "description": "Market/Event conflict",
+                            "agents_involved": [],
+                            "detection_method": "pattern",
+                            "severity": "medium",
+                        }
+                    ],
                     "current_speaker": "Moderator",
                     "completed": True,
                     "summary": "System_Moderator: final_pressure=downgrade",
@@ -684,10 +795,14 @@ class TestApprovalAgent:
         state = {
             **base_state,
             "system_decision_obj": SystemDecision(
-                decision=DecisionType.RECOMMEND, position=0.1,
-                alpha_source=["因子"], horizon_days=5,
-                reasons=["好"], objections=[],
-                risk_verdict=RiskVerdict.PASS, reasoning="test",
+                decision=DecisionType.RECOMMEND,
+                position=0.1,
+                alpha_source=["因子"],
+                horizon_days=5,
+                reasons=["好"],
+                objections=[],
+                risk_verdict=RiskVerdict.PASS,
+                reasoning="test",
             ),
         }
         result = node(state)
@@ -701,10 +816,14 @@ class TestApprovalAgent:
             **base_state,
             "approval_input": {"action": "approve", "reviewer": "tester"},
             "system_decision_obj": SystemDecision(
-                decision=DecisionType.RECOMMEND, position=0.1,
-                alpha_source=["因子"], horizon_days=5,
-                reasons=["好"], objections=[],
-                risk_verdict=RiskVerdict.PASS, reasoning="test",
+                decision=DecisionType.RECOMMEND,
+                position=0.1,
+                alpha_source=["因子"],
+                horizon_days=5,
+                reasons=["好"],
+                objections=[],
+                risk_verdict=RiskVerdict.PASS,
+                reasoning="test",
             ),
         }
         result = node(state)

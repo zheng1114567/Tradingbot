@@ -9,6 +9,7 @@ to JSONL. We test:
 * ``submit_order`` and ``mark_to_market`` mutate the live account
   under the same lock the API path uses.
 """
+
 from __future__ import annotations
 
 import json
@@ -18,9 +19,7 @@ import pytest
 
 from advanced_trading_agent.account import AccountStore
 from advanced_trading_agent.account.models import (
-    Order,
     OrderStatus,
-    Position,
 )
 from advanced_trading_agent.account.paper_broker import PaperBroker
 from advanced_trading_agent.execution.matcher import (
@@ -74,11 +73,14 @@ class TestPersistence:
         )
         # Submit a buy so we have something to persist.
         intent = OrderIntent(
-            code="000001.SZ", side="buy", shares=10, price_field="open"
+            code="000001.SZ", side="buy", shares=100, price_field="open"
         )
         snap = MarketSnapshot(
-            code="000001.SZ", trade_date="2026-07-30", open=12.0,
-            volume=80_000_000, amount=1_000_000_000,
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=12.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
         )
         store.submit_order(intent, snap, decision_id="d-1")
 
@@ -98,11 +100,14 @@ class TestPersistence:
             persistence_path=account_path, orders_path=orders_path
         )
         intent = OrderIntent(
-            code="000001.SZ", side="buy", shares=10, price_field="open"
+            code="000001.SZ", side="buy", shares=100, price_field="open"
         )
         snap = MarketSnapshot(
-            code="000001.SZ", trade_date="2026-07-30", open=12.0,
-            volume=80_000_000, amount=1_000_000_000,
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=12.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
         )
         store_a.submit_order(intent, snap, decision_id="d-1")
         cash_after_first = store_a.account.cash
@@ -115,7 +120,7 @@ class TestPersistence:
         # The new instance loaded the persisted cash and position.
         assert store_b.account.cash == pytest.approx(cash_after_first)
         assert "000001.SZ" in store_b.account.positions
-        assert store_b.account.positions["000001.SZ"].shares == 10
+        assert store_b.account.positions["000001.SZ"].shares == 100
         # Orders were also reloaded.
         assert any(o.decision_id == "d-1" for o in store_b.account.orders)
 
@@ -124,11 +129,14 @@ class TestPersistence:
         # disables writes entirely.
         store = AccountStore.instance(persistence_path=None, orders_path=None)
         intent = OrderIntent(
-            code="000001.SZ", side="buy", shares=10, price_field="open"
+            code="000001.SZ", side="buy", shares=100, price_field="open"
         )
         snap = MarketSnapshot(
-            code="000001.SZ", trade_date="2026-07-30", open=12.0,
-            volume=80_000_000, amount=1_000_000_000,
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=12.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
         )
         store.submit_order(intent, snap, decision_id="d-1")
         # No file should be created at the default location.
@@ -155,8 +163,11 @@ class TestOperations:
             code="000001.SZ", side="buy", notional=10_000, price_field="open"
         )
         snap = MarketSnapshot(
-            code="000001.SZ", trade_date="2026-07-30", open=12.0,
-            volume=80_000_000, amount=1_000_000_000,
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=12.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
         )
         order = store.submit_order(intent, snap, decision_id="d-1")
         assert order.status == OrderStatus.FILLED
@@ -169,8 +180,11 @@ class TestOperations:
             code="000001.SZ", side="buy", shares=100, price_field="open"
         )
         snap = MarketSnapshot(
-            code="000001.SZ", trade_date="2026-07-30", open=10.0,
-            volume=80_000_000, amount=1_000_000_000,
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=10.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
         )
         store.submit_order(intent, snap)
         store.mark_to_market({"000001.SZ": 12.0}, trade_date="2026-07-31")
@@ -181,11 +195,14 @@ class TestOperations:
     def test_reset_returns_to_initial_cash(self):
         store = AccountStore.instance(persistence_path=None, initial_cash=1_000_000)
         intent = OrderIntent(
-            code="000001.SZ", side="buy", shares=10, price_field="open"
+            code="000001.SZ", side="buy", shares=100, price_field="open"
         )
         snap = MarketSnapshot(
-            code="000001.SZ", trade_date="2026-07-30", open=12.0,
-            volume=80_000_000, amount=1_000_000_000,
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=12.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
         )
         store.submit_order(intent, snap)
         assert store.account.cash < 1_000_000
@@ -197,11 +214,14 @@ class TestOperations:
     def test_to_dict_roundtrip(self):
         store = AccountStore.instance(persistence_path=None, initial_cash=500_000)
         intent = OrderIntent(
-            code="000001.SZ", side="buy", shares=10, price_field="open"
+            code="000001.SZ", side="buy", shares=100, price_field="open"
         )
         snap = MarketSnapshot(
-            code="000001.SZ", trade_date="2026-07-30", open=12.0,
-            volume=80_000_000, amount=1_000_000_000,
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=12.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
         )
         store.submit_order(intent, snap)
         snapshot = store.to_dict()

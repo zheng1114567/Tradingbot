@@ -16,11 +16,11 @@ The :func:`final_decision_node` end-to-end tests still live in
 ``test_agents.py::TestSystemAgent``; this file covers the leaf-level
 helpers in isolation.
 """
+
 from __future__ import annotations
 
 from typing import Any
 
-import pytest
 from advanced_trading_agent.agents.schemas import (
     AnalysisReport,
     BacktestReport,
@@ -152,7 +152,10 @@ class TestRiskInputs:
 class TestFormatAgentSummary:
     def test_includes_all_four_agent_lines(self) -> None:
         text = _format_agent_summary(
-            _market_report(), _event_report(), _analysis_report(), _backtest_report(),
+            _market_report(),
+            _event_report(),
+            _analysis_report(),
+            _backtest_report(),
         )
         assert "Market Agent" in text
         assert "Event Agent" in text
@@ -314,7 +317,8 @@ class TestApplySoftAssessmentOverride:
     def test_avoid_signal_forces_reject(self) -> None:
         decision = _make_decision(DecisionType.RECOMMEND)
         soft = SoftRiskAssessment(
-            signal=SignalType.AVOID, reasons=["组合回撤触发熔断"],
+            signal=SignalType.AVOID,
+            reasons=["组合回撤触发熔断"],
         )
         _apply_soft_assessment_override(decision, soft)
         assert decision.decision == DecisionType.REJECT
@@ -365,11 +369,14 @@ class TestBuildFinalEvidence:
     def test_warns_when_recommendation_lacks_alpha(self) -> None:
         decision = _make_decision(DecisionType.RECOMMEND)
         decision.alpha_source = []  # no alpha source
-        rubric = _format_round2_context({})  # reuse to get a sentinel
         risks = RiskInputs()
         evidence, warnings = _build_final_evidence(
-            decision, _make_rubric(), risks, _make_round2_ctx(),
-            is_veto=False, rubric_downgraded=False,
+            decision,
+            _make_rubric(),
+            risks,
+            _make_round2_ctx(),
+            is_veto=False,
+            rubric_downgraded=False,
         )
         assert "推荐缺少 Alpha 来源" in warnings
         assert any("decision=" in e for e in evidence)
@@ -380,8 +387,12 @@ class TestBuildFinalEvidence:
             risk_check_3={"verdict": "HARD_VETO", "reasons": ["熔断"]},
         )
         _, warnings = _build_final_evidence(
-            decision, _make_rubric(), risks, _make_round2_ctx(),
-            is_veto=True, rubric_downgraded=False,
+            decision,
+            _make_rubric(),
+            risks,
+            _make_round2_ctx(),
+            is_veto=True,
+            rubric_downgraded=False,
         )
         assert "熔断" in warnings
 
@@ -393,6 +404,7 @@ class TestBuildFinalEvidence:
 
 def _make_rubric() -> Any:
     from advanced_trading_agent.agents.schemas import SystemRubric
+
     return SystemRubric(
         market_score=1,
         event_score=1,

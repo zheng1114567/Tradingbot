@@ -52,7 +52,13 @@ def test_data_agent_persists_layered_trace(tmp_path):
                 },
             ]
         if method == "get_capital_flow":
-            return [{"ts_code": kwargs["code"], "trade_date": "20260710", "net_mf_amount": 88.0}]
+            return [
+                {
+                    "ts_code": kwargs["code"],
+                    "trade_date": "20260710",
+                    "net_mf_amount": 88.0,
+                }
+            ]
         if method == "get_news":
             return [
                 {
@@ -63,7 +69,9 @@ def test_data_agent_persists_layered_trace(tmp_path):
                 }
             ]
         if method == "get_sector":
-            return [{"板块名称": "银行", "涨跌幅": 1.2, "rank": 1, "data_source": "test"}]
+            return [
+                {"板块名称": "银行", "涨跌幅": 1.2, "rank": 1, "data_source": "test"}
+            ]
         if method in {"get_st_status", "get_suspended", "get_delisting"}:
             return []
         raise AssertionError(f"unexpected method: {method}")
@@ -79,7 +87,15 @@ def test_data_agent_persists_layered_trace(tmp_path):
     )
 
     payload = result.to_dict()
-    assert set(payload["artifacts"]) == {"input", "raw", "cleaned", "analysis", "news_events", "agent_payload", "final"}
+    assert set(payload["artifacts"]) == {
+        "input",
+        "raw",
+        "cleaned",
+        "analysis",
+        "news_events",
+        "agent_payload",
+        "final",
+    }
     for artifact in payload["artifacts"].values():
         assert str(tmp_path) in artifact["path"]
 
@@ -89,51 +105,103 @@ def test_data_agent_persists_layered_trace(tmp_path):
     assert final_payload["cleaned"]["market"]["record_count"] == 2
     assert final_payload["cleaned"]["daily"]["record_count"] == 2
     assert final_payload["analysis"]["summary"]["latest"]["code"] == "000001.SZ"
-    assert final_payload["agent_payload"]["tier1_data"]["risk"]["risk_data_available"] is True
+    assert (
+        final_payload["agent_payload"]["tier1_data"]["risk"]["risk_data_available"]
+        is True
+    )
     assert final_payload["agent_payload"]["tier2_data"]["price_data"]
     assert final_payload["cleaned"]["sector_context"]["record_count"] == 1
     assert final_payload["analysis"]["sector"]["matched_sector"] == "银行"
-    assert final_payload["agent_payload"]["tier1_data"]["sector"]["matched_sector"] == "银行"
-    assert final_payload["agent_payload"]["tier2_data"]["sector_context"]["matched_sector"] == "银行"
+    assert (
+        final_payload["agent_payload"]["tier1_data"]["sector"]["matched_sector"]
+        == "银行"
+    )
+    assert (
+        final_payload["agent_payload"]["tier2_data"]["sector_context"]["matched_sector"]
+        == "银行"
+    )
     assert final_payload["cleaned"]["news"]["record_count"] == 1
-    assert final_payload["agent_payload"]["tier2_data"]["events"][0]["summary"] == "平安银行零售业务保持稳定。"
-    assert final_payload["agent_payload"]["tier2_data"]["events"][0]["evidence_text"] == "平安银行零售业务保持稳定。"
-    assert final_payload["agent_payload"]["tier2_data"]["events"][0]["content_status"] == "summary_only"
+    assert (
+        final_payload["agent_payload"]["tier2_data"]["events"][0]["summary"]
+        == "平安银行零售业务保持稳定。"
+    )
+    assert (
+        final_payload["agent_payload"]["tier2_data"]["events"][0]["evidence_text"]
+        == "平安银行零售业务保持稳定。"
+    )
+    assert (
+        final_payload["agent_payload"]["tier2_data"]["events"][0]["content_status"]
+        == "summary_only"
+    )
     assert final_payload["analysis"]["events"]["filter"]["mode"] == "deterministic"
-    assert final_payload["analysis"]["data_quality"]["daily_consistency"]["status"] == "single_source"
-    assert final_payload["agent_payload"]["tier2_data"]["data_quality"]["daily_consistency"]["confidence_score"] == 0.7
+    assert (
+        final_payload["analysis"]["data_quality"]["daily_consistency"]["status"]
+        == "single_source"
+    )
+    assert (
+        final_payload["agent_payload"]["tier2_data"]["data_quality"][
+            "daily_consistency"
+        ]["confidence_score"]
+        == 0.7
+    )
     assert final_payload["vendor_health"]["attempt_count"] > 0
     assert "custom_route_fn" in final_payload["vendor_health"]["vendors"]
-    assert final_payload["analysis"]["agent_payload"]["tier1_data"]["risk"]["risk_data_available"] is True
+    assert (
+        final_payload["analysis"]["agent_payload"]["tier1_data"]["risk"][
+            "risk_data_available"
+        ]
+        is True
+    )
     assert final_payload["manifest"]["fields"]["stock.daily"]["available"] is True
-    assert any(event["message"] == "数据流水线全部完成" for event in final_payload["audit_trail"])
-    assert result.artifacts["agent_payload"].path.endswith("05_agent_payload\\agent_payload.json") or result.artifacts["agent_payload"].path.endswith("05_agent_payload/agent_payload.json")
-    assert result.artifacts["news_events"].path.endswith("04_analysis\\news_events.json") or result.artifacts["news_events"].path.endswith("04_analysis/news_events.json")
+    assert any(
+        event["message"] == "数据流水线全部完成"
+        for event in final_payload["audit_trail"]
+    )
+    assert result.artifacts["agent_payload"].path.endswith(
+        "05_agent_payload\\agent_payload.json"
+    ) or result.artifacts["agent_payload"].path.endswith(
+        "05_agent_payload/agent_payload.json"
+    )
+    assert result.artifacts["news_events"].path.endswith(
+        "04_analysis\\news_events.json"
+    ) or result.artifacts["news_events"].path.endswith("04_analysis/news_events.json")
 
 
 def test_data_agent_consumes_scan_package_without_fetching(tmp_path):
     def fail_route(method, **kwargs):
-        raise AssertionError(f"DataAgent should not fetch via route_fn when scan_package is provided: {method}")
+        raise AssertionError(
+            f"DataAgent should not fetch via route_fn when scan_package is provided: {method}"
+        )
 
     raw_payload = {
-        "daily": [{
-            "ts_code": "000001.SZ",
-            "trade_date": "20260710",
-            "open": 10.0,
-            "high": 10.5,
-            "low": 9.9,
-            "close": 10.2,
-            "pre_close": 10.0,
-            "pct_chg": 2.0,
-            "vol": 1000,
-            "amount": 10200,
-        }],
+        "daily": [
+            {
+                "ts_code": "000001.SZ",
+                "trade_date": "20260710",
+                "open": 10.0,
+                "high": 10.5,
+                "low": 9.9,
+                "close": 10.2,
+                "pre_close": 10.0,
+                "pct_chg": 2.0,
+                "vol": 1000,
+                "amount": 10200,
+            }
+        ],
         "market": [],
         "sector_context": [],
         "capital_flow": [],
-        "news": [{"title": "Ping An Bank operating update", "summary": "Retail stable", "source": "scan"}],
+        "news": [
+            {
+                "title": "Ping An Bank operating update",
+                "summary": "Retail stable",
+                "source": "scan",
+            }
+        ],
         "risk": {"st_status": [], "suspended": [], "delisting": []},
-        "route_trace": [{"method": "get_daily", "vendor": "scan_cache", "status": "success"}],
+        "route_trace": [
+            {"method": "get_daily", "vendor": "scan_cache", "status": "success"}
+        ],
     }
     package = ScanDataPackage(
         raw_payload=raw_payload,
@@ -215,7 +283,14 @@ def test_data_agent_auto_resolves_stock_profile_keywords(tmp_path):
                 }
             ]
         if method == "get_sector":
-            return [{"sector_name": "银行", "change_pct": 1.2, "rank": 1, "data_source": "test"}]
+            return [
+                {
+                    "sector_name": "银行",
+                    "change_pct": 1.2,
+                    "rank": 1,
+                    "data_source": "test",
+                }
+            ]
         if method in {"get_st_status", "get_suspended", "get_delisting"}:
             return []
         raise AssertionError(f"unexpected method: {method}")
@@ -236,7 +311,10 @@ def test_data_agent_auto_resolves_stock_profile_keywords(tmp_path):
     assert final_payload["input"]["request"]["news_keyword"] == "平安银行"
     assert final_payload["input"]["request"]["sector_keyword"] == "银行"
     assert final_payload["input"]["stock_profile"]["company_name"] == "平安银行"
-    assert final_payload["input"]["stock_profile"]["applied_fields"] == ["news_keyword", "sector_keyword"]
+    assert final_payload["input"]["stock_profile"]["applied_fields"] == [
+        "news_keyword",
+        "sector_keyword",
+    ]
     assert final_payload["analysis"]["sector"]["matched_sector"] == "银行"
 
 
@@ -265,7 +343,14 @@ def test_data_agent_react_planner_persists_plan(tmp_path):
         if method == "get_news":
             return []
         if method == "get_sector":
-            return [{"sector_name": "银行", "change_pct": 1.2, "rank": 1, "data_source": "test"}]
+            return [
+                {
+                    "sector_name": "银行",
+                    "change_pct": 1.2,
+                    "rank": 1,
+                    "data_source": "test",
+                }
+            ]
         raise AssertionError(f"unexpected method: {method}")
 
     result = DataAgent(route_fn=fake_route, results_dir=str(tmp_path)).run(
@@ -300,7 +385,10 @@ def test_data_agent_react_planner_persists_plan(tmp_path):
     assert final_payload["planner"]["next_actions"][0]["name"] == "collect_daily_bars"
     assert final_payload["planner"]["decision_summary"]
     assert final_payload["planner"]["clarification_questions"] == []
-    assert final_payload["agent_payload"]["tier2_data"]["sector_context"]["matched_sector"] == "银行"
+    assert (
+        final_payload["agent_payload"]["tier2_data"]["sector_context"]["matched_sector"]
+        == "银行"
+    )
     assert final_payload["input"]["planner"]["skipped_methods"] == [
         "get_capital_flow",
         "compute_factors",
@@ -373,36 +461,53 @@ def test_data_agent_uses_llm_to_filter_news(tmp_path):
             return []
         if method == "get_news":
             return [
-                {"title": "Ping An Bank operating update", "summary": "Retail business stable", "source": "test"},
-                {"title": "Unrelated sports headline", "summary": "A match result", "source": "test"},
+                {
+                    "title": "Ping An Bank operating update",
+                    "summary": "Retail business stable",
+                    "source": "test",
+                },
+                {
+                    "title": "Unrelated sports headline",
+                    "summary": "A match result",
+                    "source": "test",
+                },
             ]
         if method in {"get_st_status", "get_suspended", "get_delisting"}:
             return []
         raise AssertionError(method)
 
-    llm = FakeLLM(json.dumps({
-        "decisions": [
+    llm = FakeLLM(
+        json.dumps(
             {
-                "event_id": "news_0001",
-                "keep": True,
-                "relevance": 0.92,
-                "direction": "正面",
-                "confidence": 0.8,
-                "reason": "Directly related to the ticker.",
+                "decisions": [
+                    {
+                        "event_id": "news_0001",
+                        "keep": True,
+                        "relevance": 0.92,
+                        "direction": "正面",
+                        "confidence": 0.8,
+                        "reason": "Directly related to the ticker.",
+                    },
+                    {
+                        "event_id": "news_0002",
+                        "keep": False,
+                        "relevance": 0.05,
+                        "direction": "中性",
+                        "confidence": 0.7,
+                        "reason": "Unrelated.",
+                    },
+                ]
             },
-            {
-                "event_id": "news_0002",
-                "keep": False,
-                "relevance": 0.05,
-                "direction": "中性",
-                "confidence": 0.7,
-                "reason": "Unrelated.",
-            },
-        ]
-    }, ensure_ascii=False))
+            ensure_ascii=False,
+        )
+    )
 
-    result = DataAgent(route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm).run(
-        DataAgentRequest(ticker="000001.SZ", trade_date="2026-07-10", news_keyword="Ping An")
+    result = DataAgent(
+        route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm
+    ).run(
+        DataAgentRequest(
+            ticker="000001.SZ", trade_date="2026-07-10", news_keyword="Ping An"
+        )
     )
 
     events = result.final_data["agent_payload"]["tier2_data"]["events"]
@@ -475,16 +580,28 @@ def test_data_agent_news_filter_falls_back_when_llm_fails(tmp_path):
             return []
         if method == "get_news":
             return [
-                {"title": "Ping An Bank operating update", "summary": "Retail business stable", "source": "test"},
-                {"title": "Unrelated sports headline", "summary": "A match result", "source": "test"},
+                {
+                    "title": "Ping An Bank operating update",
+                    "summary": "Retail business stable",
+                    "source": "test",
+                },
+                {
+                    "title": "Unrelated sports headline",
+                    "summary": "A match result",
+                    "source": "test",
+                },
             ]
         if method in {"get_st_status", "get_suspended", "get_delisting"}:
             return []
         raise AssertionError(method)
 
     llm = FakeLLM(RuntimeError("LLM unavailable"))
-    result = DataAgent(route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm).run(
-        DataAgentRequest(ticker="000001.SZ", trade_date="2026-07-10", news_keyword="Ping An")
+    result = DataAgent(
+        route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm
+    ).run(
+        DataAgentRequest(
+            ticker="000001.SZ", trade_date="2026-07-10", news_keyword="Ping An"
+        )
     )
 
     events = result.final_data["agent_payload"]["tier2_data"]["events"]
@@ -501,36 +618,53 @@ def test_data_agent_llm_filter_uses_keyword_guardrail(tmp_path):
             return []
         if method == "get_news":
             return [
-                {"title": "Ping An Bank launches AI card", "summary": "Ping An Bank product update", "source": "test"},
-                {"title": "Unrelated sports headline", "summary": "A match result", "source": "test"},
+                {
+                    "title": "Ping An Bank launches AI card",
+                    "summary": "Ping An Bank product update",
+                    "source": "test",
+                },
+                {
+                    "title": "Unrelated sports headline",
+                    "summary": "A match result",
+                    "source": "test",
+                },
             ]
         if method in {"get_st_status", "get_suspended", "get_delisting"}:
             return []
         raise AssertionError(method)
 
-    llm = FakeLLM(json.dumps({
-        "decisions": [
+    llm = FakeLLM(
+        json.dumps(
             {
-                "event_id": "news_0001",
-                "keep": False,
-                "relevance": 0.0,
-                "direction": "中性",
-                "confidence": 0.1,
-                "reason": "overly strict model decision",
+                "decisions": [
+                    {
+                        "event_id": "news_0001",
+                        "keep": False,
+                        "relevance": 0.0,
+                        "direction": "中性",
+                        "confidence": 0.1,
+                        "reason": "overly strict model decision",
+                    },
+                    {
+                        "event_id": "news_0002",
+                        "keep": False,
+                        "relevance": 0.0,
+                        "direction": "中性",
+                        "confidence": 0.1,
+                        "reason": "unrelated",
+                    },
+                ]
             },
-            {
-                "event_id": "news_0002",
-                "keep": False,
-                "relevance": 0.0,
-                "direction": "中性",
-                "confidence": 0.1,
-                "reason": "unrelated",
-            },
-        ]
-    }, ensure_ascii=False))
+            ensure_ascii=False,
+        )
+    )
 
-    result = DataAgent(route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm).run(
-        DataAgentRequest(ticker="000001.SZ", trade_date="2026-07-10", news_keyword="Ping An")
+    result = DataAgent(
+        route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm
+    ).run(
+        DataAgentRequest(
+            ticker="000001.SZ", trade_date="2026-07-10", news_keyword="Ping An"
+        )
     )
 
     events = result.final_data["agent_payload"]["tier2_data"]["events"]
@@ -566,7 +700,13 @@ def test_data_agent_fetches_full_news_text(tmp_path, monkeypatch):
         assert url == "https://example.test/news"
         return FakeResponse()
 
-    monkeypatch.setattr("advanced_trading_agent.data_agent.news_text.requests.get", fake_get)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.news_text.requests.get", fake_get
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.news_text._validate_public_http_url",
+        lambda url: None,
+    )
 
     def fake_route(method, **kwargs):
         if method == "get_daily":
@@ -574,12 +714,14 @@ def test_data_agent_fetches_full_news_text(tmp_path, monkeypatch):
         if method == "get_capital_flow":
             return []
         if method == "get_news":
-            return [{
-                "title": "Ping An Bank operating update",
-                "summary": "Short summary",
-                "source": "test",
-                "url": "https://example.test/news",
-            }]
+            return [
+                {
+                    "title": "Ping An Bank operating update",
+                    "summary": "Short summary",
+                    "source": "test",
+                    "url": "https://example.test/news",
+                }
+            ]
         if method in {"get_st_status", "get_suspended", "get_delisting"}:
             return []
         raise AssertionError(method)
@@ -612,7 +754,9 @@ def test_data_agent_does_not_refetch_scanner_attempted_news(tmp_path, monkeypatc
     def fail_get(*args, **kwargs):
         raise AssertionError("DataAgent should not refetch scanner-enriched news")
 
-    monkeypatch.setattr("advanced_trading_agent.data_agent.news_text.requests.get", fail_get)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.news_text.requests.get", fail_get
+    )
 
     result = DataAgent(results_dir=str(tmp_path)).run(
         DataAgentRequest(
@@ -627,16 +771,18 @@ def test_data_agent_does_not_refetch_scanner_attempted_news(tmp_path, monkeypatc
             "market": [],
             "sector_context": [],
             "capital_flow": [],
-            "news": [{
-                "title": "Ping An Bank operating update",
-                "summary": "Ping An Bank summary from scanner cache",
-                "url": "https://example.test/news",
-                "full_text": "",
-                "full_text_attempted": True,
-                "full_text_source": "scanner",
-                "content_status": "summary_only",
-                "content_error": "extract_empty",
-            }],
+            "news": [
+                {
+                    "title": "Ping An Bank operating update",
+                    "summary": "Ping An Bank summary from scanner cache",
+                    "url": "https://example.test/news",
+                    "full_text": "",
+                    "full_text_attempted": True,
+                    "full_text_source": "scanner",
+                    "content_status": "summary_only",
+                    "content_error": "extract_empty",
+                }
+            ],
             "risk": {"st_status": [], "suspended": [], "delisting": []},
             "route_trace": [],
         },
@@ -664,8 +810,12 @@ def test_data_agent_skips_llm_data_review_by_default(tmp_path):
 
     llm = FakeLLM(AssertionError("data review should be opt-in"))
 
-    result = DataAgent(route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm).run(
-        DataAgentRequest(ticker="000001.SZ", trade_date="2026-07-10", use_llm_news_filter=False)
+    result = DataAgent(
+        route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm
+    ).run(
+        DataAgentRequest(
+            ticker="000001.SZ", trade_date="2026-07-10", use_llm_news_filter=False
+        )
     )
 
     review = result.final_data["analysis"]["llm_review"]
@@ -687,7 +837,9 @@ def test_data_agent_llm_data_review_is_explicit_opt_in(tmp_path):
 
     llm = FakeLLM('{"ok": false, "issues": ["sector mismatch"], "confidence": 0.7}')
 
-    result = DataAgent(route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm).run(
+    result = DataAgent(
+        route_fn=fake_route, results_dir=str(tmp_path), llm_client=llm
+    ).run(
         DataAgentRequest(
             ticker="000001.SZ",
             trade_date="2026-07-10",

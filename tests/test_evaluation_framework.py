@@ -1,4 +1,5 @@
 """Profit-evaluation framework tests."""
+
 from __future__ import annotations
 
 import pandas as pd
@@ -10,24 +11,30 @@ from advanced_trading_agent.backtest.paper import PaperTradingLedger
 
 
 def _signals() -> pd.DataFrame:
-    return pd.DataFrame({
-        "signal_date": ["2026-07-10"],
-        "available_at": ["2026-07-10 15:30:00"],
-        "code": ["000001.SZ"],
-        "decision": ["推荐"],
-        "score": [9.0],
-        "alpha_source": ["event/factor"],
-    })
+    return pd.DataFrame(
+        {
+            "signal_date": ["2026-07-10"],
+            "available_at": ["2026-07-10 15:30:00"],
+            "code": ["000001.SZ"],
+            "decision": ["推荐"],
+            "score": [9.0],
+            "alpha_source": ["event/factor"],
+        }
+    )
 
 
 def _prices() -> pd.DataFrame:
     dates = pd.date_range("2026-07-10", periods=8, freq="B")
-    return pd.DataFrame({
-        "trade_date": list(dates),
-        "code": ["000001.SZ"] * len(dates),
-        "open": [10.0, 10.5, 11.0, 11.5, 12.0, 12.5, 13.0, 13.5],
-        "close": [10.2, 10.7, 11.2, 11.7, 12.2, 12.7, 13.2, 13.7],
-    })
+    return pd.DataFrame(
+        {
+            "trade_date": list(dates),
+            "code": ["000001.SZ"] * len(dates),
+            "open": [10.0, 10.5, 11.0, 11.5, 12.0, 12.5, 13.0, 13.5],
+            "close": [10.2, 10.7, 11.2, 11.7, 12.2, 12.7, 13.2, 13.7],
+            "volume": [20_000_000] * len(dates),
+            "amount": [250_000_000] * len(dates),
+        }
+    )
 
 
 def test_data_quality_gate_passes_valid_point_in_time_data():
@@ -75,11 +82,13 @@ def test_experiment_registry_persists_input_fingerprints(tmp_path):
 
 
 def test_alpha_attribution_splits_multi_source_pnl():
-    trades = pd.DataFrame({
-        "alpha_source": ["event/factor", "factor"],
-        "return": [0.02, -0.01],
-        "pnl": [1000.0, -300.0],
-    })
+    trades = pd.DataFrame(
+        {
+            "alpha_source": ["event/factor", "factor"],
+            "return": [0.02, -0.01],
+            "pnl": [1000.0, -300.0],
+        }
+    )
 
     summary = AlphaAttributionAnalyzer().summarize(trades)
     by_source = {item.alpha_source: item for item in summary}

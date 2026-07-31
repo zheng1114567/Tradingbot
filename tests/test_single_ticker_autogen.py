@@ -5,16 +5,15 @@ the real LLM. These tests focus on the red-line contract (fallback semantics,
 standoff/JSON parsing, round numbering, event envelope, Risk veto, escape
 hatch via ``TradingSystem.analyze(use_multi_agent=False)``).
 """
+
 from __future__ import annotations
 
 import types
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 from advanced_trading_agent.roundtable.base_autogen_roundtable import (
-    BaseAutoGenRoundtable,
     BaseRoundtableResult,
 )
 from advanced_trading_agent.roundtable.single_ticker_autogen import (
@@ -74,7 +73,13 @@ def test_roundtable_runs_4_agents(monkeypatch):
         backtest_result={"sample_size": 30, "win_rate": 0.6},
     )
     names = [getattr(a, "name", "") for a in agents]
-    assert names == ["Market_Agent", "Event_Agent", "Analysis_Agent", "Risk_Agent", "System_Moderator"]
+    assert names == [
+        "Market_Agent",
+        "Event_Agent",
+        "Analysis_Agent",
+        "Risk_Agent",
+        "System_Moderator",
+    ]
 
 
 # ------------------------------------------------------------------
@@ -138,7 +143,9 @@ def test_serialize_event_has_ts_model_latency():
     fake_agent._model_client.model = "deepseek-chat"
     team = [fake_agent]
     event = _make_event("Market_Agent", "hello world")
-    payload = rt._serialize_event(event, agent_started_at=agent_started, team_agents=team)
+    payload = rt._serialize_event(
+        event, agent_started_at=agent_started, team_agents=team
+    )
     assert "ts" in payload and "T" in payload["ts"]  # ISO-8601 contains 'T'
     assert payload["model"] == "deepseek-chat"
     assert "latency_ms" in payload
@@ -146,7 +153,9 @@ def test_serialize_event_has_ts_model_latency():
     assert payload["latency_ms"] >= 0
     # A second event from the same agent resets the timer; latency should be
     # in the same units (milliseconds).
-    payload2 = rt._serialize_event(event, agent_started_at=agent_started, team_agents=team)
+    payload2 = rt._serialize_event(
+        event, agent_started_at=agent_started, team_agents=team
+    )
     assert payload2["ts"] >= payload["ts"]
 
 
@@ -156,9 +165,21 @@ def test_serialize_event_has_ts_model_latency():
 def test_round_numbering_segments_correctly():
     rt = SingleTickerAutoGenRoundtable()
     sources = [
-        "Market_Agent", "Event_Agent", "Analysis_Agent", "Risk_Agent", "System_Moderator",
-        "Market_Agent", "Event_Agent", "Analysis_Agent", "Risk_Agent", "System_Moderator",
-        "Market_Agent", "Event_Agent", "Analysis_Agent", "Risk_Agent", "System_Moderator",
+        "Market_Agent",
+        "Event_Agent",
+        "Analysis_Agent",
+        "Risk_Agent",
+        "System_Moderator",
+        "Market_Agent",
+        "Event_Agent",
+        "Analysis_Agent",
+        "Risk_Agent",
+        "System_Moderator",
+        "Market_Agent",
+        "Event_Agent",
+        "Analysis_Agent",
+        "Risk_Agent",
+        "System_Moderator",
     ]
     raw_messages = [{"source": s, "content": f"msg from {s}"} for s in sources]
     records = rt._number_rounds(raw_messages)
@@ -205,8 +226,13 @@ def test_use_multi_agent_false_uses_legacy_path(monkeypatch):
         autogen_called["count"] += 1
         return SingleTickerAutoGenRoundtable()
 
-    with patch.object(system, "workflow") as mock_wf, \
-         patch("advanced_trading_agent.graph.workflow._build_single_ticker_roundtable", _fake_factory):
+    with (
+        patch.object(system, "workflow") as mock_wf,
+        patch(
+            "advanced_trading_agent.graph.workflow._build_single_ticker_roundtable",
+            _fake_factory,
+        ),
+    ):
         mock_wf.invoke.return_value = dict(base_state)
         state, report = system.analyze(
             ticker="000001.SZ",
@@ -229,13 +255,11 @@ def test_autogen_failure_returns_fallback(monkeypatch):
     We exercise the protected path by injecting a stream that raises on the
     first event — the base class catches the exception and returns a fallback.
     """
-    import asyncio
 
     rt = SingleTickerAutoGenRoundtable()
 
     async def _fake_run(self, **kwargs):
         # Emulate the production async core but with a stream that explodes.
-        from advanced_trading_agent.roundtable.base_autogen_roundtable import _stringify
         agent_started_at: dict[str, float] = {}
         raw_messages: list[dict[str, Any]] = []
 
@@ -245,6 +269,7 @@ def test_autogen_failure_returns_fallback(monkeypatch):
                     raise RuntimeError("API timeout")
                     if False:  # pragma: no cover
                         yield None
+
                 return _gen()
 
         # Force the team to a broken instance and short-circuit _build_agents.
@@ -260,7 +285,9 @@ def test_autogen_failure_returns_fallback(monkeypatch):
             team = _Team()
             async for _event in team.run_stream(task=""):
                 raw_messages.append(
-                    self._serialize_event(_event, agent_started_at=agent_started_at, team_agents=[])
+                    self._serialize_event(
+                        _event, agent_started_at=agent_started_at, team_agents=[]
+                    )
                 )
         except Exception as exc:
             return self._build_fallback_result(
@@ -268,7 +295,9 @@ def test_autogen_failure_returns_fallback(monkeypatch):
                 raw_messages=raw_messages,
                 **kwargs,
             )
-        return self._build_fallback_result(reason="noop", raw_messages=raw_messages, **kwargs)
+        return self._build_fallback_result(
+            reason="noop", raw_messages=raw_messages, **kwargs
+        )
 
     monkeypatch.setattr(
         "advanced_trading_agent.roundtable.base_autogen_roundtable.BaseAutoGenRoundtable._run_autogen_roundtable",
@@ -284,7 +313,9 @@ def test_autogen_failure_returns_fallback(monkeypatch):
 # Test 8 — Risk Agent system_message has the required STANCE/REASONS block
 # ------------------------------------------------------------------
 def test_risk_agent_system_message_has_stance_contract():
-    from advanced_trading_agent.roundtable.base_autogen_roundtable import _agent_system_message
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        _agent_system_message,
+    )
 
     rt = SingleTickerAutoGenRoundtable()
     agents = rt._build_agents(
@@ -299,8 +330,10 @@ def test_risk_agent_system_message_has_stance_contract():
     assert "REASONS:" in sm
     assert "block = 强否决" in sm
     # Thresholds from hard_risk must be referenced.
-    assert f"{RISK_BLOCK_THRESHOLDS['liquidity_floor_cny']:,}" in sm or \
-        str(RISK_BLOCK_THRESHOLDS["liquidity_floor_cny"]) in sm
+    assert (
+        f"{RISK_BLOCK_THRESHOLDS['liquidity_floor_cny']:,}" in sm
+        or str(RISK_BLOCK_THRESHOLDS["liquidity_floor_cny"]) in sm
+    )
     assert f"{RISK_BLOCK_THRESHOLDS['max_single_pct']:.0%}" in sm
     assert f"{RISK_BLOCK_THRESHOLDS['max_sector_pct']:.0%}" in sm
 
@@ -311,8 +344,14 @@ def test_risk_agent_system_message_has_stance_contract():
 def test_stance_extractor_disagreement_warning(monkeypatch):
     rt = SingleTickerAutoGenRoundtable()
     raw_messages = [
-        {"source": "Market_Agent", "content": "市场情绪中性。\n{\"agent\": \"Market_Agent\", \"stance\": \"caution\", \"reasons\": [\"中性\"]}"},
-        {"source": "Risk_Agent", "content": "Risk ok.\n{\"agent\": \"Risk_Agent\", \"stance\": \"support\", \"reasons\": [\"无风险\"]}"},
+        {
+            "source": "Market_Agent",
+            "content": '市场情绪中性。\n{"agent": "Market_Agent", "stance": "caution", "reasons": ["中性"]}',
+        },
+        {
+            "source": "Risk_Agent",
+            "content": 'Risk ok.\n{"agent": "Risk_Agent", "stance": "support", "reasons": ["无风险"]}',
+        },
     ]
     # Force the secondary extractor to disagree with the primary.
     monkeypatch.setattr(

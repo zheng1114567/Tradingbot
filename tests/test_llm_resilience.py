@@ -1,0 +1,282 @@
+"""LLM 弹性层测试 — 指数退避重试 + 熔断器。
+
+覆盖:
+- retry_with_backoff: 成功 / 耗尽 / 业务错误不重试
+- CircuitBreaker: 阈值开 / half_open 恢复 / 状态切换 / 指标
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+
+from advanced_trading_agent.llm import client as client_module
+from advanced_trading_agent.llm.client import (
+    CircuitBreaker,
+    CircuitOpenError,
+    LLMClient,
+    RETRYABLE_EXCEPTIONS,
+    retry_with_backoff,
+)
+
+
+# ── 工具: 不让重试真实等待 ─────────────────────────────────────────
+@pytest.fixture(autouse=True)
+def _no_real_sleep(monkeypatch):
+    """Stub out time.sleep used by retry_with_backoff; let tests stay fast."""
+    monkeypatch.setattr(client_module.time, "sleep", lambda _s: None)
+    yield
+
+
+# ── retry_with_backoff ─────────────────────────────────────────────
+class TestRetryWithBackoff:
+    def test_retry_succeeds_on_2nd_attempt(self):
+        calls = {"n": 0}
+
+        @retry_with_backoff(max_attempts=4, base_delay=0.01)
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] < 2:
+                raise TimeoutError("transient")
+            return "ok"
+
+        assert flaky() == "ok"
+        assert calls["n"] == 2
+
+    def test_retry_exhausts(self):
+        calls = {"n": 0}
+
+        @retry_with_backoff(max_attempts=4, base_delay=0.01)
+        def always_fail():
+            calls["n"] += 1
+            raise ConnectionError("down")
+
+        with pytest.raises(ConnectionError, match="down"):
+            always_fail()
+        assert calls["n"] == 4
+
+    def test_retry_no_retry_on_value_error(self):
+        calls = {"n": 0}
+
+        @retry_with_backoff(max_attempts=4, base_delay=0.01)
+        def bad_input():
+            calls["n"] += 1
+            raise ValueError("client error")
+
+        with pytest.raises(ValueError, match="client error"):
+            bad_input()
+        # 业务错误只调一次, 不重试
+        assert calls["n"] == 1
+
+    def test_retry_handles_httpx_errors(self):
+        calls = {"n": 0}
+
+        @retry_with_backoff(max_attempts=3, base_delay=0.01)
+        def flaky_httpx():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise httpx.ReadTimeout("read timeout")
+            if calls["n"] == 2:
+                raise httpx.ConnectError("connect refused")
+            return {"text": "ok"}
+
+        assert flaky_httpx() == {"text": "ok"}
+        assert calls["n"] == 3
+
+    def test_retryable_exceptions_includes_httpx(self):
+        assert httpx.ConnectError in RETRYABLE_EXCEPTIONS
+        assert httpx.ReadTimeout in RETRYABLE_EXCEPTIONS
+
+
+# ── CircuitBreaker ─────────────────────────────────────────────────
+class TestCircuitBreaker:
+    def test_circuit_opens_after_threshold(self):
+        clock = {"t": 0.0}
+        breaker = CircuitBreaker(
+            failure_threshold=5, reset_timeout=60.0, clock=lambda: clock["t"]
+        )
+        fn = MagicMock(side_effect=ConnectionError("nope"))
+
+        for i in range(5):
+            with pytest.raises(ConnectionError):
+                breaker.call(fn)
+        assert breaker.state == "open"
+
+        # 第 6 次必须被熔断器直接拒绝, 不再调用 fn
+        with pytest.raises(CircuitOpenError):
+            breaker.call(fn)
+        assert fn.call_count == 5
+
+    def test_circuit_half_open_recovery(self):
+        clock = {"t": 0.0}
+        breaker = CircuitBreaker(
+            failure_threshold=2, reset_timeout=10.0, clock=lambda: clock["t"]
+        )
+        fail = MagicMock(side_effect=ConnectionError("nope"))
+        ok = MagicMock(return_value="ok")
+
+        for _ in range(2):
+            with pytest.raises(ConnectionError):
+                breaker.call(fail)
+        assert breaker.state == "open"
+
+        # 冷却未结束 — 仍拒绝
+        clock["t"] = 5.0
+        with pytest.raises(CircuitOpenError):
+            breaker.call(ok)
+        assert ok.call_count == 0
+
+        # 冷却结束 — 放行一次, 成功 → closed
+        clock["t"] = 11.0
+        assert breaker.call(ok) == "ok"
+        assert breaker.state == "closed"
+
+        # closed 状态下可继续正常调用
+        assert breaker.call(ok) == "ok"
+        assert ok.call_count == 2
+
+    def test_circuit_half_open_failure_reopens(self):
+        clock = {"t": 0.0}
+        breaker = CircuitBreaker(
+            failure_threshold=2, reset_timeout=5.0, clock=lambda: clock["t"]
+        )
+        fail = MagicMock(side_effect=ConnectionError("nope"))
+
+        for _ in range(2):
+            with pytest.raises(ConnectionError):
+                breaker.call(fail)
+        assert breaker.state == "open"
+
+        # 冷却结束 → half_open 放行; 仍失败 → 重新 open
+        clock["t"] = 6.0
+        with pytest.raises(ConnectionError):
+            breaker.call(fail)
+        assert breaker.state == "open"
+
+        # 再次冷却期内拒绝
+        with pytest.raises(CircuitOpenError):
+            breaker.call(fail)
+
+    def test_circuit_state_persisted(self):
+        """多次调用时, 成功会重置 failure_count, 不会无端跳闸。"""
+        clock = {"t": 0.0}
+        breaker = CircuitBreaker(
+            failure_threshold=3, reset_timeout=10.0, clock=lambda: clock["t"]
+        )
+        fail = MagicMock(side_effect=ConnectionError("nope"))
+        ok = MagicMock(return_value="ok")
+
+        # 1 次失败
+        with pytest.raises(ConnectionError):
+            breaker.call(fail)
+        assert breaker.state == "closed"
+        # 成功重置计数
+        breaker.call(ok)
+        # 再连败 2 次也不会跳 (3 次阈值, 计数被重置过)
+        for _ in range(2):
+            with pytest.raises(ConnectionError):
+                breaker.call(fail)
+        assert breaker.state == "closed"
+        # 第 3 次失败才跳
+        with pytest.raises(ConnectionError):
+            breaker.call(fail)
+        assert breaker.state == "open"
+
+    def test_metrics_increment(self):
+        clock = {"t": 0.0}
+        breaker = CircuitBreaker(
+            failure_threshold=2, reset_timeout=10.0, clock=lambda: clock["t"]
+        )
+        fail = MagicMock(side_effect=ConnectionError("nope"))
+        ok = MagicMock(return_value="ok")
+
+        # 2 次成功
+        breaker.call(ok)
+        breaker.call(ok)
+        # 2 次失败 (触发 open)
+        with pytest.raises(ConnectionError):
+            breaker.call(fail)
+        with pytest.raises(ConnectionError):
+            breaker.call(fail)
+        # 1 次被拒
+        with pytest.raises(CircuitOpenError):
+            breaker.call(ok)
+
+        assert breaker.metrics == {"success": 2, "failure": 2, "rejected": 1}
+
+    def test_circuit_open_error_is_runtime_error(self):
+        """CircuitOpenError 应是 RuntimeError 子类, 方便上层统一兜底。"""
+        assert issubclass(CircuitOpenError, RuntimeError)
+
+    def test_invalid_construction(self):
+        with pytest.raises(ValueError):
+            CircuitBreaker(failure_threshold=0)
+        with pytest.raises(ValueError):
+            CircuitBreaker(reset_timeout=0)
+
+
+# ── LLMClient 集成 (轻量集成测试) ──────────────────────────────────
+class TestLLMClientResilience:
+    def test_client_has_circuit_breaker(self, monkeypatch):
+        monkeypatch.setenv("ATA_LLM_CIRCUIT_THRESHOLD", "7")
+        monkeypatch.setenv("ATA_LLM_CIRCUIT_RESET", "30")
+        client = LLMClient(provider="qwen")
+        assert isinstance(client._circuit_breaker, CircuitBreaker)
+        assert client._circuit_breaker._failure_threshold == 7
+        assert client._circuit_breaker._reset_timeout == 30.0
+
+    def test_chat_uses_circuit_breaker(self, monkeypatch):
+        """chat 失败时, circuit_breaker 计数 +1。"""
+        monkeypatch.setenv("ATA_LLM_CIRCUIT_THRESHOLD", "5")
+        monkeypatch.delenv("ATA_DISABLE_LLM", raising=False)
+        client = LLMClient(provider="openai")
+        # 用 monkey patch 把 _dispatch 替换为总是抛连接错误
+        monkeypatch.setattr(
+            client,
+            "_dispatch",
+            MagicMock(side_effect=ConnectionError("down")),
+        )
+        # 重试 4 次后抛出 — 每一次都会经过熔断器
+        with pytest.raises(ConnectionError):
+            client.chat([{"role": "user", "content": "hi"}])
+        # 4 次失败全部被熔断器计数
+        assert client._circuit_breaker.metrics["failure"] == 4
+        assert client._circuit_breaker.metrics["success"] == 0
+
+    def test_chat_success_resets_breaker(self, monkeypatch):
+        monkeypatch.delenv("ATA_DISABLE_LLM", raising=False)
+        client = LLMClient(provider="openai")
+        # 注入 4 次失败 (retry 满 4 次); 注意 ConnectionError 是可重试异常
+        monkeypatch.setattr(
+            client,
+            "_dispatch",
+            MagicMock(side_effect=ConnectionError("down")),
+        )
+        with pytest.raises(ConnectionError):
+            client.chat([{"role": "user", "content": "x"}])
+        # 4 次重试全部进入熔断器 → 计数 == 4
+        assert client._circuit_breaker._failure_count == 4
+
+        # 换成成功 → 计数清零, 状态回 closed
+        monkeypatch.setattr(
+            client,
+            "_dispatch",
+            MagicMock(return_value="hello"),
+        )
+        assert client.chat([{"role": "user", "content": "x"}]) == "hello"
+        assert client._circuit_breaker._failure_count == 0
+        assert client._circuit_breaker.state == "closed"
+
+    def test_chat_value_error_not_retried(self, monkeypatch):
+        monkeypatch.delenv("ATA_DISABLE_LLM", raising=False)
+        client = LLMClient(provider="openai")
+        dispatch = MagicMock(side_effect=ValueError("client error"))
+        monkeypatch.setattr(client, "_dispatch", dispatch)
+        with pytest.raises(ValueError, match="client error"):
+            client.chat([{"role": "user", "content": "x"}])
+        # 业务错误只走 1 次, 不重试
+        assert dispatch.call_count == 1
+        # 业务错误仍被熔断器记为失败 (任何异常都计数)
+        assert client._circuit_breaker.metrics["failure"] == 1

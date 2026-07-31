@@ -5,10 +5,9 @@
 2. HARD_VETO → END
 3. 冰点模式 → 跳过深度分析
 """
+
 from __future__ import annotations
 
-from datetime import date, timedelta
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -32,6 +31,7 @@ from advanced_trading_agent.graph.state import AgentState
 # ============================================================
 # 辅助函数 — 构建最小化 Mock State
 # ============================================================
+
 
 def make_base_state(**overrides) -> dict:
     state = {
@@ -72,13 +72,20 @@ def make_base_state(**overrides) -> dict:
         "agent_evidence": {},
         "agent_tool_calls": {},
         "agent_self_checks": {},
-            "round2_state": {
-                "active": False, "round_count": 0, "max_rounds": 8,
-                "questions": [], "contradictions": [],
-                "current_speaker": "", "completed": False, "summary": "",
-                "provider": "none", "fallback_reason": "",
-                "final_pressure": "neutral", "unresolved_conflicts": [],
-            },
+        "round2_state": {
+            "active": False,
+            "round_count": 0,
+            "max_rounds": 8,
+            "questions": [],
+            "contradictions": [],
+            "current_speaker": "",
+            "completed": False,
+            "summary": "",
+            "provider": "none",
+            "fallback_reason": "",
+            "final_pressure": "neutral",
+            "unresolved_conflicts": [],
+        },
         "round2_summary": "",
         "system_decision_obj": None,
         "system_rubric": {},
@@ -104,33 +111,43 @@ class TestWorkflowTopology:
         assert wf is not None
         # 验证节点存在
         nodes = list(wf.get_graph().nodes.keys())
-        for expected in ["Risk Check 1", "System Init", "Market Agent",
-                          "Round 2 Judge", "Skip Backtest", "System Final Decision",
-                          "Approval Agent", "Report Agent"]:
+        for expected in [
+            "Risk Check 1",
+            "System Init",
+            "Market Agent",
+            "Round 2 Judge",
+            "Skip Backtest",
+            "System Final Decision",
+            "Approval Agent",
+            "Report Agent",
+        ]:
             assert expected in nodes, f"缺少节点: {expected}"
 
     def test_risk_check_1_pass_continues(self):
         """硬风控1 通过 → 走 round1 路径"""
-        wf = create_workflow()
         state = make_base_state(risk_check_1={"verdict": "PASS"})
         from advanced_trading_agent.graph.conditional import after_risk_check_1
+
         result = after_risk_check_1(state)
         assert result == "round1"
 
     def test_risk_check_1_veto_ends(self):
         """硬风控1 HARD_VETO → END"""
-        wf = create_workflow()
         state = make_base_state(risk_check_1={"verdict": "HARD_VETO"})
         from advanced_trading_agent.graph.conditional import after_risk_check_1
+
         result = after_risk_check_1(state)
         assert result == "end"
 
     def test_winter_mode_skips_depth(self):
         """冰点模式 → 跳过深度分析"""
         from advanced_trading_agent.graph.conditional import after_market
+
         market = MarketReport(
-            market_state="冰点", position_cap=0.2,
-            capital_confirmation="资金不足", reasoning="test",
+            market_state="冰点",
+            position_cap=0.2,
+            capital_confirmation="资金不足",
+            reasoning="test",
         )
         state = make_base_state(market_report_obj=market)
         result = after_market(state)
@@ -139,9 +156,12 @@ class TestWorkflowTopology:
     def test_normal_market_continues(self):
         """正常市场 → 深度分析"""
         from advanced_trading_agent.graph.conditional import after_market
+
         market = MarketReport(
-            market_state="正常", position_cap=0.6,
-            capital_confirmation="资金确认", reasoning="test",
+            market_state="正常",
+            position_cap=0.6,
+            capital_confirmation="资金确认",
+            reasoning="test",
         )
         state = make_base_state(market_report_obj=market)
         result = after_market(state)
@@ -172,8 +192,10 @@ class TestTradingSystemIntegration:
                 final_report_obj=None,
             )
             state, report = system.analyze(
-                ticker="000001.SZ", trade_date="2026-07-10",
-                tier1_data=tier1, tier2_data=tier2,
+                ticker="000001.SZ",
+                trade_date="2026-07-10",
+                tier1_data=tier1,
+                tier2_data=tier2,
             )
             assert report is not None
             assert "测试报告" in report
@@ -215,14 +237,17 @@ class TestTradingSystemIntegration:
                     },
                 )
                 state, report = system.analyze(
-                    ticker="000001.SZ", trade_date="2026-07-10",
-                    tier1_data={}, tier2_data={},
+                    ticker="000001.SZ",
+                    trade_date="2026-07-10",
+                    tier1_data={},
+                    tier2_data={},
                 )
             assert True
         except Exception as e:
             # sender 字段在 LangGraph 特定版本可能触发 InvalidUpdateError
             # 这在纯线性链中不应发生, 但某些 graph.compile() 配置会触发
             from langgraph.errors import InvalidUpdateError
+
             if isinstance(e, InvalidUpdateError) and "sender" in str(e):
                 pytest.skip(f"LangGraph 版本对 sender 字段的限制: {e}")
             pytest.fail(f"工作流抛出未处理异常: {type(e).__name__}: {e}")
@@ -238,7 +263,10 @@ class TestTradingSystemIntegration:
                         "tier1_data": {
                             "market": {"index_close": 3000, "index_change_pct": 0.5},
                             "sentiment": {"sentiment": "正常", "sentiment_score": 55},
-                            "capital": {"confirmation": "资金确认", "net_inflow_main": 1e8},
+                            "capital": {
+                                "confirmation": "资金确认",
+                                "net_inflow_main": 1e8,
+                            },
                             "risk": {
                                 "st_list": [],
                                 "suspended_list": [],
@@ -258,12 +286,19 @@ class TestTradingSystemIntegration:
                                 }
                             ],
                             "factors": [],
-                            "events": [{"event_id": "news_0001", "summary": "测试新闻"}],
+                            "events": [
+                                {"event_id": "news_0001", "summary": "测试新闻"}
+                            ],
                             "backtest_samples": [],
                         },
                     },
                 },
-                "manifest": {"fields": {"stock.daily": {"available": True}, "risk.st_status": {"available": True}}},
+                "manifest": {
+                    "fields": {
+                        "stock.daily": {"available": True},
+                        "risk.st_status": {"available": True},
+                    }
+                },
             }
             run.manifest_path = "manifest.json"
             run.to_dict.return_value = {"run_id": "test"}
@@ -317,16 +352,36 @@ class TestTradingSystemIntegration:
     def test_workflow_state_keys(self):
         """验证 AgentState 的 key 设计完整性"""
         from typing import get_type_hints
+
         hints = get_type_hints(AgentState)
         required_keys = [
-            "company_of_interest", "trade_date", "sender", "run_mode",
+            "company_of_interest",
+            "trade_date",
+            "sender",
+            "run_mode",
             "skip_backtest",
-            "tier1_data", "tier2_data", "tier2_decision",
-            "risk_check_1", "risk_check_2", "risk_check_3",
-            "market_report", "event_report", "analysis_report", "backtest_report",
-            "round2_state", "round2_summary", "system_decision_obj", "system_rubric", "system_state",
-            "approval_input", "approval_record", "execution_allowed",
-            "final_report", "final_report_obj", "audit_trace", "audit_trace_path",
+            "tier1_data",
+            "tier2_data",
+            "tier2_decision",
+            "risk_check_1",
+            "risk_check_2",
+            "risk_check_3",
+            "market_report",
+            "event_report",
+            "analysis_report",
+            "backtest_report",
+            "round2_state",
+            "round2_summary",
+            "system_decision_obj",
+            "system_rubric",
+            "system_state",
+            "approval_input",
+            "approval_record",
+            "execution_allowed",
+            "final_report",
+            "final_report_obj",
+            "audit_trace",
+            "audit_trace_path",
         ]
         for key in required_keys:
             assert key in hints, f"AgentState 类型注解缺少 key: {key}"

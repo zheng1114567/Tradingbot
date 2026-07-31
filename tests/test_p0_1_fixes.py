@@ -9,14 +9,15 @@
   api_key 走 thread-local 隔离, 不会污染 os.environ, 也不会被其他
   工作线程读到。
 """
+
 from __future__ import annotations
 
-import json
 import os
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from types import ModuleType, SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -52,12 +53,24 @@ def test_backtest_sample_size_aggregates_all_samples(base_state):
     """
     base_state["tier2_data"] = {
         "backtest_samples": [
-            {"sample_size": 5, "win_rate": 0.4, "avg_excess_return": -0.01,
-             "best_holding_period": 3},
-            {"sample_size": 20, "win_rate": 0.6, "avg_excess_return": 0.03,
-             "best_holding_period": 5},
-            {"sample_size": 10, "win_rate": 0.55, "avg_excess_return": 0.02,
-             "best_holding_period": 5},
+            {
+                "sample_size": 5,
+                "win_rate": 0.4,
+                "avg_excess_return": -0.01,
+                "best_holding_period": 3,
+            },
+            {
+                "sample_size": 20,
+                "win_rate": 0.6,
+                "avg_excess_return": 0.03,
+                "best_holding_period": 5,
+            },
+            {
+                "sample_size": 10,
+                "win_rate": 0.55,
+                "avg_excess_return": 0.02,
+                "best_holding_period": 5,
+            },
         ],
     }
 
@@ -84,8 +97,7 @@ def test_backtest_sample_size_aggregates_all_samples(base_state):
 
     # 关键: 聚合 5+20+10 = 35
     assert obj.sample_size == 35, (
-        f"sample_size 应该是聚合值 35, 实际 {obj.sample_size} "
-        "(=1 即旧 fake 占位 bug)"
+        f"sample_size 应该是聚合值 35, 实际 {obj.sample_size} (=1 即旧 fake 占位 bug)"
     )
     # 35 >= MIN_SAMPLE_SIZE (30) → 不应标 data_backtest_insufficient
     assert obj.failure_pattern != "data_backtest_insufficient", (
@@ -109,8 +121,11 @@ def test_backtest_insufficient_marks_failure_pattern(base_state):
             # LLM 故意标 LOW confidence 和空 failure_pattern — 我们要确保
             # backtest_agent 在聚合后样本不足时强制写入 data_backtest_insufficient
             return BacktestReport(
-                sample_size=0, win_rate=0.0, avg_excess_return=0.0,
-                confidence=Confidence.LOW, reasoning="",
+                sample_size=0,
+                win_rate=0.0,
+                avg_excess_return=0.0,
+                confidence=Confidence.LOW,
+                reasoning="",
                 failure_pattern=None,
             )
 
@@ -121,10 +136,9 @@ def test_backtest_insufficient_marks_failure_pattern(base_state):
     obj = node(base_state)["backtest_report_obj"]
 
     assert obj.sample_size == 7
-    assert obj.failure_pattern and "data_backtest_insufficient" in obj.failure_pattern, (
-        f"聚合后 7 < 30, 必须标 data_backtest_insufficient, "
-        f"实际 {obj.failure_pattern!r}"
-    )
+    assert (
+        obj.failure_pattern and "data_backtest_insufficient" in obj.failure_pattern
+    ), f"聚合后 7 < 30, 必须标 data_backtest_insufficient, 实际 {obj.failure_pattern!r}"
     # 样本不足, 不管 LLM 给什么, confidence 最多 MEDIUM
     assert obj.confidence in {Confidence.LOW, Confidence.MEDIUM}
 
@@ -142,8 +156,11 @@ def test_backtest_fake_default_no_longer_1(base_state):
     class LLM:
         def chat(self, messages, response_format=None, **kwargs):
             return BacktestReport(
-                sample_size=0, win_rate=0.0, avg_excess_return=0.0,
-                confidence=Confidence.LOW, reasoning="",
+                sample_size=0,
+                win_rate=0.0,
+                avg_excess_return=0.0,
+                confidence=Confidence.LOW,
+                reasoning="",
             )
 
         def as_langchain_chat_model(self):
@@ -192,15 +209,20 @@ def test_web_path_uses_analyze_multi_agent(monkeypatch):
                     "market": {"sentiment": "正常", "sentiment_score": 55},
                     "risk": {"st_list": [], "suspended_list": [], "delisting_list": []},
                 },
-                {"price_data": [{"close": 1, "code": "000001.SZ"}], "factors": [], "events": []},
+                {
+                    "price_data": [{"close": 1, "code": "000001.SZ"}],
+                    "factors": [],
+                    "events": [],
+                },
             )
 
         def __init__(self, *args, **kwargs):
             # 关键: 给一个 spy workflow.stream, 如果 web 路径还调旧 API,
             # 它会被触发; F2 修复后 web 不应该走这里。
             self.workflow = SimpleNamespace(
-                stream=lambda state: stream_calls.append({"state": state})
-                                  or iter([])  # 立即 return iter
+                stream=lambda state: (
+                    stream_calls.append({"state": state}) or iter([])
+                )  # 立即 return iter
             )
 
         def analyze(self, *args, **kwargs):
@@ -212,13 +234,18 @@ def test_web_path_uses_analyze_multi_agent(monkeypatch):
                 "risk_check_2": {"verdict": "PASS"},
                 "risk_check_3": {"verdict": "PASS"},
                 "backtest_report_obj": BacktestReport(
-                    sample_size=30, win_rate=0.55, avg_excess_return=0.02,
-                    confidence=Confidence.MEDIUM, reasoning="聚合样本充足",
+                    sample_size=30,
+                    win_rate=0.55,
+                    avg_excess_return=0.02,
+                    confidence=Confidence.MEDIUM,
+                    reasoning="聚合样本充足",
                 ),
                 "backtest_report": "样本聚合后 30, 胜率 55%",
                 "market_report_obj": MarketReport(
-                    market_state="正常", position_cap=0.6,
-                    capital_confirmation="资金确认", reasoning="市场正常",
+                    market_state="正常",
+                    position_cap=0.6,
+                    capital_confirmation="资金确认",
+                    reasoning="市场正常",
                 ),
                 "market_report": "市场温度正常, 可正常参与。",
                 "round2_state": {
@@ -236,10 +263,12 @@ def test_web_path_uses_analyze_multi_agent(monkeypatch):
             }
             return final_state, "# 最终报告\n观察为主。"
 
-    # 不去 patch 真正的 TradingSystem 属性, 因为它没有类级 workflow 属性;
-    # 直接整个替成 fake。
-    monkeypatch.setattr(
-        "advanced_trading_agent.graph.workflow.TradingSystem", _FakeSystem
+    fake_workflow_module = ModuleType("advanced_trading_agent.graph.workflow")
+    fake_workflow_module.TradingSystem = _FakeSystem
+    monkeypatch.setitem(
+        sys.modules,
+        "advanced_trading_agent.graph.workflow",
+        fake_workflow_module,
     )
     monkeypatch.setattr(
         "advanced_trading_agent.web.console._runtime_context_status",
@@ -247,6 +276,21 @@ def test_web_path_uses_analyze_multi_agent(monkeypatch):
     )
     monkeypatch.setattr(
         "advanced_trading_agent.web.console._knowledge_snippets", lambda question: []
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console.require_llm_api_key",
+        lambda provider: ("test-key", "TEST_API_KEY"),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._collect_data",
+        lambda question, td: (
+            "标的数据 000001.SZ",
+            [{"name": "标的数据 000001.SZ", "status": "ok", "count": 1}],
+        ),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._persist_conversation_history",
+        lambda *args, **kwargs: None,
     )
 
     events = list(console.run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))

@@ -4,12 +4,11 @@ PNG screenshot via headless Chrome.
 This bypasses the in-app browser safety layer by spawning a separate
 Chrome process pointed at a local file:// URL.
 """
+
 import json
 import html
-import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(r"C:\Users\Administrator\Desktop\trading agent\advanced_trading_agent")
@@ -32,7 +31,9 @@ for line in SRC.read_text(encoding="utf-8").splitlines():
 
 etf_ev = next((e for e in events if e.get("type") == "etf_recommendation"), None)
 verdict_ev = next((e for e in events if e.get("type") == "verdict"), None)
-agent_speaks = [e for e in events if e.get("type") == "agent_speak" and e.get("agent") != "user"]
+agent_speaks = [
+    e for e in events if e.get("type") == "agent_speak" and e.get("agent") != "user"
+]
 data_ev = next((e for e in events if e.get("type") == "market_hotspot_data"), None)
 
 
@@ -47,12 +48,12 @@ if etf_ev and etf_ev.get("items"):
         etf_cards += f"""
         <article class="etf-card">
           <div class="etf-card-head">
-            <span class="etf-rank">#{item.get('rank', '?')}</span>
-            <span class="etf-code">{esc(item.get('code', '-'))}</span>
-            <span class="etf-name">{esc(item.get('name', '-'))}</span>
+            <span class="etf-rank">#{item.get("rank", "?")}</span>
+            <span class="etf-code">{esc(item.get("code", "-"))}</span>
+            <span class="etf-name">{esc(item.get("name", "-"))}</span>
           </div>
-          <div class="etf-sector"><span>板块</span> <strong>{esc(item.get('sector', '-'))}</strong></div>
-          <div class="etf-reason">{esc(item.get('reason', ''))}</div>
+          <div class="etf-sector"><span>板块</span> <strong>{esc(item.get("sector", "-"))}</strong></div>
+          <div class="etf-reason">{esc(item.get("reason", ""))}</div>
         </article>"""
 
 agent_cards = ""
@@ -66,13 +67,13 @@ for ev in agent_speaks:
     label = ev.get("agent") or "Agent"
     color, icon = agent_colors.get(label, ("#666", "💬"))
     text = (ev.get("text") or "").replace("```json", "").replace("```", "")[:600]
-    ellipsis = '…' if len(ev.get("text") or "") > 600 else ''
+    ellipsis = "…" if len(ev.get("text") or "") > 600 else ""
     agent_cards += f"""
     <article class="agent-card" style="border-left: 4px solid {color}">
       <div class="agent-head">
         <span class="agent-icon">{icon}</span>
         <strong>{esc(label)}</strong>
-        <span class="agent-phase">{esc(ev.get('phase', ''))}</span>
+        <span class="agent-phase">{esc(ev.get("phase", ""))}</span>
       </div>
       <pre class="agent-text">{esc(text)}{ellipsis}</pre>
     </article>"""
@@ -115,21 +116,21 @@ html_doc = f"""<!DOCTYPE html>
 <body>
   <div class="header">
     <h1>市场热点 + ETF 推荐 <span class="pill pill-ok">真 AutoGen 4-agent 圆桌</span></h1>
-    <div class="meta">交易日 {esc((data_ev or {}).get('trade_date', '-'))}; 推荐 {(etf_ev or {}).get('items') and len(etf_ev['items']) or 0} 只 ETF; 端到端耗时 ~280s</div>
+    <div class="meta">交易日 {esc((data_ev or {}).get("trade_date", "-"))}; 推荐 {(etf_ev or {}).get("items") and len(etf_ev["items"]) or 0} 只 ETF; 端到端耗时 ~280s</div>
   </div>
 
-  <h2>ETF 推荐 ({(etf_ev or {}).get('items') and len(etf_ev['items']) or 0} 只) <span class="pill pill-info">etf_recommendation event</span></h2>
+  <h2>ETF 推荐 ({(etf_ev or {}).get("items") and len(etf_ev["items"]) or 0} 只) <span class="pill pill-info">etf_recommendation event</span></h2>
   <div class="etf-grid">
     {etf_cards or '<div class="etf-card">无推荐</div>'}
   </div>
-  <div class="disclaimer">⚠ {esc((etf_ev or {}).get('disclaimer', '本结论仅为研究输出, 不构成交易建议。'))}</div>
+  <div class="disclaimer">⚠ {esc((etf_ev or {}).get("disclaimer", "本结论仅为研究输出, 不构成交易建议。"))}</div>
 
   <h2>圆桌发言 ({(agent_speaks and len(agent_speaks)) or 0} 条 agent_speak)</h2>
   {agent_cards or '<div class="agent-card">无发言</div>'}
 
   <h2>最终裁定 <span class="pill pill-info">verdict event</span></h2>
   <div class="verdict">{esc(verdict_text)}</div>
-  <div class="meta">provider: <strong>{esc(verdict_meta.get('provider', '-'))}</strong>; mode: <strong>{esc(verdict_meta.get('mode', '-'))}</strong>; model: <strong>{esc(verdict_meta.get('model', '-'))}</strong>; etf_count: <strong>{esc(verdict_meta.get('etf_count', '-'))}</strong></div>
+  <div class="meta">provider: <strong>{esc(verdict_meta.get("provider", "-"))}</strong>; mode: <strong>{esc(verdict_meta.get("mode", "-"))}</strong>; model: <strong>{esc(verdict_meta.get("model", "-"))}</strong>; etf_count: <strong>{esc(verdict_meta.get("etf_count", "-"))}</strong></div>
 </body>
 </html>
 """
@@ -148,7 +149,7 @@ cmd = [
     "--no-sandbox",
     "--hide-scrollbars",
     f"--screenshot={PNG_OUT}",
-    f"--window-size=1280,2400",
+    "--window-size=1280,2400",
     f"file:///{HTML_OUT.as_posix()}",
 ]
 print("running:", " ".join(cmd))
@@ -156,4 +157,6 @@ res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
 print("stdout:", res.stdout[-500:] if res.stdout else "")
 print("stderr:", res.stderr[-500:] if res.stderr else "")
 print("returncode:", res.returncode)
-print(f"PNG_OUT exists: {PNG_OUT.exists()} (size {PNG_OUT.stat().st_size if PNG_OUT.exists() else 0})")
+print(
+    f"PNG_OUT exists: {PNG_OUT.exists()} (size {PNG_OUT.stat().st_size if PNG_OUT.exists() else 0})"
+)

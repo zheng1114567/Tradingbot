@@ -9,10 +9,11 @@ START
     → PASS → [System Init] → [Memory Agent] → [Market Agent]
       → Market 冰点 → 跳过后续分析 → [Risk检2] → [System 裁定]
       → Market 正常 → [Event Agent] → [Analysis Agent] → [Backtest Agent]
-        → [硬风控2] 流动性/涨跌停检查
-          → [矛盾检测] → [硬风控3] 冲击成本/仓位检查
-            → HARD_VETO → END
-            → PASS → [System Agent 裁定] → [Report Agent] → [Memory存储] → END
+        → [Industry Quality] (issue 0002 S1, Round 1 evidence only)
+          → [硬风控2] 流动性/涨跌停检查
+            → [矛盾检测] → [硬风控3] 冲击成本/仓位检查
+              → HARD_VETO → END
+              → PASS → [System Agent 裁定] → [Report Agent] → [Memory存储] → END
 
 矛盾检测使用 ContradictionDetector (8 个确定性模式 + LLM 语义),
 检测结果直接传递给 System Agent 作为裁定参考, 不再启动多轮辩论子图。
@@ -35,9 +36,14 @@ from ..agents import (
     create_memory_agent,
     create_report_agent,
 )
-from ..agents.contract import basic_self_check, build_agent_update
+from ..agents.contract import (
+    basic_self_check,
+    build_agent_update,
+    build_node_audit_update,
+)
 from ..agents.schemas import BacktestReport, Confidence
 from ..agents.system_agent import create_system_agent
+from ..data_agent import industry_mapping
 from ..data_agent.data_agent import DataAgent, DataAgentRequest
 from ..llm.client import LLMClient
 from .conditional import (
@@ -49,6 +55,204 @@ from .risk_nodes import create_risk_check_1, create_risk_check_2, create_risk_ch
 from .state import AgentState
 
 logger = logging.getLogger(__name__)
+
+
+# ============================================================
+# industry_quality_node (issue 0002 S1) — Round 1 evidence, 无 LLM, 代码节点
+# ============================================================
+#
+# 设计依据:
+# - ADR-0011 §决策 4: NEUTRAL 触发条件 (mapping 缺失 → stance=neutral + data_status=insufficient)
+# - issue 0002 S1: industry_quality 不在 4 席圆桌 (ADR-0009 v2 改动 1),
+#   只作为 Round 1 前序 evidence, 供 vote_aggregator / system_agent 读
+# - Q1 拍板: 5 年 PE 分位降级为 1-2 年, statistical_significance=low
+# - 不调用 LLM — 纯确定性, 跟 hard_risk 同款 (代码层不可覆写, AGENTS.md §3.1)
+#
+# 输入: state (含 tier2_data.industry_quality.csi_index_name)
+# 输出: dict 含:
+#   - industry_quality_stance: AgentStance
+#   - industry_quality_data_status: str
+#   - industry_quality_data_dimensions_degraded: list[str]
+#   - industry_quality_neutral_triggered: bool
+#   - agent_evidence: dict (audit trail, 与现有 Agent 同款)
+def industry_quality_node(state: dict[str, Any]) -> dict[str, Any]:
+    """industry_quality Agent 节点 (issue 0002 S1, 无 LLM).
+
+    逻辑:
+    1. 从 state.tier2_data.industry_quality.csi_index_name 读 CSI 名称
+    2. 调 industry_mapping.lookup_csi_to_sw 查 SW 一级行业
+    3. mapping 缺失 → 强制 NEUTRAL 路径 (stance=neutral + data_status=insufficient)
+    4. mapping 命中 → 读 tier2 PE/PB 分位 (1-2 year 因 5 年降级)
+       - 分位缺失 → 仍走 NEUTRAL 路径 (data 不足)
+       - PE ≥ 90% → stance=downgrade
+       - PE ≤ 10% → stance=upgrade
+       - 其他 → stance=neutral (1-2y 样本量统计意义弱)
+    """
+    # Lazy import — 避免硬编码 schema 依赖顺序
+    from ..roundtable.schemas import AgentStance
+
+    tier2_data = state.get("tier2_data") or {}
+    industry_q = tier2_data.get("industry_quality") or {}
+    csi_name: str | None = industry_q.get("csi_index_name")
+    ticker: str = state.get("company_of_interest", "unknown")
+    trade_date: str = state.get("trade_date", "unknown")
+
+    # ---------- 1. mapping check ----------
+    sw_name, audit_msg = industry_mapping.resolve_sw_for_csi(csi_name or "")
+
+    # ---------- 2. mapping 缺失 → 强制 NEUTRAL ----------
+    if sw_name is None:
+        degraded_dim = [f"申万 mapping 缺失: {csi_name} → 申万 ???"]
+        stance = AgentStance(
+            pressure="neutral",
+            confidence=0.0,
+            evidence_ids=[],
+            reasoning=(
+                f"[{ticker}/{trade_date}] {audit_msg} — "
+                f"数据不足触发 NEUTRAL 决策路径 (ADR-0011 §决策 4)"
+            ),
+            changed_from_previous=False,
+        )
+        evidence = [
+            f"csi_index_name={csi_name}",
+            "lookup_csi_to_sw=None",
+            "申万 mapping 缺失",
+            "Q1 拍板: 5 年 PE 分位降级 1-2y, statistical_significance=low",
+        ]
+        return build_node_audit_update(
+            sender="Industry Quality Agent",
+            evidence=evidence,
+            tool_calls=["industry_mapping.lookup_csi_to_sw"],
+            self_check=basic_self_check(
+                evidence=evidence,
+                passed_rules=["mapping_check_done", "q1_5y_downgrade_applied"],
+                warnings=[
+                    "申万 mapping 缺失, 决策强制 NEUTRAL",
+                    "5 年 PE 分位已降级 1-2y, 统计意义弱",
+                ],
+                confidence="low",
+            ),
+            industry_quality_report=(
+                f"**行业质量**: 数据不足 (mapping 缺失)\n"
+                f"**CSI 指数**: {csi_name or 'N/A'}\n"
+                f"**申万映射**: 缺失 (S1 静态字典 10 SW ↔ 30 CSI 不覆盖此指数)\n"
+                f"**决策**: stance=NEUTRAL → 触发 ADR-0011 NEUTRAL 路径\n"
+                f"**逻辑**: {stance.reasoning}"
+            ),
+            industry_quality_stance=stance,
+            industry_quality_data_status="insufficient",
+            industry_quality_data_dimensions_degraded=degraded_dim,
+            industry_quality_neutral_triggered=True,
+        )
+
+    # ---------- 3. mapping 命中 → 读 tier2 PE/PB 分位 ----------
+    pe_percentile = industry_q.get("sw_industry_pe_percentile")
+    pb_percentile = industry_q.get("sw_industry_pb_percentile")
+
+    # PE/PB 分位都缺失 → 仍走 NEUTRAL (1-2y 数据也缺)
+    if pe_percentile is None and pb_percentile is None:
+        stance = AgentStance(
+            pressure="neutral",
+            confidence=0.0,
+            evidence_ids=[],
+            reasoning=(
+                f"[{ticker}/{trade_date}] {audit_msg} — "
+                f"但 tier2 PE/PB 分位 (1-2y) 缺失, 触发 NEUTRAL 决策路径"
+            ),
+            changed_from_previous=False,
+        )
+        evidence = [
+            f"csi_index_name={csi_name}",
+            f"sw_industry={sw_name}",
+            "PE/PB percentile=缺失 (1-2y 数据未到位)",
+        ]
+        return build_node_audit_update(
+            sender="Industry Quality Agent",
+            evidence=evidence,
+            tool_calls=[
+                "industry_mapping.lookup_csi_to_sw",
+                "tier2_data.industry_quality",
+            ],
+            self_check=basic_self_check(
+                evidence=evidence,
+                passed_rules=["mapping_check_done", "tier2_pe_percentile_checked"],
+                warnings=["1-2y PE/PB 分位缺失"],
+                confidence="low",
+            ),
+            industry_quality_report=(
+                f"**行业质量**: 数据不足 (PE/PB 分位缺失)\n"
+                f"**申万**: {sw_name}\n"
+                f"**决策**: stance=NEUTRAL → 触发 ADR-0011 NEUTRAL 路径"
+            ),
+            industry_quality_stance=stance,
+            industry_quality_data_status="insufficient",
+            industry_quality_data_dimensions_degraded=[
+                "申万 5 年 PE 分位 (akshare 1-2 年降级)"
+            ],
+            industry_quality_neutral_triggered=True,
+        )
+
+    # ---------- 4. mapping 命中 + PE/PB 分位有数据 → 评估景气度 ----------
+    # Q1 拍板: 1-2y 样本量 statistical_significance=low, confidence 上限 0.5
+    pe_pct = float(pe_percentile) if pe_percentile is not None else 50.0
+    if pe_pct >= 90.0:
+        pressure: str = "downgrade"
+        confidence = min(0.5, 0.4)
+        signal_label = "PE 极端高位 (≥90%, 1-2y)"
+    elif pe_pct <= 10.0:
+        pressure = "upgrade"
+        confidence = min(0.5, 0.4)
+        signal_label = "PE 极端低位 (≤10%, 1-2y)"
+    else:
+        # 中间区间: 1-2y 统计意义弱, 不输出明确方向
+        pressure = "neutral"
+        confidence = 0.0
+        signal_label = f"PE 中位区 ({pe_pct:.0f}%, 1-2y 样本不足)"
+
+    stance = AgentStance(
+        pressure=pressure,  # type: ignore[arg-type]
+        confidence=confidence,
+        evidence_ids=[],
+        reasoning=(
+            f"[{ticker}/{trade_date}] {audit_msg} — "
+            f"{signal_label}; 1-2y 分位 statistical_significance=low (Q1 拍板)"
+        ),
+        changed_from_previous=False,
+    )
+    evidence = [
+        f"csi_index_name={csi_name}",
+        f"sw_industry={sw_name}",
+        f"pe_percentile={pe_pct}",
+        f"pb_percentile={pb_percentile}",
+        "1-2y window, confidence 上限 0.5",
+    ]
+    return build_node_audit_update(
+        sender="Industry Quality Agent",
+        evidence=evidence,
+        tool_calls=["industry_mapping.lookup_csi_to_sw", "tier2_data.industry_quality"],
+        self_check=basic_self_check(
+            evidence=evidence,
+            passed_rules=[
+                "mapping_check_done",
+                "tier2_pe_percentile_checked",
+                "q1_5y_downgrade_applied",
+            ],
+            warnings=["1-2y 样本 statistical_significance=low"],
+            confidence="low",
+        ),
+        industry_quality_report=(
+            f"**行业质量**: {signal_label}\n"
+            f"**CSI 指数**: {csi_name}\n"
+            f"**申万**: {sw_name}\n"
+            f"**PE 分位**: {pe_pct:.0f}% (1-2y)\n"
+            f"**PB 分位**: {pb_percentile if pb_percentile is not None else 'N/A'}\n"
+            f"**stance**: {pressure} (confidence={confidence:.2f})"
+        ),
+        industry_quality_stance=stance,
+        industry_quality_data_status="ok",
+        industry_quality_data_dimensions_degraded=[],
+        industry_quality_neutral_triggered=(pressure == "neutral"),
+    )
 
 
 def _build_single_ticker_roundtable(*args: Any, **kwargs: Any) -> Any:
@@ -196,9 +400,13 @@ def create_workflow() -> StateGraph:
         {"backtest": "Backtest Agent", "skip_backtest": "Skip Backtest"},
     )
 
-    # Round 1 完成 → 硬风控2
-    workflow.add_edge("Backtest Agent", "Risk Check 2")
-    workflow.add_edge("Skip Backtest", "Risk Check 2")
+    # Round 1 完成 → Industry Quality (issue 0002 S1, evidence only) → 硬风控2
+    # 注意: industry_quality_node 是纯代码节点 (无 LLM), mapping 缺失时
+    # 直接触发 NEUTRAL 决策路径 (ADR-0011 §决策 4), 不进 4 席圆桌
+    workflow.add_node("Industry Quality", industry_quality_node)
+    workflow.add_edge("Backtest Agent", "Industry Quality")
+    workflow.add_edge("Skip Backtest", "Industry Quality")
+    workflow.add_edge("Industry Quality", "Risk Check 2")
 
     # Round 2 Judge → Risk Check 3 (矛盾检测结果直接传给 System Agent)
     workflow.add_edge("Risk Check 2", "Round 2 Judge")

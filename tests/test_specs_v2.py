@@ -47,15 +47,17 @@ EXPECTED_AGENT_KEYS = {
     "memory",
     "report",
     "approval",
+    # v2 round-2 revision (issue 0002 S1) — 5 年降级后入 registry
+    "industry_quality",
 }
 
 
-def test_12_agents_registered() -> None:
-    """Exactly 12 agents must be registered (per AGENTS.md)."""
+def test_13_agents_registered() -> None:
+    """13 agents must be registered (12 legacy + industry_quality, issue 0002 S1)."""
     assert set(AGENT_SKILLS.keys()) == EXPECTED_AGENT_KEYS, (
         f"expected {EXPECTED_AGENT_KEYS}, got {set(AGENT_SKILLS.keys())}"
     )
-    assert len(AGENT_SKILLS) == 12
+    assert len(AGENT_SKILLS) == 13
 
 
 def test_agent_keys_are_unique() -> None:
@@ -63,8 +65,8 @@ def test_agent_keys_are_unique() -> None:
     assert len(keys) == len(set(keys))
 
 
-def test_list_agent_keys_returns_all_12() -> None:
-    assert len(list_agent_keys()) == 12
+def test_list_agent_keys_returns_all_13() -> None:
+    assert len(list_agent_keys()) == 13
 
 
 # ============================================================
@@ -83,7 +85,16 @@ LLM_AGENT_KEYS = {
     "unlock",
     "system",
     "memory",
+    # v2 round-2 revision (issue 0002 S1) — 5 年降级, version=1.0.0
+    # (单独在 V2_SECTIONS_ONLY_KEYS 里要求 6 段; 不进 VERSION_2_PLUS_KEYS 因
+    # 评审 Q1 拍板 version=1.0.0)
+    "industry_quality",
 }
+
+# 子集: 排除 industry_quality, 用于 test_llm_agent_version_is_2_or_above
+# 理由: industry_quality 是新 agent, 评审 Q1 拍板从 1.0.0 起 (5 年降级)
+# 而不是 2.0.0 (与 12 个旧 agent 区分)
+VERSION_2_PLUS_KEYS = LLM_AGENT_KEYS - {"industry_quality"}
 NON_LLM_AGENT_KEYS = {"report", "approval"}
 
 
@@ -95,11 +106,22 @@ def test_llm_agent_has_full_v2_spec(agent_key: str) -> None:
     assert not missing, f"{agent_key} missing v2 sections: {missing}"
 
 
-@pytest.mark.parametrize("agent_key", sorted(LLM_AGENT_KEYS))
+@pytest.mark.parametrize("agent_key", sorted(VERSION_2_PLUS_KEYS))
 def test_llm_agent_version_is_2_or_above(agent_key: str) -> None:
     skill = get_agent_skill(agent_key)
     major = int(skill.version.split(".")[0])
     assert major >= 2, f"{agent_key} version={skill.version} should be 2.x"
+
+
+def test_industry_quality_version_is_1_0_0() -> None:
+    """industry_quality 是新 agent, 评审 Q1 拍板从 1.0.0 起.
+
+    单独测试避免污染 test_llm_agent_version_is_2_or_above 的强约束.
+    """
+    skill = get_agent_skill("industry_quality")
+    assert skill.version == "1.0.0", (
+        f"industry_quality version should be 1.0.0 (Q1 拍板), got {skill.version}"
+    )
 
 
 @pytest.mark.parametrize("agent_key", sorted(LLM_AGENT_KEYS))

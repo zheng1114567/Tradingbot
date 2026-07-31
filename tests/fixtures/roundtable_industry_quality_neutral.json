@@ -1,0 +1,83 @@
+{
+    "_comment": "S1 industry_quality Agent 端到端 fixture (issue 0002). 演示 mapping 缺失 → 触发 NEUTRAL 决策路径。完整 NEUTRAL 优先路径 (vote_aggregator.aggregate_with_neutral_check + memory_agent signal_attribution skip) 在 0005 S4 实现。",
+    "_adr_refs": [
+        "ADR-0011 §决策 4 (NEUTRAL 触发条件 — vote_aggregator 实现)",
+        "ADR-0008 v2 V3 规则 18 (DATA_INSUFFICIENT_NEUTRAL)",
+        "ADR-0009 v2 §决策 6 (NEUTRAL 优先路径 — S1 仅 schema/stub, S4 完整实现)"
+    ],
+    "_issue_ref": "docs/issues/2026-08-round2-revision/0002-s1-industry-quality-end-to-end.md",
+    "scenario": "industry_quality Agent 在 Round 1 检查中证光伏产业指数 (512880) → 申万 mapping 缺失 → stance=NEUTRAL + data_status=insufficient → 触发 ADR-0011 NEUTRAL 决策路径",
+    "trade_date": "2026-08-01",
+    "ticker": "512880",
+    "name": "国联安中证全指半导体ETF",
+    "tier2_input": {
+        "industry_quality": {
+            "csi_index_name": "中证光伏产业",
+            "sw_industry_pe_percentile": null,
+            "sw_industry_pb_percentile": null
+        }
+    },
+    "round1_industry_quality_node_output": {
+        "industry_quality_stance": {
+            "pressure": "neutral",
+            "confidence": 0.0,
+            "evidence_ids": [],
+            "reasoning": "[512880/2026-08-01] 中证光伏产业 → 申万 ??? (mapping 缺失, 触发 NEUTRAL) — 数据不足触发 NEUTRAL 决策路径 (ADR-0011 §决策 4)",
+            "changed_from_previous": false
+        },
+        "industry_quality_data_status": "insufficient",
+        "industry_quality_data_dimensions_degraded": [
+            "申万 mapping 缺失: 中证光伏产业 → 申万 ???"
+        ],
+        "industry_quality_neutral_triggered": true,
+        "industry_quality_report": "**行业质量**: 数据不足 (mapping 缺失)\n**CSI 指数**: 中证光伏产业\n**申万映射**: 缺失 (S1 静态字典 10 SW ↔ 30 CSI 不覆盖此指数)\n**决策**: stance=NEUTRAL → 触发 ADR-0011 NEUTRAL 路径"
+    },
+    "system_decision": {
+        "decision": "NEUTRAL",
+        "position": null,
+        "alpha_source": [],
+        "horizon_days": 5,
+        "reasons": [
+            "数据不足: industry_quality 申万 mapping 缺失 (中证光伏产业 → 申万 ???)"
+        ],
+        "objections": [],
+        "invalid_conditions": [],
+        "risk_verdict": "PASS",
+        "risk_details": [],
+        "reasoning": "申万 mapping 缺失触发 NEUTRAL 优先路径 (ADR-0008 v2 V3 规则 18 + ADR-0011 §决策 4)",
+        "neutral_sources": ["industry_quality"],
+        "data_dimensions_degraded": [
+            "申万 mapping 缺失: 中证光伏产业 → 申万 ???"
+        ]
+    },
+    "expected_vote_aggregator_outcome_s1_stub": {
+        "_comment": "S1 阶段 vote_aggregator 是 stub (issue 0002 §'绝对不要做'), 仅返回默认 NEUTRAL dict; S4 (0005) 完整实现 NEUTRAL 优先路径",
+        "weighted_score": 0.0,
+        "normalized_score": 0.0,
+        "consensus_pct": 0.0,
+        "decision": "NEUTRAL",
+        "neutral_sources": ["industry_quality"]
+    },
+    "expected_memory_agent_outcome_s4": {
+        "_comment": "memory_agent skip_attribution 早返在 0005 S4 实现, 本 fixture 仅记录期望",
+        "skip_signal_attribution": true,
+        "only_log_event": true
+    },
+    "second_scenario_mapping_hit": {
+        "_comment": "验证 mapping 命中场景: 中证半导体 → 申万 电子",
+        "tier2_input": {
+            "industry_quality": {
+                "csi_index_name": "中证半导体",
+                "sw_industry_pe_percentile": 30.0,
+                "sw_industry_pb_percentile": 25.0
+            }
+        },
+        "expected_industry_quality_stance": {
+            "pressure": "upgrade",
+            "confidence": 0.4,
+            "data_status": "ok",
+            "data_dimensions_degraded": [],
+            "reasoning_contains": "申万 电子"
+        }
+    }
+}

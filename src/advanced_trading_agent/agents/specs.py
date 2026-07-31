@@ -67,6 +67,15 @@ class AgentSkillSpec:
     failure_modes: tuple[str, ...] = field(default_factory=tuple)
     reject_phrases: tuple[str, ...] = field(default_factory=tuple)
     few_shot_examples: tuple[str, ...] = field(default_factory=tuple)
+    # ── v2 (round-2 revision) — voting weight for 4 席圆桌 ──
+    # ADR-0009 v2 §决策 1 + 改动 9: 4 个圆桌 Agent 加 weight 字段
+    # (hot_money=1.0 / policy=1.5 / unlock=1.5 / risk=1.5)
+    # 其他 6 个 Round 1 Agent (market / event / analysis / backtest /
+    # industry_quality / etf_microstructure) 默认 0.0 = 不投票, 只前序 evidence
+    # issue 0002 例外: industry_quality 因 Q1 拍板降级 weight=0.10 (评审建议)
+    # 注意: industry_quality **不**在 4 席圆桌里, 这个 weight 是"软影响"标记
+    #       而非实际投票权重 (供 audit / 校准指标引用)
+    weight: float = 0.0
 
 
 # ============================================================
@@ -691,6 +700,96 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
         ),
         reject_phrases=(),
         few_shot_examples=(),
+    ),
+    # ── 13. industry_quality (Round 1 evidence, 评审拍板 Q1 后入 registry) ──
+    # 5 年 PE 分位降级为 1-2 年分位 (Q1 拍板 B): akshare 拿不到 5 年 percentile
+    # weight 从 0.25 降到 0.10 (评审建议): 降级后统计意义弱
+    # 不在 4 席圆桌里 — 只作为 Round 1 前序 evidence, 供 system_agent / vote_aggregator
+    # 读 industry_quality_stance 触发 NEUTRAL 决策 (ADR-0011 §决策 4)
+    "industry_quality": AgentSkillSpec(
+        key="industry_quality",
+        display_name="Industry Quality Agent",
+        version="1.0.0",  # 新 agent, 从 1.0.0 起; 评审 Q1 拍板
+        weight=0.10,  # 软影响标记; 4 席圆桌不投票 (ADR-0009 v2)
+        description="申万一级行业景气度 + 中证映射, 数据不足时触发 NEUTRAL",
+        fallback_system_prompt=(
+            "你是 A 股行业质量分析师。只评估『申万一级行业景气度 + 中证映射』。"
+            '没有 mapping 时必须说"申万 mapping 缺失"并报 NEUTRAL。'
+            "不做个股推荐、不做仓位计算、不做风控。"
+        ),
+        react_prompt=(
+            "你是 A 股行业质量分析师。先用工具检查中证指数与申万一级行业的 mapping，"
+            "再读 tier2 行业景气度因子（1-2 年分位, 因 5 年降级），输出行业质量判断。"
+            "mapping 缺失时必须报 stance=neutral + data_status=insufficient，"
+            "触发 NEUTRAL 决策路径（ADR-0011 §决策 4）。"
+        ),
+        roundtable_focus="(Round 1 evidence only — 不进 4 席圆桌)",
+        role_contract=(
+            "你是 A 股行业质量分析师, 钱盾·Round 1 的 evidence Agent。"
+            "职责: 1) 查中证指数与申万一级行业的 mapping 2) 读 tier2 行业景气度因子 "
+            "3) 出 AgentStance (pressure ∈ {upgrade, neutral, downgrade} + confidence + reasoning) "
+            "4) mapping 缺失 → 强制 stance=neutral + data_status=insufficient"
+        ),
+        input_contract=(
+            "- tier2.industry_quality.csi_index_name: 中证指数 / ETF 跟踪指数名\n"
+            "- tier2.industry_quality.sw_industry_pe_percentile: 申万 PE 分位 (1-2 year)\n"
+            "- tier2.industry_quality.sw_industry_pb_percentile: 申万 PB 分位 (1-2 year)\n"
+            "- 工具: data_agent.industry_mapping.lookup_csi_to_sw / lookup_sw_to_csi\n"
+            "\n"
+            "v2 (issue 0002 + Q1 拍板) — 5 年 PE 分位降级为 1-2 年分位:\n"
+            "- data_dimensions_degraded=['申万 5 年 PE 分位'] (akshare 1-2 年降级)\n"
+            "- tier2_data_window='1-2 year' (评审 Q1 拍板 B 决议)\n"
+            "- 因降级, weight 从 0.25 降到 0.10 (评审建议)\n"
+            "- statistical_significance=low (1-2 年样本量 < 5 年 baseline)"
+        ),
+        output_contract=(
+            "AgentStance schema (roundtable/schemas.py):\n"
+            "  - pressure ∈ {upgrade, neutral, downgrade}\n"
+            "  - confidence ∈ [0, 1]\n"
+            "  - reasoning: str (必含申万行业名 / mapping 状态)\n"
+            "  - evidence_ids: list[str] (引用 [ev_xxxxx])\n"
+            "  - changed_from_previous: bool\n"
+            "附带 state 字段:\n"
+            "  - industry_quality_data_status ∈ {ok, partial, insufficient}\n"
+            "  - industry_quality_data_dimensions_degraded: list[str]\n"
+            "  - industry_quality_neutral_triggered: bool (供 vote_aggregator 读)"
+        ),
+        boundary_rules=(
+            "1. mapping 缺失 (lookup_csi_to_sw 返回 None) → 强制 stance=NEUTRAL (中性) + "
+            "data_status=insufficient + neutral_triggered=True",
+            "2. mapping 命中 + tier2 PE/PB 分位缺失 → 强制 stance=NEUTRAL (中性) + "
+            "data_status=insufficient + neutral_triggered=True",
+            "3. 1-2 年分位 statistical_significance=low → confidence 上限 0.5",
+            "4. PE 分位 ≥ 90% 极端高位 → stance=downgrade (但仍要 mapping 命中才有效)",
+            "5. PE 分位 ≤ 10% 极端低位 → stance=upgrade (但仍要 mapping 命中才有效)",
+            "6. 不做个股推荐、不点名 ETF、不引用新闻/政策",
+            "7. 不得改写 mapping 缺失判定 (硬规则, 不可 LLM 自由发挥)",
+        ),
+        failure_modes=(
+            "IF tier2.industry_quality 全部缺失 → data_status=insufficient, "
+            "stance=neutral, neutral_triggered=True",
+            "IF lookup_csi_to_sw 抛异常 → 视为 mapping 缺失, 走 NEUTRAL 路径",
+            "IF tier2 PE/PB 分位都是 NaN → data_status=insufficient, stance=neutral",
+            "IF 工具调用全部失败 → 只读 tier2_data, data_status=partial, stance=neutral",
+        ),
+        reject_phrases=(
+            "建议买入",
+            "明天会涨",
+            "目标价",
+            "突破",
+            "申万 mapping 完整",
+            "5 年分位可靠",
+            "光伏属于电子",
+        ),
+        few_shot_examples=(
+            "正例: 中证半导体 → 申万 电子 (mapping 命中) + PE 分位 30% (1-2y) → "
+            "stance=upgrade + confidence=0.4 + data_status=ok",
+            "正例: 中证银行 → 申万 银行 (mapping 命中) + PE 分位 8% (1-2y) → "
+            "stance=upgrade + confidence=0.45 + data_status=ok (1-2y 样本限制)",
+            "反例: 中证光伏产业 → 申万 ??? (mapping 缺失) → "
+            "stance=neutral + confidence=0.0 + data_status=insufficient + "
+            "neutral_triggered=True (触发 ADR-0011 NEUTRAL 决策)",
+        ),
     ),
     # ── end specialists ────────────────────────────────────
 }

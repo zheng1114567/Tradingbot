@@ -1,0 +1,49 @@
+# Pre-commit hooks for advanced_trading_agent
+# 安装: pip install pre-commit && pre-commit install
+# 跑全部: pre-commit run --all-files
+# 跳过某条: SKIP=ruff git commit -m "..."
+# 详见: https://pre-commit.com/
+# 仓库规约: AGENTS.md § 4 / § 7
+
+repos:
+  # ── ruff: Python lint + format（仓库主语言） ──
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        name: ruff check
+        args: ["--fix", "--exit-non-zero-on-fix"]
+        files: ^(src|tests|scripts)/.*\.py$
+      - id: ruff-format
+        name: ruff format
+        files: ^(src|tests|scripts)/.*\.py$
+
+  # ── 官方 pre-commit-hooks：YAML / TOML / 密钥 / 行尾 ──
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: check-yaml
+        name: check yaml syntax
+        # pyproject.toml 兼容宽松模式，CI 再严格
+        args: ["--allow-multiple-documents"]
+      - id: check-toml
+        name: check toml syntax
+      - id: detect-private-key
+        name: detect private keys
+      - id: end-of-file-fixer
+        name: end-of-file fixer
+      - id: trailing-whitespace
+        name: trailing whitespace
+      - id: mixed-line-ending
+        name: mixed line ending (LF only)
+        args: ["--fix=lf"]
+
+  # ── 仓库本地钩子：规约自检（占位，按需启用） ──
+  # 如需启用，去掉下面的注释并写 .pre-commit/local_hooks.py
+  # - repo: local
+  #   hooks:
+  #     - id: check-agents-md
+  #       name: verify AGENTS.md still references new files
+  #       entry: python scripts/check_agents_md.py
+  #       language: python
+  #       pass_filenames: false

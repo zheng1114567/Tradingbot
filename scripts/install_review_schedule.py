@@ -46,7 +46,6 @@ import platform
 import subprocess
 import sys
 from datetime import datetime
-from pathlib import Path
 
 # Marker so uninstall can find our line reliably.
 CRON_MARKER = "# advanced_trading_agent:review"

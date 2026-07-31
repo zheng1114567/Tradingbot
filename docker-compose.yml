@@ -1,0 +1,38 @@
+services:
+  console:
+    build: .
+    image: qiandun/console:0.2.0
+    container_name: qiandun-console
+    ports:
+      - "8766:8766"
+    environment:
+      # 鉴权：缺则 docker compose 直接报错退出（${VAR:?msg} 语法）
+      - ATA_WEB_AUTH_TOKEN=${ATA_WEB_AUTH_TOKEN:?must be set}
+      # LLM 路由
+      - ATA_LLM_PROVIDER=${ATA_LLM_PROVIDER:-qwen}
+      - ATA_LLM_MODEL=${ATA_LLM_MODEL:-qwen-flash}
+      # 各厂商 API Key（按需填）
+      - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # 数据/结果路径（容器内）
+      - ATA_DATA_CACHE_DIR=/app/data/cache
+      - ATA_RESULTS_DIR=/app/data/results
+      # 纸面账户
+      - ATA_ACCOUNT_INITIAL_CASH=${ATA_ACCOUNT_INITIAL_CASH:-1000000}
+    volumes:
+      # 命名 volume：数据持久化，docker compose down 不丢
+      - ata-cache:/app/data/cache
+      - ata-results:/app/data/results
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://127.0.0.1:8766/healthz', timeout=3).raise_for_status()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  ata-cache:
+  ata-results:

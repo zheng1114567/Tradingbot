@@ -8,30 +8,13 @@
 
 ---
 
-> ## ⚠️ 多租户 / AUTH_TOKEN 安全提示
+> ## ⚠️ 部署安全提示
 >
-> 本项目的 web console (`advanced_trading_agent.web.console`) 暴露了完整的
-> LLM 多智能体流水线接口。**生产环境部署前必须设置 `ATA_WEB_AUTH_TOKEN`
-> 环境变量**。设置后, `/api/*` 请求必须携带
-> `Authorization: Bearer <token>` 或 `X-ATA-Web-Auth-Token: <token>`。
-> 未设置 token 时仅允许本机开发访问 API, 非本机访问会被拒绝。
+> 本项目是开源研究工具, web console 没有内置鉴权 (v7 已删除 ATA_WEB_AUTH_TOKEN)。
+> **生产环境部署前必须把 web 放在反向代理 (nginx / Caddy / cloud LB) 后面**,
+> 由代理做 TLS + Basic Auth / OIDC 等访问控制, 永远不要把 8766 端口直接暴露到公网。
 >
-> 设置示例:
->
-> ```powershell
-> # Windows (PowerShell) — 生成 32 字节（64 hex）随机 token（兼容 PS 5.1 / 7+）
-> $bytes = [byte[]]::new(32); (New-Object Random).NextBytes($bytes)
-> $env:ATA_WEB_AUTH_TOKEN = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-> python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766
-> ```
->
-> ```bash
-> # macOS / Linux (bash) — 需要 openssl
-> export ATA_WEB_AUTH_TOKEN="$(openssl rand -hex 32)"
-> python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766
-> ```
->
-> 启动时如缺失 token, console 会打 WARNING 日志提示当前仅适合本机开发。
+> 默认绑定 `127.0.0.1`; 如果想局域网访问, 启动时显式 `--host 0.0.0.0` 并配好代理。
 
 ---
 
@@ -245,52 +228,47 @@ src/advanced_trading_agent/
 | `DEEPSEEK_API_KEY` | DeepSeek Key | — |
 | `ATA_DATA_CACHE_DIR` | 数据缓存目录 | `./data/cache` |
 | `ATA_RESULTS_DIR` | 结果输出目录 | `./data/results` |
-| `ATA_WEB_AUTH_TOKEN` | Web console 必填，否则非本机 API 访问会被拒绝 | （未设） |
-| `ATA_ACCOUNT_INITIAL_CASH` | 纸面账户初始现金 | `1000000` |
+| `ATA_ACCOUNT_INITIAL_CASH` | 纸面账户初始现金（v7 计划删除） | `1000000` |
 
 ---
 
 ## Web Console API
 
-`python -m advanced_trading_agent.web.console` 启动后暴露以下端点。**生产环境**必须设置 `ATA_WEB_AUTH_TOKEN`，所有 `/api/*` 请求需带 `Authorization: Bearer <token>`（或 `X-ATA-Web-Auth-Token: <token>`）。**未设置 token 时仅本机可访问 API**。
+`python -m advanced_trading_agent.web.console` 启动后暴露以下端点。**生产环境**必须把 web 放在反向代理后面做 TLS + 鉴权；本项目无内置 token 鉴权 (v7 已删除)。
 
-| 端点 | 方法 | 说明 | Auth | Rate-limit |
-|------|------|------|------|------------|
-| `/api/status` | GET | 运行时 provider / model | ✓ | default |
-| `/api/health` | GET | 健康检查 | — | default |
-| `/api/rt/preview` | GET | 圆桌预演（不调 LLM） | ✓ | rt (6/min) |
-| `/api/rt` | POST | 真圆桌流式对话 | ✓ | rt (6/min) |
-| `/api/rt/audit` | POST | 数据源审计 | ✓ | rt (6/min) |
-| `/api/conversations` | GET | 对话列表 | ✓ | default |
-| `/api/conversations/{id}` | GET/DELETE | 单条对话读写 | ✓ | default |
-| **`/api/account`** | GET | 账户快照（现金 / 市值 / PnL） | ✓ | default |
-| **`/api/positions`** | GET | 持仓列表（按市值降序） | ✓ | default |
-| **`/api/orders`** | GET/POST | 订单列表 / 提交纸面订单 | ✓ | default |
-| **`/api/pnl`** | GET | 按持仓拆分 + 总 PnL | ✓ | default |
-| **`/api/risk/current`** | GET | 实时账户级风险状态 | ✓ | default |
-| **`/api/data/health`** | GET | 数据源健康度探针 | ✓ | default |
-| **`/api/cache/refresh`** | POST | 刷新本地缓存（需 `live_confirmed=true`） | ✓ | default |
-| **`/api/memory/decisions`** | GET | 历史决策记录 | ✓ | default |
+| 端点 | 方法 | 说明 | Rate-limit |
+|------|------|------|------------|
+| `/api/v1/system/status` | GET | 运行时 provider / model | default |
+| `/healthz` | GET | 健康检查（K8s liveness） | — |
+| `/readyz` | GET | 依赖检查（K8s readiness） | — |
+| `/api/v1/roundtable/preview` | GET | 圆桌预演（不调 LLM） | rt (6/min) |
+| `/api/v1/roundtable/run` | POST | 真圆桌流式对话 | rt (6/min) |
+| `/api/v1/roundtable/audit` | POST | 数据源审计 | rt (6/min) |
+| `/api/v1/roundtable/conversations` | GET/DELETE | 对话列表 / 删除 | default |
+| **`/api/v1/risk/current`** | GET | 实时账户级风险状态 | default |
+| **`/api/v1/data/health`** | GET | 数据源健康度探针 | default |
+| **`/api/v1/data/cache/refresh`** | POST | 刷新本地缓存（需 `live_confirmed=true`） | default |
+| **`/api/v1/data/scan/stream`** | GET (SSE) | 实时扫描进度 | — |
+| **`/api/v1/memory/decisions`** | GET | 历史决策记录 | default |
+| **`/api/v1/system/metrics`** | GET | Prometheus exposition | — |
 
-> 速率限制：默认 60 次/分钟/IP（cheap 端点），`/api/rt*` 6 次/分钟/IP（贵端点）。
+> 速率限制：默认 60 次/分钟/IP（cheap 端点），`/api/v1/roundtable/*` 6 次/分钟/IP（贵端点）。
 > 实现见 `src/advanced_trading_agent/web/security.py`。
 
-## 纸面账户 (Paper Account)
+## 对照模拟器 (Counterfactual Simulator)
 
-`advanced_trading_agent.account` 包提供内存账户 + JSONL 持久化（账户快照 + 订单流）。
-默认 100 万初始现金，可通过 `ATA_ACCOUNT_INITIAL_CASH` 调整。
+> v7 取代了"纸面账户" tab — 让你填**真实持仓** + 起始日，跑历史 钱盾 信号，
+> 看"如果当初听了钱盾" vs 实际持有的净值曲线对比。详见面板"对照" tab。
 
 ```python
-from advanced_trading_agent.account import AccountStore
-from advanced_trading_agent.account.paper_broker import build_intent
-from advanced_trading_agent.execution.matcher import MarketSnapshot
-
-store = AccountStore.instance()
-intent = build_intent(code="000001.SZ", side="buy", notional=50_000, trade_date="2026-07-30")
-snap = MarketSnapshot(code="000001.SZ", trade_date="2026-07-30",
-                      open=12.5, close=12.6, volume=80_000_000, amount=1_000_000_000)
-order = store.submit_order(intent, snap, decision_id="abc123")
-print(order.status.value, "cash_after:", store.account.cash)
+# 简化示例: 读取历史 钱盾 信号 + 自己的持仓，跑 counterfactual
+from advanced_trading_agent.simulator import run_counterfactual
+result = run_counterfactual(
+    holdings={"000001.SZ": 0.3, "600519.SH": 0.5, "000858.SZ": 0.2},
+    start_date="2025-01-01",
+    end_date="2025-06-30",
+)
+print(result.summary)  # 胜率 / 超额收益 / 最大回撤
 ```
 
 撮合规则与回测一致：涨跌停/停牌/ST/退市/冲击成本全部由 `ExecutionMatcher` 统一处理。

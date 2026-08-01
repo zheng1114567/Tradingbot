@@ -117,6 +117,93 @@
       <!-- ═══════════════════ Tab: 圆桌 (v5 两栏布局) ═══════════════════ -->
       <section class="tab-panel" data-tab-panel="roundtable">
 
+        <!-- ═══════════════════ 数据准备 gate (v3: hero + vendor 表 + 重试) ═══════════════════ -->
+        <article class="data-gate" id="dataGate" data-state="checking" aria-label="数据准备">
+          <header class="data-gate-head">
+            <div class="data-gate-head-left">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="data-gate-head-icon" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span class="data-gate-eyebrow">数据准备</span>
+            </div>
+            <div class="data-gate-status" id="dataGateStatus">
+              <span class="data-gate-dot"></span>
+              <span class="data-gate-label" id="dataGateLabel">检查中…</span>
+            </div>
+          </header>
+          <div class="data-gate-body">
+            <!-- v3: hero 状态块 (大图标 + 主信息 + 右上统计) -->
+            <div class="data-gate-hero">
+              <div class="data-gate-icon" id="dataGateIcon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a7 7 0 0 1-7 7"/><path d="M3 12a7 7 0 0 1 7-7"/><path d="M21 12h-4"/><path d="M3 12h4"/><path d="M12 3v4"/><path d="M12 21v-4"/></svg>
+              </div>
+              <div class="data-gate-hero-text">
+                <strong id="dataGateHeroTitle">正在检查本地缓存就绪状态…</strong>
+                <span id="dataGateSummary">解析交易日、扫描板块、采集行情和新闻，写入本地缓存</span>
+              </div>
+              <div class="data-gate-hero-stat">
+                <strong id="dataGateHeroStat">—</strong>
+                <small id="dataGateHeroStatLabel">未采集</small>
+              </div>
+            </div>
+
+            <!-- v3: vendor 状态表 (akshare / eastmoney / mootdx / tushare 一目了然) -->
+            <div class="data-gate-vendors" id="dataGateVendors">
+              <div class="data-gate-vendor is-empty" data-vendor="local_cache"><span class="vd-dot"></span><span class="vd-name">local_cache</span><span class="vd-meta">—</span></div>
+              <div class="data-gate-vendor is-empty" data-vendor="akshare"><span class="vd-dot"></span><span class="vd-name">akshare</span><span class="vd-meta">—</span></div>
+              <div class="data-gate-vendor is-empty" data-vendor="eastmoney"><span class="vd-dot"></span><span class="vd-name">eastmoney</span><span class="vd-meta">—</span></div>
+              <div class="data-gate-vendor is-empty" data-vendor="mootdx"><span class="vd-dot"></span><span class="vd-name">mootdx</span><span class="vd-meta">—</span></div>
+            </div>
+
+            <!-- 5 步进度 track -->
+            <div class="data-gate-progress" id="dataGateProgress" hidden>
+              <div class="data-gate-step" data-step="start"><span>01</span><strong>启动</strong><small>解析交易日</small></div>
+              <div class="data-gate-step" data-step="scan"><span>02</span><strong>扫描</strong><small>5 通道</small></div>
+              <div class="data-gate-step" data-step="shared"><span>03</span><strong>共享</strong><small>行情/板块/资金</small></div>
+              <div class="data-gate-step" data-step="per-ticker"><span>04</span><strong>逐票</strong><small><span id="dataGateTickerProgress">0/0</span></small></div>
+              <div class="data-gate-step" data-step="end"><span>05</span><strong>完成</strong><small><span id="dataGateElapsedLive">--</span></small></div>
+            </div>
+
+            <!-- ready 状态显示的统计 (top 板块 / ETF 池 / 耗时) -->
+            <div class="data-gate-stats" id="dataGateStats" hidden>
+              <div><small>交易日</small><strong id="dataGateTd">-</strong></div>
+              <div><small>Top 板块</small><strong id="dataGateSectors">-</strong></div>
+              <div><small>ETF 池</small><strong id="dataGateEtfs">-</strong></div>
+              <div><small>耗时</small><strong id="dataGateElapsed">-</strong></div>
+            </div>
+
+            <!-- 失败票列表 (degraded 状态显示) -->
+            <div class="data-gate-failed" id="dataGateFailed" hidden>
+              <span class="data-gate-failed-label">失败票</span>
+              <div class="data-gate-failed-pills" id="dataGateFailedPills"></div>
+            </div>
+
+            <!-- 操作行 -->
+            <div class="data-gate-actions">
+              <div class="data-gate-field">
+                <label for="dataGateDate">交易日</label>
+                <input type="date" id="dataGateDate" class="data-gate-date" aria-label="数据准备交易日" />
+              </div>
+              <div class="data-gate-field data-gate-field-topn">
+                <label for="dataGateTopN">Top</label>
+                <input type="number" id="dataGateTopN" class="data-gate-topn" value="10" min="1" max="50" aria-label="Top N 候选" />
+              </div>
+              <button class="data-gate-btn-primary" type="button" id="dataGateFetchBtn">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                <span class="data-gate-fetch-label">立即采集</span>
+              </button>
+              <!-- v3: 重试数据源按钮 (amber 配色, 失败时显示) -->
+              <button class="data-gate-btn-retry" type="button" id="dataGateRetryBtn" hidden>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/></svg>
+                重试数据源
+                <span class="retry-badge" id="dataGateRetryBadge">0</span>
+              </button>
+              <button class="data-gate-btn-ghost" type="button" id="dataGateRefreshBtn" hidden>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/></svg>
+                重新采集
+              </button>
+            </div>
+          </div>
+        </article>
+
         <!-- 路线判定 + 5 步进度 (v4 卡片) -->
         <section class="route-bar">
           <div class="route-summary">
@@ -351,74 +438,82 @@
         </section>
       </section>
 
-      <!-- ═══════════════════ Tab: 账户 ═══════════════════ -->
+      <!-- ═══════════════════ Tab: 复盘 / 对照模拟器 (option B: 替换旧 paper account) ═══════════════════ -->
       <section class="tab-panel" data-tab-panel="account" hidden>
         <section class="route-bar">
           <div class="route-summary">
             <div class="route-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
             </div>
             <div class="route-info">
-              <span class="eyebrow">账户</span>
-              <strong>纸面账户概览</strong>
-              <small>现金 / 持仓 / 委托 / 盈亏，全部为纸面交易, 不接实盘。</small>
+              <span class="eyebrow">复盘 / 对照</span>
+              <strong>「当时跟着钱盾会怎样」</strong>
+              <small>填实际持仓 + 起始日, 跑历史钱盾 signal 回放, 对比"if 跟着钱盾" vs 实际持仓的 P&L。</small>
             </div>
           </div>
         </section>
-        <section class="account-grid">
-          <article class="account-card" data-account="summary">
+
+        <div class="cf-grid">
+          <!-- 左侧: 输入表单 -->
+          <article class="cf-form-card">
             <header class="panel-head">
-              <span class="eyebrow">账户摘要</span>
-              <h3>现金 / 净值</h3>
+              <span class="eyebrow">输入</span>
+              <h3>实际持仓 + 日期</h3>
             </header>
-            <div class="account-card-body" id="accountSummaryBody" data-endpoint="/api/v1/portfolio/account">
-              <div class="skeleton skeleton-card">
-                <div class="skeleton-row skeleton-row-60"></div>
-                <div class="skeleton-row skeleton-row-40"></div>
-                <div class="skeleton-row skeleton-row-80"></div>
+            <div class="cf-form-body">
+              <label class="cf-label">
+                <span>实际持仓 (JSON 数组, 每项: <code>code</code> / <code>shares</code> / <code>cost_basis</code>)</span>
+                <textarea id="cfHoldings" class="cf-textarea" rows="8" spellcheck="false" placeholder='[{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.5}, {"code": "600519.SH", "shares": 100, "cost_basis": 1800}]'>[{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.5}]</textarea>
+              </label>
+              <div class="cf-date-row">
+                <label class="cf-label">
+                  <span>起始日</span>
+                  <input type="date" id="cfStartDate" class="text-input" />
+                </label>
+                <label class="cf-label">
+                  <span>结束日</span>
+                  <input type="date" id="cfEndDate" class="text-input" />
+                </label>
+                <label class="cf-label">
+                  <span>每次买入 (股)</span>
+                  <input type="number" id="cfUnitShares" class="text-input" value="100" min="100" step="100" />
+                </label>
+              </div>
+              <div class="cf-actions">
+                <button class="data-gate-btn-primary" type="button" id="cfRunBtn">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  跑对照
+                </button>
+                <button class="data-gate-btn-ghost" type="button" id="cfLoadSampleBtn">载入示例</button>
+              </div>
+              <p class="cf-form-hint">
+                钱盾 signal 规则: <b>RECOMMEND</b> → 持仓为 0 时买入 (默认 100 股); <b>REJECT</b> → 清仓; <b>WATCH</b> / <b>NEUTRAL</b> → 不动。
+                历史 signal 从 memory JSONL 读, 价格从 vendor (local_cache → akshare → ...) 拉日线。
+              </p>
+            </div>
+          </article>
+
+          <!-- 右侧: 结果展示 -->
+          <article class="cf-result-card">
+            <header class="panel-head">
+              <span class="eyebrow">结果</span>
+              <h3 id="cfResultTitle">未运行</h3>
+              <span class="cf-summary" id="cfSummary"></span>
+            </header>
+            <div class="cf-result-body">
+              <div class="cf-chart-wrap" id="cfChartWrap">
+                <div class="cf-empty" id="cfEmpty">点击「跑对照」开始</div>
+                <svg id="cfChart" class="cf-chart" viewBox="0 0 800 320" preserveAspectRatio="none" aria-hidden="true"></svg>
+              </div>
+              <div class="cf-actions-list-wrap">
+                <h4>钱盾调整动作</h4>
+                <div class="cf-actions-list" id="cfActionsList">
+                  <div class="cf-empty-sm">暂无动作</div>
+                </div>
               </div>
             </div>
           </article>
-          <article class="account-card" data-account="positions">
-            <header class="panel-head">
-              <span class="eyebrow">持仓</span>
-              <h3>当前持仓</h3>
-            </header>
-            <div class="account-card-body" id="accountPositionsBody" data-endpoint="/api/v1/portfolio/positions">
-              <div class="skeleton skeleton-card">
-                <div class="skeleton-row skeleton-row-80"></div>
-                <div class="skeleton-row skeleton-row-50"></div>
-                <div class="skeleton-row skeleton-row-70"></div>
-                <div class="skeleton-row skeleton-row-40"></div>
-              </div>
-            </div>
-          </article>
-          <article class="account-card" data-account="orders">
-            <header class="panel-head">
-              <span class="eyebrow">委托</span>
-              <h3>未完成 / 历史委托</h3>
-            </header>
-            <div class="account-card-body" id="accountOrdersBody" data-endpoint="/api/v1/portfolio/orders">
-              <div class="skeleton skeleton-card">
-                <div class="skeleton-row skeleton-row-50"></div>
-                <div class="skeleton-row skeleton-row-60"></div>
-              </div>
-            </div>
-          </article>
-          <article class="account-card" data-account="pnl">
-            <header class="panel-head">
-              <span class="eyebrow">盈亏</span>
-              <h3>累计盈亏</h3>
-            </header>
-            <div class="account-card-body" id="accountPnlBody" data-endpoint="/api/v1/portfolio/pnl">
-              <div class="skeleton skeleton-card">
-                <div class="skeleton-row skeleton-row-70"></div>
-                <div class="skeleton-row skeleton-row-50"></div>
-                <div class="skeleton-row skeleton-row-30"></div>
-              </div>
-            </div>
-          </article>
-        </section>
+        </div>
       </section>
 
       <!-- ═══════════════════ Tab: 风控 ═══════════════════ -->
@@ -623,6 +718,12 @@
     <!-- ═══════════════════ 输入栏 (fixed bottom) ═══════════════════ -->
     <footer class="input-bar" id="inputBar" data-tab-only="roundtable">
       <div class="input-bar-inner">
+        <!-- v6: 数据未就绪提示条 (gate 拦截 send 时显示) -->
+        <div class="gate-blocker" id="gateBlocker" role="status" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span><strong>数据未就绪</strong> · 请先在页面顶部的「数据准备」区域采集并缓存行情、板块、资金和新闻，再开始圆桌。</span>
+          <button type="button" class="gate-blocker-action" id="gateBlockerAction">去采集</button>
+        </div>
         <div class="cost-guard" id="costGuard">
           <label class="cost-toggle">
             <input type="checkbox" id="liveArm" />

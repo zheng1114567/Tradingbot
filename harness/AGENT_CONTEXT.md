@@ -84,7 +84,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 | 格式校验 | `ruff format --check .` | `ruff format --check .` |
 | /healthz | `irm http://127.0.0.1:8766/healthz` | `curl -sf http://127.0.0.1:8766/healthz` |
 | /readyz | `irm http://127.0.0.1:8766/readyz` | `curl -sf http://127.0.0.1:8766/readyz` |
-| /metrics（带 token）| `irm -Headers @{Authorization="Bearer $env:ATA_WEB_AUTH_TOKEN"} http://127.0.0.1:8766/api/v1/system/metrics` | `curl -sf -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8766/api/v1/system/metrics` |
+| /metrics | `irm http://127.0.0.1:8766/api/v1/system/metrics` | `curl -sf http://127.0.0.1:8766/api/v1/system/metrics` |
 | e2e 烟测 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke.ps1` | `bash scripts/smoke.sh` |
 
 ---
@@ -149,10 +149,10 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 - 日线走 mootdx TCP（绕过 HTTP DPI）
 - 新闻缓存薄（样本 ~50 条）
 
-### 7.7 部署
-- 生产环境**必设** `ATA_WEB_AUTH_TOKEN`，未设仅 loopback 通过
+### 7.7 部署 (v7)
+- v7 起项目无内置 token 鉴权; 生产环境必须用反向代理 (nginx / Caddy / cloud LB) 做 TLS + 鉴权
 - Dockerfile 走 `requirements.lock`（不用 `requirements.txt`，锁版本）
-- docker-compose 必设 token 用 `${VAR:?msg}` 语法
+- docker-compose 不再要求 `ATA_WEB_AUTH_TOKEN` env
 
 ---
 

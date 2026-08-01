@@ -144,7 +144,6 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 | 场景 | Windows (PowerShell) | macOS · Linux (bash) |
 |------|----------------------|----------------------|
 | 启动 web 控制台 | `python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766` | `python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766` |
-| 启动 web（指定 token）| `$env:ATA_WEB_AUTH_TOKEN = "dev-token-$(Get-Random)"; python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766` | `ATA_WEB_AUTH_TOKEN="$(openssl rand -hex 32)" python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766` |
 | 构建数据缓存 | `python -m advanced_trading_agent.data_agent.build_cache --date 2026-07-15` | `python -m advanced_trading_agent.data_agent.build_cache --date 2026-07-15` |
 | 跑默认单测 | `pytest -m "not live and not network" --tb=short` | `pytest -m "not live and not network" --tb=short` |
 | 跑单个用例 | `pytest tests/test_<module>.py::test_<case> -v` | `pytest tests/test_<module>.py::test_<case> -v` |

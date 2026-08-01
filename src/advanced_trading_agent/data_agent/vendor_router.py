@@ -4,18 +4,21 @@
 核心设计:
 - 按工具粒度配置数据源 (e.g. "market_data": "akshare,baostock")
 - 有序降级链: 第一个挂了自动试下一个
+- 瞬态错误自动重试 (v3): 网络抖动 / Connection aborted 这种不该直接 fall through
 - 错误类型分级: 决定是否终止运行
 
 错误类型:
-- VendorRateLimitError: 频率限制, 尝试下一个
+- VendorRateLimitError: 频率限制, 尝试下一个供应商
 - VendorNotConfiguredError: 未配置, 尝试下一个
 - NoMarketDataError: 数据不存在, 返回 NO_DATA 哨兵
 - VendorFatalError: 致命错误, 终止运行
+- VendorTransientError: 瞬态错误 (连接断/超时), 同 vendor retry with backoff
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from enum import Enum
@@ -25,6 +28,48 @@ from ..config import config
 from .vendor_throttle import VendorCoolingDownError, call_with_vendor_guard
 
 logger = logging.getLogger(__name__)
+
+# v3: vendor retry 配置 (env 可覆盖)
+# - ATA_VENDOR_RETRY_MAX: 瞬态错误时, 同 vendor 最大重试次数 (默认 3)
+# - ATA_VENDOR_RETRY_BACKOFF: 重试间隔, 逗号分隔秒数 (默认 "0.5,1.0,2.0")
+_RETRY_MAX = int(os.environ.get("ATA_VENDOR_RETRY_MAX", "3"))
+_RETRY_BACKOFF = [
+    float(x.strip())
+    for x in os.environ.get("ATA_VENDOR_RETRY_BACKOFF", "0.5,1.0,2.0").split(",")
+    if x.strip()
+]
+
+
+def _is_transient_error(exc: BaseException) -> bool:
+    """检测是否为"瞬态错误" — 网络抖动/超时, 适合同 vendor 重试.
+
+    覆盖 (按出现频率排序):
+    - ConnectionError / ConnectionResetError / ConnectionAbortedError (Python builtin)
+    - TimeoutError
+    - requests.exceptions.ChunkedEncodingError / ConnectionError / ReadTimeout
+    - http.client.RemoteDisconnected
+    - urllib3.exceptions.ProtocolError / ReadTimeoutError
+    """
+    # builtin
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    # http.client
+    if exc.__class__.__name__ in {"RemoteDisconnected", "BadStatusLine", "IncompleteRead"}:
+        return True
+    # requests
+    mod = getattr(exc.__class__, "__module__", "") or ""
+    if mod.startswith("requests.") and exc.__class__.__name__ in {
+        "ConnectionError",
+        "ReadTimeout",
+        "Timeout",
+        "ChunkedEncodingError",
+        "ContentDecodingError",
+    }:
+        return True
+    # urllib3
+    if mod.startswith("urllib3."):
+        return True
+    return False
 
 
 # ============================================================
@@ -242,6 +287,7 @@ def _record_route_attempt(
     elapsed_ms: float | None = None,
     record_count: int | None = None,
     error: str | None = None,
+    attempts: int | None = None,
 ) -> None:
     """Append one vendor attempt to the optional auditable route trace."""
     if route_trace is None:
@@ -255,6 +301,8 @@ def _record_route_attempt(
         attempt["elapsed_ms"] = round(elapsed_ms, 3)
     if record_count is not None:
         attempt["record_count"] = record_count
+    if attempts is not None:
+        attempt["attempts"] = attempts  # v3: 同 vendor 重试次数
     if error:
         attempt["error"] = error
     route_trace.append(attempt)
@@ -296,108 +344,181 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
             )
             continue
 
-        try:
-            start = time.perf_counter()
-            result = call_with_vendor_guard(vendor, lambda: impl(*args, **kwargs))
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            # Treat None and empty list/dict as "no data" → try next vendor
-            is_empty = result is None or (
-                isinstance(result, (list, dict)) and len(result) == 0
-            )
-            if not is_empty:
+        # v3: 瞬态错误 → 同 vendor retry with backoff
+        # 非瞬态错误 → 立即 fall through 到下一个 vendor
+        result: Any = None
+        is_empty = True
+        elapsed_ms = 0.0
+        attempt_count = 0
+        last_transient_error: Exception | None = None
+        # vendor_outcome: "success" | "no_data" | "fail" (限流/未配/fatal/transient 用尽)
+        vendor_outcome = "fail"
+        for attempt_idx in range(1 + _RETRY_MAX):
+            attempt_count = attempt_idx + 1
+            try:
+                start = time.perf_counter()
+                result = call_with_vendor_guard(
+                    vendor, lambda: impl(*args, **kwargs)
+                )
+                elapsed_ms += (time.perf_counter() - start) * 1000
+                # Treat None and empty list/dict as "no data" → stop retry, fall through
+                is_empty = result is None or (
+                    isinstance(result, (list, dict)) and len(result) == 0
+                )
+                if is_empty:
+                    # 视为 NoMarketData — 不算成功, 但 fall through 是"无数据" 不是"错误"
+                    sym = kwargs.get("code", kwargs.get("symbol", "unknown"))
+                    nd = NoMarketDataError(
+                        f"No data for {method} from {vendor}",
+                        symbol=sym,
+                        vendor=vendor,
+                        method=method,
+                    )
+                    if last_no_data is None:
+                        last_no_data = nd
+                    _record_route_attempt(
+                        route_trace,
+                        method=method,
+                        vendor=vendor,
+                        status="no_data",
+                        error=str(nd),
+                        attempts=attempt_count,
+                    )
+                    vendor_outcome = "no_data"
+                else:
+                    vendor_outcome = "success"
+                # 不管是否空, 都不算 transient, 跳出 retry
+                break
+            except VendorRateLimitError as e:
+                # 限流 → 不重试, fall through (fail)
+                logger.warning(
+                    "Vendor %s rate-limited for %s; trying next", vendor, method
+                )
                 _record_route_attempt(
                     route_trace,
                     method=method,
                     vendor=vendor,
-                    status="success",
-                    elapsed_ms=elapsed_ms,
-                    record_count=len(result) if isinstance(result, list) else None,
+                    status="rate_limited",
+                    error=str(e),
+                    attempts=attempt_count,
                 )
-                return result
-            # None or empty container → treat as no data
-            no_data = NoMarketDataError(
-                f"{vendor}/{method} returned empty", vendor=vendor, method=method
+                if first_error is None:
+                    first_error = e
+                vendor_outcome = "fail"
+                break
+            except VendorCoolingDownError as e:
+                # 冷却 → 不重试, fall through (fail)
+                logger.warning(
+                    "Vendor %s is cooling down for %s; trying next", vendor, method
+                )
+                _record_route_attempt(
+                    route_trace,
+                    method=method,
+                    vendor=vendor,
+                    status="rate_limited",
+                    error=str(e),
+                    attempts=attempt_count,
+                )
+                if first_error is None:
+                    first_error = e
+                vendor_outcome = "fail"
+                break
+            except VendorNotConfiguredError as e:
+                # 未配置 → 不重试, fall through (fail)
+                logger.warning(
+                    "Vendor %s not configured for %s; trying next", vendor, method
+                )
+                _record_route_attempt(
+                    route_trace,
+                    method=method,
+                    vendor=vendor,
+                    status="not_configured",
+                    error=str(e),
+                    attempts=attempt_count,
+                )
+                if first_error is None:
+                    first_error = e
+                vendor_outcome = "fail"
+                break
+            except NoMarketDataError as e:
+                # 无数据 → 不重试, fall through (no_data)
+                logger.warning("Vendor %s has no data for %s: %s", vendor, method, e)
+                _record_route_attempt(
+                    route_trace,
+                    method=method,
+                    vendor=vendor,
+                    status="no_data",
+                    error=str(e),
+                    attempts=attempt_count,
+                )
+                if last_no_data is None:
+                    last_no_data = e
+                vendor_outcome = "no_data"
+                break
+            except VendorFatalError:
+                raise
+            except Exception as e:
+                # v3: 区分 transient vs 永久错误
+                if _is_transient_error(e) and attempt_idx < _RETRY_MAX:
+                    backoff = (
+                        _RETRY_BACKOFF[attempt_idx]
+                        if attempt_idx < len(_RETRY_BACKOFF)
+                        else _RETRY_BACKOFF[-1]
+                    )
+                    logger.warning(
+                        "Vendor %s transient error (attempt %d/%d, backoff %.1fs): %s",
+                        vendor, attempt_count, 1 + _RETRY_MAX, backoff, e,
+                    )
+                    last_transient_error = e
+                    time.sleep(backoff)
+                    continue  # 同 vendor retry
+                # 非 transient 或重试用尽 → fall through (fail)
+                logger.warning("Vendor %s failed for %s: %s", vendor, method, e)
+                _record_route_attempt(
+                    route_trace,
+                    method=method,
+                    vendor=vendor,
+                    status="error",
+                    error=str(e),
+                    attempts=attempt_count,
+                )
+                if first_error is None:
+                    first_error = e
+                vendor_outcome = "fail"
+                break
+
+        # v3: 如果所有 retry 都 transient 失败, fall through (fail, 不是 no_data)
+        if last_transient_error is not None and vendor_outcome != "success":
+            logger.warning(
+                "Vendor %s exhausted %d transient retries, falling through: %s",
+                vendor, attempt_count, last_transient_error,
             )
+            if first_error is None:
+                first_error = last_transient_error
+            continue  # vendor_outcome = "fail", 不写 last_no_data
+
+        # 处理三种结果
+        if vendor_outcome == "success":
             _record_route_attempt(
                 route_trace,
                 method=method,
                 vendor=vendor,
-                status="no_data",
+                status="success",
                 elapsed_ms=elapsed_ms,
-                error=str(no_data),
+                record_count=len(result) if isinstance(result, list) else None,
+                attempts=attempt_count if attempt_count > 1 else None,
             )
-            if last_no_data is None:
-                last_no_data = no_data
+            return result
+        if vendor_outcome == "no_data":
+            # 显式 NoMarketDataError 已经在 except 块里记到 trace + last_no_data
             continue
-        except VendorRateLimitError as e:
-            logger.warning("Vendor %s rate-limited for %s; trying next", vendor, method)
-            _record_route_attempt(
-                route_trace,
-                method=method,
-                vendor=vendor,
-                status="rate_limited",
-                error=str(e),
-            )
-            if first_error is None:
-                first_error = e
-            continue
-        except VendorCoolingDownError as e:
-            logger.warning(
-                "Vendor %s is cooling down for %s; trying next", vendor, method
-            )
-            _record_route_attempt(
-                route_trace,
-                method=method,
-                vendor=vendor,
-                status="rate_limited",
-                error=str(e),
-            )
-            if first_error is None:
-                first_error = e
-            continue
-        except VendorNotConfiguredError as e:
-            logger.warning(
-                "Vendor %s not configured for %s; trying next", vendor, method
-            )
-            _record_route_attempt(
-                route_trace,
-                method=method,
-                vendor=vendor,
-                status="not_configured",
-                error=str(e),
-            )
-            if first_error is None:
-                first_error = e
-            continue
-        except NoMarketDataError as e:
-            logger.warning("Vendor %s has no data for %s: %s", vendor, method, e)
-            _record_route_attempt(
-                route_trace,
-                method=method,
-                vendor=vendor,
-                status="no_data",
-                error=str(e),
-            )
-            if last_no_data is None:
-                last_no_data = e
-            continue
-        except VendorFatalError:
-            raise
-        except Exception as e:
-            logger.warning("Vendor %s failed for %s: %s", vendor, method, e)
-            _record_route_attempt(
-                route_trace,
-                method=method,
-                vendor=vendor,
-                status="error",
-                error=str(e),
-            )
-            if first_error is None:
-                first_error = e
-            continue
+        # vendor_outcome == "fail" → first_error 已设, 直接 continue
+        # (不要把 rate_limit / not_configured / fatal 误归类为 no_data)
+        continue
 
     # 所有供应商都失败
-    if last_no_data is not None:
+    if last_no_data is not None and first_error is None:
+        # 只有当全部 vendor 都是"无数据"(非错误) 才返回 NO_DATA 哨兵
         symbol = kwargs.get("code", kwargs.get("symbol", "unknown"))
         detail = last_no_data.detail or ""
         return (
@@ -408,6 +529,14 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
     if first_error is not None:
         raise VendorFatalError(
             f"All vendors failed for {method}: {first_error}",
+            method=method,
+        )
+
+    if last_no_data is not None:
+        # 混合场景: 部分 vendor no_data, 部分 vendor fail → 优先 first_error
+        symbol = kwargs.get("code", kwargs.get("symbol", "unknown"))
+        raise VendorFatalError(
+            f"All vendors failed for {method} ({symbol}): {first_error or last_no_data}",
             method=method,
         )
 

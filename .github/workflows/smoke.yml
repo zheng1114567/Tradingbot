@@ -10,9 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # 用 ${{ github.run_id }} 拿到一个本次 run 内唯一的 token，
-      # 不依赖 shell expansion（在 env: 块里 $(...) 不会被展开）
-      ATA_WEB_AUTH_TOKEN: smoke-token-ci-${{ github.run_id }}
+      # v7: ATA_WEB_AUTH_TOKEN 已删除
       ATA_RESULTS_DIR: ${{ github.workspace }}/.smoke_ata/results
     steps:
       - uses: actions/checkout@v4

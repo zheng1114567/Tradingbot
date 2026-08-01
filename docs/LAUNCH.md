@@ -18,9 +18,9 @@
 ### 1.2 配置
 
 - [ ] `.env` 已生成：`cp .env.example .env`
-- [ ] **必设**：`ATA_WEB_AUTH_TOKEN=$(openssl rand -hex 32)`
 - [ ] **必设**：至少一个 LLM API key（DEEPSEEK_API_KEY / DASHSCOPE_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY 之一）
 - [ ] 可选：`ATA_LLM_PROVIDER` / `ATA_LLM_MODEL`
+- [ ] **生产环境**：必须把 web 放在反向代理 (nginx / Caddy / cloud LB) 后面做 TLS + 鉴权 (v7 已删除 ATA_WEB_AUTH_TOKEN)
 - [ ] 缓存目录可写：`ATA_DATA_CACHE_DIR` / `ATA_RESULTS_DIR`
 - [ ] 端口未占用：`8766`（默认）
 - [ ] 如本机已有 dev console 占用 `8766`，smoke 脚本无需停止它；脚本默认使用 `8767`，也可用 `ATA_WEB_PORT` 覆盖
@@ -41,10 +41,9 @@
 
 ### 1.5 安全
 
-- [ ] `ATA_WEB_AUTH_TOKEN` 已设置
-- [ ] 启动日志看到 "Token configured, API access requires Bearer auth"
-- [ ] 启动日志**没有** "WARNING: ATA_WEB_AUTH_TOKEN not set"（若是 loopback demo 可接受）
-- [ ] CSP header 注入正确（`/api/health` 检查响应头）
+- [ ] v7 起无内置 token; 生产环境必须用反向代理做 TLS + 鉴权 (Basic Auth / OIDC / mTLS)
+- [ ] 启动日志**没有** 鉴权相关 ERROR（v7 已删除，保留此处作为反代部署检查点）
+- [ ] CSP header 注入正确（`/healthz` 检查响应头）
 - [ ] `gitleaks` 扫描无 key 泄露
 
 ### 1.6 可观测
@@ -77,7 +76,7 @@ pip install -e ".[dev,data,autogen]"
 
 # 2. 配
 cp .env.example .env
-# 编辑 .env，至少填 ATA_WEB_AUTH_TOKEN + 一个 LLM api_key
+# 编辑 .env，至少填一个 LLM api_key (v7 删除了 ATA_WEB_AUTH_TOKEN)
 
 # 3. 拉数据（一次性脚本，非 CLI 子命令）
 python -m advanced_trading_agent.data_agent.build_cache --date $(date +%F)
@@ -87,7 +86,7 @@ python -m advanced_trading_agent.web.console --host 0.0.0.0 --port 8766
 
 # 5. 验证
 curl http://127.0.0.1:8766/healthz
-curl -H "Authorization: Bearer $ATA_WEB_AUTH_TOKEN" http://127.0.0.1:8766/api/status
+curl http://127.0.0.1:8766/api/v1/system/status
 ```
 
 ### 2.2 Docker 部署（推荐）
@@ -102,7 +101,6 @@ docker build -t qiandun/console:1.0.0 .
 docker run -d \
   --name qiandun-console \
   -p 8766:8766 \
-  -e ATA_WEB_AUTH_TOKEN="$(openssl rand -hex 32)" \
   -e DASHSCOPE_API_KEY="$DASHSCOPE_API_KEY" \
   -v /data/ata-cache:/app/data/cache \
   -v /data/ata-results:/app/data/results \
@@ -123,7 +121,6 @@ services:
     ports:
       - "8766:8766"
     environment:
-      - ATA_WEB_AUTH_TOKEN=${ATA_WEB_AUTH_TOKEN}
       - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY}
       - ATA_DATA_CACHE_DIR=/app/data/cache
       - ATA_RESULTS_DIR=/app/data/results

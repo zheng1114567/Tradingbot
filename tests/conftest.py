@@ -6,14 +6,6 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _strip_web_token_for_test(monkeypatch):
-    """Loopback-first 测试模式: 清掉 ATA_WEB_AUTH_TOKEN, 让 _auth_failure
-    走 loopback bypass 分支。Tests 显式传 token 时仍可触发 token 路径。"""
-    monkeypatch.delenv("ATA_WEB_AUTH_TOKEN", raising=False)
-    yield
-
-
-@pytest.fixture(autouse=True)
 def disable_vendor_throttle_sleep(monkeypatch):
     """Keep tests deterministic, offline, and fast."""
     from advanced_trading_agent.data_agent import vendor_throttle
@@ -38,10 +30,6 @@ def _isolate_test_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ATA_RESULTS_DIR", str(tmp_path / "results"))
     monkeypatch.setenv("ATA_MEMORY_PATH", str(tmp_path / "memory.jsonl"))
     monkeypatch.setenv("ATA_DATA_CACHE_DIR", str(tmp_path / "cache"))
-    # Force no console auth token in the test env. Tests that need a
-    # token must inject it themselves via monkeypatch in a narrower
-    # fixture.
-    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "")
     yield
 
 

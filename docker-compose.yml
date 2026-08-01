@@ -6,8 +6,8 @@ services:
     ports:
       - "8766:8766"
     environment:
-      # 鉴权：缺则 docker compose 直接报错退出（${VAR:?msg} 语法）
-      - ATA_WEB_AUTH_TOKEN=${ATA_WEB_AUTH_TOKEN:?must be set}
+      # v7: ATA_WEB_AUTH_TOKEN 已删除 (开源项目无 token 鉴权;
+      # 反向代理做访问控制). 不要在这里加回 token 变量.
       # LLM 路由
       - ATA_LLM_PROVIDER=${ATA_LLM_PROVIDER:-qwen}
       - ATA_LLM_MODEL=${ATA_LLM_MODEL:-qwen-flash}
@@ -19,7 +19,7 @@ services:
       # 数据/结果路径（容器内）
       - ATA_DATA_CACHE_DIR=/app/data/cache
       - ATA_RESULTS_DIR=/app/data/results
-      # 纸面账户
+      # 纸面账户 (v7 计划删除)
       - ATA_ACCOUNT_INITIAL_CASH=${ATA_ACCOUNT_INITIAL_CASH:-1000000}
     volumes:
       # 命名 volume：数据持久化，docker compose down 不丢

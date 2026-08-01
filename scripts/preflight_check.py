@@ -191,17 +191,7 @@ def check_model() -> list[tuple[str, str]]:
     return out
 
 
-def check_auth_token() -> list[tuple[str, str]]:
-    out: list[tuple[str, str]] = []
-    if not os.environ.get("ATA_WEB_AUTH_TOKEN"):
-        out.append(
-            (
-                "WARN",
-                "ATA_WEB_AUTH_TOKEN 未设置 — web console 仅本机可访问, "
-                "生产 / 远程访问前必设",
-            )
-        )
-    return out
+# v7: check_auth_token 已删除 (ATA_WEB_AUTH_TOKEN 取消)
 
 
 def check_data_dirs() -> list[tuple[str, str]]:
@@ -285,12 +275,11 @@ def main(argv: list[str] | None = None) -> int:
         ("[1] LLM provider", check_provider()),
         (f"[2] API key (provider={provider or '?'})", check_api_key(provider)),
         ("[3] Model", check_model()),
-        ("[4] Auth token", check_auth_token()),
-        ("[5] Data dirs", check_data_dirs()),
+        ("[4] Data dirs", check_data_dirs()),
     ]
     if args.check_llm and provider and provider in PROVIDER_SPECS:
         sections.append(
-            (f"[6] LLM live ping (provider={provider})", check_llm_live(provider))
+            (f"[5] LLM live ping (provider={provider})", check_llm_live(provider))
         )
 
     error_count = 0

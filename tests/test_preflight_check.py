@@ -25,7 +25,6 @@ def clean_env(monkeypatch, tmp_path):
         "ATA_LLM_MODEL",
         "ATA_DEEP_THINK_LLM",
         "ATA_QUICK_THINK_LLM",
-        "ATA_WEB_AUTH_TOKEN",
         "DASHSCOPE_API_KEY",
         "QWEN_API_KEY",
         "DEEPSEEK_API_KEY",
@@ -46,14 +45,13 @@ def _write_env(tmp_path: Path, body: str) -> Path:
     return p
 
 
-def test_clean_state_no_provider_warns_about_auth(clean_env, tmp_path, capsys):
-    """完全没配 .env: provider 报错, auth 警告; 没有 data_dir 报错。"""
+def test_clean_state_no_provider_warns(clean_env, tmp_path, capsys):
+    """完全没配 .env: provider 报错; 没有 data_dir 报错。"""
     # 写一个空 .env 屏蔽真实项目根 .env (脚本优先看 CWD/.env)
     _write_env(tmp_path, "# empty for test\n")
     rc = preflight_check.main(["--no-color"])
     captured = capsys.readouterr().out
     assert "ATA_LLM_PROVIDER 未设置" in captured
-    assert "ATA_WEB_AUTH_TOKEN" in captured
     assert rc == 1  # 至少一个 ERROR
 
 
@@ -117,8 +115,8 @@ def test_unknown_provider_rejected(clean_env, tmp_path):
     assert rc == 1
 
 
-def test_strict_mode_fails_on_warn(clean_env, tmp_path):
-    """配 OK 但 token 缺失: 默认 exit 0, --strict exit 2。"""
+def test_strict_mode_passes_on_clean_state(clean_env, tmp_path):
+    """v7: ATA_WEB_AUTH_TOKEN 已删除, 配 OK 时默认 exit 0, --strict 也 exit 0。"""
     _write_env(
         tmp_path,
         "\n".join(
@@ -130,7 +128,7 @@ def test_strict_mode_fails_on_warn(clean_env, tmp_path):
         ),
     )
     assert preflight_check.main(["--no-color"]) == 0
-    assert preflight_check.main(["--no-color", "--strict"]) == 2
+    assert preflight_check.main(["--no-color", "--strict"]) == 0
 
 
 def test_env_var_takes_precedence_over_dotenv(clean_env, tmp_path):

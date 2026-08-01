@@ -2,6 +2,14 @@
   let running = false;
   let turnCount = 0;
   let logCount = 0;
+  // v3: gate 状态 (提到 IIFE 顶部, 避免函数声明在 let TDZ 里调用)
+  let dataGateState = 'checking';
+  let dataGateFetchCtrl = null;
+  let dataGateFetchTimer = null;
+  let dataGateFetchStartedAt = 0;
+  let dataGateFailedTickers = [];
+  let dataGateVendorStatus = {};
+  let dataGateLastFailedVendor = '';
   const latestTurnByAgent = {};
   const conversationStorageKey = 'ata.activeConversationId';
   const sessionLiveArm = 'ata.liveArm';
@@ -53,9 +61,15 @@
     el.dataset.boundTradeDate = '1';
     el.addEventListener('input', () => {
       syncActiveTradeDate(el.value || '-');
+      // v6: 同步到 gate 日期输入, 并在交易日变化时重新检查缓存状态
+      const gateDate = $('dataGateDate');
+      if (gateDate && el.value) gateDate.value = el.value;
     });
     el.addEventListener('change', () => {
       syncActiveTradeDate(el.value || '-');
+      const gateDate = $('dataGateDate');
+      if (gateDate && el.value) gateDate.value = el.value;
+      if (typeof checkDataGate === 'function') checkDataGate();
     });
   }
 
@@ -496,6 +510,8 @@
   initPanelCollapseToggles();
   /* QW-5: 首次访问 5 步浮层 (localStorage 标记) */
   initOnboarding();
+  /* v6: 数据准备 gate — 启动时检查缓存就绪状态 */
+  checkDataGate();
   input.addEventListener('input', () => {
     resizeInput();
     refreshActionButtons();
@@ -511,6 +527,34 @@
   $('fetchDataBtn').addEventListener('click', runAudit);
   previewBtn.addEventListener('click', previewRoute);
   sendBtn.addEventListener('click', send);
+
+  /* v6: 数据准备 gate 初始化 */
+  const dataGateDateInput = $('dataGateDate');
+  if (dataGateDateInput && !dataGateDateInput.value) dataGateDateInput.value = todayIso();
+  $('dataGateFetchBtn')?.addEventListener('click', startDataGateFetch);
+  $('dataGateRefreshBtn')?.addEventListener('click', startDataGateFetch);
+  // v3: 重试数据源按钮 — 调用同一 fetch 函数, 服务端已自动 retry, 这是 UI 兜底
+  $('dataGateRetryBtn')?.addEventListener('click', () => {
+    startDataGateFetch();
+  });
+  $('gateBlockerAction')?.addEventListener('click', () => {
+    scrollToDataGate();
+    const gate = $('dataGate');
+    if (gate && gate.dataset.state !== 'ready' && gate.dataset.state !== 'fetching') {
+      // 自动启动采集
+      startDataGateFetch();
+    }
+  });
+  // 交易日变更: 重新检查 gate 状态 (但不自动采集)
+  if (dataGateDateInput) {
+    dataGateDateInput.addEventListener('change', () => {
+      checkDataGate();
+    });
+  }
+  // v7: 对照模拟器
+  cfInitDates();
+  $('cfRunBtn')?.addEventListener('click', cfRun);
+  $('cfLoadSampleBtn')?.addEventListener('click', cfLoadSample);
 
   // 抽屉触发: 顶栏 4 个 icon-btn 用 data-drawer-trigger 打开对应抽屉
   document.querySelectorAll('[data-drawer-trigger]').forEach(btn => {
@@ -586,10 +630,15 @@
   function refreshActionButtons() {
     const disabled = !input.value.trim() || running;
     const armed = isLiveRunArmed();
-    sendBtn.disabled = disabled || !armed;
+    const dataReady = document.body.dataset.dataReady === 'true';
+    sendBtn.disabled = disabled || !armed || !dataReady;
     previewBtn.disabled = disabled;
     sendBtn.textContent = armed ? '正式分析' : '需解锁 →';
     sendBtn.classList.toggle('is-locked', !armed);
+    sendBtn.classList.toggle('is-locked-data', !dataReady);
+    sendBtn.title = !dataReady
+      ? '数据未就绪：请先在「数据准备」区域采集并缓存'
+      : (!armed ? '请先解锁 live mode' : '');
     if (armed) {
       $('inputFooter').innerHTML = '正式采集已解锁：正式分析会调用供应商/LLM；Shift + Enter 换行。';
     } else {
@@ -925,6 +974,14 @@
     if (!q || running) return;
     if (!isLiveRunArmed()) {
       appendSystemTurn('正式采集已锁定', `${liveUnlockHint()} 也可以先用预检验证圆桌流程。`, 'context', 'warn');
+      return;
+    }
+    /* v6: gate 拦截 — 数据未就绪时阻断 send, 引导用户先采集 */
+    const gateMsg = gateBlocksSend();
+    if (gateMsg) {
+      appendSystemTurn('数据未就绪', gateMsg, 'context', 'warn');
+      showError(gateMsg + '点击「数据准备」卡片上的「采集并缓存」即可。');
+      scrollToDataGate();
       return;
     }
     showConfirmToast('正式分析将调用 LLM 和供应商 API，可能产生费用。确认要继续吗？', () => {
@@ -2132,6 +2189,756 @@
     container.className = `etf-reco-panel ${fallback ? 'is-fallback' : 'is-autogen'}`;
   }
 
+  /* ═══════════════════════════════════════════════════════════════
+   * v6: 数据准备 gate (圆桌前置条件: 本地缓存必须就绪)
+   *
+   * 状态机:
+   *   checking     → 启动时拉 /api/v1/data/health
+   *   not_ready    → 缓存缺失 / 不可用, 阻断 send, 显示采集按钮
+   *   fetching     → SSE 采集中, 5 步进度实时刷新
+   *   ready        → 缓存就绪, 放行 send, 显示"重新采集"
+   *
+   * SSE: /api/v1/scan/stream (5 阶段 + 写本地缓存)
+   * ═══════════════════════════════════════════════════════════════ */
+  // 注: dataGateState / dataGateFetchCtrl / dataGateFetchTimer / dataGateFetchStartedAt /
+  // dataGateFailedTickers / dataGateVendorStatus / dataGateLastFailedVendor 都在 IIFE 顶部声明
+
+  /* v3: hero block 主标题 + 右上统计 */
+  function setDataGateHero({ title, stat, statLabel }) {
+    const tEl = $('dataGateHeroTitle');
+    const sEl = $('dataGateHeroStat');
+    const slEl = $('dataGateHeroStatLabel');
+    if (tEl && title !== undefined) tEl.textContent = title;
+    if (sEl && stat !== undefined) sEl.textContent = stat;
+    if (slEl && statLabel !== undefined) slEl.textContent = statLabel;
+  }
+
+  /* v3: vendor 状态表 — status: 'ok'|'fail'|'retry'|'pending'|'empty' */
+  function setDataGateVendor(vendor, status, meta) {
+    dataGateVendorStatus[vendor] = { state: status || 'empty', meta: meta || '—' };
+    const el = document.querySelector(`.data-gate-vendor[data-vendor="${vendor}"]`);
+    if (!el) return;
+    el.classList.remove('is-ok', 'is-fail', 'is-retry', 'is-pending', 'is-empty');
+    el.classList.add(`is-${status || 'empty'}`);
+    const metaEl = el.querySelector('.vd-meta');
+    if (metaEl) metaEl.textContent = meta || '—';
+  }
+
+  function resetDataGateVendors() {
+    ['local_cache', 'akshare', 'eastmoney', 'mootdx'].forEach(v => setDataGateVendor(v, 'empty', '—'));
+  }
+
+  /* v3: 失败票 pills (degraded 状态显示) */
+  function renderDataGateFailed(tickers) {
+    dataGateFailedTickers = Array.isArray(tickers) ? tickers.slice() : [];
+    const wrap = $('dataGateFailed');
+    const pills = $('dataGateFailedPills');
+    const badge = $('dataGateRetryBadge');
+    if (!wrap || !pills) return;
+    if (!dataGateFailedTickers.length) {
+      wrap.hidden = true;
+      pills.innerHTML = '';
+      if (badge) badge.textContent = '0';
+      return;
+    }
+    wrap.hidden = false;
+    pills.innerHTML = dataGateFailedTickers
+      .slice(0, 12)  // 最多显示 12 个
+      .map(t => `<span class="data-gate-failed-pill">${escapeHtml(String(t))}</span>`)
+      .join('');
+    const more = dataGateFailedTickers.length - 12;
+    if (more > 0) pills.insertAdjacentHTML('beforeend', `<span class="data-gate-failed-pill">+${more}</span>`);
+    if (badge) badge.textContent = String(dataGateFailedTickers.length);
+  }
+
+  function setDataGateState(state, labelText, summaryText, opts) {
+    opts = opts || {};
+    const gate = $('dataGate');
+    if (!gate) return;
+    dataGateState = state;
+    gate.dataset.state = state;
+    // v3: degraded 也算就绪, 只是部分缺失; body.dataReady 仍为 true 允许 round 启动 (用户可手动重试缺失)
+    document.body.dataset.dataReady = (state === 'ready' || state === 'degraded') ? 'true' : 'false';
+    if (labelText !== undefined) {
+      const lbl = $('dataGateLabel');
+      if (lbl) lbl.textContent = labelText;
+    }
+    if (summaryText !== undefined) {
+      const sum = $('dataGateSummary');
+      if (sum) sum.textContent = summaryText;
+    }
+    // v3: hero block
+    if (opts.hero) setDataGateHero(opts.hero);
+    // v3: retry 按钮显隐 — degraded / not_ready / error 显示
+    const retryBtn = $('dataGateRetryBtn');
+    if (retryBtn) {
+      const showRetry = (state === 'degraded' || state === 'not_ready');
+      retryBtn.hidden = !showRetry;
+    }
+    // fetch / refresh 按钮
+    const fetchBtn = $('dataGateFetchBtn');
+    const refreshBtn = $('dataGateRefreshBtn');
+    if (fetchBtn) {
+      const fetchLabel = fetchBtn.querySelector('.data-gate-fetch-label');
+      if (state === 'fetching') {
+        fetchBtn.disabled = true;
+        if (fetchLabel) fetchLabel.textContent = '采集中…';
+      } else if (state === 'ready') {
+        fetchBtn.disabled = false;
+        if (fetchLabel) fetchLabel.textContent = '已就绪';
+      } else if (state === 'degraded') {
+        // degraded 状态: 主按钮改成"重试失败票", 但我们用单独的 retry 按钮
+        fetchBtn.hidden = true;
+      } else {
+        fetchBtn.hidden = false;
+        fetchBtn.disabled = false;
+        if (fetchLabel) fetchLabel.textContent = '立即采集';
+      }
+      if (state === 'ready') fetchBtn.hidden = true;
+    }
+    if (refreshBtn) {
+      refreshBtn.hidden = (state !== 'ready');
+    }
+    // failed 区
+    if (state === 'ready' || state === 'fetching' || state === 'checking') {
+      const wrap = $('dataGateFailed');
+      if (wrap) wrap.hidden = true;
+    } else if (state === 'degraded') {
+      // 由 renderDataGateFailed 控制; 若没设, 显示空
+      const wrap = $('dataGateFailed');
+      if (wrap && dataGateFailedTickers.length) wrap.hidden = false;
+    }
+    // input bar 阻断 banner — degraded 算"就绪但带警告", 不阻断
+    const blocker = $('gateBlocker');
+    if (blocker) {
+      blocker.hidden = (state === 'ready' || state === 'fetching' || state === 'degraded');
+    }
+    if (typeof refreshActionButtons === 'function') refreshActionButtons();
+  }
+
+  function resetDataGateProgress() {
+    document.querySelectorAll('.data-gate-step').forEach(el => {
+      el.classList.remove('is-active', 'is-done', 'is-failed');
+    });
+    const t = $('dataGateTickerProgress');
+    if (t) t.textContent = '0/0';
+    const e = $('dataGateElapsedLive');
+    if (e) e.textContent = '--';
+  }
+
+  function setDataGateStepActive(name) {
+    const step = document.querySelector(`.data-gate-step[data-step="${name}"]`);
+    if (!step) return;
+    step.classList.add('is-active');
+    step.classList.remove('is-done', 'is-failed');
+  }
+
+  function setDataGateStepDone(name) {
+    const step = document.querySelector(`.data-gate-step[data-step="${name}"]`);
+    if (!step) return;
+    step.classList.remove('is-active', 'is-failed');
+    step.classList.add('is-done');
+  }
+
+  function setDataGateStepFailed(name) {
+    const step = document.querySelector(`.data-gate-step[data-step="${name}"]`);
+    if (!step) return;
+    step.classList.remove('is-active', 'is-done');
+    step.classList.add('is-failed');
+  }
+
+  function setDataGateTickerProgress(current, total) {
+    const t = $('dataGateTickerProgress');
+    if (t) t.textContent = `${current}/${total}`;
+  }
+
+  function setDataGateElapsedLive(seconds) {
+    const e = $('dataGateElapsedLive');
+    if (e) e.textContent = `${seconds.toFixed(1)}s`;
+  }
+
+  function startDataGateElapsedTimer() {
+    if (dataGateFetchTimer) clearInterval(dataGateFetchTimer);
+    dataGateFetchTimer = setInterval(() => {
+      const elapsed = (performance.now() - dataGateFetchStartedAt) / 1000;
+      setDataGateElapsedLive(elapsed);
+    }, 100);
+  }
+
+  function stopDataGateElapsedTimer() {
+    if (dataGateFetchTimer) {
+      clearInterval(dataGateFetchTimer);
+      dataGateFetchTimer = null;
+    }
+  }
+
+  /* 检查缓存就绪状态 (页面加载时 + 每次交易日变更时调用) */
+  async function checkDataGate() {
+    const gate = $('dataGate');
+    if (!gate) return;
+    const td = tradeDateValue() || todayIso();
+    setDataGateState('checking', '检查中…', `正在检查 ${td} 的本地缓存就绪状态…`, {
+      hero: { title: '正在检查本地缓存就绪状态…', stat: '—', statLabel: '未采集' },
+    });
+    resetDataGateVendors();
+    // 用 AbortController 限 8s 超时, 避免 health 卡死时 UI 永远在 "checking"
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort('timeout'), 8000);
+    try {
+      const res = await fetch(`/api/v1/data/health?trade_date=${encodeURIComponent(td)}`, {
+        headers: apiHeaders({ Accept: 'application/json' }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const payload = unwrap(await res.json());
+      const overall = payload.overall_status || 'unavailable';
+      const coverage = payload.coverage || {};
+      const dailyRows = Number(coverage.daily_probe_rows || 0);
+      const newsOk = Number(coverage.news_ok_count || 0);
+      const newsTotal = Number(coverage.news_probe_count || 0);
+      // 同步交易日到 gate 输入框
+      const dateInput = $('dataGateDate');
+      if (dateInput && payload.trade_date && !dateInput.value) dateInput.value = payload.trade_date;
+      // 同步交易日显示
+      const tdEl = $('dataGateTd');
+      if (tdEl) tdEl.textContent = payload.trade_date || '-';
+      // v3: 从 health payload 推断 vendor 状态 — 汇总所有 probe 的 route_trace
+      // data_health.py: 每个 probe 形如 {status, success_vendor, route_trace: [{vendor, status, attempts, ...}]}
+      if (payload.probes && typeof payload.probes === 'object') {
+        const vendorStats = {};  // vendor -> {ok: n, fail: n, retry: n, success_vendor_pick: bool}
+        Object.values(payload.probes).forEach(p => {
+          if (!p || typeof p !== 'object') return;
+          const trace = Array.isArray(p.route_trace) ? p.route_trace : [];
+          trace.forEach(t => {
+            const v = t.vendor;
+            if (!v) return;
+            if (!vendorStats[v]) vendorStats[v] = { ok: 0, fail: 0, retry: 0, attempts: 0 };
+            if (t.status === 'success' || t.status === 'ok') vendorStats[v].ok += 1;
+            else if (t.status === 'no_data') vendorStats[v].fail += 1;  // 算"没数据"
+            else if (t.status === 'rate_limited' || t.status === 'error' || t.status === 'not_configured') {
+              vendorStats[v].fail += 1;
+            } else if (t.status === 'fail') {
+              vendorStats[v].fail += 1;
+            }
+            vendorStats[v].attempts += (t.attempts || 1);
+          });
+        });
+        // local_cache 单独处理: 如果 daily probe 命中 local_cache, 标 ok
+        if (vendorStats.local_cache && vendorStats.local_cache.ok > 0) {
+          setDataGateVendor('local_cache', 'ok', `${vendorStats.local_cache.ok} 命中`);
+        } else if (vendorStats.local_cache) {
+          setDataGateVendor('local_cache', 'empty', '未命中');
+        }
+        // akshare / eastmoney / mootdx 等
+        ['akshare', 'eastmoney', 'mootdx', 'baostock', 'tushare', 'efinance', 'sina'].forEach(v => {
+          if (!vendorStats[v]) {
+            // 没出现在 route_trace 里 = 这个 probe 没用这个 vendor, 显示 empty
+            return;
+          }
+          const s = vendorStats[v];
+          if (s.ok > 0 && s.fail === 0) {
+            setDataGateVendor(v, 'ok', `${s.ok} 成功`);
+          } else if (s.ok > 0 && s.fail > 0) {
+            setDataGateVendor(v, 'ok', `${s.ok}✓ / ${s.fail}✕`);
+          } else if (s.fail > 0) {
+            setDataGateVendor(v, 'fail', `×${s.fail}`);
+          }
+        });
+      }
+      if (overall === 'ok' || overall === 'degraded') {
+        const kind = overall === 'ok' ? '完整' : '部分';
+        // v3: degraded 状态 (v6 之前被合并到 ready, 现在拆开)
+        if (overall === 'degraded') {
+          setDataGateState('degraded', `部分就绪 · ${kind}`, `交易日 ${payload.trade_date || '-'} · 日线 ${dailyRows} 行 · 新闻 ${newsOk}/${newsTotal} · 缓存部分命中, 仍可发起圆桌; 缺失部分可在「数据准备」区域重试。`, {
+            hero: {
+              title: '部分就绪 · 部分数据缺失',
+              stat: `${newsOk}/${newsTotal}`,
+              statLabel: '新闻',
+            },
+          });
+          // degraded 没有具体失败票, 不显示 pills, 只显示重试按钮
+          renderDataGateFailed([]);
+        } else {
+          setDataGateState('ready', `数据已就绪 · ${kind}`, `交易日 ${payload.trade_date || '-'} · 日线 ${dailyRows} 行 · 新闻 ${newsOk}/${newsTotal} · 缓存命中, 可直接发起圆桌。`, {
+            hero: {
+              title: `数据已就绪 · ${payload.trade_date || '-'}`,
+              stat: `${dailyRows}行`,
+              statLabel: '缓存命中',
+            },
+          });
+        }
+        const stats = $('dataGateStats');
+        if (stats) stats.hidden = false;
+      } else {
+        setDataGateState('not_ready', '数据未就绪', `本地缓存未命中 (${overall})。请选择交易日, 点击「立即采集」拉取行情、板块、资金和新闻, 写完缓存后会自动放行圆桌。`, {
+          hero: { title: '本地缓存为空, 需要先采集', stat: '—', statLabel: '未采集' },
+        });
+        const stats = $('dataGateStats');
+        if (stats) stats.hidden = true;
+      }
+    } catch (err) {
+      clearTimeout(timer);
+      const isTimeout = (err && (err.name === 'AbortError' || /timeout/i.test(String(err.message || ''))));
+      setDataGateState(
+        'not_ready',
+        isTimeout ? '检查超时' : '检查失败',
+        isTimeout
+          ? `检查 ${td} 的本地缓存超时 (网络/供应商慢); 可直接点击「立即采集」跳过预检, 强制刷新。`
+          : friendlyNetworkError(err, '数据准备检查失败'),
+        { hero: { title: isTimeout ? '健康检查超时' : '健康检查失败', stat: '!', statLabel: '需重试' } }
+      );
+    }
+  }
+
+  /* 启动采集 SSE (接 /api/v1/scan/stream) */
+  async function startDataGateFetch() {
+    const gate = $('dataGate');
+    if (!gate) return;
+    if (dataGateState === 'fetching') return;
+    // 关闭已存在的连接
+    if (dataGateFetchCtrl) {
+      try { dataGateFetchCtrl.abort(); } catch (_) { /* ignore */ }
+      dataGateFetchCtrl = null;
+    }
+    // 校验 live arm: scan 默认 cache_only, 需要 live_news 才调供应商
+    const liveNews = isLiveRunArmed();
+    const dateInput = $('dataGateDate');
+    const topnInput = $('dataGateTopN');
+    const params = new URLSearchParams();
+    if (dateInput && dateInput.value) params.set('trade_date', dateInput.value);
+    if (topnInput && topnInput.value) params.set('top_n', topnInput.value);
+    if (liveNews) params.set('live_news', 'true');
+
+    // 进入 fetching 态
+    setDataGateState('fetching', '采集中…', liveNews
+      ? '已解锁 live mode, 正在从供应商拉取并写入本地缓存; 完成后会自动放行圆桌。'
+      : '仅查本地缓存; 若缓存为空, 请解锁 live mode 或手动到「数据」tab 采集。', {
+      hero: { title: liveNews ? '正在从供应商拉取数据…' : '正在查询本地缓存…', stat: '0.0s', statLabel: '采集中' },
+    });
+    resetDataGateProgress();
+    resetDataGateVendors();
+    // 标记"采集中"的 vendor
+    setDataGateVendor('akshare', 'pending', '采集中');
+    setDataGateVendor('eastmoney', 'pending', '采集中');
+    renderDataGateFailed([]);
+    const progress = $('dataGateProgress');
+    if (progress) progress.hidden = false;
+    const stats = $('dataGateStats');
+    if (stats) stats.hidden = true;
+    dataGateFetchStartedAt = performance.now();
+    startDataGateElapsedTimer();
+
+    dataGateFetchCtrl = new AbortController();
+    const url = '/api/v1/scan/stream' + (params.toString() ? '?' + params.toString() : '');
+    try {
+      const res = await fetch(url, {
+        headers: apiHeaders({ Accept: 'text/event-stream' }),
+        signal: dataGateFetchCtrl.signal,
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let finalEndSeen = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n\n')) !== -1) {
+          const block = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          for (const line of block.split('\n')) {
+            if (!line.startsWith('data: ')) continue;
+            let ev;
+            try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+            if (handleDataGateFetchEvent(ev)) finalEndSeen = true;
+          }
+        }
+      }
+      if (!finalEndSeen) {
+        // SSE 流被服务端 / 网络中断但没有发 end 事件, fallback: 再查一次 health
+        await checkDataGate();
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        // 用户主动停止 / 重新发起, 不报错
+        return;
+      }
+      setDataGateState('not_ready', '采集失败', friendlyNetworkError(err, '数据采集失败'), {
+        hero: { title: '数据采集失败', stat: '✕', statLabel: '需重试' },
+      });
+    } finally {
+      stopDataGateElapsedTimer();
+      dataGateFetchCtrl = null;
+    }
+  }
+
+  /* 处理单条 scan_stream 事件; 返回 true 表示已见到 end 事件 */
+  function handleDataGateFetchEvent(ev) {
+    const type = ev.event || ev.type;
+    switch (type) {
+      case 'start':
+        setDataGateStepActive('start');
+        setDataGateStepDone('start');
+        setDataGateStepActive('scan');
+        if (ev.trade_date) {
+          const tdEl = $('dataGateTd');
+          if (tdEl) tdEl.textContent = ev.trade_date;
+          const dateInput = $('dataGateDate');
+          if (dateInput) dateInput.value = ev.trade_date;
+        }
+        return false;
+      case 'phase_start':
+        if (ev.phase === 'collect_shared') {
+          setDataGateStepDone('scan');
+          setDataGateStepActive('shared');
+        } else if (ev.phase === 'collect_tickers') {
+          setDataGateStepDone('shared');
+          setDataGateStepActive('per-ticker');
+        } else if (ev.phase === 'scan') {
+          setDataGateStepActive('scan');
+        }
+        return false;
+      case 'phase_end':
+        if (ev.phase === 'scan') {
+          setDataGateStepDone('scan');
+        } else if (ev.phase === 'collect_shared') {
+          setDataGateStepDone('shared');
+          // shared 完成时, 把 akshare/eastmoney 标为 ok (假设成功)
+          if (ev.vendor_status && typeof ev.vendor_status === 'object') {
+            for (const [v, st] of Object.entries(ev.vendor_status)) {
+              setDataGateVendor(v, st === 'ok' ? 'ok' : 'fail', st === 'ok' ? '✓' : '✕');
+            }
+          } else {
+            setDataGateVendor('akshare', 'ok', '✓');
+            setDataGateVendor('eastmoney', 'ok', '✓');
+          }
+        } else if (ev.phase === 'collect_tickers') {
+          setDataGateStepDone('per-ticker');
+        }
+        return false;
+      case 'ticker_start': {
+        const idx = Number(ev.index || 0) + 1;
+        const total = Number(ev.total || 0);
+        setDataGateTickerProgress(idx - 1, total);
+        return false;
+      }
+      case 'ticker_end': {
+        const tEl = $('dataGateTickerProgress');
+        if (tEl) {
+          const m = String(tEl.textContent || '0/0').split('/');
+          const current = (parseInt(m[0], 10) || 0) + 1;
+          const total = parseInt(m[1], 10) || 0;
+          setDataGateTickerProgress(current, total);
+        }
+        // v3: 单票 vendor 状态 (event 提供 vendor / status)
+        if (ev.vendor) {
+          if (ev.status === 'ok' || ev.status === 'success') {
+            setDataGateVendor(ev.vendor, 'ok', ev.meta || '✓');
+          } else if (ev.status === 'fail' || ev.status === 'error') {
+            setDataGateVendor(ev.vendor, 'fail', ev.meta || '✕');
+            dataGateLastFailedVendor = ev.vendor;
+          } else if (ev.status === 'retry') {
+            setDataGateVendor(ev.vendor, 'retry', ev.meta || '重试');
+          }
+        }
+        return false;
+      }
+      case 'error':
+        setDataGateState('not_ready', '采集失败', `[${ev.phase || '-'}] ${ev.message || '未知错误'}`, {
+          hero: { title: '数据采集失败', stat: '✕', statLabel: '需重试' },
+        });
+        return false;
+      case 'end': {
+        setDataGateStepDone('per-ticker');
+        setDataGateStepActive('end');
+        const elapsed = (Number(ev.elapsed_ms) || ((performance.now() - dataGateFetchStartedAt))) / 1000;
+        setDataGateStepDone('end');
+        setDataGateElapsedLive(elapsed);
+        const tdEl = $('dataGateTd');
+        if (tdEl && ev.trade_date) tdEl.textContent = ev.trade_date;
+        const stats = $('dataGateStats');
+        if (stats) stats.hidden = false;
+        const elapsedEl = $('dataGateElapsed');
+        if (elapsedEl) elapsedEl.textContent = `${elapsed.toFixed(1)}s`;
+        const sectorsEl = $('dataGateSectors');
+        if (sectorsEl) sectorsEl.textContent = (ev.top_sectors_count != null) ? ev.top_sectors_count : (ev.results != null ? ev.results : '-');
+        const etfsEl = $('dataGateEtfs');
+        if (etfsEl) etfsEl.textContent = (ev.etf_pool_size != null) ? ev.etf_pool_size : (ev.collected != null ? ev.collected : '-');
+        // v3: end 事件可能带 failed_tickers / failed_count
+        const failedTickers = Array.isArray(ev.failed_tickers) ? ev.failed_tickers : [];
+        const failedCount = Number(ev.failed_count || failedTickers.length || 0);
+        const totalTickers = Number(ev.total || 0);
+        const retries = Number(ev.retries || 0);
+        if (failedCount > 0 || (ev.partial === true)) {
+          // degraded 状态: 部分票失败
+          renderDataGateFailed(failedTickers);
+          const failedVendor = dataGateLastFailedVendor || 'akshare';
+          // 更新 vendor 表: 把失败的 vendor 标 fail
+          setDataGateVendor(failedVendor, 'fail', `超时 ×${retries || 3}`);
+          setDataGateState(
+            'degraded',
+            `部分就绪 · ${failedCount}/${totalTickers} 缺失`,
+            `${failedCount} 票数据缺失 · ${failedVendor} 连续超时 · 服务端已自动重试 ${retries} 次, 仍失败的票可点「重试数据源」再试。`,
+            {
+              hero: {
+                title: `${failedCount}/${totalTickers} 票数据缺失 · ${failedVendor} 连续超时`,
+                stat: `${failedCount}/${totalTickers}`,
+                statLabel: '失败',
+              },
+            }
+          );
+        } else {
+          renderDataGateFailed([]);
+          setDataGateState('ready', '数据已就绪', `采集完成 (${elapsed.toFixed(1)}s), 行情/板块/资金/新闻已写入本地缓存, 可以发起圆桌。`, {
+            hero: {
+              title: `数据已就绪 · ${ev.trade_date || ''}`,
+              stat: `${elapsed.toFixed(1)}s`,
+              statLabel: retries ? `${retries} 次重试` : '已完成',
+            },
+          });
+        }
+        return true;
+      }
+      case 'stream_close':
+      default:
+        return false;
+    }
+  }
+
+  /* gate → send 拦截器: 数据未就绪时阻断并提示 */
+  function gateBlocksSend() {
+    if (dataGateState === 'ready' || dataGateState === 'degraded') return null;
+    if (dataGateState === 'fetching') {
+      return '数据采集中, 完成后会自动放行圆桌; 请稍候或在「数据准备」卡片查看进度。';
+    }
+    if (dataGateState === 'checking') {
+      return '正在检查数据准备状态, 请稍候…';
+    }
+    return '数据未就绪, 请先在「数据准备」区域采集并缓存行情、板块、资金和新闻。';
+  }
+
+  function scrollToDataGate() {
+    const gate = $('dataGate');
+    if (!gate) return;
+    try {
+      gate.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (_) {
+      gate.scrollIntoView();
+    }
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+   * v7: 对照模拟器 (counterfactual) — 替换旧 paper account
+   * 表单 → POST /api/v1/simulator/counterfactual → 画 SVG 折线图
+   * ═══════════════════════════════════════════════════════════════ */
+
+  function cfInitDates() {
+    const today = new Date();
+    const monthAgo = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const fmt = d => d.toISOString().slice(0, 10);
+    const startEl = $('cfStartDate');
+    const endEl = $('cfEndDate');
+    if (startEl && !startEl.value) startEl.value = fmt(monthAgo);
+    if (endEl && !endEl.value) endEl.value = fmt(today);
+  }
+
+  function cfRenderSummary(data) {
+    const sum = data.summary || {};
+    const out = Number(sum.outperformance || 0);
+    const pct = Number(sum.outperformance_pct || 0);
+    const cls = out >= 0 ? 'cf-summary-pos' : 'cf-summary-neg';
+    const sign = out >= 0 ? '+' : '';
+    const titleEl = $('cfResultTitle');
+    const sumEl = $('cfSummary');
+    if (titleEl) {
+      titleEl.textContent = `${data.dates?.[0] || '—'} → ${data.dates?.[data.dates.length - 1] || '—'}`;
+    }
+    if (sumEl) {
+      sumEl.innerHTML = `
+        <div>实际 ¥${(sum.actual_final || 0).toLocaleString()}</div>
+        <div>钱盾 ¥${(sum.qiandun_final || 0).toLocaleString()}</div>
+        <div class="${cls}">${sign}¥${out.toLocaleString()} (${sign}${pct}%)</div>
+        <div style="color: var(--ink-3); margin-top: 2px;">${sum.decisions_used || 0} signal · ${sum.actions_taken || 0} 动作</div>
+      `;
+    }
+  }
+
+  function cfRenderActions(actions) {
+    const list = $('cfActionsList');
+    if (!list) return;
+    if (!actions || !actions.length) {
+      list.innerHTML = '<div class="cf-empty-sm">暂无钱盾调整动作 (区间内无 signal 或全部为 WATCH/NEUTRAL)。</div>';
+      return;
+    }
+    const rows = actions.slice(0, 60).map(a => {
+      const decCls = (a.decision || '').toLowerCase();
+      const actCls = (a.action || '').toLowerCase();
+      return `<div class="cf-action-row">
+        <span class="cf-date">${esc(a.date || '')}</span>
+        <span class="cf-code">${esc(a.code || '')}</span>
+        <span class="cf-decision is-${decCls}">${esc(a.decision || '—')}</span>
+        <span class="cf-action is-${actCls}">${esc(a.action || '—')}</span>
+        <span class="cf-shares">${a.shares_after || 0} 股 · 现金 ¥${(a.cash_after || 0).toFixed(0)}</span>
+      </div>`;
+    }).join('');
+    const more = actions.length - 60;
+    list.innerHTML = rows + (more > 0 ? `<div class="cf-empty-sm" style="padding: 6px 4px;">+${more} 更多</div>` : '');
+  }
+
+  function cfRenderChart(data) {
+    const svg = $('cfChart');
+    if (!svg) return;
+    const empty = $('cfEmpty');
+    const dates = data.dates || [];
+    const actual = data.actual_curve || [];
+    const qiandun = data.qiandun_curve || [];
+    const actions = data.actions || [];
+    if (!dates.length || actual.length === 0) {
+      svg.innerHTML = '';
+      if (empty) empty.style.display = 'flex';
+      return;
+    }
+    if (empty) empty.style.display = 'none';
+
+    // viewBox: 0 0 800 320
+    const W = 800, H = 320, P = { l: 56, r: 16, t: 16, b: 28 };
+    const innerW = W - P.l - P.r;
+    const innerH = H - P.t - P.b;
+    const n = dates.length;
+    const all = actual.concat(qiandun);
+    let minV = Math.min(...all);
+    let maxV = Math.max(...all);
+    if (minV === maxV) { minV -= 1; maxV += 1; }
+    const pad = (maxV - minV) * 0.05;
+    minV -= pad; maxV += pad;
+    const xAt = i => P.l + (i / Math.max(n - 1, 1)) * innerW;
+    const yAt = v => P.t + (1 - (v - minV) / (maxV - minV)) * innerH;
+
+    const path = arr => arr.map((v, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(2)} ${yAt(v).toFixed(2)}`).join(' ');
+    const area = arr => `${path(arr)} L ${xAt(arr.length - 1).toFixed(2)} ${(P.t + innerH).toFixed(2)} L ${xAt(0).toFixed(2)} ${(P.t + innerH).toFixed(2)} Z`;
+
+    // grid lines (4 横线)
+    const grid = [];
+    for (let g = 0; g <= 4; g++) {
+      const y = P.t + (g / 4) * innerH;
+      const v = maxV - (g / 4) * (maxV - minV);
+      grid.push(`<line class="cf-grid-line" x1="${P.l}" y1="${y.toFixed(2)}" x2="${P.l + innerW}" y2="${y.toFixed(2)}" />`);
+      grid.push(`<text class="cf-axis-label" x="${P.l - 6}" y="${(y + 3).toFixed(2)}" text-anchor="end">¥${(v / 1000).toFixed(1)}k</text>`);
+    }
+    // x 轴 label: 起 / 终
+    const xLabels = [];
+    if (n >= 2) {
+      xLabels.push(`<text class="cf-axis-label" x="${P.l}" y="${H - 8}" text-anchor="start">${esc(dates[0].slice(5))}</text>`);
+      xLabels.push(`<text class="cf-axis-label" x="${P.l + innerW}" y="${H - 8}" text-anchor="end">${esc(dates[n - 1].slice(5))}</text>`);
+    }
+
+    // actions marker
+    const markers = actions.slice(0, 60).map(a => {
+      const i = dates.indexOf(a.date);
+      if (i < 0) return '';
+      // 用 qiandun 曲线值作为 y 锚点
+      const y = yAt(qiandun[i] || actual[i] || 0);
+      const x = xAt(i);
+      const isBuy = a.action === 'buy';
+      return `<circle class="${isBuy ? 'cf-marker-buy' : 'cf-marker-sell'}" cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="3" />`;
+    }).join('');
+
+    svg.innerHTML = `
+      ${grid.join('')}
+      ${xLabels.join('')}
+      <path class="cf-area-actual" d="${area(actual)}" />
+      <path class="cf-area-qiandun" d="${area(qiandun)}" />
+      <path class="cf-line-actual" d="${path(actual)}" />
+      <path class="cf-line-qiandun" d="${path(qiandun)}" />
+      ${markers}
+      <g transform="translate(${P.l}, ${P.t - 6})">
+        <rect x="0" y="-12" width="120" height="18" fill="var(--bg-2)" stroke="var(--line)" rx="3" />
+        <line x1="6" y1="-3" x2="22" y2="-3" class="cf-line-actual" />
+        <text class="cf-axis-label" x="26" y="0">实际持仓</text>
+        <line x1="76" y1="-3" x2="92" y2="-3" class="cf-line-qiandun" />
+        <text class="cf-axis-label" x="96" y="0">钱盾信号</text>
+      </g>
+    `;
+  }
+
+  async function cfRun() {
+    const btn = $('cfRunBtn');
+    const holdingsEl = $('cfHoldings');
+    const startEl = $('cfStartDate');
+    const endEl = $('cfEndDate');
+    const unitEl = $('cfUnitShares');
+    if (!holdingsEl || !startEl || !endEl) return;
+    let holdings;
+    try {
+      holdings = JSON.parse(holdingsEl.value || '[]');
+      if (!Array.isArray(holdings)) throw new Error('not array');
+    } catch (e) {
+      showError('实际持仓 JSON 格式不对: ' + e.message);
+      return;
+    }
+    if (!holdings.length) {
+      showError('实际持仓不能为空');
+      return;
+    }
+    if (!startEl.value || !endEl.value) {
+      showError('起始日 / 结束日必填');
+      return;
+    }
+    if (startEl.value > endEl.value) {
+      showError('起始日必须 <= 结束日');
+      return;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.querySelector('span') || (btn.textContent = '跑对照中…');
+    }
+    const empty = $('cfEmpty');
+    if (empty) empty.textContent = '跑对照中…';
+    try {
+      const r = await fetch('/api/v1/simulator/counterfactual', {
+        method: 'POST',
+        headers: apiHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+        body: JSON.stringify({
+          holdings,
+          start_date: startEl.value,
+          end_date: endEl.value,
+          unit_shares: parseInt(unitEl?.value || '100', 10),
+        }),
+      });
+      const env = await r.json();
+      if (!r.ok || env.error) {
+        showError('对照失败: ' + (env.message || env.error || r.status));
+        if (empty) empty.textContent = '跑对照失败';
+        return;
+      }
+      const data = env;  // result 直接是 {dates, actual_curve, qiandun_curve, actions, summary, error?}
+      cfRenderSummary(data);
+      cfRenderChart(data);
+      cfRenderActions(data.actions || []);
+    } catch (err) {
+      showError('网络错误: ' + (err?.message || err));
+      if (empty) empty.textContent = '跑对照失败';
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+      }
+    }
+  }
+
+  function cfLoadSample() {
+    const sample = [
+      { code: '000001.SZ', shares: 1000, cost_basis: 10.5 },
+      { code: '600519.SH', shares: 100, cost_basis: 1800 },
+    ];
+    const h = $('cfHoldings');
+    if (h) h.value = JSON.stringify(sample, null, 2);
+  }
+
+  // 绑定 (DOMContentLoaded 时统一)
+
   async function loadStatus() {
     try {
       const r = await fetch(API.status, {
@@ -2639,6 +3446,10 @@
           // 收集 ticker_end 摘要, 渲染结果表
           renderScanResultsTable();
           stopScanStream('已完成');
+          /* v6: 数据 tab 扫描完成, 同步刷新 gate 状态, 让用户回到圆桌 tab 时数据已就绪 */
+          if (typeof checkDataGate === 'function') {
+            checkDataGate();
+          }
           break;
         case 'stream_close':
         default:

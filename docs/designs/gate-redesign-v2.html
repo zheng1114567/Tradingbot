@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>钱盾 · 数据准备 Gate 重构方案</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-0: #f5f1e8;
+      --bg-1: #fbf8f1;
+      --bg-2: #ffffff;
+      --bg-3: #efe9da;
+      --line: #e3dccb;
+      --line-soft: #ede6d4;
+      --line-strong: #c8bda6;
+      --ink-0: #1f1812;
+      --ink-1: #3d3225;
+      --ink-2: #6b5d4d;
+      --ink-3: #9c8e7c;
+      --brand: #c75f3c;
+      --brand-bright: #d96f4c;
+      --brand-dim: #9a4828;
+      --brand-soft: rgba(199, 95, 60, 0.10);
+      --brand-glow: rgba(199, 95, 60, 0.16);
+      --green: #4f7558;
+      --green-soft: rgba(79, 117, 88, 0.12);
+      --amber: #b48142;
+      --amber-soft: rgba(180, 129, 66, 0.12);
+      --red: #a85046;
+      --red-soft: rgba(168, 80, 70, 0.12);
+      --blue: #5a7a8a;
+      --font-serif: "DM Serif Display", "Noto Serif SC", Georgia, serif;
+      --font-sans: "Outfit", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 4px 16px -4px rgba(31, 24, 18, 0.10);
+      --shadow-sm: 0 1px 2px rgba(31, 24, 18, 0.06);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg-0);
+      color: var(--ink-0);
+      line-height: 1.55;
+      font-size: 14.5px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .page {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 40px 24px 80px;
+    }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 11px; font-weight: 600;
+      letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--brand);
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: 36px; font-weight: 400;
+      margin: 6px 0 4px;
+      letter-spacing: -0.01em;
+    }
+    .lead {
+      color: var(--ink-2);
+      max-width: 760px;
+      margin: 0 0 36px;
+    }
+    h2 {
+      font-family: var(--font-serif);
+      font-size: 22px; font-weight: 400;
+      margin: 48px 0 8px;
+      letter-spacing: -0.005em;
+    }
+    h2 .eyebrow {
+      display: block; margin-bottom: 4px;
+      color: var(--ink-2);
+    }
+    .section-note {
+      color: var(--ink-2);
+      margin: 0 0 24px;
+      max-width: 720px;
+    }
+    /* mock container */
+    .mock-wrap {
+      background: var(--bg-1);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+    .mock-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 12px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .mock-label::before {
+      content: ""; width: 8px; height: 8px; border-radius: 50%;
+      background: var(--ink-3);
+    }
+    .mock-label.state-ok::before { background: var(--green); }
+    .mock-label.state-warn::before { background: var(--amber); }
+    .mock-label.state-err::before { background: var(--red); }
+    .grid-2 {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
+    }
+    .grid-4 {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
+    }
+    @media (max-width: 920px) {
+      .grid-2, .grid-4 { grid-template-columns: 1fr; }
+    }
+
+    /* ═══ 现在的设计 (旧) ═══ */
+    .gate-old {
+      margin: 0;
+      padding: 18px 20px;
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--ink-3);
+      border-radius: var(--radius);
+      background: linear-gradient(180deg, var(--bg-1) 0%, var(--bg-2) 100%);
+    }
+    .gate-old[data-state="not_ready"] { border-left-color: var(--red); background: linear-gradient(180deg, var(--red-soft) 0%, var(--bg-2) 70%); }
+    .gate-old[data-state="fetching"] { border-left-color: var(--amber); background: linear-gradient(180deg, var(--amber-soft) 0%, var(--bg-2) 70%); }
+    .gate-old[data-state="ready"] { border-left-color: var(--green); background: linear-gradient(180deg, var(--green-soft) 0%, var(--bg-2) 70%); }
+    .gate-old-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+      margin-bottom: 12px;
+    }
+    .gate-old-title h3 {
+      font-family: var(--font-serif);
+      font-size: 18px; font-weight: 500;
+      color: var(--ink-0);
+      margin: 2px 0 0;
+    }
+    .gate-old-hint {
+      display: block; margin-top: 4px;
+      font-size: 12px; color: var(--ink-2);
+      line-height: 1.5;
+    }
+    .gate-old-status {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; font-weight: 500;
+      padding: 5px 10px; border-radius: 999px;
+      background: var(--bg-2); border: 1px solid var(--line);
+      color: var(--ink-1); white-space: nowrap; flex-shrink: 0;
+    }
+    .gate-old-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--ink-3); flex-shrink: 0;
+    }
+    .gate-old[data-state="not_ready"] .gate-old-dot { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+    .gate-old[data-state="fetching"] .gate-old-dot { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); animation: pulse 1.2s ease-in-out infinite; }
+    .gate-old[data-state="ready"] .gate-old-dot { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+    .gate-old-summary {
+      margin: 0 0 12px; font-size: 13px; color: var(--ink-1); line-height: 1.55;
+    }
+    .gate-old-progress {
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 0 0 12px;
+    }
+    .gate-old-step {
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      padding: 8px 4px; border: 1px solid var(--line); border-radius: 8px;
+      background: var(--bg-1); text-align: center; color: var(--ink-3);
+    }
+    .gate-old-step span {
+      font-family: var(--font-mono); font-weight: 700; font-size: 10px;
+      color: var(--ink-3); letter-spacing: 0.04em;
+    }
+    .gate-old-step strong { font-weight: 600; font-size: 12px; color: var(--ink-1); }
+    .gate-old-step small { font-size: 10px; color: var(--ink-2); font-family: var(--font-mono); }
+    .gate-old-step.is-active { border-color: var(--amber); background: var(--amber-soft); color: var(--amber); }
+    .gate-old-step.is-active span { background: var(--amber); color: var(--bg-2); border-radius: 3px; padding: 0 4px; }
+    .gate-old-step.is-done { border-color: var(--green); background: var(--green-soft); color: var(--green); }
+    .gate-old-step.is-done span { background: var(--green); color: var(--bg-2); border-radius: 3px; padding: 0 4px; }
+    .gate-old-actions {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    }
+    .gate-old-input {
+      background: var(--bg-2);
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-0);
+    }
+    .gate-old-input.date { flex: 0 0 140px; }
+    .gate-old-input.num { flex: 0 0 80px; }
+    .gate-old-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 14px;
+      border: none; border-radius: 6px;
+      font-size: 12px; font-weight: 500;
+      cursor: pointer;
+      background: var(--brand);
+      color: #faf6ed;
+    }
+    .gate-old-btn:hover { background: var(--brand-bright); }
+    .gate-old-btn[disabled] { background: var(--bg-3); color: var(--ink-3); cursor: not-allowed; }
+    .gate-old-btn-ghost {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 14px;
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      background: var(--bg-2);
+      color: var(--ink-1);
+      font-size: 12px; font-weight: 500;
+      cursor: pointer;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.4; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1); }
+    }
+
+    /* ═══ 新设计: hero status ═══ */
+    .gate-new {
+      background: var(--bg-2);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    .gate-new-head {
+      padding: 14px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      border-bottom: 1px solid var(--line-soft);
+      background: var(--bg-1);
+    }
+    .gate-new-head-left {
+      display: flex; align-items: center; gap: 10px;
+    }
+    .gate-new-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 10.5px; font-weight: 600;
+      letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--ink-2);
+    }
+    .gate-new-state-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 500;
+      background: var(--bg-2);
+      border: 1px solid var(--line-strong);
+    }
+    .gate-new-state-pill .dot {
+      width: 6px; height: 6px; border-radius: 50%;
+    }
+    .gate-new[data-state="checking"] .gate-new-state-pill { color: var(--ink-2); }
+    .gate-new[data-state="checking"] .gate-new-state-pill .dot { background: var(--ink-3); animation: pulse 1.2s ease-in-out infinite; }
+    .gate-new[data-state="not_ready"] .gate-new-state-pill {
+      color: var(--red); border-color: color-mix(in srgb, var(--red) 30%, transparent);
+      background: var(--red-soft);
+    }
+    .gate-new[data-state="not_ready"] .gate-new-state-pill .dot { background: var(--red); }
+    .gate-new[data-state="fetching"] .gate-new-state-pill {
+      color: var(--amber); border-color: color-mix(in srgb, var(--amber) 30%, transparent);
+      background: var(--amber-soft);
+    }
+    .gate-new[data-state="fetching"] .gate-new-state-pill .dot { background: var(--amber); animation: pulse 1.2s ease-in-out infinite; }
+    .gate-new[data-state="ready"] .gate-new-state-pill {
+      color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, transparent);
+      background: var(--green-soft);
+    }
+    .gate-new[data-state="ready"] .gate-new-state-pill .dot { background: var(--green); }
+
+    .gate-new-body { padding: 18px 20px 16px; }
+
+    /* hero status block */
+    .gate-new-hero {
+      display: grid; grid-template-columns: 36px 1fr auto; gap: 12px;
+      align-items: center;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line-soft);
+      background: var(--bg-1);
+      margin-bottom: 14px;
+    }
+    .gate-new[data-state="ready"] .gate-new-hero { border-color: color-mix(in srgb, var(--green) 30%, transparent); background: var(--green-soft); }
+    .gate-new[data-state="fetching"] .gate-new-hero { border-color: color-mix(in srgb, var(--amber) 30%, transparent); background: var(--amber-soft); }
+    .gate-new[data-state="not_ready"] .gate-new-hero { border-color: color-mix(in srgb, var(--red) 30%, transparent); background: var(--red-soft); }
+
+    .gate-new-icon {
+      width: 36px; height: 36px;
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 50%;
+      background: var(--bg-2);
+      border: 1px solid var(--line);
+    }
+    .gate-new[data-state="ready"] .gate-new-icon { border-color: var(--green); color: var(--green); }
+    .gate-new[data-state="fetching"] .gate-new-icon { border-color: var(--amber); color: var(--amber); }
+    .gate-new[data-state="not_ready"] .gate-new-icon { border-color: var(--red); color: var(--red); }
+    .gate-new[data-state="checking"] .gate-new-icon { border-color: var(--ink-3); color: var(--ink-2); }
+
+    .gate-new-hero-text strong {
+      display: block;
+      font-size: 14px; font-weight: 600; color: var(--ink-0);
+      margin-bottom: 2px;
+    }
+    .gate-new-hero-text span {
+      font-size: 12px; color: var(--ink-2);
+      font-family: var(--font-mono);
+    }
+    .gate-new-hero-stat {
+      text-align: right;
+      font-family: var(--font-mono);
+    }
+    .gate-new-hero-stat strong {
+      display: block; font-size: 18px; font-weight: 600; color: var(--ink-0);
+    }
+    .gate-new-hero-stat small { font-size: 10px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.06em; }
+
+    /* 5-step track */
+    .gate-new-track {
+      display: grid; grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+      margin-bottom: 16px;
+      position: relative;
+    }
+    .gate-new-track::before {
+      content: ""; position: absolute;
+      left: 8%; right: 8%; top: 16px;
+      height: 2px;
+      background: var(--line);
+      z-index: 0;
+    }
+    .gate-new-step {
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      padding: 4px 2px;
+      position: relative; z-index: 1;
+    }
+    .gate-new-step-bullet {
+      width: 28px; height: 28px;
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 50%;
+      background: var(--bg-2);
+      border: 2px solid var(--line-strong);
+      font-family: var(--font-mono);
+      font-size: 11px; font-weight: 700;
+      color: var(--ink-3);
+      transition: all 0.2s;
+    }
+    .gate-new-step-label {
+      font-size: 11px; color: var(--ink-3);
+      font-weight: 500;
+    }
+    .gate-new-step.is-active .gate-new-step-bullet {
+      background: var(--amber);
+      border-color: var(--amber);
+      color: #faf6ed;
+      box-shadow: 0 0 0 4px var(--amber-soft);
+    }
+    .gate-new-step.is-active .gate-new-step-label { color: var(--amber); font-weight: 600; }
+    .gate-new-step.is-done .gate-new-step-bullet {
+      background: var(--green);
+      border-color: var(--green);
+      color: #faf6ed;
+    }
+    .gate-new-step.is-done .gate-new-step-label { color: var(--green); font-weight: 500; }
+    .gate-new-step.is-done .gate-new-step-bullet::after {
+      content: "✓"; font-size: 14px; line-height: 1;
+    }
+    .gate-new-step.is-done .gate-new-step-bullet span { display: none; }
+    .gate-new-step.is-active .gate-new-step-bullet::after {
+      content: ""; position: absolute; width: 28px; height: 28px;
+      border-radius: 50%;
+      border: 2px solid var(--amber);
+      animation: pulse-ring 1.4s ease-out infinite;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(1); opacity: 1; }
+      100% { transform: scale(1.6); opacity: 0; }
+    }
+
+    /* actions row */
+    .gate-new-actions {
+      display: flex; align-items: center; gap: 8px;
+      flex-wrap: wrap;
+    }
+    .gate-new-field {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 10px;
+      background: var(--bg-1);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .gate-new-field label {
+      font-size: 11px; color: var(--ink-3);
+      font-family: var(--font-mono);
+      letter-spacing: 0.04em;
+    }
+    .gate-new-field input {
+      border: none; background: transparent;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-0);
+      width: 100px;
+      padding: 0;
+    }
+    .gate-new-field input:focus { outline: none; }
+    .gate-new-field.topn input { width: 40px; text-align: right; }
+    .gate-new-btn-primary {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 16px;
+      border: none; border-radius: 8px;
+      background: var(--brand);
+      color: #faf6ed;
+      font-size: 12.5px; font-weight: 500;
+      cursor: pointer;
+      margin-left: auto;
+    }
+    .gate-new-btn-primary:hover { background: var(--brand-bright); }
+    .gate-new-btn-primary[disabled] { background: var(--bg-3); color: var(--ink-3); cursor: not-allowed; }
+    .gate-new-btn-ghost {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 14px;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: var(--bg-2);
+      color: var(--ink-1);
+      font-size: 12.5px; font-weight: 500;
+      cursor: pointer;
+      margin-left: auto;
+    }
+
+    /* ready compact */
+    .gate-new-compact {
+      display: flex; align-items: center; gap: 8px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      color: var(--ink-1);
+    }
+    .gate-new-compact-meta {
+      display: flex; gap: 16px; flex: 1;
+      font-family: var(--font-mono);
+      font-size: 11px; color: var(--ink-2);
+    }
+    .gate-new-compact-meta strong { color: var(--ink-0); font-weight: 600; margin-right: 4px; }
+
+    /* 账户方案对比 */
+    .acct-card {
+      background: var(--bg-2);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+    .acct-card h3 {
+      font-family: var(--font-serif);
+      font-size: 18px; font-weight: 500;
+      margin: 0 0 6px;
+    }
+    .acct-card .verdict {
+      display: inline-block;
+      padding: 2px 8px; border-radius: 4px;
+      font-family: var(--font-mono); font-size: 10px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      margin-bottom: 12px;
+    }
+    .acct-card .verdict.bad { background: var(--red-soft); color: var(--red); }
+    .acct-card .verdict.warn { background: var(--amber-soft); color: var(--amber); }
+    .acct-card .verdict.good { background: var(--green-soft); color: var(--green); }
+    .acct-card p { color: var(--ink-1); margin: 0 0 10px; line-height: 1.6; }
+    .acct-card ul { margin: 0 0 12px; padding-left: 18px; color: var(--ink-1); }
+    .acct-card li { margin: 3px 0; }
+    .acct-card .impact {
+      margin-top: 12px; padding-top: 12px;
+      border-top: 1px dashed var(--line);
+      font-family: var(--font-mono);
+      font-size: 11px; color: var(--ink-2);
+    }
+    .acct-card .impact strong { color: var(--ink-0); }
+
+    .footer {
+      margin-top: 64px;
+      padding-top: 24px;
+      border-top: 1px dashed var(--line);
+      color: var(--ink-3);
+      font-size: 12px;
+      font-family: var(--font-mono);
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+
+  <span class="eyebrow">设计稿 v2 · 待评审</span>
+  <h1>数据准备 Gate · 重构方案</h1>
+  <p class="lead">把现在漂浮的小 badge 改成一个有视觉权重的"hero 状态条"；5 步进度变成可读的 track，状态实时反映在 track 上；同时把"账户" tab 一起处理了 — 不接实盘的纸面交易是真没用的东西。</p>
+
+  <!-- ═══ Section 1: 对比 ═══ -->
+  <h2><span class="eyebrow">01 · 对比</span>现在 vs 新设计</h2>
+
+  <div class="grid-2">
+    <div>
+      <div class="mock-label">现在 · not_ready 状态（你截图时就是这个）</div>
+      <div class="gate-old" data-state="not_ready">
+        <div class="gate-old-head">
+          <div class="gate-old-title">
+            <span class="eyebrow">数据准备</span>
+            <h3>先取数，再开会</h3>
+            <small class="gate-old-hint">圆桌依赖本地缓存; 缓存就绪后才能开会, 避免空数据裁定。</small>
+          </div>
+          <div class="gate-old-status">
+            <span class="gate-old-dot"></span>
+            <span>数据未就绪</span>
+          </div>
+        </div>
+        <p class="gate-old-summary">本地缓存未命中。请选择交易日, 点击「采集并缓存」拉取行情、板块、资金和新闻, 写完缓存后会自动放行圆桌。</p>
+        <div class="gate-old-progress" style="visibility:hidden">
+          <div class="gate-old-step"><span>01</span><strong>启动</strong><small>--</small></div>
+        </div>
+        <div class="gate-old-actions">
+          <input class="gate-old-input date" value="2026-08-02" />
+          <input class="gate-old-input num" value="10" />
+          <button class="gate-old-btn">采集并缓存</button>
+        </div>
+      </div>
+      <p class="section-note" style="margin-top: 10px;">
+        问题：① status badge 飘在右上角，孤立且小 ② 检查中时整个 hero 区是空白的（5 步隐藏）③ 进度区 + 操作区之间没有视觉断点 ④ 卡片整体看起来"工具栏"，不像"任务起点"
+      </p>
+    </div>
+
+    <div>
+      <div class="mock-label state-err">新设计 · not_ready 状态</div>
+      <div class="gate-new" data-state="not_ready">
+        <div class="gate-new-head">
+          <div class="gate-new-head-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--ink-2)">
+              <path d="M21 12a7 7 0 0 1-7 7"/><path d="M3 12a7 7 0 0 1 7-7"/><path d="M21 12h-4"/><path d="M3 12h4"/><path d="M12 3v4"/><path d="M12 21v-4"/>
+            </svg>
+            <span class="gate-new-eyebrow">数据准备</span>
+          </div>
+          <div class="gate-new-state-pill"><span class="dot"></span>数据未就绪</div>
+        </div>
+        <div class="gate-new-body">
+          <div class="gate-new-hero">
+            <div class="gate-new-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+              </svg>
+            </div>
+            <div class="gate-new-hero-text">
+              <strong>本地缓存为空，需要先采集</strong>
+              <span>采集行情 · 板块 · 资金 · 新闻 · ETF 池，写入本地缓存</span>
+            </div>
+            <div class="gate-new-hero-stat">
+              <strong>5 步</strong>
+              <small>采集流程</small>
+            </div>
+          </div>
+          <div class="gate-new-track">
+            <div class="gate-new-step is-done"><div class="gate-new-step-bullet"><span>1</span></div><div class="gate-new-step-label">启动</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>2</span></div><div class="gate-new-step-label">扫描</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>3</span></div><div class="gate-new-step-label">共享</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>4</span></div><div class="gate-new-step-label">逐票</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>5</span></div><div class="gate-new-step-label">完成</div></div>
+          </div>
+          <div class="gate-new-actions">
+            <div class="gate-new-field">
+              <label>交易日</label>
+              <input value="2026-08-02" />
+            </div>
+            <div class="gate-new-field topn">
+              <label>Top</label>
+              <input value="10" />
+            </div>
+            <button class="gate-new-btn-primary">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              立即采集
+            </button>
+          </div>
+        </div>
+      </div>
+      <p class="section-note" style="margin-top: 10px;">
+        改进：① 顶部 state pill 紧贴图标，状态一眼可读 ② hero block（红框）解释"为什么没就绪" ③ 5 步 track 始终在，状态映射到 track 上 ④ 操作区不挤
+      </p>
+    </div>
+  </div>
+
+  <!-- ═══ Section 2: 4 个状态 ═══ -->
+  <h2><span class="eyebrow">02 · 4 状态</span>checking / fetching / ready 三态展开</h2>
+  <p class="section-note">checking 态和 fetching 态共享同一个 card 框架；ready 态会自动 collapse 到 compact 模式（只显示一行元信息），卡片只占 1/3 高度。</p>
+
+  <div class="grid-2">
+    <!-- checking -->
+    <div>
+      <div class="mock-label">checking · 启动时检查</div>
+      <div class="gate-new" data-state="checking">
+        <div class="gate-new-head">
+          <div class="gate-new-head-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--ink-2)">
+              <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>
+            </svg>
+            <span class="gate-new-eyebrow">数据准备</span>
+          </div>
+          <div class="gate-new-state-pill"><span class="dot"></span>检查中…</div>
+        </div>
+        <div class="gate-new-body">
+          <div class="gate-new-hero">
+            <div class="gate-new-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-6.219-8.56"/><polyline points="21 3 21 9 15 9"/>
+              </svg>
+            </div>
+            <div class="gate-new-hero-text">
+              <strong>正在检查本地缓存</strong>
+              <span>健康度扫描 · 8s 内超时回退到手动模式</span>
+            </div>
+          </div>
+          <div class="gate-new-track">
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>1</span></div><div class="gate-new-step-label">启动</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>2</span></div><div class="gate-new-step-label">扫描</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>3</span></div><div class="gate-new-step-label">共享</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>4</span></div><div class="gate-new-step-label">逐票</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>5</span></div><div class="gate-new-step-label">完成</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- fetching -->
+    <div>
+      <div class="mock-label state-warn">fetching · SSE 采集中</div>
+      <div class="gate-new" data-state="fetching">
+        <div class="gate-new-head">
+          <div class="gate-new-head-left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--amber)">
+              <path d="M21 12a9 9 0 1 1-6.219-8.56"/><polyline points="21 3 21 9 15 9"/>
+            </svg>
+            <span class="gate-new-eyebrow">数据准备</span>
+          </div>
+          <div class="gate-new-state-pill"><span class="dot"></span>采集中</div>
+        </div>
+        <div class="gate-new-body">
+          <div class="gate-new-hero">
+            <div class="gate-new-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+              </svg>
+            </div>
+            <div class="gate-new-hero-text">
+              <strong>共享数据采集中</strong>
+              <span>行情 · 板块 · 资金 · 新闻 · 已扫 12/15 票</span>
+            </div>
+            <div class="gate-new-hero-stat">
+              <strong>1.2s</strong>
+              <small>已用时</small>
+            </div>
+          </div>
+          <div class="gate-new-track">
+            <div class="gate-new-step is-done"><div class="gate-new-step-bullet"><span>1</span></div><div class="gate-new-step-label">启动</div></div>
+            <div class="gate-new-step is-done"><div class="gate-new-step-bullet"><span>2</span></div><div class="gate-new-step-label">扫描</div></div>
+            <div class="gate-new-step is-active"><div class="gate-new-step-bullet"><span>3</span></div><div class="gate-new-step-label">共享</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>4</span></div><div class="gate-new-step-label">逐票</div></div>
+            <div class="gate-new-step"><div class="gate-new-step-bullet"><span>5</span></div><div class="gate-new-step-label">完成</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ready compact -->
+  <div class="mock-label state-ok" style="margin-top: 24px;">ready · 自动 collapse 到 compact 模式（节省屏幕空间）</div>
+  <div class="gate-new" data-state="ready">
+    <div class="gate-new-head">
+      <div class="gate-new-head-left">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--green)">
+          <path d="M20 6 9 17l-5-5"/>
+        </svg>
+        <span class="gate-new-eyebrow">数据准备</span>
+      </div>
+      <div class="gate-new-state-pill"><span class="dot"></span>数据已就绪</div>
+    </div>
+    <div class="gate-new-body" style="padding-top: 12px; padding-bottom: 12px;">
+      <div class="gate-new-compact">
+        <div class="gate-new-compact-meta">
+          <span><strong>2026-08-02</strong>交易日</span>
+          <span><strong>5</strong>板块</span>
+          <span><strong>15</strong>票</span>
+          <span><strong>1.2s</strong>采集</span>
+          <span><strong>2/2</strong>新闻源</span>
+        </div>
+        <button class="gate-new-btn-ghost">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/></svg>
+          重新采集
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ Section 3: 账户 ═══ -->
+  <h2><span class="eyebrow">03 · 账户 tab</span>3 个处理方案</h2>
+  <p class="section-note">当前 4 张纸面交易卡（现金/持仓/委托/盈亏），背后的 account/ + paper_broker.py + execution/matcher.py 都不接实盘，纯死代码。建议直接拆掉，或者把它改成"对照模拟" — 让用户填自己的真实持仓，跑一遍"如果当初听了 钱盾 的信号会怎样"，这是真正有用的功能。</p>
+
+  <div class="grid-4">
+    <div class="acct-card">
+      <span class="verdict bad">A · 拆</span>
+      <h3>直接删</h3>
+      <p>整个 tab + 4 个 endpoint + account/ + paper_broker.py + matcher.py 全删。</p>
+      <ul>
+        <li>-9 个文件</li>
+        <li>-1200 行</li>
+        <li>-4 个 API 端点</li>
+        <li>用户不会误以为这是"实盘"</li>
+      </ul>
+      <p class="impact">影响：<strong>无回归风险</strong>，因为没人能真用纸面账户交易。CHANGELOG 标记 removed。</p>
+    </div>
+
+    <div class="acct-card">
+      <span class="verdict good">B · 重做 ★</span>
+      <h3>对照模拟器</h3>
+      <p>改造成「如果当时听了 钱盾」回放工具：填真实持仓 + 起始日，跑历史推荐，对比收益曲线。</p>
+      <ul>
+        <li>+历史信号读取（已有）</li>
+        <li>+净值曲线计算</li>
+        <li>+基准对比（沪深300）</li>
+        <li>+信号 vs 实际 偏差</li>
+      </ul>
+      <p class="impact">新增 <strong>~600 行</strong>，复用 <code>backtest/</code>。对研究用户真正有用。</p>
+    </div>
+
+    <div class="acct-card">
+      <span class="verdict warn">C · 留</span>
+      <h3>瘦身保留</h3>
+      <p>只留「最近 N 次圆桌建议的模拟成交记录」，强调是模拟，不让用户误以为能下单。</p>
+      <ul>
+        <li>删 4 个 endpoint</li>
+        <li>留 1 个「建议记录」端点</li>
+        <li>tab 改名"建议记录"</li>
+        <li>保留 account/ 模块</li>
+      </ul>
+      <p class="impact">代码 <strong>-400 行</strong>，但仍带"账户"心理暗示；不推荐。</p>
+    </div>
+
+    <div class="acct-card">
+      <span class="verdict bad">D · 不动</span>
+      <h3>现状</h3>
+      <p>保留 4 张纸面卡，明确标"研究辅助 · 不接实盘"。</p>
+      <ul>
+        <li>改动最小</li>
+        <li>但用户每次都问"这个能下单吗"</li>
+        <li>每次都要解释"不能"</li>
+      </ul>
+      <p class="impact">浪费了 9 个文件，<strong>不推荐</strong>。</p>
+    </div>
+  </div>
+
+  <p class="section-note" style="margin-top: 16px;">
+    <strong>我的建议是 A（删）或 B（重做）</strong>。A 最简单且诚实；B 是把死代码变成真功能（对研究用户有直接价值），但需要 1-2 天工期。你说"或者你想一个让这个功能真正有用的办法"，B 就是这个办法。
+  </p>
+
+  <div class="footer">
+    docs/designs/gate-redesign-v2.html · 2026-08-02 · 待你确认
+  </div>
+</div>
+</body>
+</html>

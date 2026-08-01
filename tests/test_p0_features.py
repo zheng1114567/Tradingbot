@@ -3,7 +3,6 @@
 Covers:
   P0-1   disclaimer badge in topbar + verdict footer disclaimer
   P0-2   costCalculator summary + daily cost pill + verdict footer cost line
-  P0-3   startup banner warns about ATA_WEB_AUTH_TOKEN when missing
   QW-1   API key sessionStorage keys (前端) + 密码/可见切换
   QW-2   Live arm sessionStorage key
   QW-3   ¥ 标签在 4 个 quick chip 上
@@ -107,32 +106,8 @@ def test_p0_2_verdict_footer_cost_line_uses_cost_summary():
 
 
 # ─────────────────────────────────────────────────────────────────────
-# P0-3: Multi-tenant banner
+# (P0-3 多租户 banner 已在 v7 删除 — 开源项目不再要求 ATA_WEB_AUTH_TOKEN)
 # ─────────────────────────────────────────────────────────────────────
-
-
-def test_p0_3_startup_banner_when_token_missing(caplog):
-    """main / console 启动时, 未设 ATA_WEB_AUTH_TOKEN → 打 WARNING 日志."""
-    import logging
-
-    # 触发 banner: 直接调用 _print_tenant_banner (console 加载时已经调用过)
-    from advanced_trading_agent.web.console import _print_tenant_banner
-
-    with caplog.at_level(logging.WARNING, logger="advanced_trading_agent.web.console"):
-        _print_tenant_banner()
-    msgs = [r.message for r in caplog.records]
-    assert any("ATA_WEB_AUTH_TOKEN" in m for m in msgs), (
-        f"missing token warning: {msgs}"
-    )
-
-
-def test_p0_3_readme_has_warning_section():
-    """README 顶部 ⚠️ 多租户 WARNING 段存在."""
-    from pathlib import Path
-
-    readme = (Path("README.md")).read_text(encoding="utf-8")
-    assert "多租户" in readme or "AUTH_TOKEN" in readme
-    assert "ATA_WEB_AUTH_TOKEN" in readme
 
 
 # ─────────────────────────────────────────────────────────────────────

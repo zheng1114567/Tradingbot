@@ -1,8 +1,8 @@
 # 钱盾 · 圆桌 · API 文档
 
-> 版本：v0.3.0 · 最后更新：2026-07-31
+> 版本：v0.4.0 · 最后更新：2026-08-02
 > 基础 URL：`http://127.0.0.1:8766`
-> 鉴权：除 `/healthz` `/readyz` `/docs` `/redoc` `/openapi.json` `/` 外，所有 `/api/*` 需 `Authorization: Bearer $ATA_WEB_AUTH_TOKEN`
+> 鉴权 (v7)：项目本身无内置 token 鉴权；生产环境必须用反向代理做 TLS + 鉴权。所有 `/api/*` 在 loopback 上直接可访问。
 
 ## 响应格式
 
@@ -182,17 +182,15 @@ curl -X POST \
 
 ## 鉴权
 
-**Header**：
-- `Authorization: Bearer <ATA_WEB_AUTH_TOKEN>`
-- 或 `X-ATA-Web-Auth-Token: <ATA_WEB_AUTH_TOKEN>`
-- 或 cookie `ata_web_auth_token=<ATA_WEB_AUTH_TOKEN>`
+v7 起项目无内置 token 鉴权。生产环境部署请用反向代理：
 
-**未配置 token 时**：
-- loopback 访问（127.0.0.1 / localhost / ::1）→ 直接放行
-- 远程访问 → 返回 `E_AUTH_INVALID` (HTTP 403)
+- nginx / Caddy / cloud LB 在外层做 TLS 终止
+- 代理层加 Basic Auth / OIDC / mTLS（任选）
+- 默认绑定 `127.0.0.1`，对外必须经过代理
 
-**配置错误 token 时**：
-- 所有 `/api/*` 访问都需 valid token，否则 `E_AUTH_MISSING` (HTTP 401)
+**已配置反向代理时**：
+- 代理层负责拦截 / 重定向未授权请求
+- web console 本身无鉴权逻辑，直接接受代理放行的请求
 
 ## 限流（细节）
 
@@ -224,8 +222,7 @@ curl -X POST \
 ## 启动
 
 ```bash
-# 设置必填 env
-export ATA_WEB_AUTH_TOKEN="$(openssl rand -hex 32)"
+# 设置 LLM api_key (v7 删除了 ATA_WEB_AUTH_TOKEN)
 export DASHSCOPE_API_KEY="..."  # 或 DEEPSEEK_API_KEY / OPENAI_API_KEY
 
 # 起服务

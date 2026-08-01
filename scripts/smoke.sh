@@ -17,11 +17,10 @@ fi
 # ── 参数 ──
 HOST="${ATA_WEB_HOST:-127.0.0.1}"
 PORT="${ATA_WEB_PORT:-8767}"
-TOKEN="${ATA_WEB_AUTH_TOKEN:-}"
 BASE_URL="http://${HOST}:${PORT}"
 TIMEOUT="${SMOKE_TIMEOUT:-30}"
 STARTUP_WAIT="${SMOKE_STARTUP_WAIT:-5}"
-export ATA_WEB_AUTH_TOKEN="${TOKEN:-smoke-token-$(date +%s)}"
+# v7: ATA_WEB_AUTH_TOKEN 已删除 (开源项目不要求)
 
 # ── 烟测运行目录：不要依赖用户 home 目录可写 ──
 SMOKE_DIR="${ATA_SMOKE_DIR:-data/smoke}"
@@ -107,27 +106,15 @@ else
   fail "/readyz not ready"
 fi
 
-# ── 4. /api/v1/system/metrics (auth) ──
+# ── 4. /api/v1/system/metrics (无 auth, v7 开放) ──
 info "Test: /api/v1/system/metrics"
-if curl -sf --max-time "$TIMEOUT" -H "Authorization: Bearer $ATA_WEB_AUTH_TOKEN" \
-    -H "X-ATA-Web-Auth-Token: $ATA_WEB_AUTH_TOKEN" \
-    "$BASE_URL/api/v1/system/metrics" | grep -q "process_start_time_seconds"; then
+if curl -sf --max-time "$TIMEOUT" "$BASE_URL/api/v1/system/metrics" | grep -q "process_start_time_seconds"; then
   pass "/api/v1/system/metrics returns Prometheus format"
 else
   fail "/api/v1/system/metrics format wrong"
 fi
 
-# ── 5. 鉴权拒绝 (无 token) ──
-info "Test: auth required"
-AUTH_STATUS="$(curl -s --max-time "$TIMEOUT" -o /dev/null -w '%{http_code}' \
-    "$BASE_URL/api/v1/system/status" || true)"
-if echo "$AUTH_STATUS" | grep -qE "401|403"; then
-  pass "auth required (no token → $AUTH_STATUS)"
-else
-  fail "auth not enforced (got $AUTH_STATUS, expected 401/403)"
-fi
-
-# ── 6. / 主页 ──
+# ── 5. / 主页 ──
 info "Test: /"
 if curl -sf --max-time "$TIMEOUT" "$BASE_URL/" | grep -q "钱盾"; then
   pass "/ returns HTML"
@@ -135,14 +122,14 @@ else
   fail "/ failed"
 fi
 
-# ── 7. OpenAPI (可选) ──
+# ── 6. OpenAPI (可选) ──
 if curl -sf --max-time "$TIMEOUT" "$BASE_URL/openapi.json" > /dev/null 2>&1; then
   pass "/openapi.json available"
 else
   info "/openapi.json not available (Layer 1-E 还没启 OpenAPI)"
 fi
 
-# ── 8. Round 2 四场景（deterministic, no LLM/network） ──
+# ── 7. Round 2 四场景（deterministic, no LLM/network） ──
 info "Test: Round 2 decision scenarios"
 if "$PYTHON" - <<'PY'
 from advanced_trading_agent.roundtable.contradiction_detector import ContradictionDetector

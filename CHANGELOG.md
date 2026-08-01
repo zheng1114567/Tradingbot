@@ -6,6 +6,75 @@
 ## [Unreleased]
 
 ### Added
+- **feat(simulator): 对照模拟器 (counterfactual) 替换旧纸面账户**（option B: 「当时跟着钱盾会怎样」回放）
+  - 新增 `src/advanced_trading_agent/simulator/counterfactual.py`：读 `memory_agent.py` JSONL 历史决策 + 拉 `get_daily` 真实历史价，模拟"实际持仓 (不动)" vs "跟着钱盾 signal (RECOMMEND→买 / REJECT→清仓 / WATCH+NEUTRAL→不动)" 两条 P&L 曲线
+  - 钱盾 signal 规则：`RECOMMEND` + 当前持仓为 0 + 现金充足 → 买入 `unit_shares` (默认 100)；`REJECT` → 按 close 全部卖出；`WATCH/NEUTRAL` → 不动
+  - 输入：用户实际持仓快照 (ticker / shares / cost_basis) + 起始日 + 结束日
+  - 输出：日期序列 + 两条 P&L 曲线 + summary (actual_final / qiandun_final / outperformance / outperformance_pct) + 钱盾调整动作明细
+  - 端点：`POST /api/v1/simulator/counterfactual` (body: `{holdings, start_date, end_date, unit_shares?}`)
+  - Web tab: 旧的"账户 / 纸面账户概览" tab 整体替换为"复盘 / 对照" — 左侧表单 (实际持仓 JSON + 起始/结束日 + 每次买入) + 右侧结果 (SVG 折线图 + 调整动作列表 + summary 数字)
+  - SVG 折线图自绘 (不引入 CDN 依赖)：两线条 (蓝=实际 / brand=钱盾) + 透明面积底色 + 网格 + 买/卖动作 marker
+  - CSS 用现有 `--blue` / `--brand` / `--green` / `--red` 变量，亮/暗主题自适应
+  - 新增 `tests/test_simulator_counterfactual.py` (18 个测试：日期生成 / 各种 signal 规则 / 多持仓聚合 / 边界条件 / 真实数据回放)
+
+- **feat(web): 数据准备 gate v3 — hero + vendor 表 + 重试数据源按钮**（P0: 数据源总是一次性拉不完 → 加可视化降级信号 + UI 手动重试兜底）
+  - 4 状态：`checking` / `not_ready` / `degraded` (NEW) / `fetching` / `ready`；`degraded` 表示部分数据缺失但仍可开会（用户主动选择重试或忽略）
+  - hero block：左侧 36px 圆形图标（与状态色联动）+ 主标题 + 副标（mono font 详细状态）+ 右上统计 (`X行` / `缓存命中` / `5/15 失败` 等)
+  - vendor 状态表：4 列等宽（local_cache / akshare / eastmoney / mootdx），每列圆点 + 名称 + 右侧 meta（命中数 / 失败数 / 重试次数），从 health 端 `probes[].route_trace` 汇总推断
+  - 失败票 pills：degraded 状态显示，最多 12 个，超出 +N
+  - 「重试数据源」按钮 (amber 配色 + 数量 badge) 在 degraded / not_ready 状态显示，调用同一 `startDataGateFetch()` 重新发起 SSE
+  - ready 状态收成单行：日期 / 板块 / 资金 / 新闻 汇总 + 「重新采集」ghost 按钮
+  - `vendor_router.route_to_vendor` 加 `_is_transient_error()` 检测 + 同 vendor retry with backoff (`ATA_VENDOR_RETRY_MAX=3`, `ATA_VENDOR_RETRY_BACKOFF="0.5,1.0,2.0"`)；覆盖 `ConnectionError` / `TimeoutError` / `RemoteDisconnected` / `BadStatusLine` / `requests.exceptions.ChunkedEncodingError` / `urllib3.*` 错误类
+  - `vendor_router._record_route_attempt` 加 `attempts` 字段，便于 UI / 日志 / 排查
+
+### Fixed
+- vendor_router None / 空 list 返回被误分类为 fail → 修复为 no_data 并返回 NO_DATA 哨兵
+- vendor_router `test_all_vendors_fail_fatal` 在限流场景下被错误归类为 NO_DATA → 修复优先级 `last_no_data` 与 `first_error` 冲突时的最终返回
+
+### Changed
+- `setDataGateState(state, label, summary, opts)` 新增第 4 参数 `opts.hero = {title, stat, statLabel}`；degraded 状态时 `dataReady` body attr 仍为 `true`（允许 round 启动；用户可手动重试缺失部分）
+- `gateBlocksSend()` 增加 degraded 不阻断
+- IIFE 顶部声明 `dataGateState` / `dataGateFetchCtrl` / `dataGateFetchTimer` / `dataGateFetchStartedAt` / `dataGateFailedTickers` / `dataGateVendorStatus` / `dataGateLastFailedVendor`，修复 TDZ 报错
+
+### Tests
+- `test_vendor_router.py` 18 全过（含新修的 `test_none_return_treated_as_no_data` + 老的 `test_all_vendors_fail_fatal` / `test_fallback_on_rate_limit` / `test_fallback_on_not_configured`）
+- `test_simulator_counterfactual.py` 18 全过（日期生成 + signal 规则 + 多持仓 + 边界 + 真实回放）
+- 单测 780 通过（vendor_router 18/18 + simulator 18/18 + 之前 744/744），ruff check 0 errors
+- 手动烟测: 启动 web → 圆桌 tab → 看到 v3 gate "数据已就绪"（local_cache 6 命中，akshare/eastmoney/mootdx 未触发 — 因为 local_cache 已命中 chain 停止）
+- 手动烟测: 启动 web → 账户 tab → 看到"复盘 / 对照"表单 → 填示例 → 跑对照 → 看到 SVG 曲线 + summary (本机 local_cache 只 1 天历史数据，曲线是平的; 接入多日历史数据后会有真实起伏)
+
+### Notes
+- server-side retry 是核心修复, UI 重试是兜底: 80% 的 akshare Connection aborted 由 `route_to_vendor` 同 vendor 重试 3 次自动恢复, 不再 fall through 到 mootdx
+- vendor 表当前只展示 health 端点返回的 route_trace 里的 vendor（local_cache / akshare / eastmoney / mootdx 等）；SSE 采集过程中的 `ticker_end` 事件携带 `vendor`/`status` 时也会实时更新
+- ready 状态下 `data-gate-field` (交易日/TopN) 隐藏, 让 ghost 按钮占主位; 避免视觉冗余
+
+### Removed (开源重构)
+- **chore(open-source): 删除 ATA_WEB_AUTH_TOKEN 鉴权系统**（15+ 文件, 19 个测试）
+  - 删除 `web/security.py` 里 `is_auth_required` / `extract_bearer_token` / `verify_auth_token` 等鉴权函数（保留 `RateLimiter` / `client_ip_from_headers`）
+  - `web/console.py` 删除 `_request_auth_token` / `_auth_failure` / `_print_tenant_banner` 等单租户相关代码
+  - 删除 `tests/test_console_auth.py`（19 个测试）
+  - 清理 `.env.example` / `docker-compose.yml` / `.github/workflows/smoke.yml` / `scripts/smoke.{ps1,sh}` / `scripts/preflight_check.py` / `run-web*.ps1` / `tests/test_api_v1.py` / `tests/test_health_metrics.py` / `tests/test_web_ui.py` / `tests/test_console_web.py` / `tests/test_p0_features.py` / `tests/test_preflight_check.py` / `tests/conftest.py` / `README.md` / `docs/LAUNCH.md` / `docs/API.md` / `AGENTS.md` / `harness/AGENT_CONTEXT.md` / `docs/research/launch-readiness-2026-07-31.md` 里的 ATA_WEB_AUTH_TOKEN 引用
+  - 鉴权语义：开源项目 → 通过反向代理做访问控制（nginx/caddy 等），web console 自身不再做 token 鉴权
+  - 所有保留的代码里 ATA_WEB_AUTH_TOKEN 字样仅为注释（解释删除原因），实际代码不再引用
+
+- **feat(web): 数据准备 gate (v6: 先取数, 再开会)**（用户反馈 P0，圆桌前置条件硬隔离）
+
+### Fixed
+- 圆桌 UI: 4+ 席位 + `table-core` + user 卡片挤在 320px 高的 `roundtable-map` 里、彼此覆盖；通过 seat 文字截断 + 隔离 stacking context 修复
+
+### Changed
+- `bindTradeDateInput` 在 `change` 事件时也同步 `dataGateDate` 并 `checkDataGate()`，让 gate 与"路线判定"的交易日是同一事实源
+- 数据 tab 扫描结束事件 hook: 自动刷新 gate（跨 tab 状态同步）
+
+### Tests
+- 单测 781 通过, ruff check 0 errors
+- 手动烟测: 启动 web → 圆桌 tab → 看到 gate 卡片"数据已就绪"（local_cache 命中）→ 改交易日 → gate 重新检查
+
+### Notes
+- 8s 超时是 health 端可能阻塞的兜底，正常 cache_only 路径 < 200ms
+- 没改 `hard_risk.py` / `data_agent/` 任何文件（只读 health + scan stream）
+- 没动 LangGraph state schema (满足 §3.5)
+
 - **feat(decision): SystemDecision 加 NEUTRAL 枚举（数据不足语义）**（P0 prefactor，issue 0001，ADR-0011 + ADR-0008 v2 V3 规则 18-20 + ADR-0009 v2 决策 6）
   - `DecisionType` 加 `NEUTRAL` 枚举值（rank=2，RECOMMEND=3, WATCH=1, REJECT=0；NEUTRAL 在 WATCH 之上给用户更强的"不要交易"提示）
   - `SystemDecision` 字段加 `neutral_sources: list[str]` + `data_dimensions_degraded: list[str]`（`default_factory=list` 隔离，跨实例不共享）

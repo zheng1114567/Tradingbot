@@ -1,4 +1,4 @@
-"""Web console security helpers — auth verification + per-IP rate limit.
+"""Web console security helpers — per-IP rate limit + client IP resolution.
 
 Extracted from ``web.console`` to keep that file focused on streaming and
 routing. The helpers here are deliberately dependency-free (no FastAPI
@@ -6,16 +6,18 @@ imports) so they can be unit-tested without spinning up an app.
 
 Design notes
 ------------
-* Token verification is permissive in dev: when ``ATA_WEB_AUTH_TOKEN`` is
-  unset, all requests pass through. The README warns that production
-  deployments MUST set the token; we surface a warning at startup.
+* Open-source project: no auth token. Listeners are expected to sit behind
+  a reverse proxy (nginx / Caddy / cloud LB) that handles authentication
+  and TLS. The web console itself is unauthenticated and binds to the
+  loopback interface by convention; expose via the proxy if remote access
+  is needed.
 * Rate limiting uses a per-IP fixed-window counter, not a true sliding
   window. It is intentionally lightweight (in-memory ``dict``) — for a
   real multi-replica deployment swap in Redis. The limit applies to the
   expensive endpoints only (``/api/rt`` and ``/api/rt/audit``) so cheap
   reads stay uncapped.
 * Every rejection emits a structured error so the front-end can render a
-  useful message rather than a bare 429/401.
+  useful message rather than a bare 429.
 """
 
 from __future__ import annotations
@@ -26,50 +28,6 @@ import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Any
-
-
-# ----- Auth token verification --------------------------------------------
-
-
-def is_auth_required() -> bool:
-    """Return True when an ``ATA_WEB_AUTH_TOKEN`` is configured."""
-    return bool(os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip())
-
-
-def extract_bearer_token(authorization_header: str | None) -> str:
-    """Pull the token out of an ``Authorization: Bearer <token>`` header.
-
-    Returns an empty string when the header is missing, malformed, or
-    does not start with the ``Bearer`` scheme. We intentionally accept
-    case-insensitive scheme names (RFC 7235) but not query-string tokens
-    — those leak into access logs.
-    """
-    if not authorization_header:
-        return ""
-    parts = authorization_header.strip().split(None, 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        return ""
-    return parts[1].strip()
-
-
-def verify_auth_token(authorization_header: str | None) -> tuple[bool, str]:
-    """Verify the inbound token against the configured env var.
-
-    Returns ``(ok, reason)`` where ``reason`` is one of:
-    ``"auth_disabled"`` (no token configured → pass), ``"ok"``,
-    ``"missing"``, ``"invalid"``.
-    """
-    configured = os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip()
-    if not configured:
-        # Dev mode: token is optional. README documents the production
-        # requirement; the console emits a startup warning already.
-        return True, "auth_disabled"
-    provided = extract_bearer_token(authorization_header)
-    if not provided:
-        return False, "missing"
-    if provided != configured:
-        return False, "invalid"
-    return True, "ok"
 
 
 # ----- Per-IP rate limit --------------------------------------------------

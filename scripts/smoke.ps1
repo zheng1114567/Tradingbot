@@ -3,8 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 # ── 参数 ──
-$AuthToken = if ($env:ATA_WEB_AUTH_TOKEN) { $env:ATA_WEB_AUTH_TOKEN } else { "smoke-token-$((Get-Date).Ticks)" }
-$env:ATA_WEB_AUTH_TOKEN = $AuthToken
+# v7: ATA_WEB_AUTH_TOKEN 已删除 (开源项目无 token)
 $WebHost = if ($env:ATA_WEB_HOST) { $env:ATA_WEB_HOST } else { '127.0.0.1' }
 $Port = if ($env:ATA_WEB_PORT) { $env:ATA_WEB_PORT } else { '8767' }
 $BaseUrl = "http://${WebHost}:${Port}"
@@ -82,8 +81,8 @@ try {
     $tests = @(
         @{ Name = '/healthz'; Path = '/healthz'; Auth = $false; ExpectStatus = 200 },
         @{ Name = '/readyz'; Path = '/readyz'; Auth = $false; Expect = '"ok"\s*:\s*true' },
-        @{ Name = '/api/v1/system/metrics'; Path = '/api/v1/system/metrics'; Auth = $true; Expect = 'process_start_time_seconds' },
-        @{ Name = '/api/v1/system/status (no auth)'; Path = '/api/v1/system/status'; Auth = $false; Expect = '401|403' },
+        @{ Name = '/api/v1/system/metrics'; Path = '/api/v1/system/metrics'; Auth = $false; Expect = 'process_start_time_seconds' },
+        @{ Name = '/api/v1/system/status'; Path = '/api/v1/system/status'; Auth = $false; ExpectStatus = 200 },
         @{ Name = '/'; Path = $rootPath; Auth = $false; Expect = '钱盾' }
     )
 
@@ -92,10 +91,6 @@ try {
     foreach ($t in $tests) {
         Write-Host "→ Test: $($t.Name)" -ForegroundColor Yellow
         $headers = @{}
-        if ($t.Auth) {
-            $headers['Authorization'] = "Bearer $AuthToken"
-            $headers['X-ATA-Web-Auth-Token'] = $AuthToken
-        }
         try {
             $resp = Invoke-WebRequest -Uri "$BaseUrl$($t.Path)" -Headers $headers -UseBasicParsing -TimeoutSec 30
             $body = $resp.Content

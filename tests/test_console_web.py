@@ -992,12 +992,10 @@ def test_data_audit_endpoint_streams_sse_text(monkeypatch):
     )
     monkeypatch.setattr(console, "_scan_market_hotspots", fake_scan_market_hotspots)
 
-    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
     client = TestClient(
         app,
         headers={
             "Origin": "http://testserver",
-            "Authorization": "Bearer test-token",
         },
     )
     endpoint = "/api/v1/roundtable/audit"
@@ -1190,12 +1188,10 @@ def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
 
     monkeypatch.setattr(console, "run_roundtable", fake_run_roundtable)
 
-    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
     client = TestClient(
         app,
         headers={
             "Origin": "http://testserver",
-            "Authorization": "Bearer test-token",
         },
     )
     endpoint = "/api/v1/roundtable/run"
@@ -1390,12 +1386,10 @@ def test_market_hotspot_yields_agent_speaking_sse(monkeypatch):
 def test_console_security_defaults_and_removed_destructive_routes_continued(
     monkeypatch,
 ):
-    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
     client = TestClient(
         app,
         headers={
             "Origin": "http://testserver",
-            "Authorization": "Bearer test-token",
         },
     )
 
@@ -1406,7 +1400,6 @@ def test_console_security_defaults_and_removed_destructive_routes_continued(
 
 
 def test_csrf_allows_same_origin_with_port_and_rejects_cross_origin(monkeypatch):
-    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
     client = TestClient(app)
 
     same_origin = client.post(
@@ -1415,7 +1408,6 @@ def test_csrf_allows_same_origin_with_port_and_rejects_cross_origin(monkeypatch)
         headers={
             "Host": "testserver:8000",
             "Origin": "http://testserver:8000",
-            "Authorization": "Bearer test-token",
         },
     )
     cross_origin = client.post(
@@ -1424,7 +1416,6 @@ def test_csrf_allows_same_origin_with_port_and_rejects_cross_origin(monkeypatch)
         headers={
             "Host": "testserver:8000",
             "Origin": "http://evil.example",
-            "Authorization": "Bearer test-token",
         },
     )
 
@@ -1581,12 +1572,10 @@ def conversation_client(monkeypatch):
     permissive on the loopback test host) and a private memory.jsonl so we
     don't perturb other tests.
     """
-    monkeypatch.setenv("ATA_WEB_AUTH_TOKEN", "test-token")
     return TestClient(
         app,
         headers={
             "Origin": "http://testserver",
-            "Authorization": "Bearer test-token",
         },
     )
 

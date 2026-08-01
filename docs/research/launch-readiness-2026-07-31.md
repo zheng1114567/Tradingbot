@@ -14,7 +14,7 @@
 | **测试覆盖** | 50+ 测试文件，CI 跑 ruff + pytest | ⚠️ 缺 e2e 烟测 / 缺并发压测 |
 | **可观测性** | 业务 logging 充足 | ❌ 无 metrics / 无 trace / 无 SLO |
 | **生产部署** | 仅有 `python -m ...` 启动方式 | ❌ 无 Dockerfile / 无 systemd / 无 healthz 分级 |
-| **多租户 / 安全** | `ATA_WEB_AUTH_TOKEN` + rate limit + CSP | ⚠️ 单租户，无用户体系、无 RBAC |
+| **多租户 / 安全** | ~~`ATA_WEB_AUTH_TOKEN` + rate limit + CSP~~ (v7 删) | ⚠️ 单租户，无用户体系、无 RBAC (v7: 改用反代做访问控制) |
 | **UI/UX** | 单页 200 行 base.html 撑全部 | ⚠️ 功能混在一起，加载慢、无移动适配 |
 | **API 设计** | FastAPI 16 端点，命名不统一 | ⚠️ 缺版本号 / 缺 OpenAPI / 缺 idempotency |
 | **Agent prompt** | 每个 Agent 一行 react_prompt | ❌ 无 few-shot / 无失败模式 / 无拒绝词表 |
@@ -397,7 +397,7 @@ class AgentSkillSpec:
 - 不要混用单复数
 
 ## 2. 鉴权
-- 默认走 _auth_failure（ATA_WEB_AUTH_TOKEN）
+- v7 起无内置 token 鉴权 (ATA_WEB_AUTH_TOKEN 已删); 生产环境用反代 (nginx / Caddy) 做访问控制
 - public 端点要在 harness/contracts/api_design_checklist.md 登记
 
 ## 3. 限流

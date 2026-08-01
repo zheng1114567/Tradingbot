@@ -21,7 +21,6 @@ with the front-end ``console.js`` consumer.
 from __future__ import annotations
 
 import asyncio
-import hmac
 import json
 import logging
 import os
@@ -168,7 +167,10 @@ def _is_loopback_request(request: Request) -> bool:
     """基于 socket peer 判断本机访问, 不受 Host 头欺骗。
 
     修复 Phase 0.4: 旧实现读 Host 头, 攻击者 curl 加 ``Host: localhost`` 即可
-    绕过所有 IP 限制 / 鉴权。改用 ``request.client.host`` 是 transport 层真实对端。
+    绕过所有 IP 限制。改用 ``request.client.host`` 是 transport 层真实对端。
+
+    v7: 该函数仅用于诊断, 不再参与鉴权 (ATA_WEB_AUTH_TOKEN 已删, 开源代码
+    不考虑单租户 token; 实际部署请走反向代理做访问控制)。
     """
     if not request.client or not request.client.host:
         return False
@@ -183,38 +185,6 @@ def _is_same_origin(request: Request) -> bool:
     return (
         bool(parsed.scheme and parsed.netloc)
         and parsed.netloc.lower() == request.headers.get("host", "").lower()
-    )
-
-
-def _request_auth_token(request: Request) -> str:
-    auth = request.headers.get("authorization", "")
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return (
-        request.headers.get("X-ATA-Web-Auth-Token")
-        or request.cookies.get("ata_web_auth_token")
-        or ""
-    )
-
-
-def _auth_failure(request: Request) -> JSONResponse | None:
-    if not request.url.path.startswith("/api/"):
-        return None
-    configured = os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip()
-    if configured:
-        # 修复 Phase 0.4: 用 hmac.compare_digest 防止时序攻击
-        if hmac.compare_digest(
-            _request_auth_token(request).encode("utf-8"), configured.encode("utf-8")
-        ):
-            return None
-        return JSONResponse(
-            status_code=401, content={"detail": "missing or invalid ATA_WEB_AUTH_TOKEN"}
-        )
-    if _is_loopback_request(request):
-        return None
-    return JSONResponse(
-        status_code=403,
-        content={"detail": "ATA_WEB_AUTH_TOKEN is required for non-local API access"},
     )
 
 
@@ -240,9 +210,6 @@ async def _security_middleware(request: Request, call_next):
         request.headers.get("X-Request-ID") or uuid.uuid4().hex
     )
     request.state.request_id = request_id
-    auth_response = _auth_failure(request)
-    if auth_response is not None:
-        return _with_request_id(_with_security_headers(auth_response), request_id)
     if request.method.upper() in _UNSAFE_METHODS and not _is_same_origin(request):
         return _with_request_id(
             _with_security_headers(
@@ -2214,36 +2181,6 @@ def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
 
 
 # ═══════════════════════════════════════════════════════════════
-#  Tenant banner (P0-3)
-# ═══════════════════════════════════════════════════════════════
-
-
-def _print_tenant_banner() -> None:
-    """Emit a startup banner warning when the auth token is missing.
-
-    修复 Phase 0.4: 当 ``ATA_ENV=production`` 且 ``ATA_WEB_AUTH_TOKEN`` 未设置时
-    启动失败（fail-closed），不再仅打印 WARNING。
-    """
-    import os as _os
-
-    has_token = bool(_os.environ.get("ATA_WEB_AUTH_TOKEN", "").strip())
-    env = _os.environ.get("ATA_ENV", "development").lower()
-    if env == "production" and not has_token:
-        logger.error(
-            "FATAL: ATA_ENV=production requires ATA_WEB_AUTH_TOKEN. Refusing to start."
-        )
-        raise SystemExit(1)
-    if not has_token:
-        logger.warning(
-            "ATA_WEB_AUTH_TOKEN 未设置 — web console 仅适合本机开发访问, "
-            "生产环境必须显式设置该 token 并通过请求头或 cookie 传入。"
-        )
-
-
-_print_tenant_banner()
-
-
-# ═══════════════════════════════════════════════════════════════
 #  HTTP endpoints
 # ═══════════════════════════════════════════════════════════════
 
@@ -2952,6 +2889,71 @@ async def api_memory_conversations():
     from ..agents.memory_agent import MemoryStore
 
     return JSONResponse(content={"items": MemoryStore().list_conversations()})
+
+
+# ═══════════════════════════════════════════════════════════════
+#  对照模拟器 (counterfactual simulator) — 「当时跟着钱盾会怎样」
+#  替代旧的 paper account 概念: 用 memory JSONL 历史 signal + 实际持仓
+#  跑回放, 算"跟着钱盾 vs 不跟"的 P&L 差异
+# ═══════════════════════════════════════════════════════════════
+
+
+@app.post("/api/v1/simulator/counterfactual")
+async def api_simulator_counterfactual(request: Request):
+    """运行对照模拟.
+
+    Body:
+        {
+            "holdings": [{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.5}, ...],
+            "start_date": "2026-07-01",
+            "end_date": "2026-07-31",
+            "unit_shares": 100   (optional, default 100)
+        }
+    """
+    from ..simulator.counterfactual import run_counterfactual
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error": "invalid_json", "message": "Body must be valid JSON."},
+        )
+
+    holdings = body.get("holdings") or []
+    start_date = str(body.get("start_date") or "").strip()
+    end_date = str(body.get("end_date") or "").strip()
+    unit_shares = int(body.get("unit_shares") or 100)
+
+    if not holdings or not start_date or not end_date:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "ok": False,
+                "error": "missing_params",
+                "message": "holdings / start_date / end_date 必填",
+            },
+        )
+    if start_date > end_date:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "ok": False,
+                "error": "invalid_date_range",
+                "message": "start_date 必须 <= end_date",
+            },
+        )
+
+    try:
+        result = run_counterfactual(holdings, start_date, end_date, unit_shares=unit_shares)
+    except Exception as exc:
+        logger.exception("counterfactual failed")
+        return JSONResponse(
+            status_code=500,
+            content={"ok": False, "error": "simulator_failed", "message": str(exc)},
+        )
+
+    return JSONResponse(content=result)
 
 
 # ═══════════════════════════════════════════════════════════════

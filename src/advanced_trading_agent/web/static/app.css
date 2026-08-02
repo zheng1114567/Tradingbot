@@ -2741,3 +2741,61 @@ a { color: inherit; text-decoration: none; }
 .cf-chart .cf-marker-buy { fill: var(--green); }
 .cf-chart .cf-marker-sell { fill: var(--red); }
 
+/* ═════════ v3.x: 清空记忆 confirm dialog + danger 按钮 ═════════ */
+.route-actions {
+  display: flex; align-items: center; gap: 8px;
+  margin-left: auto;
+}
+.data-gate-btn-danger {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 35%, transparent);
+  background: var(--red-soft);
+}
+.data-gate-btn-danger:hover {
+  background: color-mix(in srgb, var(--red) 18%, var(--bg-2));
+}
+.ghost-btn-danger {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 30%, transparent);
+}
+.ghost-btn-danger:hover {
+  background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 50%, transparent);
+  color: var(--red);
+}
+.confirm-overlay {
+  position: fixed; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(31, 24, 18, 0.55);
+  z-index: 9999;
+  backdrop-filter: blur(2px);
+}
+.confirm-overlay[hidden] { display: none; }
+.confirm-dialog {
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  padding: 22px 24px 18px;
+  max-width: 440px;
+  width: calc(100% - 32px);
+  box-shadow: 0 12px 40px -8px rgba(31, 24, 18, 0.25);
+  color: var(--ink-0);
+}
+.confirm-dialog h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--ink-0);
+}
+.confirm-dialog p {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-1);
+}
+.confirm-dialog p strong { color: var(--red); }
+.confirm-actions {
+  display: flex; gap: 8px; justify-content: flex-end;
+}
+

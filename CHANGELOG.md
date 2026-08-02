@@ -6,6 +6,22 @@
 ## [Unreleased]
 
 ### Added
+- **fix(web): gate ready 状态区分「今日 vs 交易日」+ 数据量单位「天」**（用户反馈 P0: 时间不符 / 数据量不符）
+  - 后端 `data/health` 在周末/节假日会 fallback 到最近交易日，但前端之前只显示 fallback 后的交易日，用户看不出"为啥是 7-31 不是 8-2"
+  - 现在 hero 标题 + 副标会显示：`数据已就绪 · 2026-07-31 (2026-08-02 无行情)` + `今日 2026-08-02 非交易日, 已 fallback 到 2026-07-31`
+  - 单位从「行」改「天」：`1 行` → `1 天`；`dailyRows > 1` 时 statLabel 改成「缓存命中」否则「1 天数据」
+
+- **feat(memory): 清空记忆功能**（用户反馈 P0: 没有手动清理入口 + 复盘和抽屉数据不一致）
+  - `MemoryStore.list_conversations()` v3.x: 聚合 `conversation` / `decision` / `decision_event` 三种 kind（之前只挑 conversation，导致抽屉 + 复盘 tab 永远显示"暂无历史"）
+  - 决策/事件类没 `conversation_id` 字段，兜底为 `decision::<date>::<ticker>`
+  - 新增 `MemoryStore.clear_all(kinds=None)` 方法：删全部或按 kind 删（`["decision", "decision_event"]` 保留 conversation）
+  - 新增 `DELETE /api/v1/memory/clear?kinds=...` 端点
+  - 复盘 tab 右上角加「清空记忆」按钮（红色 trash icon + 红色 ghost 风格）
+  - 抽屉「对话记忆」加同名按钮
+  - 二次确认 dialog：标题 + 描述 + 关键名加粗红 + 取消/确认（amber retry 风格）
+  - 确认后自动刷新抽屉 list + 复盘 tab body
+  - 新增 `tests/test_memory_agent_aggregations.py`（5 测试：decision/decision_event 聚合、mixed 模式、clear_all 三种）
+
 - **feat(simulator): 对照模拟器 (counterfactual) 替换旧纸面账户**（option B: 「当时跟着钱盾会怎样」回放）
   - 新增 `src/advanced_trading_agent/simulator/counterfactual.py`：读 `memory_agent.py` JSONL 历史决策 + 拉 `get_daily` 真实历史价，模拟"实际持仓 (不动)" vs "跟着钱盾 signal (RECOMMEND→买 / REJECT→清仓 / WATCH+NEUTRAL→不动)" 两条 P&L 曲线
   - 钱盾 signal 规则：`RECOMMEND` + 当前持仓为 0 + 现金充足 → 买入 `unit_shares` (默认 100)；`REJECT` → 按 close 全部卖出；`WATCH/NEUTRAL` → 不动
@@ -39,9 +55,11 @@
 ### Tests
 - `test_vendor_router.py` 18 全过（含新修的 `test_none_return_treated_as_no_data` + 老的 `test_all_vendors_fail_fatal` / `test_fallback_on_rate_limit` / `test_fallback_on_not_configured`）
 - `test_simulator_counterfactual.py` 18 全过（日期生成 + signal 规则 + 多持仓 + 边界 + 真实回放）
-- 单测 780 通过（vendor_router 18/18 + simulator 18/18 + 之前 744/744），ruff check 0 errors
-- 手动烟测: 启动 web → 圆桌 tab → 看到 v3 gate "数据已就绪"（local_cache 6 命中，akshare/eastmoney/mootdx 未触发 — 因为 local_cache 已命中 chain 停止）
-- 手动烟测: 启动 web → 账户 tab → 看到"复盘 / 对照"表单 → 填示例 → 跑对照 → 看到 SVG 曲线 + summary (本机 local_cache 只 1 天历史数据，曲线是平的; 接入多日历史数据后会有真实起伏)
+- `test_memory_agent_aggregations.py` 5 全过（decision 聚合 + mixed 模式 + clear_all 三种）
+- 单测 785 通过（vendor 18 + simulator 18 + memory 5 + 之前 744），ruff check 0 errors
+- 手动烟测: 启动 web → 圆桌 tab → 看到 v3 gate "数据已就绪"（今日 2026-08-02 非交易日 → fallback 到 2026-07-31, local_cache 6 命中, akshare/eastmoney/mootdx 未触发）
+- 手动烟测: 启动 web → 复盘 tab → 看到右上角"清空记忆"按钮 + 抽屉里同名按钮 → 点击 → 二次确认 dialog → 取消/确认（amber retry 风格）
+- 手动烟测: 启动 web → 账户 tab → 看到"复盘 / 对照"表单 → 填示例 → 跑对照 → 看到 SVG 曲线 + summary
 
 ### Notes
 - server-side retry 是核心修复, UI 重试是兜底: 80% 的 akshare Connection aborted 由 `route_to_vendor` 同 vendor 重试 3 次自动恢复, 不再 fall through 到 mootdx

@@ -1498,8 +1498,10 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "dataScope === 'sector_etf'" in template
     assert "progress-row" in template
     assert "新对话" in template
-    assert "清空记忆" not in template
-    assert "/api/memory/clear" not in template
+    # v3.x: 复盘 tab + 抽屉都有「清空记忆」按钮 + 二次确认 dialog
+    assert "清空记忆" in template
+    assert "/api/v1/memory/clear" in template
+    assert "clearMemoryConfirm" in template
     assert "conversation_id" in template
     assert "/api/v1/roundtable/preview" in template
     assert "/api/v1/roundtable/run" in template

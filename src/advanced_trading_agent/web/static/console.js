@@ -375,6 +375,62 @@
     return String(iso).slice(0, 16).replace('T', ' ');
   }
 
+  /* v3.x: 清空记忆 dialog ── */
+  function openClearMemoryDialog() {
+    const dlg = $('clearMemoryConfirm');
+    if (!dlg) return;
+    dlg.hidden = false;
+    // 焦点放到"确认"按钮 (需要按 Enter 直接执行, 故默认聚焦危险按钮; 用户可 Esc 取消)
+    const btn = $('clearMemoryConfirmBtn');
+    if (btn) setTimeout(() => btn.focus(), 50);
+  }
+  function closeClearMemoryDialog() {
+    const dlg = $('clearMemoryConfirm');
+    if (dlg) dlg.hidden = true;
+  }
+  async function confirmClearMemory() {
+    const btn = $('clearMemoryConfirmBtn');
+    const cancelBtn = $('clearMemoryCancelBtn');
+    if (btn) btn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+    try {
+      const r = await fetch('/api/v1/memory/clear', {
+        method: 'DELETE',
+        headers: apiHeaders({ Accept: 'application/json' }),
+      });
+      const env = await r.json();
+      const summary = unwrap(env) || {};
+      const removed = Number(summary.removed || 0);
+      closeClearMemoryDialog();
+      // 刷新抽屉 + 复盘 tab 视图
+      if (typeof loadConversations === 'function') {
+        try { await loadConversations(); } catch (_) { /* ignore */ }
+      }
+      // 复盘 tab body 也要刷新 — 直接触发
+      document.querySelectorAll('[data-endpoint]').forEach(async (el) => {
+        if (el.dataset.endpoint && el.dataset.endpoint.startsWith('/api/v1/memory/')) {
+          try {
+            const r2 = await fetch(el.dataset.endpoint, { headers: apiHeaders({ Accept: 'application/json' }) });
+            if (r2.ok) {
+              const payload = await r2.json();
+              const data = (payload && payload.ok && payload.data) ? payload.data : payload;
+              // 渲染器由 tabRenderers 决定
+              if (typeof tabRenderers === 'object' && tabRenderers[el.dataset.endpoint]) {
+                tabRenderers[el.dataset.endpoint](el, data);
+              }
+            }
+          } catch (_) { /* ignore */ }
+        }
+      });
+      showError(`已清空 ${removed} 条记忆`);
+    } catch (err) {
+      showError('清空失败: ' + (err?.message || err));
+    } finally {
+      if (btn) btn.disabled = false;
+      if (cancelBtn) cancelBtn.disabled = false;
+    }
+  }
+
   async function loadConversations() {
     const list = $('conversationList');
     if (!list) return;
@@ -591,6 +647,11 @@
   if (newConvConfirmBtn) {
     newConvConfirmBtn.addEventListener('click', newConversation);
   }
+  // v3.x: 清空记忆按钮 (复盘 tab + 抽屉 都绑同一个 handler)
+  $('clearMemoryBtn')?.addEventListener('click', () => openClearMemoryDialog());
+  $('clearMemoryDrawerBtn')?.addEventListener('click', () => openClearMemoryDialog());
+  $('clearMemoryCancelBtn')?.addEventListener('click', () => closeClearMemoryDialog());
+  $('clearMemoryConfirmBtn')?.addEventListener('click', () => confirmClearMemory());
   // 关闭抽屉后, ESC 也关闭
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
@@ -2448,11 +2509,21 @@
       }
       if (overall === 'ok' || overall === 'degraded') {
         const kind = overall === 'ok' ? '完整' : '部分';
-        // v3: degraded 状态 (v6 之前被合并到 ready, 现在拆开)
+        // v3.x: 区分用户请求日 (requested_date) vs 实际交易日 (trade_date)
+        // 后端在 weekend/holiday 会 fallback, 前端要显示这个差异避免用户迷惑
+        const req = payload.requested_date || payload.trade_date;
+        const eff = payload.trade_date || '-';
+        const isFallback = req && eff && req !== eff;
+        const dayLabel = dailyRows === 1 ? '1 天' : `${dailyRows} 天`;
+        const fallbackHint = isFallback
+          ? ` (今日 ${req} 非交易日, 已 fallback 到 ${eff})`
+          : '';
         if (overall === 'degraded') {
-          setDataGateState('degraded', `部分就绪 · ${kind}`, `交易日 ${payload.trade_date || '-'} · 日线 ${dailyRows} 行 · 新闻 ${newsOk}/${newsTotal} · 缓存部分命中, 仍可发起圆桌; 缺失部分可在「数据准备」区域重试。`, {
+          setDataGateState('degraded', `部分就绪 · ${kind}`, `交易日 ${eff}${fallbackHint} · 日线 ${dayLabel} · 新闻 ${newsOk}/${newsTotal} · 缓存部分命中, 仍可发起圆桌; 缺失部分可在「数据准备」区域重试。`, {
             hero: {
-              title: '部分就绪 · 部分数据缺失',
+              title: isFallback
+                ? `部分就绪 · ${eff} (${req} 无行情)`
+                : `部分就绪 · ${eff}`,
               stat: `${newsOk}/${newsTotal}`,
               statLabel: '新闻',
             },
@@ -2460,11 +2531,13 @@
           // degraded 没有具体失败票, 不显示 pills, 只显示重试按钮
           renderDataGateFailed([]);
         } else {
-          setDataGateState('ready', `数据已就绪 · ${kind}`, `交易日 ${payload.trade_date || '-'} · 日线 ${dailyRows} 行 · 新闻 ${newsOk}/${newsTotal} · 缓存命中, 可直接发起圆桌。`, {
+          setDataGateState('ready', `数据已就绪 · ${kind}`, `交易日 ${eff}${fallbackHint} · 日线 ${dayLabel} · 新闻 ${newsOk}/${newsTotal} · 缓存命中, 可直接发起圆桌。`, {
             hero: {
-              title: `数据已就绪 · ${payload.trade_date || '-'}`,
-              stat: `${dailyRows}行`,
-              statLabel: '缓存命中',
+              title: isFallback
+                ? `数据已就绪 · ${eff} (${req} 无行情)`
+                : `数据已就绪 · ${eff}`,
+              stat: dayLabel,
+              statLabel: dailyRows > 1 ? '缓存命中' : '1 天数据',
             },
           });
         }

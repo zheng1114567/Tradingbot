@@ -2891,6 +2891,25 @@ async def api_memory_conversations():
     return JSONResponse(content={"items": MemoryStore().list_conversations()})
 
 
+@app.delete("/api/v1/memory/clear")
+async def api_memory_clear(kinds: str | None = None):
+    """Clear memory rows, optionally filtered by kind.
+
+    Query params:
+        kinds: comma-separated list of kinds to clear, e.g. "decision,decision_event".
+               Omit to clear ALL memory rows (conversation + decision + decision_event).
+
+    Returns:
+        {"removed": int, "kept": int, "per_kind": {kind: count, ...}}
+    """
+    from ..agents.memory_agent import MemoryStore
+
+    store = MemoryStore()
+    kind_list = [k.strip() for k in (kinds or "").split(",") if k.strip()] or None
+    summary = store.clear_all(kind_list)
+    return JSONResponse(content=summary)
+
+
 # ═══════════════════════════════════════════════════════════════
 #  对照模拟器 (counterfactual simulator) — 「当时跟着钱盾会怎样」
 #  替代旧的 paper account 概念: 用 memory JSONL 历史 signal + 实际持仓

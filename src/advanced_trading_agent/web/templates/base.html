@@ -681,6 +681,12 @@
               <strong>记忆 + 历史裁定</strong>
               <small>仅用于回顾历史圆桌输出, 不参与交易决策。</small>
             </div>
+            <div class="route-actions">
+              <button class="data-gate-btn-ghost data-gate-btn-danger" type="button" id="clearMemoryBtn" title="清空全部记忆 (decision + decision_event + conversation)">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                清空记忆
+              </button>
+            </div>
           </div>
         </section>
         <section class="review-grid">
@@ -791,6 +797,10 @@
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             新建对话
           </button>
+          <button class="ghost-btn ghost-btn-danger" type="button" id="clearMemoryDrawerBtn" title="清空全部记忆 (decision + decision_event + conversation)">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+            清空记忆
+          </button>
         </div>
         <div class="conversation-list" id="conversationList">
           <div class="empty-note" id="conversationListEmpty">暂无历史对话</div>
@@ -798,6 +808,18 @@
       </div>
     </div>
   </aside>
+
+  <!-- ═══════════════════ 通用: 清空记忆二次确认 ═══════════════════ -->
+  <div class="confirm-overlay" id="clearMemoryConfirm" hidden>
+    <div class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="clearMemoryConfirmTitle">
+      <h3 id="clearMemoryConfirmTitle">确认清空全部记忆？</h3>
+      <p>将永久删除所有 <strong>近期裁定</strong>、<strong>近期会话</strong> 和 <strong>NEUTRAL 决策事件</strong>。此操作不可恢复。</p>
+      <div class="confirm-actions">
+        <button class="data-gate-btn-ghost" type="button" id="clearMemoryCancelBtn">取消</button>
+        <button class="data-gate-btn-retry" type="button" id="clearMemoryConfirmBtn" data-default-focus="true">确认清空</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ═══════════════════ 抽屉: 审计 (audit) ═══════════════════ -->
   <aside class="drawer" data-drawer="audit" aria-hidden="true">

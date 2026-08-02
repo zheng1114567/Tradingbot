@@ -242,7 +242,11 @@ class MemoryStore:
         return f"legacy::{entry.get('question', '')[:32]}"
 
     def list_conversations(self) -> list[dict[str, Any]]:
-        """Group conversation rows by conversation_id and return summaries.
+        """Group memory rows by conversation_id and return summaries.
+
+        v3.x: 不只挑 ``kind="conversation"`` — 也聚合 ``decision`` / ``decision_event``,
+        让 web 抽屉 / 复盘 tab 的"近期会话"和"近期裁定"看到全部记忆。
+        决策/事件类没有 ``conversation_id`` 字段, 兜底为 ``"decision::<date>::<ticker>"``。
 
         Returns a list of dicts, ordered by ``last_active`` descending:
 
@@ -253,15 +257,23 @@ class MemoryStore:
                 "first_active": "<iso ts>",
                 "last_active": "<iso ts>",
                 "trade_dates": ["2026-07-15", ...],
+                "kinds": ["conversation"],  # 或 ["decision", "decision_event"]
             }
 
         Older groups beyond ``MAX_CONVERSATIONS`` are dropped.
         """
         groups: dict[str, list[tuple[int, dict[str, Any]]]] = {}
         for idx, entry in enumerate(self.load()):
-            if entry.get("kind") != "conversation":
+            kind = entry.get("kind")
+            # 聚合: conversation 用 conversation_id, decision / decision_event 兜底
+            if kind == "conversation":
+                cid = self._conversation_id(entry)
+            elif kind in ("decision", "decision_event"):
+                d = str(entry.get("date") or entry.get("created_at") or "")
+                t = str(entry.get("ticker") or "")
+                cid = f"decision::{d}::{t}" if (d or t) else f"decision::{idx}"
+            else:
                 continue
-            cid = self._conversation_id(entry)
             groups.setdefault(cid, []).append((idx, entry))
 
         summaries: list[dict[str, Any]] = []
@@ -270,15 +282,27 @@ class MemoryStore:
                 key=lambda pair: (str(pair[1].get("created_at", "")), pair[0])
             )
             items = [entry for _, entry in indexed_items]
-            first_q = items[0].get("question", "") or ""
-            title = first_q if len(first_q) <= 20 else first_q[:24] + "..."
+            kinds = sorted({e.get("kind", "unknown") for e in items})
+            # 标题: 优先用 question; 否则用 date + ticker
+            first_q = next(
+                (e.get("question", "") for e in items if e.get("question")),
+                "",
+            )
+            if first_q:
+                title = first_q if len(first_q) <= 20 else first_q[:24] + "..."
+            else:
+                d = items[0].get("date", "")
+                t = items[0].get("ticker", "")
+                title = f"{d} · {t}" if t else d or "(无标题)"
             summaries.append(
                 {
                     "id": cid,
                     "title": title,
                     "count": len(items),
-                    "first_active": items[0].get("created_at", ""),
-                    "last_active": items[-1].get("created_at", ""),
+                    "first_active": items[0].get("created_at", "")
+                    or items[0].get("updated_at", ""),
+                    "last_active": items[-1].get("created_at", "")
+                    or items[-1].get("updated_at", ""),
                     "_last_seq": indexed_items[-1][0],
                     "trade_dates": sorted(
                         {
@@ -287,6 +311,7 @@ class MemoryStore:
                             if e.get("trade_date")
                         }
                     ),
+                    "kinds": kinds,
                 }
             )
         summaries.sort(key=lambda s: (s["last_active"], s["_last_seq"]), reverse=True)
@@ -328,11 +353,49 @@ class MemoryStore:
             return 0
         with self._lock:
             entries = self.load()
-            kept = [e for e in entries if self._conversation_id(e) != conversation_id]
+            kept = [
+                e
+                for e in entries
+                if e.get("kind") != "conversation"
+                or self._conversation_id(e) != conversation_id
+            ]
             removed = len(entries) - len(kept)
             if removed:
                 atomic_write_jsonl(self._path, kept)
             return removed
+
+    def clear_all(self, kinds: list[str] | None = None) -> dict[str, int]:
+        """Remove memory rows, optionally filtered by ``kind``.
+
+        Args:
+            kinds: 要清空的 kind 列表, e.g. ``["decision", "decision_event"]``.
+                None 表示清空全部 (conversation + decision + decision_event)。
+
+        Returns:
+            {"removed": <int>, "kept": <int>, "per_kind": {kind: count}}
+        """
+        with self._lock:
+            entries = self.load()
+            if kinds is None:
+                kept: list[dict[str, Any]] = []
+                removed_count = len(entries)
+            else:
+                kind_set = set(kinds)
+                kept = [e for e in entries if e.get("kind") not in kind_set]
+                removed_count = len(entries) - len(kept)
+            per_kind: dict[str, int] = {}
+            for e in entries:
+                k = e.get("kind", "unknown")
+                per_kind[k] = per_kind.get(k, 0) + 1
+            for k in list(per_kind.keys()):
+                per_kind[f"{k}_kept"] = sum(1 for e in kept if e.get("kind") == k)
+            if removed_count:
+                atomic_write_jsonl(self._path, kept)
+            return {
+                "removed": removed_count,
+                "kept": len(kept),
+                "per_kind": per_kind,
+            }
 
     # ------------------------------------------------------------------
     # Test-only / advanced writers

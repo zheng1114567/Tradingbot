@@ -724,10 +724,10 @@
     <!-- ═══════════════════ 输入栏 (fixed bottom) ═══════════════════ -->
     <footer class="input-bar" id="inputBar" data-tab-only="roundtable">
       <div class="input-bar-inner">
-        <!-- v6: 数据未就绪提示条 (gate 拦截 send 时显示) -->
+        <!-- v6: gate 拦截 send 时显示 (gate 未就绪 / 采集中失败等) -->
         <div class="gate-blocker" id="gateBlocker" role="status" hidden>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          <span><strong>数据未就绪</strong> · 请先在页面顶部的「数据准备」区域采集并缓存行情、板块、资金和新闻，再开始圆桌。</span>
+          <span><strong>今日无本地缓存</strong> · 请先在页面顶部的「数据准备」区域点「立即采集」拉取行情、板块、资金和新闻，写入缓存后再开始圆桌。</span>
           <button type="button" class="gate-blocker-action" id="gateBlockerAction">去采集</button>
         </div>
         <div class="cost-guard" id="costGuard">

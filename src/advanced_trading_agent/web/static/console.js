@@ -447,7 +447,10 @@
     }
     const items = (payload && payload.items) || [];
     if (!items.length) {
-      list.innerHTML = `<div class="empty-note" id="conversationListEmpty">暂无历史对话</div>`;
+      list.innerHTML = `<div class="empty-note empty-note-stack" id="conversationListEmpty">
+        <strong>暂无历史对话</strong>
+        <small>还没跑成功过圆桌 — 先在「数据准备」区域点「立即采集」拿到当日数据, 跑一次圆桌后这里会出现记忆。</small>
+      </div>`;
       return;
     }
     list.innerHTML = items.map(item => {
@@ -2539,7 +2542,7 @@
         const stats = $('dataGateStats');
         if (stats) stats.hidden = false;
       } else {
-        setDataGateState('not_ready', '数据未就绪', `本地缓存未命中 (${overall})。请选择交易日, 点击「立即采集」拉取行情、板块、资金和新闻, 写完缓存后会自动放行圆桌。`, {
+        setDataGateState('not_ready', '今日无本地缓存', `本地缓存未命中 (${overall})。请选择交易日, 点击「立即采集」拉取行情、板块、资金和新闻, 写完缓存后会自动放行圆桌。`, {
           hero: { title: '本地缓存为空, 需要先采集', stat: '—', statLabel: '未采集' },
         });
         const stats = $('dataGateStats');
@@ -2554,7 +2557,7 @@
         isTimeout
           ? `检查 ${td} 的本地缓存超时 (网络/供应商慢); 可直接点击「立即采集」跳过预检, 强制刷新。`
           : friendlyNetworkError(err, '数据准备检查失败'),
-        { hero: { title: isTimeout ? '健康检查超时' : '健康检查失败', stat: '!', statLabel: '需重试' } }
+        { hero: { title: isTimeout ? '健康检查超时' : '健康检查失败', stat: '!', statLabel: '今日无本地缓存' } }
       );
     }
   }
@@ -2634,9 +2637,16 @@
         // 用户主动停止 / 重新发起, 不报错
         return;
       }
-      setDataGateState('not_ready', '采集失败', friendlyNetworkError(err, '数据采集失败'), {
-        hero: { title: '数据采集失败', stat: '✕', statLabel: '需重试' },
-      });
+      // v3.x: SSE 失败时变 degraded (而不是 not_ready), 这样保留 retry 按钮 + 失败详情
+      // 否则 banner 一直显示"数据未就绪" 误导用户, 实际是采集失败
+      setDataGateState(
+        'degraded',
+        '采集失败',
+        friendlyNetworkError(err, '数据采集失败') + ' · 点「重试数据源」按钮再试, 或检查网络 / live mode 开关。',
+        {
+          hero: { title: '采集失败', stat: '✕', statLabel: '需重试' },
+        }
+      );
     } finally {
       stopDataGateElapsedTimer();
       dataGateFetchCtrl = null;
@@ -2715,8 +2725,8 @@
         return false;
       }
       case 'error':
-        setDataGateState('not_ready', '采集失败', `[${ev.phase || '-'}] ${ev.message || '未知错误'}`, {
-          hero: { title: '数据采集失败', stat: '✕', statLabel: '需重试' },
+        setDataGateState('not_ready', '今日无本地缓存', `[${ev.phase || '-'}] ${ev.message || '未知错误'}`, {
+          hero: { title: '数据采集失败, 今日无本地缓存', stat: '✕', statLabel: '需重试' },
         });
         return false;
       case 'end': {
@@ -4081,7 +4091,10 @@
     const d = payload || {};
     const items = Array.isArray(d.items) ? d.items : [];
     if (!items.length) {
-      el.innerHTML = '<div class="v5-empty">暂无历史裁定记录。</div>';
+      el.innerHTML = `<div class="v5-empty v5-empty-stack">
+        <strong>暂无历史裁定记录</strong>
+        <small>还没跑成功过圆桌 — 先在「数据准备」区域点「立即采集」拿到当日数据, 跑一次圆桌后这里会出现裁定。</small>
+      </div>`;
       return;
     }
     el.innerHTML = items.map(it => {
@@ -4115,7 +4128,10 @@
     const d = payload || {};
     const items = Array.isArray(d.items) ? d.items : [];
     if (!items.length) {
-      el.innerHTML = '<div class="v5-empty">暂无历史会话。</div>';
+      el.innerHTML = `<div class="v5-empty v5-empty-stack">
+        <strong>暂无历史会话</strong>
+        <small>还没跑成功过圆桌 — 先在「数据准备」区域点「立即采集」拿到当日数据, 跑一次圆桌后这里会出现会话。</small>
+      </div>`;
       return;
     }
     el.innerHTML = `

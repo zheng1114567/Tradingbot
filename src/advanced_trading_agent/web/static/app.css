@@ -2462,6 +2462,30 @@ a { color: inherit; text-decoration: none; }
   border: 1px dashed var(--bg-4);
 }
 
+/* 空状态(带根因说明) — 大标题 + 浅色副行 */
+.v5-empty-stack,
+.empty-note-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 16px;
+}
+.v5-empty-stack strong,
+.empty-note-stack strong {
+  font-size: 14px;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.v5-empty-stack small,
+.empty-note-stack small {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 1.55;
+  max-width: 360px;
+  text-align: center;
+}
+
 /* 风险头部 */
 .v5-risk-head {
   display: flex;

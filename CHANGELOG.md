@@ -8,8 +8,15 @@
 ### Added
 - **fix(web): gate ready 状态区分「今日 vs 交易日」+ 数据量单位「天」**（用户反馈 P0: 时间不符 / 数据量不符）
   - 后端 `data/health` 在周末/节假日会 fallback 到最近交易日，但前端之前只显示 fallback 后的交易日，用户看不出"为啥是 7-31 不是 8-2"
-  - 现在 hero 标题 + 副标会显示：`数据已就绪 · 2026-07-31 (2026-08-02 无行情)` + `今日 2026-08-02 非交易日, 已 fallback 到 2026-07-31`
+  - v3.x 第一版：hero 标题 + 副标会显示 `数据已就绪 · 2026-07-31 (2026-08-02 无行情)` + `今日 2026-08-02 非交易日, 已 fallback 到 2026-07-31`
+  - v3.x 第二版（按用户反馈精简）：去掉 `(今日 X 无行情)` 尾巴和"fallback"描述，统一用「无今日本地缓存」一句话说清；保留 trade_date 方便用户看用的是哪天的数据
   - 单位从「行」改「天」：`1 行` → `1 天`；`dailyRows > 1` 时 statLabel 改成「缓存命中」否则「1 天数据」
+
+- **fix(web): send 拦截 message 改友好（user 反馈"点立即采集报错数据未就绪"）**
+  - send 按钮触发 gate 拦截时，原 message "数据未就绪, 请先在「数据准备」区域采集并缓存..." 含糊且 tech
+  - 改成 "今日无本地缓存, 请先在「数据准备」区域点「立即采集」拉取..." — 跟 gate hero 描述对齐
+  - system turn 标题从「数据未就绪」改「数据准备未完成」（更软）
+  - send 按钮 hover title 也对齐
 
 - **feat(memory): 清空记忆功能**（用户反馈 P0: 没有手动清理入口 + 复盘和抽屉数据不一致）
   - `MemoryStore.list_conversations()` v3.x: 聚合 `conversation` / `decision` / `decision_event` 三种 kind（之前只挑 conversation，导致抽屉 + 复盘 tab 永远显示"暂无历史"）

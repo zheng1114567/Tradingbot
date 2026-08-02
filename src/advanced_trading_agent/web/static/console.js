@@ -698,7 +698,7 @@
     sendBtn.classList.toggle('is-locked', !armed);
     sendBtn.classList.toggle('is-locked-data', !dataReady);
     sendBtn.title = !dataReady
-      ? '数据未就绪：请先在「数据准备」区域采集并缓存'
+      ? '今日无本地缓存：请先在「数据准备」区域点「立即采集」'
       : (!armed ? '请先解锁 live mode' : '');
     if (armed) {
       $('inputFooter').innerHTML = '正式采集已解锁：正式分析会调用供应商/LLM；Shift + Enter 换行。';
@@ -1040,8 +1040,8 @@
     /* v6: gate 拦截 — 数据未就绪时阻断 send, 引导用户先采集 */
     const gateMsg = gateBlocksSend();
     if (gateMsg) {
-      appendSystemTurn('数据未就绪', gateMsg, 'context', 'warn');
-      showError(gateMsg + '点击「数据准备」卡片上的「采集并缓存」即可。');
+      appendSystemTurn('数据准备未完成', gateMsg, 'context', 'warn');
+      showError(gateMsg);
       scrollToDataGate();
       return;
     }
@@ -2509,21 +2509,18 @@
       }
       if (overall === 'ok' || overall === 'degraded') {
         const kind = overall === 'ok' ? '完整' : '部分';
-        // v3.x: 区分用户请求日 (requested_date) vs 实际交易日 (trade_date)
-        // 后端在 weekend/holiday 会 fallback, 前端要显示这个差异避免用户迷惑
-        const req = payload.requested_date || payload.trade_date;
+        // v3.x: 用户要简洁 — 不暴露"今日 vs fallback"细节, 统一说"无今日本地缓存"
         const eff = payload.trade_date || '-';
+        const req = payload.requested_date || eff;
         const isFallback = req && eff && req !== eff;
         const dayLabel = dailyRows === 1 ? '1 天' : `${dailyRows} 天`;
-        const fallbackHint = isFallback
-          ? ` (今日 ${req} 非交易日, 已 fallback 到 ${eff})`
-          : '';
+        const cacheHint = isFallback
+          ? '无今日本地缓存'
+          : (dailyRows > 1 ? '本地缓存命中' : '1 天本地缓存');
         if (overall === 'degraded') {
-          setDataGateState('degraded', `部分就绪 · ${kind}`, `交易日 ${eff}${fallbackHint} · 日线 ${dayLabel} · 新闻 ${newsOk}/${newsTotal} · 缓存部分命中, 仍可发起圆桌; 缺失部分可在「数据准备」区域重试。`, {
+          setDataGateState('degraded', `部分就绪 · ${kind}`, `${cacheHint} · 日线 ${dayLabel} · 新闻 ${newsOk}/${newsTotal} · 缓存部分命中, 仍可发起圆桌; 缺失部分可在「数据准备」区域重试。`, {
             hero: {
-              title: isFallback
-                ? `部分就绪 · ${eff} (${req} 无行情)`
-                : `部分就绪 · ${eff}`,
+              title: `部分就绪 · ${eff}`,
               stat: `${newsOk}/${newsTotal}`,
               statLabel: '新闻',
             },
@@ -2531,11 +2528,9 @@
           // degraded 没有具体失败票, 不显示 pills, 只显示重试按钮
           renderDataGateFailed([]);
         } else {
-          setDataGateState('ready', `数据已就绪 · ${kind}`, `交易日 ${eff}${fallbackHint} · 日线 ${dayLabel} · 新闻 ${newsOk}/${newsTotal} · 缓存命中, 可直接发起圆桌。`, {
+          setDataGateState('ready', `数据已就绪 · ${kind}`, `${cacheHint} · 日线 ${dayLabel} · 新闻 ${newsOk}/${newsTotal} · 可直接发起圆桌。`, {
             hero: {
-              title: isFallback
-                ? `数据已就绪 · ${eff} (${req} 无行情)`
-                : `数据已就绪 · ${eff}`,
+              title: `数据已就绪 · ${eff}`,
               stat: dayLabel,
               statLabel: dailyRows > 1 ? '缓存命中' : '1 天数据',
             },
@@ -2790,7 +2785,8 @@
     if (dataGateState === 'checking') {
       return '正在检查数据准备状态, 请稍候…';
     }
-    return '数据未就绪, 请先在「数据准备」区域采集并缓存行情、板块、资金和新闻。';
+    // v3.x: 不说"数据未就绪" (太 tech), 改成"今日无本地缓存" 对齐 gate 描述
+    return '今日无本地缓存, 请先在「数据准备」区域点「立即采集」拉取行情、板块、资金和新闻。';
   }
 
   function scrollToDataGate() {

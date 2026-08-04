@@ -343,6 +343,8 @@
     if (document.querySelector('[data-drawer="memory"]')?.classList.contains('is-open')) {
       loadConversations();
     }
+    // v3.1: 主页"最近会话"小卡也要刷新
+    if (typeof loadMemoryRecents === 'function') loadMemoryRecents();
   }
 
   function openConversationDrawer() {
@@ -406,6 +408,10 @@
       if (typeof loadConversations === 'function') {
         try { await loadConversations(); } catch (_) { /* ignore */ }
       }
+      // v3.1: 主页"最近会话"小卡也要刷新 (清空后变空)
+      if (typeof loadMemoryRecents === 'function') {
+        try { await loadMemoryRecents(); } catch (_) { /* ignore */ }
+      }
       // 复盘 tab body 也要刷新 — 直接触发
       document.querySelectorAll('[data-endpoint]').forEach(async (el) => {
         if (el.dataset.endpoint && el.dataset.endpoint.startsWith('/api/v1/memory/')) {
@@ -445,6 +451,7 @@
       list.innerHTML = `<div class="empty-note">${esc(friendlyNetworkError(err, '历史加载失败'))}</div>`;
       return;
     }
+    payload = unwrap(payload);
     const items = (payload && payload.items) || [];
     if (!items.length) {
       list.innerHTML = `<div class="empty-note empty-note-stack" id="conversationListEmpty">
@@ -540,6 +547,7 @@
       return;
     }
     await loadConversations();
+    if (typeof loadMemoryRecents === 'function') loadMemoryRecents();
   }
 
   const conversationBadgeEl = $('conversationBadge');
@@ -571,6 +579,8 @@
   initOnboarding();
   /* v6: 数据准备 gate — 启动时检查缓存就绪状态 */
   checkDataGate();
+  /* v3.1: 加载主页 "最近会话" 缩略卡 */
+  if (typeof loadMemoryRecents === 'function') loadMemoryRecents();
   input.addEventListener('input', () => {
     resizeInput();
     refreshActionButtons();
@@ -649,6 +659,13 @@
   const newConvConfirmBtn = $('newConversationConfirmBtn');
   if (newConvConfirmBtn) {
     newConvConfirmBtn.addEventListener('click', newConversation);
+  }
+  // v3.1: 主页"最近会话 → 全部" 按钮: 打开记忆抽屉
+  const recentsMore = $('memoryRecentsOpenDrawer');
+  if (recentsMore) {
+    recentsMore.addEventListener('click', () => {
+      if (typeof openConversationDrawer === 'function') openConversationDrawer();
+    });
   }
   // v3.x: 清空记忆按钮 (复盘 tab + 抽屉 都绑同一个 handler)
   $('clearMemoryBtn')?.addEventListener('click', () => openClearMemoryDialog());
@@ -1369,6 +1386,8 @@
         updateRunStep('audit', 'done', '最终裁定完成', '结论和行动建议已生成');
         setLiveStatus('圆桌完成', '最终裁定已生成；数据源、新闻、因子和风控状态已记录。', 'done');
         appendSystemTurn('主持人裁定', '所有可用席位发言已归档，最终裁定已生成。', 'verdict', 'ok');
+        /* v3.1: 圆桌完成, 主页"最近会话"小卡要刷新 (新写入的对话进列表) */
+        if (typeof loadMemoryRecents === 'function') loadMemoryRecents();
         break;
       case 'market_hotspot_start':
         setLiveStatus('市场热点圆桌启动', ev.msg || '真 AutoGen 4-agent GroupChat 准备就绪', 'active');
@@ -2047,6 +2066,26 @@
     setTimeout(() => el.remove(), 6300);
   }
 
+  /* ── v3.1: 通用 info toast (顶部一次性, 4s 自动消失, 用 ℹ 跟 ⚠ 区分) ──
+   * 用途: 采集开始/完成、缓存预检、记忆加载等非错误过程态反馈
+   * 跟 showFallbackToast 共享 DOM 容器, 但用不同 class 上色 (CSS 已有 .info-toast) */
+  function showInfoToast(message, opts) {
+    if (!message) return;
+    opts = opts || {};
+    const ttl = Number(opts.ttl || 4000);
+    const dedupeMs = Number(opts.dedupeMs || ttl);
+    /* 去重: 同一条 message 在 ttl 内只显示一次 */
+    if (showInfoToast._last === message) return;
+    showInfoToast._last = message;
+    setTimeout(() => { showInfoToast._last = ''; }, dedupeMs);
+    const el = document.createElement('div');
+    el.className = 'info-toast';
+    el.setAttribute('role', 'status');
+    el.textContent = `ℹ ${message}`;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), ttl + 300);
+  }
+
   /* ── Single source of truth for errors ── */
   /* ── UX: 错误文案翻译表 (常见模式 → 人话) ── */
   const FRIENDLY_ERROR_PATTERNS = [
@@ -2315,6 +2354,90 @@
     if (badge) badge.textContent = String(dataGateFailedTickers.length);
   }
 
+  /* v3.1: 主页 "最近会话" 缩略卡 — 拉 conversations 列表, 渲染前 5 个小卡, 点击跳记忆抽屉并自动展开 */
+  async function loadMemoryRecents() {
+    const wrap = $('memoryRecents');
+    const list = $('memoryRecentsList');
+    if (!wrap || !list) return;
+    let payload;
+    try {
+      const res = await fetch(API.conversations, { headers: apiHeaders({ Accept: 'application/json' }) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      payload = await res.json();
+    } catch (err) {
+      wrap.hidden = true;
+      return;
+    }
+    payload = unwrap(payload);
+    const items = (payload && payload.items) || [];
+    if (!items.length) {
+      wrap.hidden = true;
+      return;
+    }
+    const top = items.slice(0, 5);
+    list.innerHTML = top.map(it => {
+      const id = esc(it.id || '');
+      const title = esc(it.title || '(空对话)');
+      const count = Number(it.count || 0);
+      const tdTags = (it.trade_dates || []).slice(0, 2).map(t => `<span class="memory-recent-td">${esc(t)}</span>`).join('');
+      return `
+        <button class="memory-recent-card" type="button" data-conv-id="${id}" data-conv-title="${title}" title="${title}">
+          <span class="memory-recent-card-title">${title}</span>
+          <span class="memory-recent-card-meta">
+            <span>${count} 条</span>
+            ${tdTags ? `<span>·</span>${tdTags}` : ''}
+          </span>
+        </button>
+      `;
+    }).join('');
+    // 关键: 把 "全部 →" 按钮和每个卡都绑成"打开抽屉 + 跳到对应会话"
+    list.querySelectorAll('[data-conv-id]').forEach(btn => {
+      btn.addEventListener('click', () => openRecentConversation(btn.getAttribute('data-conv-id')));
+    });
+    wrap.hidden = false;
+  }
+
+  async function openRecentConversation(convId) {
+    if (!convId) return;
+    // 1) 打开记忆抽屉
+    if (typeof openConversationDrawer === 'function') openConversationDrawer();
+    // 2) 等列表渲染后, 找到对应行并展开
+    const detail = document.getElementById(`conv-detail-${convId}`);
+    if (!detail) {
+      // 抽屉没刷新, 主动拉一次
+      if (typeof loadConversations === 'function') {
+        await loadConversations();
+      }
+    }
+    const freshDetail = document.getElementById(`conv-detail-${convId}`);
+    if (freshDetail) {
+      freshDetail.classList.remove('is-collapsed');
+      freshDetail.removeAttribute('hidden');
+      const expandBtn = document.querySelector(`[data-expand="${CSS.escape(convId)}"]`);
+      if (expandBtn) expandBtn.textContent = '▴';
+      if (!freshDetail.dataset.loaded && typeof renderConversationDetail === 'function') {
+        renderConversationDetail(convId, freshDetail);
+      }
+      freshDetail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function setSessionBanner(session) {
+    const banner = $('dataGateSessionBanner');
+    const text = $('dataGateSessionBannerText');
+    if (!banner || !text) return;
+    if (!session || session.is_session !== false) {
+      banner.hidden = true;
+      text.textContent = '';
+      return;
+    }
+    const reason = session.reason === 'holiday' ? 'A股节假日' : (session.reason === 'weekend' ? '周末' : '非交易日');
+    const prev = session.previous_session || '—';
+    const next = session.next_session || '—';
+    text.innerHTML = `<strong>今日 (${esc(session.requested_date || '')}) 是${esc(reason)}</strong>，A 股当日无交易，本地也无当日缓存。上一交易日 <strong>${esc(prev)}</strong>，下一交易日 <strong>${esc(next)}</strong>。如需分析，请在下方"交易日"输入指定日期后点"重新采集"。`;
+    banner.hidden = false;
+  }
+
   function setDataGateState(state, labelText, summaryText, opts) {
     opts = opts || {};
     const gate = $('dataGate');
@@ -2361,7 +2484,8 @@
       if (state === 'ready') fetchBtn.hidden = true;
     }
     if (refreshBtn) {
-      refreshBtn.hidden = (state !== 'ready');
+      // v3.1: 始终显示"重新采集"按钮, 让用户任何状态都能重试
+      refreshBtn.hidden = (state === 'fetching' || state === 'checking');
     }
     // failed 区
     if (state === 'ready' || state === 'fetching' || state === 'checking') {
@@ -2441,13 +2565,14 @@
     const gate = $('dataGate');
     if (!gate) return;
     const td = tradeDateValue() || todayIso();
+    setSessionBanner(null);  // 检查中先清掉旧 banner
     setDataGateState('checking', '检查中…', `正在检查 ${td} 的本地缓存就绪状态…`, {
       hero: { title: '正在检查本地缓存就绪状态…', stat: '—', statLabel: '未采集' },
     });
     resetDataGateVendors();
-    // 用 AbortController 限 8s 超时, 避免 health 卡死时 UI 永远在 "checking"
+    // 用 AbortController 限 30s 超时, 避免 health 卡死时 UI 永远在 "checking"
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort('timeout'), 8000);
+    const timer = setTimeout(() => ctrl.abort('timeout'), 30000);
     try {
       const res = await fetch(`/api/v1/data/health?trade_date=${encodeURIComponent(td)}`, {
         headers: apiHeaders({ Accept: 'application/json' }),
@@ -2456,6 +2581,21 @@
       clearTimeout(timer);
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const payload = unwrap(await res.json());
+      setSessionBanner(payload.session || null);
+      // v3.1: 非交易日直接 not_ready — 不让 round 用 7-31 的旧数据当今天用
+      const isNonTradingDay = payload.session && payload.session.is_session === false;
+      if (isNonTradingDay) {
+        const session = payload.session;
+        const reasonZh = session.reason === 'holiday' ? '节假日' : (session.reason === 'weekend' ? '周末' : '非交易日');
+        setDataGateState('not_ready', `今日${reasonZh}，无数据`, `今日 (${session.requested_date}) 是${reasonZh}，A 股无交易，本地缓存也无当日数据。如需分析，请在下方"交易日"输入上一交易日 (${session.previous_session}) 或其他日期后点"立即采集"或"重新采集"。`, {
+          hero: { title: `今日${reasonZh}，无数据`, stat: '休', statLabel: '请选交易日' },
+        });
+        const stats = $('dataGateStats');
+        if (stats) stats.hidden = true;
+        const stats2 = $('dataGateSessionBanner');
+        if (stats2) stats2.hidden = false;
+        return;
+      }
       const overall = payload.overall_status || 'unavailable';
       const coverage = payload.coverage || {};
       const dailyRows = Number(coverage.daily_probe_rows || 0);
@@ -2494,13 +2634,14 @@
         } else if (vendorStats.local_cache) {
           setDataGateVendor('local_cache', 'empty', '未命中');
         }
-        // akshare / eastmoney / mootdx 等
-        ['akshare', 'eastmoney', 'mootdx', 'baostock', 'tushare', 'efinance', 'sina'].forEach(v => {
-          if (!vendorStats[v]) {
-            // 没出现在 route_trace 里 = 这个 probe 没用这个 vendor, 显示 empty
-            return;
-          }
+        // v3.1: per-probe 状态 — 任何一个 probe 命中 local_cache, 4 个外部 vendor 状态根据
+        // 是否在 trace 里出现再判断; 没出现 = 没轮到这个 vendor (不算 fail)
+        const externalVendors = ['akshare', 'eastmoney', 'mootdx', 'baostock', 'tushare', 'efinance', 'sina'];
+        let anyVendorTried = false;
+        externalVendors.forEach(v => {
           const s = vendorStats[v];
+          if (!s) return;
+          anyVendorTried = true;
           if (s.ok > 0 && s.fail === 0) {
             setDataGateVendor(v, 'ok', `${s.ok} 成功`);
           } else if (s.ok > 0 && s.fail > 0) {
@@ -2509,6 +2650,22 @@
             setDataGateVendor(v, 'fail', `×${s.fail}`);
           }
         });
+        // v3.1: 把 probe-level 状态也写到 vendor 表 — 4/6 probe ok 但 trace 只显示 local_cache,
+        // 用户看不到"哪个 probe 命中哪个数据"。现在直接按 probe.status 写 "✓ 4 探针"
+        if (payload.probes && typeof payload.probes === 'object') {
+          const probeSummary = Object.values(payload.probes)
+            .filter(p => p && p.status === 'ok').length;
+          const probeTotal = Object.values(payload.probes).length;
+          if (probeSummary > 0) {
+            // 把 ok 数量写到所有"空 vendor"上, 让 4 列都显示成功统计
+            externalVendors.forEach(v => {
+              const el = document.querySelector(`.data-gate-vendor[data-vendor="${v}"]`);
+              if (el && el.classList.contains('is-empty')) {
+                setDataGateVendor(v, 'ok', `${probeSummary}/${probeTotal} 探针 ✓`);
+              }
+            });
+          }
+        }
       }
       if (overall === 'ok' || overall === 'degraded') {
         const kind = overall === 'ok' ? '完整' : '部分';
@@ -2574,6 +2731,31 @@
     }
     // 校验 live arm: scan 默认 cache_only, 需要 live_news 才调供应商
     const liveNews = isLiveRunArmed();
+    // v3.1 预检: 未勾 Live Mode → 先按所选日期真实检查本地缓存, 不信任全局 stale state.
+    // 之前直接看 dataGateState: 周末全局 not_ready 会把已缓存的交易日也误拦.
+    if (!liveNews) {
+      const gateDateEl = $('dataGateDate');
+      const mainDateEl = $('tradeDate');
+      if (gateDateEl && gateDateEl.value && mainDateEl && mainDateEl.value !== gateDateEl.value) {
+        mainDateEl.value = gateDateEl.value;  // checkDataGate 读的是主交易日输入
+      }
+      if (typeof checkDataGate === 'function') await checkDataGate();
+      if (dataGateState !== 'ready' && dataGateState !== 'degraded') {
+        if (dataGateState === 'checking') {
+          // health 未决(超时): 不误拦, 让 scan 自己跑
+        } else {
+          const bannerEl = $('dataGateSessionBanner');
+          if (bannerEl && !bannerEl.hidden) {
+            // 非交易日: checkDataGate 已给出准确提示, 不再弹误导性 Live-Mode 错误
+            return;
+          }
+          const dateEl = $('dataGateDate');
+          const tdHint = dateEl && dateEl.value ? dateEl.value : '今天';
+          showError(`未解锁 Live Mode: ${tdHint} 本地缓存为空, 请先勾选 Live Mode 再采集。`);
+          return;
+        }
+      }
+    }
     const dateInput = $('dataGateDate');
     const topnInput = $('dataGateTopN');
     const params = new URLSearchParams();
@@ -2584,7 +2766,7 @@
     // 进入 fetching 态
     setDataGateState('fetching', '采集中…', liveNews
       ? '已解锁 live mode, 正在从供应商拉取并写入本地缓存; 完成后会自动放行圆桌。'
-      : '仅查本地缓存; 若缓存为空, 请解锁 live mode 或手动到「数据」tab 采集。', {
+      : '仅查本地缓存; 不会调供应商, 不会写入新数据。', {
       hero: { title: liveNews ? '正在从供应商拉取数据…' : '正在查询本地缓存…', stat: '0.0s', statLabel: '采集中' },
     });
     resetDataGateProgress();
@@ -2599,9 +2781,20 @@
     if (stats) stats.hidden = true;
     dataGateFetchStartedAt = performance.now();
     startDataGateElapsedTimer();
+    // v3.1: 立即给视觉反馈, 用户看到「已开始」不会以为没反应
+    const tdText = (dateInput && dateInput.value) ? dateInput.value : '今日';
+    showInfoToast(
+      liveNews
+        ? `已开始采集 ${tdText}：正在从供应商拉取行情/板块/资金/新闻`
+        : `已开始查询 ${tdText} 本地缓存（仅查缓存，不写新数据）`,
+      { ttl: 4500 }
+    );
 
     dataGateFetchCtrl = new AbortController();
     const url = '/api/v1/scan/stream' + (params.toString() ? '?' + params.toString() : '');
+    // v3.1: 最小显示时间 600ms — 避免 cache_only 毫秒级返回时用户看不到「采集中」态
+    const fetchStartedWall = Date.now();
+    const MIN_VISIBLE_MS = 600;
     try {
       const res = await fetch(url, {
         headers: apiHeaders({ Accept: 'text/event-stream' }),
@@ -2639,6 +2832,11 @@
       }
       // v3.x: SSE 失败时变 degraded (而不是 not_ready), 这样保留 retry 按钮 + 失败详情
       // 否则 banner 一直显示"数据未就绪" 误导用户, 实际是采集失败
+      // v3.1: 最小显示时间 — 避免错误 toast 闪一下就消失
+      const elapsedMs = Date.now() - fetchStartedWall;
+      if (elapsedMs < MIN_VISIBLE_MS) {
+        await new Promise((r) => setTimeout(r, MIN_VISIBLE_MS - elapsedMs));
+      }
       setDataGateState(
         'degraded',
         '采集失败',
@@ -2647,6 +2845,8 @@
           hero: { title: '采集失败', stat: '✕', statLabel: '需重试' },
         }
       );
+      // v3.1: 立即给视觉反馈, 配合 hero「采集失败」+ 顶部 toast
+      showFallbackToast('采集失败：' + friendlyNetworkError(err, '网络错误'));
     } finally {
       stopDataGateElapsedTimer();
       dataGateFetchCtrl = null;
@@ -2725,9 +2925,16 @@
         return false;
       }
       case 'error':
-        setDataGateState('not_ready', '今日无本地缓存', `[${ev.phase || '-'}] ${ev.message || '未知错误'}`, {
-          hero: { title: '数据采集失败, 今日无本地缓存', stat: '✕', statLabel: '需重试' },
-        });
+        if (ev.code === 'non_trading_day' && ev.session) {
+          setSessionBanner(ev.session);
+          setDataGateState('not_ready', '非交易日, 无需采集', ev.message || '今日非交易日, A 股无数据。', {
+            hero: { title: `${ev.session.date} ${ev.session.reason === 'holiday' ? '节假日休市' : '周末休市'}`, stat: '休', statLabel: '非交易日' },
+          });
+        } else {
+          setDataGateState('not_ready', '今日无本地缓存', `[${ev.phase || '-'}] ${ev.message || '未知错误'}`, {
+            hero: { title: '数据采集失败, 今日无本地缓存', stat: '✕', statLabel: '需重试' },
+          });
+        }
         return false;
       case 'end': {
         setDataGateStepDone('per-ticker');
@@ -2750,6 +2957,12 @@
         const failedCount = Number(ev.failed_count || failedTickers.length || 0);
         const totalTickers = Number(ev.total || 0);
         const retries = Number(ev.retries || 0);
+        // v3.1: 非交易日/无可用数据 → 不置 ready, 不弹"采集完成"成功 toast.
+        // error(non_trading_day) 事件已把状态置为 not_ready, 这里不要再覆盖.
+        if (ev.non_trading_day === true || ev.data_available === false) {
+          renderDataGateFailed([]);
+          return true;
+        }
         if (failedCount > 0 || (ev.partial === true)) {
           // degraded 状态: 部分票失败
           renderDataGateFailed(failedTickers);
@@ -2768,6 +2981,10 @@
               },
             }
           );
+          // v3.1: 部分就绪也给顶部 toast
+          showFallbackToast(
+            `部分就绪：${failedCount}/${totalTickers} 票数据缺失（${failedVendor} 超时），可点「重试数据源」再试`
+          );
         } else {
           renderDataGateFailed([]);
           setDataGateState('ready', '数据已就绪', `采集完成 (${elapsed.toFixed(1)}s), 行情/板块/资金/新闻已写入本地缓存, 可以发起圆桌。`, {
@@ -2777,6 +2994,13 @@
               statLabel: retries ? `${retries} 次重试` : '已完成',
             },
           });
+          // v3.1: 顶部 toast 告诉用户"真的采完了, 花了 N 秒"
+          const stat = retries ? `${elapsed.toFixed(1)}s（${retries} 次重试）` : `${elapsed.toFixed(1)}s`;
+          showInfoToast(`采集完成 ${stat} · 数据已写入本地缓存，可以发起圆桌`, { ttl: 5000 });
+        }
+        // v3.1: scan 完成后强制重跑 health, 避免 8s timeout 后的"检查失败"残留状态
+        if (typeof checkDataGate === 'function') {
+          checkDataGate();
         }
         return true;
       }

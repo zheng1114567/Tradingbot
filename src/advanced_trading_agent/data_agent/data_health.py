@@ -1,4 +1,5 @@
 """Data quality checks for local and vendor-sourced market records."""
+
 from __future__ import annotations
 
 from datetime import date
@@ -23,7 +24,13 @@ def build_daily_health_report(
             "status": "unavailable",
             "score": 0.0,
             "row_count": 0,
-            "issues": [{"code": "no_records", "severity": "error", "message": "No daily records available"}],
+            "issues": [
+                {
+                    "code": "no_records",
+                    "severity": "error",
+                    "message": "No daily records available",
+                }
+            ],
             "cache": cache_entry or {},
         }
 
@@ -34,70 +41,94 @@ def build_daily_health_report(
             "status": "invalid_schema",
             "score": 0.2,
             "row_count": int(len(frame)),
-            "issues": [{"code": "missing_date_column", "severity": "error", "message": "No date column found"}],
+            "issues": [
+                {
+                    "code": "missing_date_column",
+                    "severity": "error",
+                    "message": "No date column found",
+                }
+            ],
             "cache": cache_entry or {},
         }
 
     frame[date_col] = pd.to_datetime(frame[date_col], errors="coerce")
     invalid_dates = int(frame[date_col].isna().sum())
     if invalid_dates:
-        issues.append({
-            "code": "invalid_dates",
-            "severity": "error",
-            "count": invalid_dates,
-            "message": f"{invalid_dates} records have invalid dates",
-        })
+        issues.append(
+            {
+                "code": "invalid_dates",
+                "severity": "error",
+                "count": invalid_dates,
+                "message": f"{invalid_dates} records have invalid dates",
+            }
+        )
     frame = frame.dropna(subset=[date_col]).sort_values(date_col)
 
     duplicate_count = int(frame.duplicated(subset=[date_col]).sum())
     if duplicate_count:
-        issues.append({
-            "code": "duplicate_dates",
-            "severity": "warning",
-            "count": duplicate_count,
-            "message": f"{duplicate_count} duplicate trade dates found",
-        })
+        issues.append(
+            {
+                "code": "duplicate_dates",
+                "severity": "warning",
+                "count": duplicate_count,
+                "message": f"{duplicate_count} duplicate trade dates found",
+            }
+        )
 
     for column in ("open", "high", "low", "close", "volume", "amount"):
         if column not in frame.columns:
             continue
         null_count = int(pd.to_numeric(frame[column], errors="coerce").isna().sum())
         if null_count:
-            issues.append({
-                "code": f"null_{column}",
-                "severity": "warning",
-                "count": null_count,
-                "message": f"{null_count} null/invalid {column} values",
-            })
+            issues.append(
+                {
+                    "code": f"null_{column}",
+                    "severity": "warning",
+                    "count": null_count,
+                    "message": f"{null_count} null/invalid {column} values",
+                }
+            )
 
-    pct_col = "pct_chg" if "pct_chg" in frame.columns else "pctChg" if "pctChg" in frame.columns else None
+    pct_col = (
+        "pct_chg"
+        if "pct_chg" in frame.columns
+        else "pctChg"
+        if "pctChg" in frame.columns
+        else None
+    )
     if pct_col:
         pct = pd.to_numeric(frame[pct_col], errors="coerce").abs()
         abnormal_count = int((pct > 25).sum())
         if abnormal_count:
-            issues.append({
-                "code": "abnormal_pct_change",
-                "severity": "warning",
-                "count": abnormal_count,
-                "message": f"{abnormal_count} daily changes exceed 25%",
-            })
+            issues.append(
+                {
+                    "code": "abnormal_pct_change",
+                    "severity": "warning",
+                    "count": abnormal_count,
+                    "message": f"{abnormal_count} daily changes exceed 25%",
+                }
+            )
 
     start = _parse_date(start_date)
     end = _parse_date(end_date)
     observed_start = frame[date_col].dt.date.min()
     observed_end = frame[date_col].dt.date.max()
     if start and observed_start and observed_start > start:
-        issues.append({
-            "code": "start_gap",
-            "severity": "warning",
-            "message": f"First cached date {observed_start} is after requested start {start}",
-        })
+        issues.append(
+            {
+                "code": "start_gap",
+                "severity": "warning",
+                "message": f"First cached date {observed_start} is after requested start {start}",
+            }
+        )
     if end and observed_end and observed_end < end:
-        issues.append({
-            "code": "end_gap",
-            "severity": "warning",
-            "message": f"Last cached date {observed_end} is before requested end {end}",
-        })
+        issues.append(
+            {
+                "code": "end_gap",
+                "severity": "warning",
+                "message": f"Last cached date {observed_end} is before requested end {end}",
+            }
+        )
 
     severities = {issue["severity"] for issue in issues}
     if "error" in severities:
@@ -159,13 +190,23 @@ def run_data_source_health(
         {
             "name": "ticker_news",
             "method": "get_news",
-            "kwargs": {"code": "000001.SZ", "keyword": "平安银行", "trade_date": td, "limit": 5},
+            "kwargs": {
+                "code": "000001.SZ",
+                "keyword": "平安银行",
+                "trade_date": td,
+                "limit": 5,
+            },
             "required": False,
         },
         {
             "name": "sector_news",
             "method": "get_news",
-            "kwargs": {"sector": "半导体", "keyword": "半导体", "trade_date": td, "limit": 5},
+            "kwargs": {
+                "sector": "半导体",
+                "keyword": "半导体",
+                "trade_date": td,
+                "limit": 5,
+            },
             "required": False,
         },
         {
@@ -176,21 +217,67 @@ def run_data_source_health(
         },
     ]
 
+    # v3.1: 6 个 probe 并发跑, 共享 wall-clock 截止线 — vendor chain 慢/断时
+    # 整体 health 有界, 不会卡 30s. Daemon thread 让主线程退出时一并清.
+    import threading
+
+    # 截止线必须覆盖 vendor throttle 预算: akshare/eastmoney 每次调用前置
+    # _vendor_jitter() 0.8~2.0s + throttle first-call 抖动 0.8~2.5s, 且多个 probe
+    # 命中同一 vendor 会被 throttle 串行化. 1.0s 会把健康但被限速的 vendor 误判为
+    # timeout (gate 误拦圆桌); 8.0s 是共享 wall-clock 上限, 不是每 probe 8s.
+    PROBE_TIMEOUT_S = 8.0
     results: dict[str, Any] = {}
-    for probe in probes:
-        trace: list[dict[str, Any]] = []
-        result: Any = None
-        error: str | None = None
+    completed: dict[str, dict[str, Any]] = {}
+
+    def _run_probe(probe: dict[str, Any]) -> None:
         try:
-            result = _call_route(route, probe["method"], trace, **probe["kwargs"])
+            result = _call_route_with_trace_capture(route, probe["method"], probe)
+            completed[probe["name"]] = {"result": result, "error": None}
         except Exception as exc:
-            error = str(exc)
-        results[probe["name"]] = _summarize_probe_result(
-            result,
-            trace,
-            error=error,
-            required=bool(probe["required"]),
-        )
+            completed[probe["name"]] = {"result": None, "error": str(exc)}
+
+    threads: list[threading.Thread] = []
+    for probe in probes:
+        probe["_trace"] = []  # 每个 probe 独立 trace
+        t = threading.Thread(target=_run_probe, args=(probe,), daemon=True)
+        t.start()
+        threads.append(t)
+
+    # 等所有线程, 但每个最多 PROBE_TIMEOUT_S. 整体 wall-clock <= PROBE_TIMEOUT_S
+    deadline = __import__("time").monotonic() + PROBE_TIMEOUT_S
+    for t in threads:
+        remaining = max(0.0, deadline - __import__("time").monotonic())
+        t.join(timeout=remaining)
+        if t.is_alive():
+            # thread 还在跑 (vendor 卡住), 标记 timeout. daemon=True 让进程退出时强杀
+            pass
+
+    for probe in probes:
+        trace: list[dict[str, Any]] = probe.get("_trace", [])
+        outcome = completed.get(probe["name"])
+        if outcome is None:
+            # thread 没在 PROBE_TIMEOUT_S 内完成 — 标 timeout
+            error = f"probe timeout after {PROBE_TIMEOUT_S}s"
+            if not trace:
+                trace.append(
+                    {
+                        "vendor": "timeout",
+                        "method": probe["method"],
+                        "status": "fail",
+                        "attempts": 1,
+                        "error": error,
+                    }
+                )
+            results[probe["name"]] = _summarize_probe_result(
+                None, trace, error=error, required=bool(probe["required"])
+            )
+        else:
+            results[probe["name"]] = _summarize_probe_result(
+                outcome["result"],
+                trace,
+                error=outcome["error"],
+                required=bool(probe["required"]),
+            )
 
     required = [item for item in results.values() if item["required"]]
     if all(item["status"] == "ok" for item in required):
@@ -200,7 +287,9 @@ def run_data_source_health(
     else:
         overall = "unavailable"
     news_probe_names = ("ticker_news", "sector_news")
-    news_ok = sum(1 for name in news_probe_names if results.get(name, {}).get("status") == "ok")
+    news_ok = sum(
+        1 for name in news_probe_names if results.get(name, {}).get("status") == "ok"
+    )
     daily_rows = int(results.get("a_share_daily", {}).get("row_count") or 0)
     return {
         "requested_date": trade_date or date.today().isoformat(),
@@ -212,9 +301,17 @@ def run_data_source_health(
             "daily_coverage_status": "ok" if daily_rows else "missing",
             "news_probe_count": len(news_probe_names),
             "news_ok_count": news_ok,
-            "news_coverage_status": "ok" if news_ok == len(news_probe_names) else "partial" if news_ok else "missing",
-            "ticker_news_status": results.get("ticker_news", {}).get("status", "unavailable"),
-            "sector_news_status": results.get("sector_news", {}).get("status", "unavailable"),
+            "news_coverage_status": "ok"
+            if news_ok == len(news_probe_names)
+            else "partial"
+            if news_ok
+            else "missing",
+            "ticker_news_status": results.get("ticker_news", {}).get(
+                "status", "unavailable"
+            ),
+            "sector_news_status": results.get("sector_news", {}).get(
+                "status", "unavailable"
+            ),
         },
         "probes": results,
     }
@@ -249,7 +346,9 @@ def refresh_etf_cache(
     except Exception as exc:
         spot_error = str(exc)
 
-    selected_codes = list(dict.fromkeys(etf_codes or _select_liquid_etf_codes(spot_rows, daily_limit)))
+    selected_codes = list(
+        dict.fromkeys(etf_codes or _select_liquid_etf_codes(spot_rows, daily_limit))
+    )
     daily_results: list[dict[str, Any]] = []
     for code in selected_codes[:daily_limit]:
         item_trace: list[dict[str, Any]] = []
@@ -263,19 +362,23 @@ def refresh_etf_cache(
                 end_date=td,
             )
             row_count = len(rows) if isinstance(rows, list) else 0
-            daily_results.append({
-                "code": code,
-                "status": "ok" if row_count else "unavailable",
-                "row_count": row_count,
-                "route_trace": item_trace,
-            })
+            daily_results.append(
+                {
+                    "code": code,
+                    "status": "ok" if row_count else "unavailable",
+                    "row_count": row_count,
+                    "route_trace": item_trace,
+                }
+            )
         except Exception as exc:
-            daily_results.append({
-                "code": code,
-                "status": "error",
-                "error": str(exc),
-                "route_trace": item_trace,
-            })
+            daily_results.append(
+                {
+                    "code": code,
+                    "status": "error",
+                    "error": str(exc),
+                    "route_trace": item_trace,
+                }
+            )
 
     return {
         "trade_date": td,
@@ -293,11 +396,25 @@ def refresh_etf_cache(
     }
 
 
-def _call_route(route_fn: Any, method: str, route_trace: list[dict[str, Any]], **kwargs: Any) -> Any:
+def _call_route(
+    route_fn: Any, method: str, route_trace: list[dict[str, Any]], **kwargs: Any
+) -> Any:
     try:
         return route_fn(method, _route_trace=route_trace, **kwargs)
     except TypeError:
         return route_fn(method, **kwargs)
+
+
+def _call_route_with_trace_capture(
+    route_fn: Any, method: str, probe: dict[str, Any]
+) -> Any:
+    """Thread-safe wrapper: call route and capture trace into the probe dict.
+
+    Used by the per-probe thread pool in :func:`run_data_source_health`.
+    The returned value is whatever ``_call_route`` returns.
+    """
+    trace: list[dict[str, Any]] = probe.setdefault("_trace", [])
+    return _call_route(route_fn, method, trace, **probe["kwargs"])
 
 
 def _summarize_probe_result(
@@ -307,11 +424,21 @@ def _summarize_probe_result(
     error: str | None,
     required: bool,
 ) -> dict[str, Any]:
-    row_count = len(result) if isinstance(result, list) else len(result) if isinstance(result, dict) else 0
+    row_count = (
+        len(result)
+        if isinstance(result, list)
+        else len(result)
+        if isinstance(result, dict)
+        else 0
+    )
     is_sentinel = isinstance(result, str) and result.startswith("NO_DATA_AVAILABLE")
     status = "ok" if row_count > 0 and not is_sentinel and not error else "unavailable"
-    successful = [attempt for attempt in route_trace if attempt.get("status") == "success"]
-    failed_before_success = bool(successful and route_trace and route_trace[0] is not successful[0])
+    successful = [
+        attempt for attempt in route_trace if attempt.get("status") == "success"
+    ]
+    failed_before_success = bool(
+        successful and route_trace and route_trace[0] is not successful[0]
+    )
     return {
         "status": status,
         "required": required,

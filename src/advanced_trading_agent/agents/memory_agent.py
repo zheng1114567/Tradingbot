@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime
@@ -182,12 +183,15 @@ class MemoryStore:
             target: the actual ticker / sector / market symbol.
             evidence: optional supporting data.
             conversation_id: groups multiple Q&A rows under the same thread.
-                When omitted, the first 32 chars of the question are used as
-                the implicit group id so list_conversations() still has
-                something to bucket by.
+                When omitted, a stable hash of the question (sha256, not the
+                per-process salted builtin hash()) is used as the implicit
+                group id so the same question buckets together across restarts.
         """
         if not conversation_id:
-            conversation_id = f"q-{abs(hash(question)) % 10**8:08d}"
+            # 用 hashlib 定盐而非内置 hash(): str 的 hash() 按进程加盐
+            # (PYTHONHASHSEED), 跨重启会得到不同的会话分组
+            digest = hashlib.sha256(question.encode("utf-8")).hexdigest()[:8]
+            conversation_id = f"q-{digest}"
         entry = {
             "kind": "conversation",
             "conversation_id": conversation_id,

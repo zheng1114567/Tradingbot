@@ -31,6 +31,8 @@ import uuid
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Generator
+
+from starlette.middleware.base import BaseHTTPMiddleware
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Query, Request
@@ -77,6 +79,22 @@ app = FastAPI(
     redoc_url="/redoc",
     openapi_url="/openapi.json",
 )
+
+# v3.1: dev/launch 阶段禁用浏览器静态文件 cache, 防止改完代码浏览器看不到更新
+# (生产环境可改为短 max-age + 文件 hash)
+
+
+class _NoCacheStaticMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith(("/static/", "/console/")) or request.url.path == "/":
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
+
+app.add_middleware(_NoCacheStaticMiddleware)
+
 static_dir = _HERE / "static"
 if static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
@@ -2480,20 +2498,36 @@ async def api_post_order(payload: dict[str, Any], request: Request):
         price_field=payload.get("price_field", "open"),
         security_type=payload.get("security_type"),
     )
-    # Phase 0.3 — 删除 client snapshot 默认注入。
-    # server-side snapshot 接入是 Phase 3.3 的事，本次只确保 client 不能伪造 volume/amount
-    # 绕过 matcher 的流动性检查。snapshot 缺失时由 server 从 LocalMarketCache 拉，
-    # 暂时 fail-closed：缺 snapshot 直接 400。
-    snapshot = payload.get("snapshot")
-    if not snapshot:
+    # Phase 0.3 — snapshot 由 server 从 LocalMarketCache 构建, 不再接受 client 注入.
+    # client 提供的 volume/amount/is_limit_up 一律忽略, 防止伪造绕过 matcher 检查.
+    trade_date = str(payload.get("trade_date") or "").strip()
+    if not trade_date:
         return JSONResponse(
             content={
                 "type": "missing_snapshot",
-                "reason": "snapshot must be supplied by server-side LocalMarketCache; "
-                "client-supplied volume/amount is no longer accepted",
+                "reason": "trade_date is required so the server can build the "
+                "snapshot from LocalMarketCache",
             },
             status_code=400,
         )
+    from ..data_agent.local_cache import get_cached_daily
+
+    rows = get_cached_daily(
+        code,
+        start_date=trade_date,
+        end_date=trade_date,
+        allow_online_repair=False,
+    )
+    if not rows:
+        return JSONResponse(
+            content={
+                "type": "missing_snapshot",
+                "reason": f"no cached daily data for {code} on {trade_date}; "
+                "run data collection first",
+            },
+            status_code=400,
+        )
+    snapshot = rows[-1]
     order = _account_store().submit_order(intent, snapshot, decision_id=decision_id)
     return JSONResponse(
         content={
@@ -2745,10 +2779,95 @@ async def api_risk_snapshot():
 
 @app.get("/api/v1/data/health")
 async def api_data_health(trade_date: str | None = Query(None)):
-    """Probe required data sources and return an auditable health report."""
-    from ..data_agent.data_health import run_data_source_health
+    """Probe required data sources and return an auditable health report.
 
-    payload = run_data_source_health(trade_date=trade_date)
+    Non-trading-day behavior: when the requested date is a weekend or A-share
+    public holiday, the report is marked ``data_available=false`` and the
+    effective trade date is left as the **requested** date (no silent
+    fallback to last Friday). The previous / next session dates are exposed
+    so the UI can show "today is not a trading day — last session was X,
+    next is Y" and the user can deliberately pick a different date.
+
+    v3.1: ``run_data_source_health`` is a sync function that walks the vendor
+    fallback chain for 6 probes with no per-vendor timeout.  When upstream
+    vendors are unreachable (akshare/eastmoney/baostock offline) the call
+    blocks for 30s+, which freezes the page on "检查中…".  We run the probe
+    in a thread and cap the wait at 8s; on timeout we still return the
+    session metadata and a ``probe_timed_out`` flag so the UI can show a
+    useful message instead of a generic error.
+    """
+    from ..data_agent.data_health import run_data_source_health
+    from ..data_agent.trading_calendar import session_state, resolve_market_trade_date
+
+    HEALTH_PROBE_TIMEOUT_S = 5.0
+    probe_timed_out = False
+    probe_error: str | None = None
+    try:
+        payload = await asyncio.wait_for(
+            asyncio.to_thread(run_data_source_health, trade_date=trade_date),
+            timeout=HEALTH_PROBE_TIMEOUT_S,
+        )
+        if not isinstance(payload, dict):
+            return JSONResponse(content=jsonable_encoder(payload))
+    except asyncio.TimeoutError:
+        # Vendor fallback chain hung (akshare/eastmoney offline) — return
+        # a minimal payload so the UI can still render the gate.
+        probe_timed_out = True
+        td = resolve_market_trade_date(trade_date)
+        payload = {
+            "requested_date": trade_date or date.today().isoformat(),
+            "trade_date": td,
+            "effective_trade_date": td,
+            "overall_status": "unavailable",
+            "coverage": {
+                "daily_probe_rows": 0,
+                "daily_coverage_status": "missing",
+                "news_probe_count": 0,
+                "news_ok_count": 0,
+                "news_coverage_status": "missing",
+                "ticker_news_status": "unavailable",
+                "sector_news_status": "unavailable",
+            },
+            "probes": {},
+        }
+    except Exception as exc:  # pragma: no cover - defensive
+        probe_error = str(exc)
+        logger.exception("run_data_source_health crashed")
+        td = resolve_market_trade_date(trade_date)
+        payload = {
+            "requested_date": trade_date or date.today().isoformat(),
+            "trade_date": td,
+            "effective_trade_date": td,
+            "overall_status": "unavailable",
+            "coverage": {
+                "daily_probe_rows": 0,
+                "news_probe_count": 0,
+                "news_ok_count": 0,
+            },
+            "probes": {},
+        }
+    state = session_state(trade_date)
+    payload["session"] = {
+        "requested_date": state["date"],
+        "is_session": state["is_session"],
+        "reason": state["reason"],
+        "previous_session": state["previous_session"],
+        "next_session": state["next_session"],
+    }
+    if not state["is_session"]:
+        # Keep `requested_date` and `effective_trade_date` honest — don't
+        # pretend we have data for a date the market never traded on.
+        payload["requested_date"] = state["date"]
+        payload["effective_trade_date"] = state["date"]
+        payload["trade_date"] = state["date"]
+        payload["data_available"] = False
+    else:
+        payload["data_available"] = True
+    if probe_timed_out:
+        payload["probe_timed_out"] = True
+        payload["probe_timeout_s"] = HEALTH_PROBE_TIMEOUT_S
+    if probe_error:
+        payload["probe_error"] = probe_error
     return JSONResponse(
         content=jsonable_encoder(
             payload, custom_encoder={datetime: lambda v: v.isoformat()}
@@ -2758,7 +2877,14 @@ async def api_data_health(trade_date: str | None = Query(None)):
 
 @app.post("/api/v1/data/cache/refresh")
 async def api_cache_refresh(payload: dict[str, Any] | None = None):
-    """Refresh the local data cache. Body fields: trade_date, cache_days, force_news."""
+    """Refresh the local data cache. Body fields: trade_date, cache_days, force_news.
+
+    Non-trading-day aware: if the requested date is a weekend or A-share
+    public holiday, return ``type=non_trading_day`` with previous / next
+    session dates instead of silently running a refresh that will fetch
+    nothing from upstream vendors. The UI uses that response to show
+    "today is not a trading day" rather than a misleading "ok".
+    """
     payload = payload or {}
     if not bool(payload.get("live_confirmed")):
         return JSONResponse(
@@ -2769,9 +2895,30 @@ async def api_cache_refresh(payload: dict[str, Any] | None = None):
             status_code=200,
         )
     from ..data_agent.build_cache import build as build_local_cache
-    from ..data_agent.trading_calendar import resolve_market_trade_date
+    from ..data_agent.trading_calendar import session_state
 
-    trade_date = resolve_market_trade_date(payload.get("trade_date"))
+    requested_date = payload.get("trade_date")
+    state = session_state(requested_date)
+    is_session = state["is_session"]
+    # 尊重用户给定的日期 — 不静默回退到上一交易日
+    trade_date = state["date"]
+    # 非交易日短路: baostock 在周末/节假日会 timeout, 不浪费 5+ 分钟
+    if not is_session:
+        return JSONResponse(
+            content={
+                "type": "non_trading_day",
+                "trade_date": trade_date,
+                "reason": state["reason"],
+                "previous_session": state["previous_session"],
+                "next_session": state["next_session"],
+                "data_available": False,
+                "detail": (
+                    f"{trade_date} 不是 A 股交易日 ({state['reason']})；"
+                    f"上游供应商周末/假期不提供新数据。"
+                    f"如需采集，请下方'交易日'改为上一交易日 ({state['previous_session']})或其他日期后重试。"
+                ),
+            },
+        )
     cache_days = int(payload.get("cache_days", 60))
     try:
         cache_dir = build_local_cache(
@@ -2793,7 +2940,7 @@ async def api_cache_refresh(payload: dict[str, Any] | None = None):
             "trade_date": trade_date,
             "cache_dir": str(cache_dir),
             "cache_days": cache_days,
-        }
+        },
     )
 
 
@@ -2823,19 +2970,34 @@ async def api_scan_stream(
     online news when the cache is empty.
     """
     from ..data_agent.scanner import MarketScanner
+    from ..data_agent.trading_calendar import session_state
 
-    scanner = MarketScanner(
-        top_sectors=5,
-        top_n=top_n or 10,
-        cache_only=True,
-        auto_refresh_cache=False,
-        live_news_fallback=bool(live_news),
-    )
+    session = session_state(trade_date)
 
     async def _event_gen():
         import time as _time
 
         scan_started = _time.perf_counter()
+        # Non-trading-day: 仍发 start + 明确 error, 让 UI 识别“当日无数据”
+        if not session["is_session"]:
+            err_msg = (
+                session["date"] + " 不是 A 股交易日 ("
+                + session["reason"] + ")；上游供应商当日无新数据。"
+                "上一交易日 " + session["previous_session"]
+                + "，下一交易日 " + session["next_session"] + "。"
+            )
+            yield f"data: {json.dumps({'event': 'start', 'trade_date': session['date'], 'phase': 'precheck', 'non_trading_day': True, 'data_available': False, 'started_at': scan_started}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'event': 'error', 'phase': 'precheck', 'code': 'non_trading_day', 'message': err_msg, 'session': session}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'event': 'end', 'phase': 'precheck', 'trade_date': session['date'], 'results': 0, 'collected': 0, 'route_attempts': 0, 'non_trading_day': True, 'data_available': False}, ensure_ascii=False)}\n\n"
+            yield 'data: {"event": "stream_close", "ok": true}\n\n'
+            return
+        scanner = MarketScanner(
+            top_sectors=5,
+            top_n=top_n or 10,
+            cache_only=True,
+            auto_refresh_cache=False,
+            live_news_fallback=bool(live_news),
+        )
         try:
             for ev in scanner.scan_streaming(
                 trade_date=trade_date,

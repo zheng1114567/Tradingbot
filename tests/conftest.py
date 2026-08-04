@@ -18,6 +18,17 @@ def disable_vendor_throttle_sleep(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reset_circuit_breakers():
+    """CircuitBreaker 现为进程级单例 (按 provider 分桶); 每个测试重置,
+    避免一个测试的失败计数泄漏到下一个."""
+    from advanced_trading_agent.llm.client import _reset_breakers
+
+    _reset_breakers()
+    yield
+    _reset_breakers()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_test_env(tmp_path, monkeypatch):
     """Phase 0.5: each test is sandboxed to a fresh tmp_path.
 

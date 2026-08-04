@@ -173,6 +173,40 @@ class MissingAPIKeyError(RuntimeError):
     """Raised when an LLM call requires an API key but none is configured."""
 
 
+# ── 进程级熔断器注册表 ─────────────────────────────────────────────
+# 之前 CircuitBreaker 是 LLMClient 实例属性, 每请求新建 (TradingSystem →
+# LLMClient → CircuitBreaker), 失败计数不跨请求累积 → 持续故障下熔断形同虚设.
+# 现在按 provider 分桶, 同 provider 的所有实例共享 state (ADR-0004 语义).
+_BREAKER_REGISTRY: dict[str, CircuitBreaker] = {}
+_BREAKER_REGISTRY_LOCK = threading.Lock()
+
+
+def _get_circuit_breaker(provider: str) -> CircuitBreaker:
+    with _BREAKER_REGISTRY_LOCK:
+        breaker = _BREAKER_REGISTRY.get(provider)
+        if breaker is None:
+            try:
+                threshold = int(os.environ.get("ATA_LLM_CIRCUIT_THRESHOLD", "5"))
+            except ValueError:
+                threshold = 5
+            try:
+                reset = float(os.environ.get("ATA_LLM_CIRCUIT_RESET", "60"))
+            except ValueError:
+                reset = 60.0
+            breaker = CircuitBreaker(
+                failure_threshold=threshold,
+                reset_timeout=reset,
+            )
+            _BREAKER_REGISTRY[provider] = breaker
+        return breaker
+
+
+def _reset_breakers() -> None:
+    """Clear all breakers. Used by tests to avoid cross-test state leakage."""
+    with _BREAKER_REGISTRY_LOCK:
+        _BREAKER_REGISTRY.clear()
+
+
 # ── Per-request / per-thread API key isolation ────────────────────────
 # Web 端 per-request API key 走 thread-local 隔离, 绝不写入 os.environ,
 # 避免污染其他工作线程和后续请求。 contextvars 同时提供, 让 async 协程
@@ -420,19 +454,9 @@ class LLMClient:
         )
         self.timeout_seconds = float(os.environ.get("ATA_LLM_TIMEOUT_SECONDS", "60"))
         self._client = None
-        # 熔断器: 阈值 / 冷却秒数均可由环境变量调整
-        try:
-            threshold = int(os.environ.get("ATA_LLM_CIRCUIT_THRESHOLD", "5"))
-        except ValueError:
-            threshold = 5
-        try:
-            reset = float(os.environ.get("ATA_LLM_CIRCUIT_RESET", "60"))
-        except ValueError:
-            reset = 60.0
-        self._circuit_breaker = CircuitBreaker(
-            failure_threshold=threshold,
-            reset_timeout=reset,
-        )
+        # 熔断器: 进程级单例, 按 provider 分桶 (跨请求共享 state, 见 ADR-0004).
+        # 阈值/冷却秒数由环境变量控制 (ATA_LLM_CIRCUIT_THRESHOLD / RESET).
+        self._circuit_breaker = _get_circuit_breaker(self.provider)
 
     @property
     def client(self) -> OpenAI:
@@ -686,7 +710,10 @@ class LLMClient:
                         "temperature": temperature or self.temperature,
                         "max_tokens": max_tokens,
                     }
-                    result = self._call_openai(
+                    # 回退路径同样走熔断器 — 之前直接调 _call_openai 绕过, 持续
+                    # 故障时熔断不生效
+                    result = self._circuit_breaker.call(
+                        self._call_openai,
                         fallback_kwargs,
                         response_format=response_format,
                         use_native_response_format=False,

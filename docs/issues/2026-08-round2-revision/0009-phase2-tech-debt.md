@@ -26,12 +26,27 @@
 | W4b 生产文件日志 | ✅ 完成（3fe37b4，serve 调 setup_logging + log_config=None）|
 | W4c python-dotenv | ✅ 完成（9d75971）|
 | W4d CostTracker + token 追踪 | ✅ 完成（3fe37b4，llm_tokens_total 指标）|
-| **W2 韧性**（熔断器单例/failover、asyncio 探针、SSE 取消）| ⏳ 待做 |
+| **W2a 熔断器单例 + 回退走熔断** | ✅ 完成（熔断按 provider 分桶进程级共享，conftest 重置隔离；BadRequestError 回退路径走熔断；跨 provider failover 仍待做）|
+| **W2c SSE 断连取消** | ✅ 完成（roundtable SSE 每 1s 轮询 is_disconnected，断连置 cancel_event 停生成器；market-hotspot 同步端点待后续）|
+| **W2b 健康探针 asyncio 重构** | ⏳ **评估完成，未实施** — 见下方评估 |
 | **W3 节假日数据源** | ⏳ 待做（需先定数据源方案 A/B/C）|
 | **W4a requirements.lock** | ⏳ 待做（需 uv/pip-compile）|
 | **W5 架构**（模块拆分/圆桌清理）| ⏳ 待做 |
 
-验证：全量默认套件 **811 passed**（+7 新测试）。
+验证：全量默认套件 **811+ passed**（新增熔断单例/SSE 取消测试）。
+
+### W2b 评估（2026-08-04）
+
+现状：`data_health.py:179-210` 6 个 daemon 线程 + 共享 8.0s 截止线。Python 线程无强制取消 API——超时探针线程继续跑（占用 socket / 污染 `completed`/`_trace`）。
+
+**asyncio 方案**：`asyncio.to_thread(route_to_vendor, ...)` + `asyncio.wait_for` 每探针独立超时 + 超时 `task.cancel()`。收益：任务级取消语义（await 被取消，后续不再等）；`wait_for` 天然 per-probe 超时（当前是共享截止线，晚启动的探针被饿死）。
+
+**限制（必须诚实标注）**：
+1. `to_thread` 底层仍是线程——被取消的线程会**脱离**任务继续跑到 vendor 返回，不占 await 但占资源。要真正杀掉得把 vendor 调用也改 async（改造面大）。
+2. baostock 单 socket 并发是**独立 hazard**（`collector.py:38-41` 注释自认），与线程/async 无关：`query_history_k_data_plus` 等在 `_BAOSTOCK_LOCK` 之外。asyncio 化后 6 个并发 `to_thread` 仍会打同一个 socket。**需同时把 baostock 查询纳入锁或独立 session**。
+3. 健康 gate 是前端依赖的活路径，重构需保持 8s 有界 + 现有 `test_data_health.py` 契约。
+
+**建议**：W2b 拆成两个独立 backlog 项——(a) baostock 查询串行化（低风险，可单独做）；(b) asyncio 探针（1-2 天，与 (a) 解耦后做）。均不在本轮实施，避免长会话尾部引入活路径风险。
 
 ---
 

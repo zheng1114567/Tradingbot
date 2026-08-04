@@ -87,8 +87,13 @@ app = FastAPI(
 class _NoCacheStaticMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith(("/static/", "/console/")) or request.url.path == "/":
-            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        if (
+            request.url.path.startswith(("/static/", "/console/"))
+            or request.url.path == "/"
+        ):
+            response.headers["Cache-Control"] = (
+                "no-store, no-cache, must-revalidate, max-age=0"
+            )
             response.headers["Pragma"] = "no-cache"
         return response
 
@@ -2332,6 +2337,7 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
 
     async def gen():
         queue: asyncio.Queue[dict | None] = asyncio.Queue()
+        cancel_event = threading.Event()
 
         def work():
             try:
@@ -2343,6 +2349,9 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
                     model=model,
                     api_key=api_key,
                 ):
+                    if cancel_event.is_set():
+                        # 客户端已断开 — 不再消耗生成器, 停止后续 LLM 调用
+                        break
                     queue.put_nowait(ev)
             except Exception as e:
                 logger.exception("roundtable failed")
@@ -2353,7 +2362,15 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
         t = threading.Thread(target=work, daemon=True)
         t.start()
         while True:
-            ev = await queue.get()
+            # 每 ~1s 轮询一次客户端断连; 断开则置取消标记, 让 work() 停掉
+            # 生成器 (不再产生新的 LLM 调用), 避免关页面后持续烧 token
+            if await request.is_disconnected():
+                cancel_event.set()
+                break
+            try:
+                ev = await asyncio.wait_for(queue.get(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
             if ev is None:
                 break
             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
@@ -2981,10 +2998,15 @@ async def api_scan_stream(
         # Non-trading-day: 仍发 start + 明确 error, 让 UI 识别“当日无数据”
         if not session["is_session"]:
             err_msg = (
-                session["date"] + " 不是 A 股交易日 ("
-                + session["reason"] + ")；上游供应商当日无新数据。"
-                "上一交易日 " + session["previous_session"]
-                + "，下一交易日 " + session["next_session"] + "。"
+                session["date"]
+                + " 不是 A 股交易日 ("
+                + session["reason"]
+                + ")；上游供应商当日无新数据。"
+                "上一交易日 "
+                + session["previous_session"]
+                + "，下一交易日 "
+                + session["next_session"]
+                + "。"
             )
             yield f"data: {json.dumps({'event': 'start', 'trade_date': session['date'], 'phase': 'precheck', 'non_trading_day': True, 'data_available': False, 'started_at': scan_started}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'event': 'error', 'phase': 'precheck', 'code': 'non_trading_day', 'message': err_msg, 'session': session}, ensure_ascii=False)}\n\n"
@@ -3098,7 +3120,11 @@ async def api_simulator_counterfactual(request: Request):
     except Exception:
         return JSONResponse(
             status_code=400,
-            content={"ok": False, "error": "invalid_json", "message": "Body must be valid JSON."},
+            content={
+                "ok": False,
+                "error": "invalid_json",
+                "message": "Body must be valid JSON.",
+            },
         )
 
     holdings = body.get("holdings") or []
@@ -3126,7 +3152,9 @@ async def api_simulator_counterfactual(request: Request):
         )
 
     try:
-        result = run_counterfactual(holdings, start_date, end_date, unit_shares=unit_shares)
+        result = run_counterfactual(
+            holdings, start_date, end_date, unit_shares=unit_shares
+        )
     except Exception as exc:
         logger.exception("counterfactual failed")
         return JSONResponse(

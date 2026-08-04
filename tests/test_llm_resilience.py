@@ -280,3 +280,29 @@ class TestLLMClientResilience:
         assert dispatch.call_count == 1
         # 业务错误仍被熔断器记为失败 (任何异常都计数)
         assert client._circuit_breaker.metrics["failure"] == 1
+
+
+class TestSharedCircuitBreaker:
+    def test_breaker_is_shared_per_provider(self, monkeypatch):
+        monkeypatch.setenv("ATA_LLM_CIRCUIT_THRESHOLD", "2")
+        c1 = LLMClient(provider="qwen")
+        c2 = LLMClient(provider="qwen")
+        assert c1._circuit_breaker is c2._circuit_breaker  # 进程级单例
+
+    def test_failures_accumulate_across_instances(self, monkeypatch):
+        """同一 provider 的多个 LLMClient 共享熔断 state — 跨请求累积."""
+        monkeypatch.setenv("ATA_LLM_CIRCUIT_THRESHOLD", "2")
+        monkeypatch.setenv("ATA_LLM_CIRCUIT_RESET", "60")
+        c1 = LLMClient(provider="qwen")
+        c2 = LLMClient(provider="qwen")
+
+        def boom(*_a, **_k):
+            raise ConnectionError("down")
+
+        with pytest.raises(ConnectionError):
+            c1._circuit_breaker.call(boom)
+        with pytest.raises(ConnectionError):
+            c2._circuit_breaker.call(boom)
+        # 第 3 次被熔断拒绝 — 证明跨实例 (跨请求) 累积到阈值
+        with pytest.raises(CircuitOpenError):
+            c1._circuit_breaker.call(boom)

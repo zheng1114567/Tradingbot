@@ -656,12 +656,68 @@ class LLMClient:
         except Exception:  # pragma: no cover - telemetry is best-effort
             pass
 
+    def _failover_providers(self) -> list[str]:
+        """候选降级 provider: 有 API key + 熔断未开 + 非当前 provider."""
+        from .provider_registry import valid_providers
+
+        current = str(self.provider or "").lower()
+        candidates: list[str] = []
+        for name in sorted(valid_providers()):
+            if name == current:
+                continue
+            try:
+                require_llm_api_key(name)
+            except MissingAPIKeyError:
+                continue
+            if _get_circuit_breaker(name).state == "open":
+                continue
+            candidates.append(name)
+        return candidates
+
+    def _call_with_failover(
+        self,
+        messages: Sequence[Any],
+        response_format: type | None = None,
+        temperature: float | None = None,
+        max_tokens: int = 4096,
+    ) -> Any:
+        """主 provider 重试耗尽后, 逐候选 provider 各试一次 (不重试, 控成本).
+
+        只 failover 到 OpenAI 兼容端点 (避免 Anthropic SDK 混用); 每次用该
+        provider 的 default_model。失败返回 None, 由调用方 raise 原始异常。
+        """
+        from .provider_registry import provider_spec
+
+        last_exc: Exception | None = None
+        for name in self._failover_providers():
+            spec = provider_spec(name)
+            if not spec.openai_compatible:
+                continue
+            try:
+                logger.warning("LLM failover: %s -> %s", self.provider, name)
+                client = LLMClient(provider=name, model=spec.default_model)
+                return client.chat(
+                    messages,
+                    response_format=response_format,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    _allow_failover=False,
+                )
+            except Exception as exc:
+                last_exc = exc
+                logger.warning("failover to %s failed: %s", name, exc)
+                continue
+        if last_exc is not None:
+            logger.warning("LLM failover exhausted (all candidates failed)")
+        return None
+
     def chat(
         self,
         messages: Sequence[Any],
         response_format: type | None = None,
         temperature: float | None = None,
         max_tokens: int = 4096,
+        _allow_failover: bool = True,
     ) -> Any:
         """调用 LLM 聊天
 
@@ -670,6 +726,8 @@ class LLMClient:
             response_format: Pydantic 模型 (用 structured output)
             temperature: 采样温度
             max_tokens: 最大 token 数
+            _allow_failover: 主 provider 失败后是否降级到其他 provider
+                (内部 failover 调用传 False 防递归)。
 
         Returns:
             如果指定了 response_format, 返回 Pydantic 实例;
@@ -726,6 +784,16 @@ class LLMClient:
             except Exception as e:
                 outcome = "error"
                 logger.error("LLM call failed: %s", e)
+                if _allow_failover:
+                    result = self._call_with_failover(
+                        normalized_messages,
+                        response_format=response_format,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                    )
+                    if result is not None:
+                        outcome = "ok"
+                        return result
                 raise
             else:
                 outcome = "ok"

@@ -306,3 +306,53 @@ class TestSharedCircuitBreaker:
         # 第 3 次被熔断拒绝 — 证明跨实例 (跨请求) 累积到阈值
         with pytest.raises(CircuitOpenError):
             c1._circuit_breaker.call(boom)
+
+
+class TestCrossProviderFailover:
+    def test_chat_fails_over_to_backup_provider(self, monkeypatch):
+        from advanced_trading_agent.llm.client import (
+            LLMClient,
+            _reset_breakers,
+            set_thread_api_key,
+        )
+
+        monkeypatch.delenv("ATA_DISABLE_LLM", raising=False)
+        set_thread_api_key("DASHSCOPE_API_KEY", "test-qwen-key")
+        set_thread_api_key("DEEPSEEK_API_KEY", "test-deepseek-key")
+        _reset_breakers()
+
+        def fake_dispatch(self, kwargs, response_format=None):
+            if self.provider == "qwen":
+                raise ConnectionError("qwen down")
+            return "deepseek-ok"
+
+        monkeypatch.setattr(LLMClient, "_dispatch", fake_dispatch)
+        client = LLMClient(provider="qwen")
+        result = client.chat([{"role": "user", "content": "hi"}])
+        assert result == "deepseek-ok"
+
+    def test_no_failover_when_backup_breaker_open(self, monkeypatch):
+        from advanced_trading_agent.llm.client import (
+            LLMClient,
+            _get_circuit_breaker,
+            _reset_breakers,
+            set_thread_api_key,
+        )
+
+        monkeypatch.delenv("ATA_DISABLE_LLM", raising=False)
+        set_thread_api_key("DASHSCOPE_API_KEY", "test-qwen-key")
+        set_thread_api_key("DEEPSEEK_API_KEY", "test-deepseek-key")
+        _reset_breakers()
+        # 把 deepseek 熔断打到 open → 不应 failover
+        brk = _get_circuit_breaker("deepseek")
+        brk._failure_count = brk._failure_threshold
+        brk._state = "open"
+        brk._last_failure_at = None
+
+        def fake_dispatch(self, kwargs, response_format=None):
+            raise ConnectionError("all down")
+
+        monkeypatch.setattr(LLMClient, "_dispatch", fake_dispatch)
+        client = LLMClient(provider="qwen")
+        with pytest.raises(ConnectionError):
+            client.chat([{"role": "user", "content": "hi"}])

@@ -48,6 +48,13 @@ def _isolate_test_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ATA_DATA_CACHE_DIR", str(tmp_path / "cache"))
     # 交易日历: 测试环境禁用网络抓取, 走内置节假日表降级
     monkeypatch.setenv("ATA_CALENDAR_FETCH", "0")
+    # 清掉开发机 .env 泄漏的 LLM key — 防 failover/鉴权测试误触真实供应商
+    for _key in (
+        "DASHSCOPE_API_KEY", "QWEN_API_KEY", "DEEPSEEK_API_KEY",
+        "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "KIMI_API_KEY",
+        "MOONSHOT_API_KEY", "GLM_API_KEY", "ZHIPU_API_KEY",
+    ):
+        monkeypatch.delenv(_key, raising=False)
     yield
 
 

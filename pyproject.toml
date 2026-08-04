@@ -81,8 +81,27 @@ markers = [
 # tests/fixtures/ 是数据 fixture（JSON 格式），不是代码。
 # ruff format 默认对 .json 用 JSON5/JSONC（带尾逗号）会破坏标准 JSON，
 # 所以把 fixtures 整体从 ruff 工具链排除。
+# .css / .html / .svg 是前端资源，不是 Python；ruff 默认会把它们当 Python
+# 源码扫描导致误报 invalid-syntax。前端格式由 prettier 控制（见 package.json）。
+# scripts/_scratch/ 是一次性调试脚本（untracked, 不入 release），跳过扫描。
 [tool.ruff]
-extend-exclude = ["tests/fixtures", "*.json"]
+extend-exclude = [
+    "tests/fixtures",
+    "scripts/_scratch",
+    "scripts/_scratch/**",
+    "*.json",
+    "*.css",
+    "*.html",
+    "*.svg",
+]
 
 [tool.ruff.format]
-exclude = ["tests/fixtures", "*.json"]
+exclude = [
+    "tests/fixtures",
+    "scripts/_scratch",
+    "scripts/_scratch/**",
+    "*.json",
+    "*.css",
+    "*.html",
+    "*.svg",
+]

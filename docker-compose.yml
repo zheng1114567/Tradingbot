@@ -15,7 +15,10 @@ services:
       - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # 数据源 token
+      - TUSHARE_TOKEN=${TUSHARE_TOKEN:-}
       # 数据/结果路径（容器内）
       - ATA_DATA_CACHE_DIR=/app/data/cache
       - ATA_RESULTS_DIR=/app/data/results

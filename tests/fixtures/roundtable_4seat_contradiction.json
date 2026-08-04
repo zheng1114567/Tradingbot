@@ -1,0 +1,40 @@
+{
+  "_comment": "S3 fixture: 4 席 H/P/U/R 出现 P1/P3 矛盾，最终 WATCH。",
+  "ticker": "510300",
+  "trade_date": "2026-08-01",
+  "roundtable_stances": [
+    {
+      "agent": "hedger",
+      "pressure": "upgrade",
+      "confidence": 0.8,
+      "reasoning": "role=Hedger 海外风险偏好改善。"
+    },
+    {
+      "agent": "policy",
+      "pressure": "downgrade",
+      "confidence": 0.8,
+      "reasoning": "role=Policy 政策窗口暂不支持。"
+    },
+    {
+      "agent": "unlock",
+      "pressure": "upgrade",
+      "confidence": 0.7,
+      "reasoning": "role=Unlocks 资金供给压力低。"
+    },
+    {
+      "agent": "risk",
+      "pressure": "downgrade",
+      "confidence": 0.7,
+      "reasoning": "role=Risk 风险回报不对称。"
+    }
+  ],
+  "expected_aggregate": {
+    "decision": "WATCH",
+    "consensus_pct": 0.5
+  },
+  "expected_contradictions": [
+    "p1_hedger_policy_extreme",
+    "p3_unlocks_risk_divergence",
+    "p4_hedger_risk_divergence"
+  ]
+}

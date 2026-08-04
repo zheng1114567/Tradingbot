@@ -5,10 +5,13 @@ FROM python:3.11-slim AS builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc g++ && rm -rf /var/lib/apt/lists/*
-COPY requirements.txt requirements.lock pyproject.toml ./
+# requirements.lock 是 conda pip freeze (含 file:///C:/... 本地路径), Linux builder
+# 上不可用; 依赖改从 pyproject extras 直接拉 PyPI (版本浮动, 见 docs/issues/0008 B1)
+COPY requirements.txt pyproject.toml ./
+COPY src ./src
 RUN pip install --no-cache-dir --upgrade pip && \
     pip wheel --no-cache-dir --wheel-dir=/wheels \
-    -r requirements.lock && \
+    ".[data,autogen]" && \
     pip install --no-cache-dir --no-index --find-links=/wheels \
     ".[data,autogen]"
 

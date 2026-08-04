@@ -1,0 +1,37 @@
+{
+  "_comment": "S2 etf_microstructure fixture: ETF 流动性与规模不足触发 NEUTRAL。",
+  "_issue_ref": "docs/issues/2026-08-round2-revision/0003-s2-etf-microstructure-end-to-end.md",
+  "ticker": "159999",
+  "trade_date": "2026-08-01",
+  "tier2_input": {
+    "etf_microstructure": {
+      "avg_daily_turnover_cny": 20000000,
+      "fund_size_cny": 60000000,
+      "tracking_error": 0.002
+    }
+  },
+  "etf_microstructure": {
+    "stance": "neutral",
+    "data_status": "insufficient",
+    "avg_daily_turnover_cny": 20000000,
+    "fund_size_cny": 60000000,
+    "tracking_error": 0.002,
+    "data_dimensions_degraded": [
+      "ETF 流动性 < 5000万",
+      "ETF 规模 < 1亿"
+    ]
+  },
+  "system_decision": {
+    "decision": "NEUTRAL",
+    "position": null,
+    "alpha_source": [],
+    "neutral_sources": [
+      "etf_microstructure"
+    ],
+    "data_dimensions_degraded": [
+      "ETF 流动性 < 5000万",
+      "ETF 规模 < 1亿"
+    ],
+    "reasoning": "ETF 流动性与规模均低于执行门槛，触发 NEUTRAL 优先路径。"
+  }
+}

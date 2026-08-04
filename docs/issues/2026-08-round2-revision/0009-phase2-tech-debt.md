@@ -16,6 +16,23 @@
 
 每项独立成 commit，Conventional Commits，复用 0008 的测试基线（804 passed）。
 
+## 执行状态（2026-08-04）
+
+| 项 | 状态 |
+|----|------|
+| W1a 纸面账户 T+1 | ✅ 完成（commit 6b9a7c0，含存量测试修正）|
+| W1b orders.jsonl 追加式 | ✅ 完成（6b9a7c0，1010+ 订单不丢）|
+| W1c 记忆 JSONL 追加式 | ✅ 完成（03696b4）|
+| W4b 生产文件日志 | ✅ 完成（3fe37b4，serve 调 setup_logging + log_config=None）|
+| W4c python-dotenv | ✅ 完成（9d75971）|
+| W4d CostTracker + token 追踪 | ✅ 完成（3fe37b4，llm_tokens_total 指标）|
+| **W2 韧性**（熔断器单例/failover、asyncio 探针、SSE 取消）| ⏳ 待做 |
+| **W3 节假日数据源** | ⏳ 待做（需先定数据源方案 A/B/C）|
+| **W4a requirements.lock** | ⏳ 待做（需 uv/pip-compile）|
+| **W5 架构**（模块拆分/圆桌清理）| ⏳ 待做 |
+
+验证：全量默认套件 **811 passed**（+7 新测试）。
+
 ---
 
 ## W1 账户 / 记忆数据正确性（P1）

@@ -7,6 +7,7 @@ mootdx -> akshare -> baostock -> local cache, with HTTP sources as fallbacks.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import importlib.util
 import json
 import logging
@@ -43,6 +44,16 @@ _BAOSTOCK_LOCK = threading.Lock()
 _BAOSTOCK_LOGGED_IN = False
 _BAOSTOCK_CLIENT: Any | None = None
 _BAOSTOCK_SHUTDOWN_REGISTERED = False
+# 独立于登录锁的查询锁: baostock 客户端是进程级单 socket (见上方注释),
+# 并发 query_history/query_all 会交错响应 — 健康探针多线程场景正是如此.
+_BAOSTOCK_QUERY_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _serialized_baostock():
+    """串行化 baostock 查询 (query + 结果迭代需整体持锁)."""
+    with _BAOSTOCK_QUERY_LOCK:
+        yield
 
 
 def _ensure_baostock_session() -> Any:
@@ -440,17 +451,18 @@ def get_daily_baostock(
     bs = _ensure_baostock_session()
     start = _fmt_iso(start_date, date.today() - timedelta(days=365))
     end = _fmt_iso(end_date, date.today())
-    rs = bs.query_history_k_data_plus(
-        _baostock_code(code),
-        "date,code,open,high,low,close,preclose,volume,amount,pctChg,turn",
-        start_date=start,
-        end_date=end,
-        frequency="d",
-        adjustflag="2",
-    )
-    rows: list[dict[str, Any]] = []
-    while getattr(rs, "error_code", "0") == "0" and rs.next():
-        rows.append(dict(zip(rs.fields, rs.get_row_data())))
+    with _serialized_baostock():
+        rs = bs.query_history_k_data_plus(
+            _baostock_code(code),
+            "date,code,open,high,low,close,preclose,volume,amount,pctChg,turn",
+            start_date=start,
+            end_date=end,
+            frequency="d",
+            adjustflag="2",
+        )
+        rows: list[dict[str, Any]] = []
+        while getattr(rs, "error_code", "0") == "0" and rs.next():
+            rows.append(dict(zip(rs.fields, rs.get_row_data())))
     if not rows:
         raise NoMarketDataError(
             f"No daily data for {code}", symbol=code, vendor="baostock"
@@ -535,10 +547,11 @@ def get_financial_baostock(
             if fn is None:
                 continue
             try:
-                result = fn(code=_baostock_code(code), year=year, quarter=quarter)
+                with _serialized_baostock():
+                    result = fn(code=_baostock_code(code), year=year, quarter=quarter)
+                    rows = _read_baostock_rows(result)
             except TypeError:
                 continue
-            rows = _read_baostock_rows(result)
             if not rows:
                 continue
             found_any = True
@@ -1610,13 +1623,14 @@ def get_suspended_baostock(trade_date: str | None = None) -> list[str]:
     bs = _ensure_baostock_session()
     day = _fmt_iso(trade_date, date.today())
     try:
-        rs = bs.query_all_stock(day=day)
-        suspended: list[str] = []
-        while getattr(rs, "error_code", "0") == "0" and rs.next():
-            row = dict(zip(rs.fields, rs.get_row_data()))
-            status = row.get("tradeStatus", row.get("tradestatus", "1"))
-            if status not in {"1", "交易"}:
-                suspended.append(_normalize_baostock_code(str(row.get("code", ""))))
+        with _serialized_baostock():
+            rs = bs.query_all_stock(day=day)
+            suspended: list[str] = []
+            while getattr(rs, "error_code", "0") == "0" and rs.next():
+                row = dict(zip(rs.fields, rs.get_row_data()))
+                status = row.get("tradeStatus", row.get("tradestatus", "1"))
+                if status not in {"1", "交易"}:
+                    suspended.append(_normalize_baostock_code(str(row.get("code", ""))))
         return suspended
     except Exception as exc:
         logger.warning("baostock suspended list failed: %s", exc)
@@ -1628,13 +1642,14 @@ def get_st_status_baostock(trade_date: str | None = None) -> list[str]:
     bs = _ensure_baostock_session()
     day = _fmt_iso(trade_date, date.today())
     try:
-        rs = bs.query_all_stock(day=day)
-        st_codes: list[str] = []
-        while getattr(rs, "error_code", "0") == "0" and rs.next():
-            row = dict(zip(rs.fields, rs.get_row_data()))
-            name = row.get("code_name", row.get("stock_name", ""))
-            if "ST" in str(name).upper():
-                st_codes.append(_normalize_baostock_code(str(row.get("code", ""))))
+        with _serialized_baostock():
+            rs = bs.query_all_stock(day=day)
+            st_codes: list[str] = []
+            while getattr(rs, "error_code", "0") == "0" and rs.next():
+                row = dict(zip(rs.fields, rs.get_row_data()))
+                name = row.get("code_name", row.get("stock_name", ""))
+                if "ST" in str(name).upper():
+                    st_codes.append(_normalize_baostock_code(str(row.get("code", ""))))
         return st_codes
     except Exception as exc:
         logger.warning("baostock ST list failed: %s", exc)
@@ -1646,13 +1661,14 @@ def get_delisting_baostock(trade_date: str | None = None) -> list[str]:
     bs = _ensure_baostock_session()
     day = _fmt_iso(trade_date, date.today())
     try:
-        rs = bs.query_all_stock(day=day)
-        delisted: list[str] = []
-        while getattr(rs, "error_code", "0") == "0" and rs.next():
-            row = dict(zip(rs.fields, rs.get_row_data()))
-            name = row.get("code_name", row.get("stock_name", ""))
-            if "退" in str(name):
-                delisted.append(_normalize_baostock_code(str(row.get("code", ""))))
+        with _serialized_baostock():
+            rs = bs.query_all_stock(day=day)
+            delisted: list[str] = []
+            while getattr(rs, "error_code", "0") == "0" and rs.next():
+                row = dict(zip(rs.fields, rs.get_row_data()))
+                name = row.get("code_name", row.get("stock_name", ""))
+                if "退" in str(name):
+                    delisted.append(_normalize_baostock_code(str(row.get("code", ""))))
         return delisted
     except Exception as exc:
         logger.warning("baostock delisting list failed: %s", exc)

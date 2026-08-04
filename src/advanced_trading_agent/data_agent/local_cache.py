@@ -176,23 +176,24 @@ class LocalCache:
     def _fetch_daily_baostock(
         self, ticker: str, start_date: str, end_date: str
     ) -> pd.DataFrame:
-        from .collector import _ensure_baostock_session
+        from .collector import _ensure_baostock_session, _serialized_baostock
 
         bs = _ensure_baostock_session()
-        rs = bs.query_history_k_data_plus(
-            self._to_baostock_code(ticker),
-            "date,code,open,high,low,close,preclose,volume,amount,pctChg,turn",
-            start_date=start_date,
-            end_date=end_date,
-            frequency="d",
-            adjustflag="2",
-        )
-        rows: list[dict[str, Any]] = []
-        while getattr(rs, "error_code", "0") == "0" and rs.next():
-            row = dict(zip(rs.fields, rs.get_row_data()))
-            row["data_source"] = "baostock"
-            row["code"] = ticker
-            rows.append(row)
+        with _serialized_baostock():
+            rs = bs.query_history_k_data_plus(
+                self._to_baostock_code(ticker),
+                "date,code,open,high,low,close,preclose,volume,amount,pctChg,turn",
+                start_date=start_date,
+                end_date=end_date,
+                frequency="d",
+                adjustflag="2",
+            )
+            rows: list[dict[str, Any]] = []
+            while getattr(rs, "error_code", "0") == "0" and rs.next():
+                row = dict(zip(rs.fields, rs.get_row_data()))
+                row["data_source"] = "baostock"
+                row["code"] = ticker
+                rows.append(row)
         return pd.DataFrame(rows)
 
     def _merge_daily_frames(
@@ -448,7 +449,7 @@ class LocalCache:
         end_dt = date.fromisoformat(trade_date)
         start_dt = end_dt - timedelta(days=self.days_back)
 
-        from .collector import _ensure_baostock_session
+        from .collector import _ensure_baostock_session, _serialized_baostock
 
         bs = _ensure_baostock_session()
         ind_performance: dict[str, list[float]] = defaultdict(list)
@@ -457,18 +458,19 @@ class LocalCache:
             for ticker in tickers[:5]:  # First 5 stocks per industry
                 try:
                     code = self._to_baostock_code(ticker)
-                    rs = bs.query_history_k_data_plus(
-                        code,
-                        "date,pctChg",
-                        start_date=start_dt.isoformat(),
-                        end_date=end_dt.isoformat(),
-                        frequency="d",
-                        adjustflag="2",
-                    )
-                    while rs.next():
-                        row = dict(zip(rs.fields, rs.get_row_data()))
-                        pct = float(row.get("pctChg", 0) or 0)
-                        ind_performance[ind].append(pct)
+                    with _serialized_baostock():
+                        rs = bs.query_history_k_data_plus(
+                            code,
+                            "date,pctChg",
+                            start_date=start_dt.isoformat(),
+                            end_date=end_dt.isoformat(),
+                            frequency="d",
+                            adjustflag="2",
+                        )
+                        while rs.next():
+                            row = dict(zip(rs.fields, rs.get_row_data()))
+                            pct = float(row.get("pctChg", 0) or 0)
+                            ind_performance[ind].append(pct)
                 except Exception:
                     continue
 
@@ -532,20 +534,23 @@ class LocalCache:
         def _fetch_one(ticker: str) -> bool:
             cache_path = daily_dir / f"{ticker.replace('.', '_')}.parquet"
             try:
+                from .collector import _serialized_baostock
+
                 code = self._to_baostock_code(ticker)
                 with call_lock:
                     bs = _ensure_baostock_session()
-                    rs = bs.query_history_k_data_plus(
-                        code,
-                        "date,code,open,high,low,close,preclose,volume,amount,pctChg,turn",
-                        start_date=start_dt.isoformat(),
-                        end_date=end_dt.isoformat(),
-                        frequency="d",
-                        adjustflag="2",
-                    )
-                    rows: list[dict[str, Any]] = []
-                    while rs.next():
-                        rows.append(dict(zip(rs.fields, rs.get_row_data())))
+                    with _serialized_baostock():  # 进程级串行, 防与探针等并发交错
+                        rs = bs.query_history_k_data_plus(
+                            code,
+                            "date,code,open,high,low,close,preclose,volume,amount,pctChg,turn",
+                            start_date=start_dt.isoformat(),
+                            end_date=end_dt.isoformat(),
+                            frequency="d",
+                            adjustflag="2",
+                        )
+                        rows: list[dict[str, Any]] = []
+                        while rs.next():
+                            rows.append(dict(zip(rs.fields, rs.get_row_data())))
                 if not rows:
                     return False
                 df = pd.DataFrame(rows)

@@ -130,7 +130,7 @@
 | 11 | B1 | Dockerfile 兜底 | 低 |
 | 12 | B3+B5 | fixture git add + 清理 | 低 |
 
-**Backlog（需设计/工具链，本轮不修）**：A9 真实节假日源、A10 熔断器单例、daemon 线程 asyncio 重构、qfq 缓存 scale 指纹、requirements.lock 重新生成、ST/停牌 point-in-time、portfolio 回测 tradability、巨形模块拆分。
+**Backlog（本轮已完成部分）**：组合回测成交性检查 ✅ / ST/停牌 point-in-time ✅ / qfq scale 重建 ✅。**仍待设计**：A9 真实节假日源、A10 熔断器单例、daemon 线程 asyncio 重构、requirements.lock 重新生成、巨形模块拆分。
 
 ## 执行状态（2026-08-04 完成）
 
@@ -149,6 +149,10 @@
 | B1 | Dockerfile 弃用锁文件改走 extras | ✅ 完成 |
 | A12 | .env.example 补 7 变量 + docker-compose 补 token | ✅ 完成 |
 | B3 | 两个未跟踪 fixture 已就绪（待 commit） | ✅ 完成 |
+| — | 组合回测成交性检查（portfolio.py 复用 cleaner 涨跌停 + ST/停牌/跌停顺延 + 3 测试） | ✅ 完成 |
+| — | ST/停牌 point-in-time（eastmoney 实时名单加当日守卫 + 停牌去"退"字限制 + 2 测试） | ✅ 完成 |
+| — | qfq scale 漂移（overlap 冲突/边界跳变检测 → 全量重建 + 4 测试） | ✅ 完成 |
+| — | 清理根目录一次性脚本（移入 scripts/_scratch/） | ✅ 完成 |
 
 验证：全量默认套件 **795 passed**；改动文件 ruff check 通过；console.js `node --check` 通过。
 

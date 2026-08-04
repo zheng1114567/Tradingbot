@@ -369,27 +369,6 @@ def pre_roundtable_evidence_node(state: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _build_single_ticker_roundtable(*args: Any, **kwargs: Any) -> Any:
-    """Factory hook for the AutoGen single-ticker roundtable.
-
-    ``analyze(use_multi_agent=True)`` calls this to obtain a configured
-    ``SingleTickerAutoGenRoundtable`` (or subclass) and integrate its
-    stream into the workflow's final state. The implementation is
-    import-lazy because the AutoGen stack is heavy and not every test
-    pulls it in.
-
-    Tests monkeypatch this to assert ``use_multi_agent=False`` skips the
-    AutoGen path entirely (see ``test_use_multi_agent_false_uses_legacy_path``).
-    """
-    try:
-        from ..roundtable.single_ticker_autogen import SingleTickerAutoGenRoundtable
-
-        return SingleTickerAutoGenRoundtable(*args, **kwargs)
-    except Exception as exc:  # pragma: no cover - optional dep
-        logger.warning("SingleTickerAutoGenRoundtable unavailable: %s", exc)
-        return None
-
-
 def _create_skip_backtest_node():
     """Create an auditable placeholder when backtest is explicitly skipped."""
 
@@ -603,9 +582,8 @@ class TradingSystem:
             tier1_data: Tier 1 数据 (可选)
             tier2_data: Tier 2 数据 (可选)
             skip_backtest: 跳过 Backtest Agent
-            use_multi_agent: 是否启用 AutoGen 圆桌/多智能体路径。Web 端
-                流式接口必须以 True 调本方法 (== analyze_multi_agent);
-                命令行 pipeline 仍可传 False 走纯工作流路径。
+            use_multi_agent: (已弃用/no-op) 原用于启用单票 AutoGen 圆桌;
+                该圆桌已删除 (0009-W5b)。参数保留以兼容 web 调用 (console.py 传 True)。
             **kwargs: 透传给底层工作流 (e.g. ``conversation_id`` 用于 web
                 端历史记录关联)。本方法不读这些字段, 仅作为契约位置。
 
@@ -694,30 +672,9 @@ class TradingSystem:
         else:
             final_state = self.workflow.invoke(init_state)
 
-        # AutoGen multi-agent roundtable integration. The factory is called
-        # only when use_multi_agent=True; tests that pass use_multi_agent=False
-        # can patch _build_single_ticker_roundtable to assert it is never
-        # invoked. The roundtable may run synchronously (when no
-        # async_runner is provided) and emit SSE-shaped events.
-        if use_multi_agent and final_state is not None:
-            try:
-                roundtable = _build_single_ticker_roundtable(
-                    ticker=ticker,
-                    trade_date=trade_date,
-                    tier1_data=init_state.get("tier1_data") or {},
-                    tier2_data=init_state.get("tier2_data") or {},
-                )
-                if roundtable is not None and hasattr(roundtable, "run"):
-                    roundtable_result = roundtable.run(init_state)
-                    if isinstance(roundtable_result, dict):
-                        # Merge roundtable enrichment into the workflow's
-                        # final state without clobbering the LLM workflow's
-                        # own keys.
-                        for key, value in roundtable_result.items():
-                            if key not in final_state or not final_state.get(key):
-                                final_state[key] = value
-            except Exception as exc:
-                logger.warning("AutoGen roundtable integration failed: %s", exc)
+        # 单票 AutoGen 圆桌已删除 (0009-W5b): 原 use_multi_agent=True 的装饰性
+        # 圆桌 (跑在工作流之后、只填空键、不影响裁定) 已移除。LangGraph 工作流
+        # 本身不受影响; use_multi_agent 参数保留以兼容 web 调用 (no-op)。
 
         report = final_state.get("final_report", "") if final_state else ""
         return final_state or init_state, report

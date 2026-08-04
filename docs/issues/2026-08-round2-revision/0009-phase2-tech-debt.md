@@ -31,7 +31,8 @@
 | **W2b 健康探针 asyncio 重构** | ⏳ **评估完成，未实施** — 见下方评估 |
 | **W3 节假日数据源（方案 A）** | ✅ 完成（akshare `tool_trade_date_hist_sina` 拉全年日历 → 缓存 `results_dir/calendar/trade_dates.json` → 离线降级内置表；`ATA_CALENDAR_FETCH=0` 关闭抓取；修复 A6"14 天循环耗尽后回退到真节假日"）|
 | **W4a requirements.lock** | ⏳ 待做（需 uv/pip-compile）|
-| **W5 架构**（模块拆分/圆桌清理）| ⏳ 待做 |
+| **W5b 单票圆桌装饰性** | ✅ 完成（2026-08-04 决策=删除：`roundtable/single_ticker_autogen.py` + 其测试已删；workflow 装饰性调用移除；`use_multi_agent` 参数保留为 no-op 兼容 web；test_base 用 `_MinimalRoundtable` stub）|
+| **W5 架构**（模块拆分等）| ⏳ 待做 |
 
 验证：全量默认套件 **811+ passed**（新增熔断单例/SSE 取消测试）。
 

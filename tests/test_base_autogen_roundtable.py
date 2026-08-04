@@ -1,9 +1,8 @@
 """Cross-path regression tests for ``BaseAutoGenRoundtable``.
 
-These confirm the refactor's invariant: the three analysis paths (single
-ticker, single sector, batch ETF watchlist) reuse the same base class and
-the shared event serialisation / round-numbering / stance-extraction
-infrastructure.
+These confirm the refactor's invariant: the analysis paths reuse the same
+base class and the shared event serialisation / round-numbering /
+stance-extraction infrastructure.
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ from unittest.mock import MagicMock, patch
 from advanced_trading_agent.roundtable.base_autogen_roundtable import (
     AGENT_SPEAKERS,
     BaseAutoGenRoundtable,
+    BaseRoundtableResult,
     RoundtableStatus,
     TEAM_SIZE,
 )
@@ -22,9 +22,31 @@ from advanced_trading_agent.roundtable.etf_watchlist_autogen import (
     ETFWatchlistAutoGenResult,
     ETFWatchlistAutoGenRoundtable,
 )
-from advanced_trading_agent.roundtable.single_ticker_autogen import (
-    SingleTickerAutoGenRoundtable,
-)
+
+
+class _MinimalRoundtable(BaseAutoGenRoundtable):
+    """Test-only concrete subclass exercising base-class behaviour.
+
+    Replaces the deleted ``SingleTickerAutoGenRoundtable`` (0009-W5b): the
+    tests here only need *a* concrete subclass to test the shared base.
+    """
+
+    def _build_agents(self, model_client, **_kwargs):
+        from autogen_agentchat.agents import AssistantAgent
+
+        return [
+            AssistantAgent(name=f"Agent_{i}", model_client=model_client)
+            for i in range(5)
+        ]
+
+    def _build_task_prompt(self, **_kwargs):
+        return "task"
+
+    def _build_moderator_contract(self):
+        return "{}"
+
+    def _parse_output(self, raw_messages, **_kwargs):
+        return BaseRoundtableResult()
 
 
 # ------------------------------------------------------------------
@@ -74,7 +96,7 @@ def test_sector_qa_subclass_returns_base_result():
     succeed.
     """
     assert issubclass(ETFWatchlistAutoGenRoundtable, BaseAutoGenRoundtable)
-    assert issubclass(SingleTickerAutoGenRoundtable, BaseAutoGenRoundtable)
+    assert issubclass(_MinimalRoundtable, BaseAutoGenRoundtable)
 
 
 # ------------------------------------------------------------------
@@ -84,7 +106,7 @@ def test_single_ticker_base_class_behaviour():
     """Confirm the base class ``_build_agents`` returns 5 agents and the
     team_size constant is 5 (4 specialists + 1 moderator).
     """
-    rt = SingleTickerAutoGenRoundtable()
+    rt = _MinimalRoundtable()
     agents = rt._build_agents(
         MagicMock(),
         ticker="000001.SZ",
@@ -109,7 +131,7 @@ def test_event_serialize_contract_shared_by_subclasses():
     """The same ``_serialize_event`` signature must be present on both
     subclasses and produce ``{ts, model, latency_ms}`` consistently.
     """
-    for cls in (ETFWatchlistAutoGenRoundtable, SingleTickerAutoGenRoundtable):
+    for cls in (ETFWatchlistAutoGenRoundtable, _MinimalRoundtable):
         rt = cls()
         event = types.SimpleNamespace(source="Market_Agent", content="hi")
         team = [
@@ -125,7 +147,7 @@ def test_event_serialize_contract_shared_by_subclasses():
 # Test 5 — Round-numbering produces N rounds for N * 5 messages
 # ------------------------------------------------------------------
 def test_round_numbering_uses_team_size_5():
-    rt = SingleTickerAutoGenRoundtable()
+    rt = _MinimalRoundtable()
     speakers = list(AGENT_SPEAKERS.keys())
     raw_messages = [
         {"source": speakers[i % len(speakers)], "content": f"msg {i}"}
@@ -221,7 +243,7 @@ def test_run_stream_emits_speaking_markers_from_chunks():
     _Chunk.__name__ = "ModelClientStreamingChunkEvent"
     _Text.__name__ = "TextMessage"
 
-    rt = SingleTickerAutoGenRoundtable()
+    rt = _MinimalRoundtable()
     chunk = _Chunk("Market_Agent", "半导体动量")
     text = _Text("Market_Agent", "半导体动量强。")
     team = _make_fake_team([chunk, text])
@@ -262,7 +284,7 @@ def test_run_stream_restores_model_client_stream_flag():
 
     _Text.__name__ = "TextMessage"
 
-    rt = SingleTickerAutoGenRoundtable()
+    rt = _MinimalRoundtable()
     agent = _make_fake_agent("Market_Agent", prev_stream=False)
     team = _make_fake_team([_Text("Market_Agent", "ok")])
 
@@ -296,7 +318,7 @@ def test_run_stream_handles_text_message_without_chunks():
 
     _Text.__name__ = "TextMessage"
 
-    rt = SingleTickerAutoGenRoundtable()
+    rt = _MinimalRoundtable()
     team = _make_fake_team([_Text("Market_Agent", "ok")])
 
     async def _consume():
@@ -333,7 +355,7 @@ def test_run_stream_skips_terminate_and_empty_text():
 
     _Text.__name__ = "TextMessage"
 
-    rt = SingleTickerAutoGenRoundtable()
+    rt = _MinimalRoundtable()
     terminate = _Text("System_Moderator", "TERMINATE")
     empty = _Text("Market_Agent", "   ")
     real = _Text("Market_Agent", "ok")
@@ -362,7 +384,7 @@ def test_run_stream_falls_back_on_timeout():
     ``run_stream`` must yield a ``status=timeout`` marker and a
     fallback result with status FAILED.
     """
-    rt = SingleTickerAutoGenRoundtable()
+    rt = _MinimalRoundtable()
     rt.timeout_seconds = 0.01
 
     class _SlowStream:
@@ -398,7 +420,7 @@ def test_run_stream_falls_back_on_timeout():
 
 def test_discussion_budget_and_phase_contract():
     """发言模式: 默认 3 条自由讨论 + 两阶段契约 + 语言要求."""
-    rt = SingleTickerAutoGenRoundtable()
+    rt = _MinimalRoundtable()
     assert rt.max_discussion_messages == 3
     contract = rt._build_participant_contract()
     assert "自由讨论" in contract

@@ -408,9 +408,9 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         """Serialize an AutoGen event into the wire envelope.
 
         Subclass override of :meth:`BaseAutoGenRoundtable._serialize_event`.
-        We accept the same ``agent_started_at`` + ``team_agents`` kwargs
-        so :class:`SingleTickerAutoGenRoundtable` and this class share an
-        identical event shape (``ts`` / ``model`` / ``latency_ms``).
+        We accept the same ``agent_started_at`` + ``team_agents`` kwargs so
+        all subclasses share an identical event shape (``ts`` / ``model`` /
+        ``latency_ms``).
         """
         import time as _time
 

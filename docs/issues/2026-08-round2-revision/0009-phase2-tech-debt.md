@@ -29,7 +29,7 @@
 | **W2a 熔断器单例 + 回退走熔断** | ✅ 完成（熔断按 provider 分桶进程级共享，conftest 重置隔离；BadRequestError 回退路径走熔断；跨 provider failover 仍待做）|
 | **W2c SSE 断连取消** | ✅ 完成（roundtable SSE 每 1s 轮询 is_disconnected，断连置 cancel_event 停生成器；market-hotspot 同步端点待后续）|
 | **W2b 健康探针 asyncio 重构** | ⏳ **评估完成，未实施** — 见下方评估 |
-| **W3 节假日数据源** | ⏳ 待做（需先定数据源方案 A/B/C）|
+| **W3 节假日数据源（方案 A）** | ✅ 完成（akshare `tool_trade_date_hist_sina` 拉全年日历 → 缓存 `results_dir/calendar/trade_dates.json` → 离线降级内置表；`ATA_CALENDAR_FETCH=0` 关闭抓取；修复 A6"14 天循环耗尽后回退到真节假日"）|
 | **W4a requirements.lock** | ⏳ 待做（需 uv/pip-compile）|
 | **W5 架构**（模块拆分/圆桌清理）| ⏳ 待做 |
 

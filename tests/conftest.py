@@ -22,10 +22,15 @@ def _reset_circuit_breakers():
     """CircuitBreaker 现为进程级单例 (按 provider 分桶); 每个测试重置,
     避免一个测试的失败计数泄漏到下一个."""
     from advanced_trading_agent.llm.client import _reset_breakers
+    from advanced_trading_agent.data_agent.trading_calendar import (
+        reset_trading_calendar_cache,
+    )
 
     _reset_breakers()
+    reset_trading_calendar_cache()
     yield
     _reset_breakers()
+    reset_trading_calendar_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -41,6 +46,8 @@ def _isolate_test_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ATA_RESULTS_DIR", str(tmp_path / "results"))
     monkeypatch.setenv("ATA_MEMORY_PATH", str(tmp_path / "memory.jsonl"))
     monkeypatch.setenv("ATA_DATA_CACHE_DIR", str(tmp_path / "cache"))
+    # 交易日历: 测试环境禁用网络抓取, 走内置节假日表降级
+    monkeypatch.setenv("ATA_CALENDAR_FETCH", "0")
     yield
 
 

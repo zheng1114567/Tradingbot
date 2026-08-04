@@ -1,14 +1,162 @@
 """Small A-share trading-date helpers.
 
-This intentionally handles the common no-session case first: weekends.  Public
-holiday calendars can be layered in later through the same functions.
+Primary source: akshare ``tool_trade_date_hist_sina()`` real calendar cached to
+``results_dir/calendar/trade_dates.json``. Offline fallback: embedded weekday +
+holiday table (``_A_SHARE_HOLIDAYS``). Setting ``ATA_CALENDAR_FETCH=0`` disables
+network fetch (used by tests / fully-offline deployments).
 """
+
 from __future__ import annotations
 
+import json
+import logging
+import os
+import threading
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import TypeAlias
 
+from ..config import config
+
+logger = logging.getLogger(__name__)
+
 DateLike: TypeAlias = str | date | datetime | None
+
+# A-share public-holiday closures (conservative 2024-2026 set; adjust annually).
+# Stored as YYYY-MM-DD strings; resolved at lookup time.
+_A_SHARE_HOLIDAYS: frozenset[str] = frozenset(
+    {
+        # 2024
+        "2024-01-01",
+        "2024-02-09",
+        "2024-02-12",
+        "2024-02-13",
+        "2024-02-14",
+        "2024-02-15",
+        "2024-02-16",
+        "2024-04-04",
+        "2024-04-05",
+        "2024-05-01",
+        "2024-05-02",
+        "2024-05-03",
+        "2024-06-10",
+        "2024-09-16",
+        "2024-09-17",
+        "2024-10-01",
+        "2024-10-02",
+        "2024-10-03",
+        "2024-10-04",
+        "2024-10-07",
+        # 2025
+        "2025-01-01",
+        "2025-01-28",
+        "2025-01-29",
+        "2025-01-30",
+        "2025-01-31",
+        "2025-02-03",
+        "2025-02-04",
+        "2025-04-04",
+        "2025-04-07",
+        "2025-05-01",
+        "2025-05-02",
+        "2025-05-05",
+        "2025-05-31",
+        "2025-06-02",
+        "2025-10-01",
+        "2025-10-02",
+        "2025-10-03",
+        "2025-10-06",
+        "2025-10-07",
+        "2025-10-08",
+        # 2026 (conservative; verify before production)
+        "2026-01-01",
+        "2026-01-02",
+        "2026-02-16",
+        "2026-02-17",
+        "2026-02-18",
+        "2026-02-19",
+        "2026-02-20",
+        "2026-04-04",
+        "2026-04-06",
+        "2026-05-01",
+        "2026-05-04",
+        "2026-05-05",
+        "2026-06-19",
+        "2026-06-22",
+        "2026-09-25",
+        "2026-09-28",
+        "2026-10-01",
+        "2026-10-02",
+        "2026-10-05",
+        "2026-10-06",
+        "2026-10-07",
+        "2026-10-08",
+    }
+)
+
+
+def is_market_session(value: DateLike = None) -> bool:
+    """Return True if *value* is an A-share trading session.
+
+    Uses the real calendar (akshare, cached) when available; otherwise falls
+    back to weekday + embedded holiday table. The UI uses it to tell the user
+    "today is not a trading day" instead of silently substituting prior data.
+    """
+    d = _parse_date(value)
+    trading_days = _trading_days()
+    if trading_days is not None:
+        return d.isoformat() in trading_days
+    if d.weekday() >= 5:
+        return False
+    if d.isoformat() in _A_SHARE_HOLIDAYS:
+        return False
+    return True
+
+
+def session_state(value: DateLike = None) -> dict[str, str | bool]:
+    """Describe the session state of *value*.
+
+    Shape:
+      - date: normalized YYYY-MM-DD
+      - is_session: True / False
+      - reason: "session" | "weekend" | "holiday"
+      - previous_session: ISO date of the last trading day on/before *value*
+      - next_session: ISO date of the next trading day strictly after *value*
+
+    Used by the web console to show "today is not a trading day — last session
+    was X, next is Y" without making the user dig for it.
+    """
+    d = _parse_date(value)
+    iso = d.isoformat()
+    is_session = is_market_session(d)
+    if is_session:
+        reason = "session"
+    elif d.weekday() >= 5:
+        reason = "weekend"
+    else:
+        reason = "holiday"
+    return {
+        "date": iso,
+        "is_session": is_session,
+        "reason": reason,
+        "previous_session": resolve_market_trade_date(d),
+        "next_session": next_market_session(d),
+    }
+
+
+def next_market_session(value: DateLike = None) -> str:
+    """Return the next A-share trading session strictly after *value*."""
+    d = _parse_date(value)
+    cursor = d + timedelta(days=1)
+    # 60 天上限覆盖春节/国庆等长假; is_market_session 内部用真实日历,
+    # 不再有"14 天循环耗尽后纯工作日回退"的节假日误判
+    for _ in range(60):
+        if is_market_session(cursor):
+            return cursor.isoformat()
+        cursor += timedelta(days=1)
+    while cursor.weekday() >= 5:
+        cursor += timedelta(days=1)
+    return cursor.isoformat()
 
 
 def normalize_iso_date(value: DateLike = None) -> str:
@@ -22,14 +170,21 @@ def compact_date(value: DateLike = None) -> str:
 
 
 def resolve_market_trade_date(value: DateLike = None) -> str:
-    """Resolve an analysis date to the latest weekday market session.
+    """Resolve an analysis date to the latest market session on/before it.
 
-    A-share daily/spot data is not produced on Saturday or Sunday.  If callers
-    pass a weekend date, use the preceding Friday so data-source probes and
-    roundtable inputs do not fail just because the default date landed on a
-    closed weekend.
+    A-share daily/spot data is not produced on weekends or public holidays.
+    If callers pass a non-session date, walk back to the prior trading day
+    so data-source probes and roundtable inputs do not fail just because the
+    default date landed on a closed weekend / holiday.
     """
     current = _parse_date(value)
+    # 60 天上限覆盖长假; is_market_session 用真实日历, 不再有"耗尽后回退
+    # 到真节假日"的边界错误 (修复 A6 发现)
+    for _ in range(60):
+        if is_market_session(current):
+            return current.isoformat()
+        current -= timedelta(days=1)
+    # Fallback safety: at least land on a weekday.
     while current.weekday() >= 5:
         current -= timedelta(days=1)
     return current.isoformat()
@@ -51,5 +206,112 @@ def _parse_date(value: DateLike) -> date:
     raw = str(value).strip()
     clean = raw.replace("-", "")
     if len(clean) != 8 or not clean.isdigit():
-        raise ValueError(f"Invalid date format: {value!r}. Expected YYYY-MM-DD or YYYYMMDD")
+        raise ValueError(
+            f"Invalid date format: {value!r}. Expected YYYY-MM-DD or YYYYMMDD"
+        )
     return datetime.strptime(clean, "%Y%m%d").date()
+
+
+# ---------------------------------------------------------------------------
+# Real trading calendar (akshare) with offline fallback
+# ---------------------------------------------------------------------------
+_TRADING_DAYS_CACHE: set[str] | None = None
+_TRADING_DAYS_LOADED = False
+_TRADING_DAYS_LOCK = threading.Lock()
+
+
+def _calendar_cache_path() -> Path:
+    return Path(config.get("results_dir")) / "calendar" / "trade_dates.json"
+
+
+def _load_cached_calendar() -> set[str] | None:
+    """Read cached calendar; return None when stale (current year not covered)."""
+    path = _calendar_cache_path()
+    try:
+        if not path.exists():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        days = {str(d) for d in raw.get("trade_dates", []) if str(d)}
+        if not days:
+            return None
+        if not any(str(d).startswith(str(date.today().year)) for d in days):
+            return None  # 新年度未覆盖 → 重新拉取
+        return days
+    except Exception as exc:
+        logger.warning("trade calendar cache read failed: %s", exc)
+        return None
+
+
+def _save_cached_calendar(days: set[str]) -> None:
+    path = _calendar_cache_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "fetched_at": datetime.now().isoformat(),
+            "trade_dates": sorted(days),
+        }
+        json.dump(
+            payload,
+            open(path, "w", encoding="utf-8"),
+            ensure_ascii=False,
+            indent=2,
+        )
+    except Exception as exc:
+        logger.warning("trade calendar cache write failed: %s", exc)
+
+
+def _fetch_calendar_from_akshare() -> set[str] | None:
+    """Pull the real A-share trading calendar via akshare. Offline → None.
+
+    Disabled by ``ATA_CALENDAR_FETCH=0`` (tests / fully-offline deployments).
+    """
+    if os.environ.get("ATA_CALENDAR_FETCH", "1").lower() not in ("1", "true", "yes"):
+        return None
+    try:
+        import akshare as ak
+
+        df = ak.tool_trade_date_hist_sina()
+        if df is None or df.empty:
+            return None
+        col = "trade_date"
+        if col not in df.columns:
+            for c in df.columns:
+                if "date" in c.lower():
+                    col = c
+                    break
+            else:
+                return None
+        days = {str(v)[:10] for v in df[col] if str(v)[:10]}
+        return days or None
+    except Exception as exc:
+        logger.warning("akshare trade calendar fetch failed: %s", exc)
+        return None
+
+
+def _trading_days() -> set[str] | None:
+    """Return the real trading-day set, or None (offline fallback).
+
+    Loaded once per process (cache → akshare → fallback); thread-safe.
+    """
+    global _TRADING_DAYS_CACHE, _TRADING_DAYS_LOADED
+    if _TRADING_DAYS_LOADED:
+        return _TRADING_DAYS_CACHE
+    with _TRADING_DAYS_LOCK:
+        if _TRADING_DAYS_LOADED:
+            return _TRADING_DAYS_CACHE
+        days = _load_cached_calendar()
+        if days is None:
+            days = _fetch_calendar_from_akshare()
+            if days:
+                _save_cached_calendar(days)
+        _TRADING_DAYS_CACHE = days
+        _TRADING_DAYS_LOADED = True
+        return days
+
+
+def reset_trading_calendar_cache() -> None:
+    """Clear the loaded calendar so the next call re-evaluates. Used by tests."""
+    global _TRADING_DAYS_CACHE, _TRADING_DAYS_LOADED
+    with _TRADING_DAYS_LOCK:
+        _TRADING_DAYS_CACHE = None
+        _TRADING_DAYS_LOADED = False

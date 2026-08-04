@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>钱盾 · 圆桌 · 已完成 (v3 mockup · 01)</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Serif+SC:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../../src/advanced_trading_agent/web/static/app.css">
+  <style>
+    /* mockup 控制器：右下浮岛 */
+    .mockup-bar {
+      position: fixed; bottom: 20px; right: 20px; z-index: 9999;
+      display: flex; gap: 8px; padding: 8px 12px;
+      background: var(--bg-2);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      box-shadow: var(--shadow-lg);
+      font-size: 12px;
+      align-items: center;
+    }
+    .mockup-bar select {
+      font: inherit; color: var(--ink-1);
+      background: var(--bg-1); border: 1px solid var(--line);
+      border-radius: 999px; padding: 4px 10px; cursor: pointer;
+    }
+    .mockup-bar .pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px;
+      background: var(--brand-soft); color: var(--brand);
+      font-weight: 600; font-size: 10.5px;
+    }
+
+    /* sub-toggle：圆桌 tab 顶部「已完成 / 运行中」切换 */
+    .sub-toggle {
+      display: inline-flex;
+      background: var(--bg-1);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 3px;
+      align-self: flex-start;
+    }
+    .sub-toggle button {
+      padding: 6px 16px;
+      font: inherit; font-size: 12px; font-weight: 500;
+      color: var(--ink-2);
+      background: transparent; border: 0; border-radius: 999px;
+      cursor: pointer;
+    }
+    .sub-toggle button.is-on { background: var(--bg-2); color: var(--ink-0); box-shadow: var(--shadow-sm); }
+
+    /* 状态 banner（仅在 not_ready / degraded 用） */
+    .status-banner {
+      padding: 12px 16px;
+      border-radius: var(--radius);
+      font-size: 13px; font-weight: 500;
+      display: flex; align-items: center; gap: 8px;
+      margin-bottom: 16px;
+    }
+    .status-banner.is-ok { background: var(--green-soft); color: var(--green); }
+    .status-banner.is-warn { background: var(--amber-soft); color: var(--amber); }
+    .status-banner.is-err { background: var(--red-soft); color: var(--red); }
+
+    /* tab 切换 */
+    .tab-panel { display: none; }
+    .tab-panel.is-active { display: flex; }
+
+    /* 通用：kpi / table / stat-card 加大 */
+    .kpi { padding: 18px 20px !important; gap: 6px !important; }
+    .kpi-label { font-size: 11.5px !important; color: var(--ink-2); }
+    .kpi-value-xl {
+      font-family: var(--font-serif);
+      font-size: 28px; line-height: 1.05;
+      letter-spacing: -0.01em; color: var(--ink-0);
+    }
+    .kpi-trend { font-size: 11.5px; }
+
+    .demo-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .demo-table th, .demo-table td { text-align: left; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+    .demo-table th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-2); font-weight: 500; background: var(--bg-1); }
+    .demo-table td { color: var(--ink-1); }
+    .demo-table td.up { color: var(--green); font-weight: 500; }
+    .demo-table td.down { color: var(--red); font-weight: 500; }
+    .demo-table tr:last-child td { border-bottom: 0; }
+
+    .chip-mini {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 500;
+    }
+
+    .demo-stat-card { padding: 18px 20px !important; gap: 6px !important; }
+    .demo-stat-card small { font-size: 11px !important; }
+    .demo-stat-card strong { font-size: 22px !important; }
+    .demo-stat-card .delta { font-size: 11.5px !important; }
+
+    /* 留白调整 */
+    .workspace { max-width: 1280px; gap: 24px !important; padding: 24px 32px 80px !important; }
+    .roundtable-stage { gap: 24px; }
+    .v5-grid { gap: 24px !important; }
+    .v5-grid-main { gap: 20px !important; }
+
+    .data-gate { border-radius: var(--radius-xl) !important; }
+    .data-gate-body { padding: 20px 24px 24px !important; gap: 16px !important; }
+    .data-gate-head { padding: 16px 24px !important; }
+    .data-gate-hero { padding: 20px !important; gap: 12px !important; }
+    .data-gate-hero strong { font-size: 16px !important; }
+    .data-gate-hero-text span { font-size: 12.5px !important; }
+    .data-gate-hero-stat strong { font-family: var(--font-serif); font-size: 24px !important; }
+
+    .route-bar { padding: 18px 22px !important; gap: 16px !important; }
+    .route-info strong { font-size: 17px !important; }
+    .phase-step { padding: 10px 12px !important; }
+    .phase-step strong { font-size: 13px !important; }
+
+    .panel-head { padding: 18px 22px !important; }
+    .panel-head h3 { font-size: 15px !important; }
+    .risk-meter-body { padding: 0 22px 22px !important; }
+    .risk-meter strong { font-size: 28px !important; }
+    .risk-indicator-list, .data-source-list { padding: 0 22px 18px !important; }
+
+    .demo-grid { gap: 18px !important; }
+    .risk-grid, .review-grid { gap: 18px !important; }
+
+    .eyebrow { font-size: 11px !important; }
+
+    /* mockup 强制桌面布局 */
+    .v5-grid { grid-template-columns: minmax(0, 1.4fr) 320px !important; }
+    .v5-grid-side { position: sticky; top: 116px; }
+    .kpi-grid { grid-template-columns: repeat(2, 1fr) !important; }
+    .phase-track { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; min-width: 0; }
+    .process-track { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+    .account-grid, .risk-grid, .review-grid { grid-template-columns: 1fr 1fr !important; }
+
+    /* ═══ 圆桌 sub-state 切换 ═══ */
+    .rt-sub { display: none; flex-direction: column; gap: 20px; }
+    .rt-sub.is-on { display: flex; }
+
+    /* ═══ 对话气泡（极简版：单色边条 + 灰色 Moderator 居中）═══ */
+    .chat-thread {
+      display: flex; flex-direction: column; gap: 10px;
+      padding: 4px 0;
+    }
+    .chat-msg {
+      display: flex; gap: 10px; align-items: flex-start;
+    }
+    .chat-msg .avatar {
+      width: 28px; height: 28px; border-radius: 50%;
+      background: var(--bg-3); color: var(--ink-1);
+      display: grid; place-items: center;
+      font-size: 12px; font-weight: 600;
+      flex-shrink: 0;
+    }
+    .chat-msg .bubble {
+      flex: 1; min-width: 0;
+      padding: 10px 14px;
+      background: var(--bg-1);
+      border-radius: var(--radius);
+    }
+    .chat-msg .meta {
+      display: flex; align-items: center; gap: 8px; margin-bottom: 2px;
+      font-size: 12px;
+    }
+    .chat-msg .meta .role { font-weight: 600; color: var(--ink-0); }
+    .chat-msg .meta .ts { color: var(--ink-3); font-family: var(--font-mono); font-size: 10.5px; margin-left: auto; }
+    .chat-msg .body { font-size: 13px; color: var(--ink-1); line-height: 1.55; }
+    .chat-msg .body em {
+      font-style: normal; color: var(--brand); font-weight: 500;
+    }
+    .chat-msg .body code {
+      font-family: var(--font-mono); font-size: 11px;
+      background: var(--bg-2); color: var(--ink-2);
+      padding: 1px 5px; border-radius: 3px;
+    }
+    .chat-msg .stance {
+      font-size: 10px; font-weight: 500;
+      padding: 1px 7px; border-radius: 999px;
+    }
+    .chat-msg .stance.is-up { background: var(--green-soft); color: var(--green); }
+    .chat-msg .stance.is-warn { background: var(--amber-soft); color: var(--amber); }
+    .chat-msg .stance.is-down { background: var(--red-soft); color: var(--red); }
+
+    /* Moderator：居中、更轻 */
+    .chat-msg.is-mod { justify-content: center; }
+    .chat-msg.is-mod .bubble {
+      background: transparent;
+      text-align: center;
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-style: italic;
+    }
+    .chat-msg.is-mod .meta { display: none; }
+
+    /* 反驳 / 质询：左边细线（不分多色） */
+    .chat-msg.is-rebut .bubble { border-left: 2px solid var(--ink-3); }
+
+    /* 正在输入 */
+    .chat-typing {
+      display: flex; align-items: center; gap: 10px;
+      padding: 4px 0;
+      color: var(--ink-2);
+      font-size: 12.5px;
+    }
+    .chat-typing .avatar {
+      width: 28px; height: 28px; border-radius: 50%;
+      background: var(--bg-3); color: var(--ink-1);
+      display: grid; place-items: center;
+      font-size: 12px; font-weight: 600;
+    }
+    .chat-typing i {
+      display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+      background: var(--ink-3);
+      animation: pulse-dot 1.1s ease-in-out infinite;
+      margin-right: 2px;
+    }
+    .chat-typing i:nth-child(2) { animation-delay: 0.18s; }
+    .chat-typing i:nth-child(3) { animation-delay: 0.36s; }
+    @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+  </style>
+  <script>
+    // mockup 01: 圆桌 · 已完成 (默认)
+    if (!location.hash) location.hash = '#roundtable';
+  </script>
+</head>
+<body data-state="idle" data-active-tab="roundtable" data-active-page="meeting">
+
+  <div class="mockup-bar" role="region" aria-label="Mockup 控制器">
+    <span class="pill">MOCKUP v3</span>
+    <select id="mockTab" aria-label="切 tab">
+      <option value="roundtable">圆桌</option>
+      <option value="data">数据</option>
+      <option value="risk">风控</option>
+      <option value="account">账户</option>
+    </select>
+    <select id="mockTheme" aria-label="切主题">
+      <option value="light">亮</option>
+      <option value="dark">暗</option>
+    </select>
+  </div>
+
+  <div id="app" class="app">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="钱盾" data-tab-link="roundtable">
+        <span class="brand-mark">盾</span>
+        <span class="brand-text"><strong>钱盾</strong><small>ETF 观察池圆桌</small></span>
+      </a>
+      <span class="disclaimer-badge" title="研究辅助系统，不构成交易建议">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        研究辅助 · 系统不下单
+      </span>
+      <div class="topbar-center">
+        <div class="status-cluster">
+          <span class="status-dot is-ok" id="statusDot"></span>
+          <span id="statusText">SSE 已连接</span>
+        </div>
+        <div class="session-id">
+          <span class="session-dot"></span>
+          <span style="color: var(--ink-3);">会话</span>
+          <strong id="conversationBadge">#m2k8v</strong>
+        </div>
+        <div class="daily-cost-pill" id="dailyCostPill">今日 <span id="dailyCostValue">¥1.25</span></div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" type="button" aria-label="审计" title="数据源审计">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+        </button>
+        <button class="icon-btn" type="button" aria-label="记忆" title="对话记忆">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12c0 4.97-4.03 9-9 9-1.74 0-3.36-.49-4.74-1.34L3 21l1.34-4.26A8.96 8.96 0 0 1 3 12c0-4.97 4.03-9 9-9s9 4.03 9 9z"/></svg>
+        </button>
+        <button class="icon-btn" type="button" id="themeToggleBtn" aria-label="暗色" title="切换暗色">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <nav class="tab-nav" aria-label="主导航">
+      <a class="tab-link is-active" data-tab-link="roundtable" href="#roundtable">
+        <span class="tab-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+        <span class="tab-label">圆桌</span>
+      </a>
+      <a class="tab-link" data-tab-link="data" href="#data">
+        <span class="tab-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span>
+        <span class="tab-label">数据</span>
+      </a>
+      <a class="tab-link" data-tab-link="risk" href="#risk">
+        <span class="tab-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+        <span class="tab-label">风控</span>
+      </a>
+      <a class="tab-link" data-tab-link="account" href="#account">
+        <span class="tab-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg></span>
+        <span class="tab-label">账户</span>
+      </a>
+    </nav>
+
+    <main class="workspace">
+
+      <!-- ═══ Tab: 圆桌 ═══ -->
+      <section class="tab-panel is-active" data-tab-panel="roundtable">
+        <!-- sub-toggle: 已完成 / 运行中 -->
+        <div class="sub-toggle" role="tablist">
+          <button class="is-on" data-rt-sub="done" type="button">已完成</button>
+          <button data-rt-sub="live" type="button">运行中</button>
+        </div>
+
+        <!-- ── 已完成 sub-state ── -->
+        <div class="rt-sub is-on" data-rt-sub-panel="done">
+
+          <!-- 路线判定 + 5 步 -->
+          <section class="route-bar">
+            <div class="route-summary">
+              <div class="route-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              </div>
+              <div class="route-info">
+                <span class="eyebrow">路线判定</span>
+                <strong>市场热点扫描 · ETF 推荐</strong>
+                <small>5 步 · 5/5 完成 · 41.2s</small>
+              </div>
+            </div>
+            <div class="phase-track">
+              <div class="phase-step is-done"><span>01</span><strong>上下文</strong></div>
+              <div class="phase-step is-done"><span>02</span><strong>数据</strong></div>
+              <div class="phase-step is-done"><span>03</span><strong>圆桌</strong></div>
+              <div class="phase-step is-done"><span>04</span><strong>风控</strong></div>
+              <div class="phase-step is-done"><span>05</span><strong>裁定</strong></div>
+            </div>
+          </section>
+
+          <section class="roundtable-stage">
+            <div class="v5-grid">
+              <div class="v5-grid-main">
+
+                <div class="kpi-grid" style="padding: 0;">
+                  <div class="kpi"><span class="kpi-label">板块数</span><span class="kpi-value-xl">84</span><span class="kpi-trend up">+6 较昨日</span></div>
+                  <div class="kpi"><span class="kpi-label">涨停数</span><span class="kpi-value-xl">27</span><span class="kpi-trend up">+9</span></div>
+                  <div class="kpi"><span class="kpi-label">北向净流入</span><span class="kpi-value-xl">+¥18.2亿</span><span class="kpi-trend up">连续 3 日</span></div>
+                  <div class="kpi"><span class="kpi-label">vendor 缺口</span><span class="kpi-value-xl">1/4</span><span class="kpi-trend down">mootdx timeout</span></div>
+                </div>
+
+                <!-- 圆桌裁定（主推） -->
+                <div class="rt-verdict">
+                  <header class="verdict-head">
+                    <div>
+                      <span class="eyebrow">圆桌裁定</span>
+                      <h3>最终观察池 <span class="chip-mini is-ok" style="margin-left: 6px;">2 RECOMMEND</span></h3>
+                    </div>
+                    <div class="verdict-meta">
+                      <span>置信度 <strong>72/100</strong></span>
+                      <span>LLM 成本 <strong>¥0.15</strong></span>
+                    </div>
+                  </header>
+                  <table class="demo-table">
+                    <thead><tr><th>代码</th><th>名称</th><th>板块</th><th>裁定</th><th>置信度</th></tr></thead>
+                    <tbody>
+                      <tr><td><code>159995</code></td><td>半导体 ETF</td><td>半导体</td><td><span class="chip-mini is-ok">RECOMMEND</span></td><td><strong>0.78</strong></td></tr>
+                      <tr><td><code>512480</code></td><td>半导体设备 ETF</td><td>半导体</td><td><span class="chip-mini is-ok">RECOMMEND</span></td><td><strong>0.71</strong></td></tr>
+                      <tr><td><code>159806</code></td><td>新能源车 ETF</td><td>新能源</td><td><span class="chip-mini is-warn">WATCH</span></td><td><strong>0.54</strong></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <aside class="v5-grid-side">
+                <article class="risk-meter-panel">
+                  <header class="panel-head">
+                    <div><span class="eyebrow">风控</span><h3>风控仪表盘</h3></div>
+                    <span class="risk-meter-status is-warn">● 关注</span>
+                  </header>
+                  <div class="risk-meter-body">
+                    <div class="risk-meter">
+                      <strong>72</strong>
+                      <small>/ 100</small>
+                    </div>
+                    <div class="risk-bar"><span style="width: 72%;"></span></div>
+                    <div class="risk-list">
+                      <div class="risk-row"><span class="pulse-mini is-ok"></span>单票仓位上限 <strong>12%</strong></div>
+                      <div class="risk-row"><span class="pulse-mini is-warn"></span>行业集中度 <strong>38%</strong></div>
+                      <div class="risk-row"><span class="pulse-mini is-warn"></span>估值分位 <strong>92%</strong></div>
+                      <div class="risk-row"><span class="pulse-mini is-ok"></span>止损线 <strong>-5%</strong></div>
+                    </div>
+                  </div>
+                </article>
+              </aside>
+            </div>
+          </section>
+        </div>
+
+        <!-- ── 运行中 sub-state ── -->
+        <div class="rt-sub" data-rt-sub-panel="live">
+          <section class="route-bar">
+            <div class="route-summary">
+              <div class="route-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+              </div>
+              <div class="route-info">
+                <span class="eyebrow">路线判定</span>
+                <strong>市场热点扫描 · 进行中</strong>
+                <small>第 3 步 · 圆桌 · 已 23.4s</small>
+              </div>
+            </div>
+            <div class="phase-track">
+              <div class="phase-step is-done"><span>01</span><strong>上下文</strong></div>
+              <div class="phase-step is-done"><span>02</span><strong>数据</strong></div>
+              <div class="phase-step is-active"><span>03</span><strong>圆桌</strong></div>
+              <div class="phase-step"><span>04</span><strong>风控</strong></div>
+              <div class="phase-step"><span>05</span><strong>裁定</strong></div>
+            </div>
+          </section>
+
+          <section class="roundtable-stage">
+            <div class="v5-grid">
+              <div class="v5-grid-main">
+
+                <!-- 对话气泡（极简） -->
+                <article class="meeting-board" style="padding: 0;">
+                  <header class="panel-head">
+                    <div><span class="eyebrow">圆桌 · 实时</span><h3>对话</h3></div>
+                    <span style="font-family: var(--font-mono); font-size: 12px; color: var(--ink-2);">4 引用</span>
+                  </header>
+                  <div style="padding: 4px 22px 20px;">
+                    <div class="chat-thread">
+
+                      <div class="chat-msg is-mod">
+                        <div class="bubble">先看政策面，再请资金面印证，最后风控给出集中度意见。</div>
+                      </div>
+
+                      <div class="chat-msg">
+                        <div class="avatar">P</div>
+                        <div class="bubble">
+                          <div class="meta">
+                            <span class="role">PolicyAnalyst</span>
+                            <span class="stance is-up">RECOMMEND</span>
+                            <span class="ts">00:14</span>
+                          </div>
+                          <div class="body">8/4 国常会再提「活跃资本市场」，半导体国产化替代窗口期延续。<em>@SectorHotspot</em> 资金面能印证一下吗？ <code>ev_p_2405</code></div>
+                        </div>
+                      </div>
+
+                      <div class="chat-msg">
+                        <div class="avatar">S</div>
+                        <div class="bubble">
+                          <div class="meta">
+                            <span class="role">SectorHotspot</span>
+                            <span class="stance is-up">RECOMMEND</span>
+                            <span class="ts">00:18</span>
+                          </div>
+                          <div class="body">印证 <em>@PolicyAnalyst</em>：半导体板块 5 日净流入 <strong>+¥42 亿</strong>，3 只龙头 ETF 溢价收窄。政策 + 资金双确认。 <code>ev_s_8821</code> <code>ev_s_8824</code></div>
+                        </div>
+                      </div>
+
+                      <div class="chat-msg is-rebut">
+                        <div class="avatar">R</div>
+                        <div class="bubble">
+                          <div class="meta">
+                            <span class="role">RiskManager</span>
+                            <span class="stance is-down">DOWNGRADE</span>
+                            <span class="ts">00:21</span>
+                          </div>
+                          <div class="body">⚠ 双确认归双确认，但集中度 <strong>38% / 阈值 40%</strong>，再加就破线。1 票必须降级。 <code>ev_r_1138</code></div>
+                        </div>
+                      </div>
+
+                      <div class="chat-msg is-mod">
+                        <div class="bubble">正在综合 2 RECOMMEND + 1 DOWNGRADE，硬风控复检中…</div>
+                      </div>
+
+                      <div class="chat-typing">
+                        <div class="avatar">M</div>
+                        <i></i><i></i><i></i>
+                        <span>Moderator 正在组织结论</span>
+                      </div>
+
+                    </div>
+                  </div>
+                </article>
+
+              </div>
+
+              <aside class="v5-grid-side">
+                <article class="risk-meter-panel">
+                  <header class="panel-head">
+                    <div><span class="eyebrow">风控</span><h3>实时评分</h3></div>
+                    <span class="risk-meter-status" style="background: var(--bg-3); color: var(--ink-2);">计算中</span>
+                  </header>
+                  <div class="risk-meter-body">
+                    <div class="risk-meter">
+                      <strong style="color: var(--ink-3); font-style: italic;">--</strong>
+                      <small>/ 100</small>
+                    </div>
+                    <div class="risk-bar"></div>
+                    <div class="risk-list">
+                      <div class="risk-row" style="color: var(--ink-3);">单票仓位上限 <strong>--</strong></div>
+                      <div class="risk-row" style="color: var(--ink-3);">行业集中度 <strong>--</strong></div>
+                      <div class="risk-row" style="color: var(--ink-3);">估值分位 <strong>--</strong></div>
+                      <div class="risk-row" style="color: var(--ink-3);">止损线 <strong>--</strong></div>
+                    </div>
+                  </div>
+                </article>
+              </aside>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ═══ Tab: 数据 ═══ -->
+      <section class="tab-panel" data-tab-panel="data">
+        <section class="route-bar">
+          <div class="route-summary">
+            <div class="route-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            </div>
+            <div class="route-info">
+              <span class="eyebrow">数据</span>
+              <strong>扫描候选</strong>
+              <small>2026-08-04 · Top 10 · vendor 4 通道</small>
+            </div>
+          </div>
+        </section>
+
+        <article class="risk-card">
+          <header class="panel-head">
+            <span class="eyebrow">Top 10 候选</span>
+            <h3>扫描结果</h3>
+          </header>
+          <div class="risk-card-body">
+            <table class="demo-table">
+              <thead><tr><th>代码</th><th>名称</th><th>板块</th><th>5 日 %</th><th>资金净流入</th><th>估值分位</th><th>信号</th></tr></thead>
+              <tbody>
+                <tr><td><code>159995</code></td><td>半导体 ETF</td><td>半导体</td><td class="up">+8.4%</td><td>+¥18.2亿</td><td>92%</td><td><span class="chip-mini is-ok">RECOMMEND</span></td></tr>
+                <tr><td><code>512480</code></td><td>半导体设备 ETF</td><td>半导体</td><td class="up">+6.7%</td><td>+¥9.4亿</td><td>88%</td><td><span class="chip-mini is-ok">RECOMMEND</span></td></tr>
+                <tr><td><code>159806</code></td><td>新能源车 ETF</td><td>新能源</td><td class="up">+3.2%</td><td>+¥4.1亿</td><td>76%</td><td><span class="chip-mini is-warn">WATCH</span></td></tr>
+                <tr><td><code>512170</code></td><td>医疗 ETF</td><td>医药</td><td class="up">+1.8%</td><td>+¥1.9亿</td><td>34%</td><td><span class="chip-mini is-ok">RECOMMEND</span></td></tr>
+                <tr><td><code>515790</code></td><td>光伏 ETF</td><td>新能源</td><td class="down">-1.2%</td><td>-¥0.8亿</td><td>54%</td><td><span class="chip-mini is-brand">NEUTRAL</span></td></tr>
+                <tr><td><code>512690</code></td><td>酒 ETF</td><td>消费</td><td class="down">-2.4%</td><td>-¥1.4亿</td><td>42%</td><td><span class="chip-mini is-brand">NEUTRAL</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- ═══ Tab: 风控 ═══ -->
+      <section class="tab-panel" data-tab-panel="risk">
+        <section class="route-bar">
+          <div class="route-summary">
+            <div class="route-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <div class="route-info">
+              <span class="eyebrow">风控</span>
+              <strong>实时风控状态</strong>
+              <small>硬风控不可覆盖 · LLM 仅消费 / 展示</small>
+            </div>
+          </section>
+
+        <div class="demo-grid">
+          <div class="demo-stat-card">
+            <small>组合风险评分</small>
+            <strong>72/100</strong>
+            <span class="delta down">+4 较昨日</span>
+            <div class="risk-bar-lg" style="height: 10px; background: var(--bg-3); border-radius: 999px; overflow: hidden; margin-top: 8px;"><span style="display:block; height:100%; background: linear-gradient(90deg, var(--green) 0%, var(--amber) 70%, var(--red) 100%); border-radius:999px; width: 72%;"></span></div>
+          </div>
+          <div class="demo-stat-card"><small>账户净值</small><strong>¥1,082,400</strong><span class="delta up">+1.8% 当日</span></div>
+          <div class="demo-stat-card"><small>持仓数</small><strong>12 只</strong><span class="delta flat">10 长 + 2 短</span></div>
+        </div>
+
+        <section class="risk-grid">
+          <article class="risk-card">
+            <header class="panel-head">
+              <span class="eyebrow">5 指标</span>
+              <h3>实时风控状态</h3>
+            </header>
+            <div class="risk-card-body">
+              <ul style="list-style: none; padding: 0; margin: 0;">
+                <li style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line);"><span>单票仓位上限 <strong style="color: var(--green);">12% / 15%</strong></span><span class="chip-mini is-ok">OK</span></li>
+                <li style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line);"><span>行业集中度 <strong style="color: var(--amber);">38% / 40%</strong></span><span class="chip-mini is-warn">接近</span></li>
+                <li style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line);"><span>估值分位 <strong style="color: var(--red);">92% / 80%</strong></span><span class="chip-mini is-err">超阈值</span></li>
+                <li style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line);"><span>止损线 <strong>-5% 单票</strong></span><span class="chip-mini is-ok">未触发</span></li>
+                <li style="display: flex; justify-content: space-between; align-items: center; padding: 12px 0;"><span>单日最大回撤 <strong>-1.4% / -3%</strong></span><span class="chip-mini is-ok">OK</span></li>
+              </ul>
+            </div>
+          </article>
+          <article class="risk-card risk-card-note">
+            <header class="panel-head">
+              <span class="eyebrow">不可覆盖</span>
+              <h3>硬风控规约</h3>
+            </header>
+            <div class="risk-card-body">
+              <p>硬风控 (<code>risk/hard_risk.py</code>) 是单一事实源，LLM 不得覆写。改硬风控逻辑必须写 ADR。</p>
+              <p>三层：</p>
+              <ol style="padding-left: 20px; color: var(--ink-1); font-size: 13.5px; line-height: 1.8;">
+                <li>持仓 / 委托级单票上限</li>
+                <li>组合级行业 / 板块集中度</li>
+                <li>账户级回撤熔断</li>
+              </ol>
+            </div>
+          </article>
+        </section>
+      </section>
+
+      <!-- ═══ Tab: 账户 ═══ -->
+      <section class="tab-panel" data-tab-panel="account">
+        <section class="route-bar">
+          <div class="route-summary">
+            <div class="route-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+            </div>
+            <div class="route-info">
+              <span class="eyebrow">账户</span>
+              <strong>钱盾 vs 实际</strong>
+              <small>起始 2026-01-02 · 至今 8 个月</small>
+            </div>
+          </div>
+        </section>
+
+        <div class="demo-grid">
+          <div class="demo-stat-card"><small>当前净值</small><strong>¥1,082,400</strong><span class="delta up">+8.24% YTD</span></div>
+          <div class="demo-stat-card"><small>最大回撤</small><strong>-7.8%</strong><span class="delta down">2026-04-15</span></div>
+          <div class="demo-stat-card"><small>胜率</small><strong>63%</strong><span class="delta up">17/27 笔</span></div>
+        </div>
+
+        <article class="risk-card">
+          <header class="panel-head">
+            <span class="eyebrow">净值曲线</span>
+            <h3>钱盾 vs 实际持仓</h3>
+          </header>
+          <div class="risk-card-body">
+            <svg viewBox="0 0 600 100" preserveAspectRatio="none" style="width:100%; height: 90px;" aria-hidden="true">
+              <defs>
+                <linearGradient id="qg" x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stop-color="var(--brand)" stop-opacity="0.3"/>
+                  <stop offset="100%" stop-color="var(--brand)" stop-opacity="0"/>
+                </linearGradient>
+                <linearGradient id="ag" x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stop-color="var(--ink-2)" stop-opacity="0.18"/>
+                  <stop offset="100%" stop-color="var(--ink-2)" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+              <line x1="0" y1="50" x2="600" y2="50" stroke="var(--line)" stroke-dasharray="2 4"/>
+              <path d="M 0 60 L 60 56 L 120 50 L 180 42 L 240 47 L 300 42 L 360 36 L 420 32 L 480 28 L 540 24 L 600 20 L 600 100 L 0 100 Z" fill="url(#ag)"/>
+              <path d="M 0 60 L 60 56 L 120 50 L 180 42 L 240 47 L 300 42 L 360 36 L 420 32 L 480 28 L 540 24 L 600 20" fill="none" stroke="var(--ink-2)" stroke-width="1.6"/>
+              <path d="M 0 64 L 60 58 L 120 50 L 180 36 L 240 30 L 300 22 L 360 18 L 420 14 L 480 10 L 540 8 L 600 6 L 600 100 L 0 100 Z" fill="url(#qg)"/>
+              <path d="M 0 64 L 60 58 L 120 50 L 180 36 L 240 30 L 300 22 L 360 18 L 420 14 L 480 10 L 540 8 L 600 6" fill="none" stroke="var(--brand)" stroke-width="2"/>
+            </svg>
+            <div style="display: flex; gap: 16px; font-size: 11.5px; color: var(--ink-2); margin-top: 6px;">
+              <span style="display:inline-flex; align-items:center; gap:6px;"><i style="width:14px;height:2px;background:var(--brand);border-radius:1px;"></i>钱盾 +12.4%</span>
+              <span style="display:inline-flex; align-items:center; gap:6px;"><i style="width:14px;height:2px;background:var(--ink-2);border-radius:1px;"></i>实际 +8.24%</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="risk-card">
+          <header class="panel-head">
+            <span class="eyebrow">持仓</span>
+            <h3>当前 12 只</h3>
+          </header>
+          <div class="risk-card-body">
+            <table class="demo-table">
+              <thead><tr><th>代码</th><th>名称</th><th>持仓</th><th>现价</th><th>浮动</th><th>信号</th></tr></thead>
+              <tbody>
+                <tr><td><code>159995</code></td><td>半导体 ETF</td><td>1,200</td><td>1.245</td><td class="up">+15.1%</td><td><span class="chip-mini is-ok">HOLD</span></td></tr>
+                <tr><td><code>512480</code></td><td>半导体设备 ETF</td><td>800</td><td>1.078</td><td class="up">+13.2%</td><td><span class="chip-mini is-ok">HOLD</span></td></tr>
+                <tr><td><code>159806</code></td><td>新能源车 ETF</td><td>2,400</td><td>1.412</td><td class="up">+4.98%</td><td><span class="chip-mini is-warn">WATCH</span></td></tr>
+                <tr><td><code>512170</code></td><td>医疗 ETF</td><td>1,800</td><td>0.546</td><td class="up">+4.20%</td><td><span class="chip-mini is-ok">HOLD</span></td></tr>
+                <tr><td><code>515790</code></td><td>光伏 ETF</td><td>800</td><td>0.715</td><td class="down">-1.24%</td><td><span class="chip-mini is-brand">NEUTRAL</span></td></tr>
+                <tr><td><code>512690</code></td><td>酒 ETF</td><td>1,200</td><td>0.638</td><td class="down">-2.45%</td><td><span class="chip-mini is-brand">NEUTRAL</span></td></tr>
+                <tr><td><code>513500</code></td><td>标普 500 ETF</td><td>600</td><td>2.155</td><td class="up">+0.61%</td><td><span class="chip-mini is-warn">WATCH</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const $ = (id) => document.getElementById(id);
+      const tab = $('mockTab');
+      const theme = $('mockTheme');
+
+      function applyTab(name) {
+        document.querySelectorAll('.tab-panel').forEach((p) => {
+          const active = p.dataset.tabPanel === name;
+          p.classList.toggle('is-active', active);
+          p.hidden = !active;
+        });
+        document.querySelectorAll('.tab-link').forEach((l) => {
+          l.classList.toggle('is-active', l.dataset.tabLink === name);
+        });
+        document.body.dataset.activeTab = name;
+        try { history.replaceState(null, '', '#' + name); } catch (e) {}
+      }
+
+      function applyRtSub(name) {
+        document.querySelectorAll('.rt-sub').forEach((p) => {
+          p.classList.toggle('is-on', p.dataset.rtSubPanel === name);
+        });
+        document.querySelectorAll('.sub-toggle button').forEach((b) => {
+          b.classList.toggle('is-on', b.dataset.rtSub === name);
+        });
+      }
+
+      function applyTheme(t) {
+        if (t === 'dark') document.body.dataset.theme = 'dark';
+        else delete document.body.dataset.theme;
+      }
+
+      tab.addEventListener('change', (e) => applyTab(e.target.value));
+      theme.addEventListener('change', (e) => applyTheme(e.target.value));
+      $('themeToggleBtn').addEventListener('click', () => {
+        theme.value = theme.value === 'dark' ? 'light' : 'dark';
+        applyTheme(theme.value);
+      });
+      document.querySelectorAll('.sub-toggle button').forEach((b) => {
+        b.addEventListener('click', () => applyRtSub(b.dataset.rtSub));
+      });
+
+      const knownTabs = ['roundtable', 'data', 'risk', 'account'];
+      function syncFromHash() {
+        const h = (location.hash || '#roundtable').replace('#', '');
+        if (knownTabs.includes(h)) {
+          tab.value = h;
+          applyTab(h);
+        }
+        // query string ?sub=live 触发子状态
+        const qs = new URLSearchParams(location.search);
+        const sub = qs.get('sub');
+        if (sub === 'live' || sub === 'done') applyRtSub(sub);
+      }
+      syncFromHash();
+      window.addEventListener('hashchange', syncFromHash);
+    })();
+  </script>
+</body>
+</html>

@@ -118,6 +118,92 @@ def test_collect_both_insufficient() -> None:
     assert report.data_dimensions_degraded == ["申万 mapping 缺失", "ETF 规模 < 1亿"]
 
 
+# ── 2026-08-05 M6: 覆盖新增 4 个 Round 1 source (market/event/analysis/backtest) ──
+# 之前只 cover industry_quality + etf_microstructure, 导致 ADR-0011 §规则 18
+# 的 NEUTRAL 触发面被收窄 — 这 4 个 source 各自 insufficient 也要能触发.
+
+
+def test_collect_market_insufficient() -> None:
+    report = collect_pre_roundtable_evidence(
+        _base_state(
+            market_data_status="insufficient",
+            market_data_dimensions_degraded=["指数收盘价缺失"],
+            industry_quality_data_status="ok",
+            etf_microstructure_data_status="ok",
+        )
+    )
+
+    assert report.data_status == "insufficient"
+    assert "market" in report.neutral_sources
+    assert "指数收盘价缺失" in report.data_dimensions_degraded
+
+
+def test_collect_event_insufficient() -> None:
+    report = collect_pre_roundtable_evidence(
+        _base_state(
+            event_data_status="insufficient",
+            event_data_dimensions_degraded=["新闻 0 条"],
+            industry_quality_data_status="ok",
+            etf_microstructure_data_status="ok",
+        )
+    )
+
+    assert report.data_status == "insufficient"
+    assert "event" in report.neutral_sources
+
+
+def test_collect_analysis_insufficient() -> None:
+    report = collect_pre_roundtable_evidence(
+        _base_state(
+            analysis_data_status="insufficient",
+            analysis_data_dimensions_degraded=["因子计算抛异常"],
+            industry_quality_data_status="ok",
+            etf_microstructure_data_status="ok",
+        )
+    )
+
+    assert report.data_status == "insufficient"
+    assert "analysis" in report.neutral_sources
+
+
+def test_collect_backtest_insufficient() -> None:
+    report = collect_pre_roundtable_evidence(
+        _base_state(
+            backtest_data_status="insufficient",
+            backtest_data_dimensions_degraded=["样本 < 30"],
+            industry_quality_data_status="ok",
+            etf_microstructure_data_status="ok",
+        )
+    )
+
+    assert report.data_status == "insufficient"
+    assert "backtest" in report.neutral_sources
+
+
+def test_collect_all_six_insufficient() -> None:
+    """边界: 6 个 source 全部 insufficient → 全部进 neutral_sources, data_status=insufficient."""
+    report = collect_pre_roundtable_evidence(
+        _base_state(
+            market_data_status="insufficient",
+            event_data_status="insufficient",
+            analysis_data_status="insufficient",
+            backtest_data_status="insufficient",
+            industry_quality_data_status="insufficient",
+            etf_microstructure_data_status="insufficient",
+        )
+    )
+
+    assert report.data_status == "insufficient"
+    assert set(report.neutral_sources) == {
+        "market",
+        "event",
+        "analysis",
+        "backtest",
+        "industry_quality",
+        "etf_microstructure",
+    }
+
+
 def test_workflow_node_writes_tier2_pre_roundtable_evidence() -> None:
     result = pre_roundtable_evidence_node(
         _base_state(

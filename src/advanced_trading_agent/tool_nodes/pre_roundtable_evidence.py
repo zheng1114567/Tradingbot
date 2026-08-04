@@ -90,7 +90,17 @@ def collect_pre_roundtable_evidence(
     neutral_sources: list[str] = []
     saw_degraded = False
 
-    for source in ("industry_quality", "etf_microstructure"):
+    # 2026-08-05 (M6): 覆盖全部 Round 1 evidence source (M/E/A/B + industry/etf),
+    # 不只 industry/etf 两条 — 否则 market/event/analysis/backtest 任一
+    # data_status=insufficient 都不会触发 ADR-0011 §规则 18 的 NEUTRAL 强制.
+    for source in (
+        "market",
+        "event",
+        "analysis",
+        "backtest",
+        "industry_quality",
+        "etf_microstructure",
+    ):
         status, source_degraded, source_refs = _collect_source(state, source)
         degraded.extend(source_degraded)
         evidence_refs.extend(source_refs)

@@ -42,6 +42,10 @@ class _MinimalRoundtable(BaseAutoGenRoundtable):
     def _build_task_prompt(self, **_kwargs):
         return "task"
 
+    def _build_model_client(self):
+        # 测试 stub: 绕过 require_llm_api_key (base run_stream 会查 key)
+        return MagicMock()
+
     def _build_moderator_contract(self):
         return "{}"
 

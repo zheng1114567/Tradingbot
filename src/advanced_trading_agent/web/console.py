@@ -56,6 +56,7 @@ from ..llm.client import (
     set_thread_llm_overrides,
 )
 from .metrics import METRICS
+from .routers.memory import router as memory_router
 from .security import RateLimiter, client_ip_from_headers
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,9 @@ app = FastAPI(
     redoc_url="/redoc",
     openapi_url="/openapi.json",
 )
+
+# W5a: 低耦合路由拆到 web/routers/ (先拆 memory; 复杂 SSE 路由待专项拆分)
+app.include_router(memory_router)
 
 # v3.1: dev/launch 阶段禁用浏览器静态文件 cache, 防止改完代码浏览器看不到更新
 # (生产环境可改为短 max-age + 文件 hash)
@@ -2805,15 +2809,11 @@ async def api_data_health(trade_date: str | None = Query(None)):
     so the UI can show "today is not a trading day — last session was X,
     next is Y" and the user can deliberately pick a different date.
 
-    v3.1: ``run_data_source_health`` is a sync function that walks the vendor
-    fallback chain for 6 probes with no per-vendor timeout.  When upstream
-    vendors are unreachable (akshare/eastmoney/baostock offline) the call
-    blocks for 30s+, which freezes the page on "检查中…".  We run the probe
-    in a thread and cap the wait at 8s; on timeout we still return the
-    session metadata and a ``probe_timed_out`` flag so the UI can show a
-    useful message instead of a generic error.
+    v3.1+ (W2b): ``run_data_source_health`` 内部已 asyncio 化 (每 probe 独立
+    8s 超时)。这里直接 await 异步版本, 探针经 ``asyncio.to_thread`` 跑在事件
+    循环线程池, 不阻塞 loop; 外层 5s 兜底。
     """
-    from ..data_agent.data_health import run_data_source_health
+    from ..data_agent.data_health import _run_data_source_health_async
     from ..data_agent.trading_calendar import session_state, resolve_market_trade_date
 
     HEALTH_PROBE_TIMEOUT_S = 5.0
@@ -2821,7 +2821,7 @@ async def api_data_health(trade_date: str | None = Query(None)):
     probe_error: str | None = None
     try:
         payload = await asyncio.wait_for(
-            asyncio.to_thread(run_data_source_health, trade_date=trade_date),
+            _run_data_source_health_async(trade_date=trade_date),
             timeout=HEALTH_PROBE_TIMEOUT_S,
         )
         if not isinstance(payload, dict):
@@ -3056,42 +3056,6 @@ async def api_scan_stream(
         },
     )
 
-
-@app.get("/api/v1/memory/decisions")
-async def api_memory_decisions(limit: int = Query(50, ge=1, le=500)):
-    """Return recent trading decisions stored in the memory agent."""
-    from ..agents.memory_agent import MemoryStore
-
-    entries = list(reversed(MemoryStore().load_entries()[-limit:]))
-    return JSONResponse(content={"items": entries, "count": len(entries)})
-
-
-@app.get("/api/v1/memory/conversations")
-async def api_memory_conversations():
-    """Convenience alias for the older ``/api/conversations`` route, so the
-    new ``/api/memory/*`` namespace is consistent with the rest of the API."""
-    from ..agents.memory_agent import MemoryStore
-
-    return JSONResponse(content={"items": MemoryStore().list_conversations()})
-
-
-@app.delete("/api/v1/memory/clear")
-async def api_memory_clear(kinds: str | None = None):
-    """Clear memory rows, optionally filtered by kind.
-
-    Query params:
-        kinds: comma-separated list of kinds to clear, e.g. "decision,decision_event".
-               Omit to clear ALL memory rows (conversation + decision + decision_event).
-
-    Returns:
-        {"removed": int, "kept": int, "per_kind": {kind: count, ...}}
-    """
-    from ..agents.memory_agent import MemoryStore
-
-    store = MemoryStore()
-    kind_list = [k.strip() for k in (kinds or "").split(",") if k.strip()] or None
-    summary = store.clear_all(kind_list)
-    return JSONResponse(content=summary)
 
 
 # ═══════════════════════════════════════════════════════════════

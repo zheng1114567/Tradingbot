@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from typing import Any
 
@@ -164,6 +165,14 @@ def run_data_source_health(
     representative A-share daily, sector, limit-up, and ETF spot data, and it
     returns route traces so failures are attributable to a vendor.
     """
+    return asyncio.run(_run_data_source_health_async(trade_date, route_fn=route_fn))
+
+
+async def _run_data_source_health_async(
+    trade_date: str | None = None,
+    *,
+    route_fn: Any | None = None,
+) -> dict[str, Any]:
     from .vendor_router import route_to_vendor
 
     td = resolve_market_trade_date(trade_date)
@@ -217,46 +226,38 @@ def run_data_source_health(
         },
     ]
 
-    # v3.1: 6 个 probe 并发跑, 共享 wall-clock 截止线 — vendor chain 慢/断时
-    # 整体 health 有界, 不会卡 30s. Daemon thread 让主线程退出时一并清.
-    import threading
-
-    # 截止线必须覆盖 vendor throttle 预算: akshare/eastmoney 每次调用前置
-    # _vendor_jitter() 0.8~2.0s + throttle first-call 抖动 0.8~2.5s, 且多个 probe
-    # 命中同一 vendor 会被 throttle 串行化. 1.0s 会把健康但被限速的 vendor 误判为
-    # timeout (gate 误拦圆桌); 8.0s 是共享 wall-clock 上限, 不是每 probe 8s.
+    # v3.1+ (W2b): asyncio.to_thread 并发跑 6 个 probe, 每个独立 8s 超时
+    # (asyncio.wait_for) — 替代原来的共享 wall-clock 截止线, 不再有"晚启动的
+    # 探针被饿死"问题. to_thread 底层仍是线程 (Python 无强制 kill), 但 wait_for
+    # 取消的是 await, 超时后不再等待; baostock socket 并发由 collector 的
+    # _BAOSTOCK_QUERY_LOCK 串行化兜底.
     PROBE_TIMEOUT_S = 8.0
     results: dict[str, Any] = {}
-    completed: dict[str, dict[str, Any]] = {}
+    completed: dict[str, dict[str, Any] | None] = {}
 
-    def _run_probe(probe: dict[str, Any]) -> None:
+    async def _probe(probe: dict[str, Any]) -> None:
         try:
-            result = _call_route_with_trace_capture(route, probe["method"], probe)
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _call_route_with_trace_capture, route, probe["method"], probe
+                ),
+                timeout=PROBE_TIMEOUT_S,
+            )
             completed[probe["name"]] = {"result": result, "error": None}
+        except asyncio.TimeoutError:
+            completed[probe["name"]] = None  # 超时
         except Exception as exc:
             completed[probe["name"]] = {"result": None, "error": str(exc)}
 
-    threads: list[threading.Thread] = []
     for probe in probes:
         probe["_trace"] = []  # 每个 probe 独立 trace
-        t = threading.Thread(target=_run_probe, args=(probe,), daemon=True)
-        t.start()
-        threads.append(t)
-
-    # 等所有线程, 但每个最多 PROBE_TIMEOUT_S. 整体 wall-clock <= PROBE_TIMEOUT_S
-    deadline = __import__("time").monotonic() + PROBE_TIMEOUT_S
-    for t in threads:
-        remaining = max(0.0, deadline - __import__("time").monotonic())
-        t.join(timeout=remaining)
-        if t.is_alive():
-            # thread 还在跑 (vendor 卡住), 标记 timeout. daemon=True 让进程退出时强杀
-            pass
+    await asyncio.gather(*(_probe(p) for p in probes))
 
     for probe in probes:
         trace: list[dict[str, Any]] = probe.get("_trace", [])
         outcome = completed.get(probe["name"])
         if outcome is None:
-            # thread 没在 PROBE_TIMEOUT_S 内完成 — 标 timeout
+            # probe 没在 PROBE_TIMEOUT_S 内完成 — 标 timeout
             error = f"probe timeout after {PROBE_TIMEOUT_S}s"
             if not trace:
                 trace.append(

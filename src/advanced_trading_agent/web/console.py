@@ -1290,14 +1290,42 @@ def run_roundtable(
                 yield {"type": "error", "message": f"no apikey: {exc}"}
                 return
 
-        # Intent classification + session meta
+        # Intent classification + session meta.
+        # intent_meta carries the full ``_classify_roundtable_intent`` shape
+        # so the front-end's ``renderIntentMeta`` / ``renderProgressPlan``
+        # can show label, reason, data_plan and trade_date without falling
+        # back to "未知路线" / "未识别". Adding a stable ``target`` field
+        # (``"<sector> | <ticker>"``) keeps the intent card consistent
+        # across market_hotspot / sector / ticker / open intents.
+        intent_target = intent.get("sector") or intent.get("ticker") or ""
         yield {
             "type": "intent_meta",
             "intent": intent["intent"],
+            "label": intent.get("label", ""),
+            "reason": intent.get("reason", ""),
             "ticker": intent["ticker"],
             "sector": intent["sector"],
+            "target": intent_target,
             "data_scope": intent["data_scope"],
+            "data_plan": intent.get("data_plan", []),
             "route": intent["route"],
+            "trade_date": td,
+        }
+        # session_meta: include a ``memory`` summary so the front-end's
+        # ``renderSessionMeta`` can show the running conversation count
+        # instead of the static "已连接" placeholder. Falls back to
+        # ``_runtime_context_status`` for richer context when present.
+        try:
+            from ..agents.memory_agent import MemoryStore
+
+            _conv_groups = MemoryStore().list_conversations()
+            _conv_count = sum(int(g.get("count") or 0) for g in (_conv_groups or []))
+        except Exception:  # pragma: no cover - defensive
+            _conv_count = 0
+        _ctx = _runtime_context_status_cached() or {}
+        _memory_summary = {
+            "conversation_entries": _conv_count,
+            "knowledge_base": _ctx.get("knowledge_base", {}),
         }
         yield {
             "type": "session_meta",
@@ -1310,6 +1338,7 @@ def run_roundtable(
             )
             else "picker",
             "conversation_id": conversation_id or "",
+            "memory": _memory_summary,
         }
 
         # Knowledge context (if any)
@@ -1354,6 +1383,8 @@ def run_roundtable(
                     "agent": "Sector ETF Agent",
                     "label": "板块ETF",
                     "icon": "📦",
+                    "call_id": f"sector-etf-stub-{uuid.uuid4().hex[:8]}",
+                    "ts": datetime.utcnow().isoformat() + "Z",
                     "text": str(final_report),
                     "phase": "discussion",
                     "role": "sector_etf",
@@ -1529,6 +1560,8 @@ def run_roundtable(
                 "agent": agent_name,
                 "label": label,
                 "icon": icon,
+                "call_id": f"ticker-stub-{kind}-{uuid.uuid4().hex[:8]}",
+                "ts": datetime.utcnow().isoformat() + "Z",
                 "text": str(text),
                 "phase": "discussion",
                 "role": agent_name,
@@ -1555,7 +1588,22 @@ def run_roundtable(
             intent,
             conversation_id,
         )
-        yield {"type": "verdict", "text": str(verdict_text)}
+        # Front-end ``handle('verdict')`` reads ``ev.metadata`` to drive the
+        # cost pill + footer; the ticker path used to emit bare ``text``
+        # only, so the UI always fell back to the text-length heuristic.
+        # Mirror the market_hotspot / sector_etf envelopes so cost tracking
+        # is accurate across all four intent buckets.
+        yield {
+            "type": "verdict",
+            "text": str(verdict_text),
+            "metadata": {
+                "provider": provider or "",
+                "model": model or "",
+                "mode": "ticker_roundtable",
+                "ticker": ticker or "",
+                "trade_date": td,
+            },
+        }
     finally:
         restore()
 
@@ -3057,7 +3105,6 @@ async def api_scan_stream(
     )
 
 
-
 # ═══════════════════════════════════════════════════════════════
 #  对照模拟器 (counterfactual simulator) — 「当时跟着钱盾会怎样」
 #  替代旧的 paper account 概念: 用 memory JSONL 历史 signal + 实际持仓
@@ -3088,6 +3135,10 @@ async def api_simulator_counterfactual(request: Request):
                 "ok": False,
                 "error": "invalid_json",
                 "message": "Body must be valid JSON.",
+                # Envelope_middleware surfaces ``detail`` as the user-facing
+                # message in the {ok:false, error:{message, ...}} wrapper.
+                # Without it the error renders as the literal "error" string.
+                "detail": "Body must be valid JSON.",
             },
         )
 
@@ -3103,6 +3154,7 @@ async def api_simulator_counterfactual(request: Request):
                 "ok": False,
                 "error": "missing_params",
                 "message": "holdings / start_date / end_date 必填",
+                "detail": "holdings / start_date / end_date 必填",
             },
         )
     if start_date > end_date:
@@ -3112,6 +3164,7 @@ async def api_simulator_counterfactual(request: Request):
                 "ok": False,
                 "error": "invalid_date_range",
                 "message": "start_date 必须 <= end_date",
+                "detail": "start_date 必须 <= end_date",
             },
         )
 
@@ -3123,7 +3176,12 @@ async def api_simulator_counterfactual(request: Request):
         logger.exception("counterfactual failed")
         return JSONResponse(
             status_code=500,
-            content={"ok": False, "error": "simulator_failed", "message": str(exc)},
+            content={
+                "ok": False,
+                "error": "simulator_failed",
+                "message": str(exc),
+                "detail": str(exc),
+            },
         )
 
     return JSONResponse(content=result)

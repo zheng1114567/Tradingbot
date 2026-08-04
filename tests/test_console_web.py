@@ -1711,3 +1711,307 @@ def test_api_list_isolates_conversations(conversation_client, seed_conversations
     assert [it["question"] for it in b] == ["B1", "B2", "B3"]
     assert not any("B" in it["question"] for it in a)
     assert not any("A" in it["question"] for it in b)
+
+
+# ═══════════════════════════════════════════════════════════════
+# SSE contract — 前后端事件字段一致性 (v1.2 audit fix 2026-08-04)
+# 这些测试锁定 ``run_roundtable`` 发给前端的 SSE 事件形状, 防止"前端
+# 显示'未知路线' / agent 发言全被过滤 / cost 估算永远 fallback"这类
+# 后端少字段的契约漂移再次溜过 code review。
+# ═══════════════════════════════════════════════════════════════
+
+
+@pytest.fixture
+def ticker_roundtable_runtime(monkeypatch):
+    """Reuse the FakeWorkflow/FakeTradingSystem harness so we can assert on
+    the live ``run_roundtable`` events emitted for the ticker intent.
+    """
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._classify_roundtable_intent",
+        lambda q, td: {
+            "intent": "ticker",
+            "label": "单票分析",
+            "ticker": "000001.SZ",
+            "sector": None,
+            "data_scope": "ticker",
+            "route": "DataAgent.run",
+            "data_plan": ["日线行情", "资金流", "新闻事件", "因子", "风控"],
+            "reason": "测试 mock: 强制 ticker intent",
+        },
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._runtime_context_status",
+        lambda: {"memory": {}, "knowledge_base": {}},
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._knowledge_snippets",
+        lambda question: [],
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console.require_llm_api_key",
+        lambda provider: ("test-key", "TEST_API_KEY"),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._collect_data",
+        lambda question, td: (
+            "标的数据 000001.SZ",
+            [{"name": "标的数据 000001.SZ", "status": "ok", "count": 1}],
+        ),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._persist_conversation_history",
+        lambda *args, **kwargs: None,
+    )
+
+    class _FakeWorkflow:
+        def stream(self, state):
+            yield {"System Init": {}}
+            yield {
+                "Market Agent": {
+                    "market_report": "市场代理认为数据可以进入观察，但仍要看成交额和事件持续性。",
+                }
+            }
+            yield {"Risk Check 2": {}}
+            yield {
+                "System Final Decision": {
+                    "system_decision_obj": {
+                        "decision": "观察",
+                        "reasons": ["数据覆盖可用，但信号还需要复核。"],
+                        "objections": [],
+                    },
+                    "system_rubric": {
+                        "total_score": 6,
+                        "recommendation_floor": "观察",
+                    },
+                }
+            }
+
+        def invoke(self, state):
+            return {
+                "final_report": "# 最终报告\n\n观察为主。",
+                "system_decision_obj": {
+                    "decision": "观察",
+                    "reasons": ["数据覆盖可用，但信号还需要复核。"],
+                    "objections": [],
+                },
+                "system_rubric": {
+                    "total_score": 6,
+                    "recommendation_floor": "观察",
+                },
+                "round2_state": {},
+            }
+
+    class _FakeTradingSystem:
+        def __init__(self, *args, **kwargs):
+            self.workflow = _FakeWorkflow()
+
+        def analyze(self, ticker, trade_date=None, **kwargs):
+            aggregated: dict = {}
+            for chunk in self.workflow.stream({}):
+                node_name = next(iter(chunk))
+                node_data = chunk[node_name]
+                if isinstance(node_data, dict):
+                    aggregated.update(node_data)
+            aggregated.setdefault(
+                "market_report",
+                "市场代理认为数据可以进入观察，但仍要看成交额和事件持续性。",
+            )
+            aggregated.setdefault(
+                "system_decision_obj",
+                {
+                    "decision": "观察",
+                    "reasons": ["数据覆盖可用，但信号还需要复核。"],
+                    "objections": [],
+                },
+            )
+            aggregated.setdefault(
+                "system_rubric",
+                {"total_score": 6, "recommendation_floor": "观察"},
+            )
+            aggregated.setdefault("final_report", "# 最终报告\n\n观察为主。")
+            aggregated.setdefault("round2_state", {})
+            return aggregated, aggregated.get("final_report", "")
+
+    fake_module = ModuleType("advanced_trading_agent.graph.workflow")
+    fake_module.TradingSystem = _FakeTradingSystem
+    monkeypatch.setitem(
+        sys.modules,
+        "advanced_trading_agent.graph.workflow",
+        fake_module,
+    )
+    return _FakeTradingSystem
+
+
+def test_ticker_roundtable_agent_speak_events_have_call_id(ticker_roundtable_runtime):
+    """Front-end drops ``agent_speak`` events without ``call_id`` to keep only
+    real AutoGen round-tripped messages. Manual ticker-path stubs (market /
+    event / analysis / backtest / decision) used to be filtered out as a
+    side effect, which left the ticker roundtable with **no** agent cards.
+    """
+    events = list(run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
+    agent_events = [e for e in events if e["type"] == "agent_speak"]
+    assert agent_events, "ticker round-table must emit at least one agent_speak"
+    for ev in agent_events:
+        assert ev.get("call_id"), f"agent_speak missing call_id: {ev}"
+        assert str(ev["call_id"]).strip(), f"empty call_id: {ev}"
+
+
+def test_roundtable_intent_meta_event_carries_full_shape(ticker_roundtable_runtime):
+    """``renderIntentMeta`` / ``renderProgressPlan`` consume ``label``,
+    ``reason``, ``data_plan``, ``target`` and ``trade_date``. Without them
+    the front-end shows the static "未知路线 / 等待路线判定" placeholders.
+    """
+    events = list(run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
+    intent_events = [e for e in events if e["type"] == "intent_meta"]
+    assert intent_events
+    intent = intent_events[0]
+    assert intent["label"] == "单票分析"
+    assert intent["reason"]
+    assert intent["data_plan"] == [
+        "日线行情",
+        "资金流",
+        "新闻事件",
+        "因子",
+        "风控",
+    ]
+    assert intent["target"] == "000001.SZ"  # sector None, ticker present
+    assert intent["trade_date"] == "2026-07-15"
+    # route / intent / data_scope kept for backwards compat with the old shape
+    assert intent["route"] == "DataAgent.run"
+    assert intent["data_scope"] == "ticker"
+
+
+def test_roundtable_session_meta_event_carries_memory_summary(
+    ticker_roundtable_runtime, monkeypatch
+):
+    """``renderSessionMeta`` writes ``ev.memory.conversation_entries`` into
+    the top-bar memory pill. Empty memory must be ``0`` (not undefined)
+    so the pill renders a number, not the static dash.
+    """
+    events = list(run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
+    session_events = [e for e in events if e["type"] == "session_meta"]
+    assert session_events
+    session = session_events[0]
+    assert "memory" in session
+    assert isinstance(session["memory"], dict)
+    assert "conversation_entries" in session["memory"]
+    assert isinstance(session["memory"]["conversation_entries"], int)
+    assert session["memory"]["conversation_entries"] >= 0
+
+
+def test_ticker_roundtable_verdict_carries_metadata(ticker_roundtable_runtime):
+    """The front-end's ``case 'verdict'`` reads ``ev.metadata`` to compute
+    the cost pill. The ticker path used to emit bare ``text``; cost would
+    silently fall back to a text-length heuristic. Mirror the
+    market_hotspot / sector_etf envelopes here.
+    """
+    events = list(run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
+    verdict_events = [e for e in events if e["type"] == "verdict"]
+    assert verdict_events
+    verdict = verdict_events[0]
+    assert "metadata" in verdict
+    metadata = verdict["metadata"]
+    assert metadata["mode"] == "ticker_roundtable"
+    assert metadata["trade_date"] == "2026-07-15"
+    assert metadata["ticker"] == "000001.SZ"
+
+
+# ═══════════════════════════════════════════════════════════════
+# Counterfactual simulator envelope — 错误响应 message 不再吞掉
+# (v1.2 audit fix 2026-08-04)
+# ═══════════════════════════════════════════════════════════════
+
+
+def _unwrap_envelope(response):
+    """Unwrap the {ok, data, error, meta} envelope and return data, error or
+    the raw body if the response bypasses the envelope (e.g. SSE / 304 / HTML).
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return body
+    if "data" in body and "ok" in body:
+        return body["data"] if body["ok"] else body.get("error")
+    return body
+
+
+def test_simulator_counterfactual_error_envelope_carries_detail(monkeypatch, tmp_path):
+    """When the simulator returns a 4xx/5xx with ``{ok: false, message: ...}``
+    the envelope middleware's ``data.get("detail", "error")`` lookup used to
+    miss the message and surface the literal ``"error"`` string. The fix
+    adds a ``detail`` field so the user-facing message survives the
+    {ok:false, error:{message}} wrap.
+    """
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+
+    response = client.post(
+        "/api/v1/simulator/counterfactual",
+        json={},  # missing holdings / start_date / end_date
+    )
+    body = response.json()
+    assert body["ok"] is False
+    error = body.get("error") or {}
+    msg = error.get("message") or ""
+    assert "holdings" in msg, (
+        f"expected 'holdings / start_date / end_date 必填' to survive the "
+        f"envelope; got error.message={msg!r}"
+    )
+    assert "必填" in msg
+    # details should still expose the original payload for the UI to inspect
+    details = error.get("details") or {}
+    assert details.get("ok") is False
+    assert details.get("error") == "missing_params"
+
+
+def test_simulator_counterfactual_success_envelope_wraps_result(monkeypatch):
+    """Success path: the envelope wraps the counterfactual result; the
+    front-end unwraps it via ``env.data`` and renders dates / curves.
+    """
+
+    def _stub(holdings, start_date, end_date, *, unit_shares=100):
+        return {
+            "dates": [start_date, end_date],
+            "actual_curve": [1000.0, 1100.0],
+            "qiandun_curve": [1000.0, 1150.0],
+            "actions": [],
+            "summary": {
+                "actual_final": 1100.0,
+                "qiandun_final": 1150.0,
+                "outperformance": 50.0,
+                "outperformance_pct": 4.5,
+                "decisions_used": 0,
+                "actions_taken": 0,
+                "holdings_count": len(holdings),
+                "initial_buy": 1000.0,
+                "actual_cost_basis": 1000.0,
+            },
+        }
+
+    # console.py does the import inside the route handler; patch the source
+    # module so the ``from ..simulator.counterfactual import run_counterfactual``
+    # re-binds to our stub.
+    monkeypatch.setattr(
+        "advanced_trading_agent.simulator.counterfactual.run_counterfactual",
+        _stub,
+    )
+
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    response = client.post(
+        "/api/v1/simulator/counterfactual",
+        json={
+            "holdings": [{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.0}],
+            "start_date": "2026-07-01",
+            "end_date": "2026-07-05",
+            "unit_shares": 100,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    data = body["data"]
+    assert data["dates"] == ["2026-07-01", "2026-07-05"]
+    assert data["actual_curve"] == [1000.0, 1100.0]
+    assert data["qiandun_curve"] == [1000.0, 1150.0]
+    assert data["summary"]["outperformance_pct"] == 4.5

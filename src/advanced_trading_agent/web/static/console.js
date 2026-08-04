@@ -3272,12 +3272,29 @@
         }),
       });
       const env = await r.json();
-      if (!r.ok || env.error) {
-        showError('对照失败: ' + (env.message || env.error || r.status));
+      // Envelope shape: {ok, data, meta} on success; {ok:false, error:{code, message, details}, meta} on failure.
+      // The error envelope's ``error.message`` carries the user-facing
+      // detail (mapped from ``detail`` server-side); fall back through the
+      // chain so an un-enveloped legacy body still surfaces a useful string.
+      const errMsg = (env && env.error && (env.error.message || env.error.code))
+        || env?.message
+        || env?.detail
+        || (typeof env === 'string' ? env : '')
+        || r.statusText
+        || `HTTP ${r.status}`;
+      if (!r.ok || env?.ok === false || env?.error) {
+        showError('对照失败: ' + errMsg);
         if (empty) empty.textContent = '跑对照失败';
         return;
       }
-      const data = env;  // result 直接是 {dates, actual_curve, qiandun_curve, actions, summary, error?}
+      // Unwrap envelope. Older callers passed the bare counterfactual result;
+      // we tolerate that too so a non-enveloped response still renders.
+      const data = (env && env.ok && env.data) ? env.data : env;
+      if (!data || !Array.isArray(data.dates)) {
+        showError('对照失败: 返回数据格式异常');
+        if (empty) empty.textContent = '跑对照失败';
+        return;
+      }
       cfRenderSummary(data);
       cfRenderChart(data);
       cfRenderActions(data.actions || []);

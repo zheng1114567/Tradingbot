@@ -105,13 +105,17 @@ class DailyETFWatchlistReport(BaseModel):
     generated_at: str = Field(default_factory=lambda: datetime.now().isoformat())
     limits: ETFWatchlistLimits = Field(default_factory=ETFWatchlistLimits)
     decisions: list[SectorWatchlistDecision] = Field(default_factory=list)
-    excluded_sector_candidates: list[ExcludedSectorCandidate] = Field(default_factory=list)
+    excluded_sector_candidates: list[ExcludedSectorCandidate] = Field(
+        default_factory=list
+    )
     data_quality: dict[str, Any] = Field(default_factory=dict)
     roundtable_summary: dict[str, Any] = Field(default_factory=dict)
-    approval: dict[str, Any] = Field(default_factory=lambda: {
-        "status": "pending",
-        "execution_allowed": False,
-    })
+    approval: dict[str, Any] = Field(
+        default_factory=lambda: {
+            "status": "pending",
+            "execution_allowed": False,
+        }
+    )
 
 
 class RoundtableAgentOutput(BaseModel):
@@ -177,15 +181,22 @@ def build_watchlist_report(
         for candidate in candidates[: limits.max_roundtable_sectors]
         for output in _rule_roundtable_outputs(candidate)
     ]
-    dialogue_records = _rule_roundtable_dialogue(candidates[: limits.max_roundtable_sectors], roundtable_outputs)
-    decisions = [_decision_from_candidate(c, limits) for c in candidates[: limits.max_roundtable_sectors]]
+    dialogue_records = _rule_roundtable_dialogue(
+        candidates[: limits.max_roundtable_sectors], roundtable_outputs
+    )
+    decisions = [
+        _decision_from_candidate(c, limits)
+        for c in candidates[: limits.max_roundtable_sectors]
+    ]
     decisions.sort(key=lambda item: item.roundtable_score, reverse=True)
     decisions = _enforce_active_limits(decisions[: limits.max_final_decisions], limits)
     base_roundtable_summary = {
         "provider": provider,
         "mode": "rules_batch_roundtable",
         "backtest_used": False,
-        "agent_outputs": [output.model_dump(mode="json") for output in roundtable_outputs],
+        "agent_outputs": [
+            output.model_dump(mode="json") for output in roundtable_outputs
+        ],
         "dialogue_records": [turn.model_dump(mode="json") for turn in dialogue_records],
         "round_history": _round_history_from_dialogue(dialogue_records),
         "note": "Rules fallback roundtable; use AutoGen for the default batch ETF workflow.",
@@ -194,21 +205,30 @@ def build_watchlist_report(
         summary_updates = {
             key: value
             for key, value in roundtable_summary.items()
-            if not (key in {"agent_outputs", "dialogue_records", "round_history"} and not value)
+            if not (
+                key in {"agent_outputs", "dialogue_records", "round_history"}
+                and not value
+            )
         }
         base_roundtable_summary = {
             **base_roundtable_summary,
             **summary_updates,
             "backtest_used": False,
         }
-        decisions = _apply_roundtable_final_decisions(decisions, candidates, limits, base_roundtable_summary)
-    base_roundtable_summary.update({
-        "input_sector_count": len(candidates),
-        "roundtable_candidate_count": min(len(candidates), limits.max_roundtable_sectors),
-        "decision_count": len(decisions),
-        "max_final_decisions": limits.max_final_decisions,
-        "max_active_sectors": limits.max_active_sectors,
-    })
+        decisions = _apply_roundtable_final_decisions(
+            decisions, candidates, limits, base_roundtable_summary
+        )
+    base_roundtable_summary.update(
+        {
+            "input_sector_count": len(candidates),
+            "roundtable_candidate_count": min(
+                len(candidates), limits.max_roundtable_sectors
+            ),
+            "decision_count": len(decisions),
+            "max_final_decisions": limits.max_final_decisions,
+            "max_active_sectors": limits.max_active_sectors,
+        }
+    )
     return DailyETFWatchlistReport(
         trade_date=trade_date,
         run_id=f"etf_watchlist_{trade_date}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
@@ -219,7 +239,9 @@ def build_watchlist_report(
             "candidate_count": len(candidates),
             "excluded_count": len(excluded),
             "final_decision_count": len(decisions),
-            "all_final_decisions_have_primary_etf": all(bool(d.primary_etf.code) for d in decisions),
+            "all_final_decisions_have_primary_etf": all(
+                bool(d.primary_etf.code) for d in decisions
+            ),
         },
         roundtable_summary=base_roundtable_summary,
     )
@@ -246,7 +268,10 @@ def render_watchlist_markdown(report: DailyETFWatchlistReport) -> str:
             item
             for item in report.roundtable_summary.get("agent_outputs", [])
             if item.get("sector") == decision.sector
-            or (item.get("sector") == "batch" and decision.sector in str(item.get("summary", "")))
+            or (
+                item.get("sector") == "batch"
+                and decision.sector in str(item.get("summary", ""))
+            )
         ]
         sector_dialogue = [
             turn
@@ -261,33 +286,38 @@ def render_watchlist_markdown(report: DailyETFWatchlistReport) -> str:
             f"- R{turn.get('round')} {turn.get('speaker')}: {turn.get('message')}"
             for turn in sector_dialogue
         ] or ["- 详见下方“圆桌完整对话记录”。"]
-        lines.extend([
-            f"### {idx}. {decision.sector} - {decision.status}",
-            "",
-            f"- **首选 ETF**: {primary.code} {primary.name}",
-            f"- **备选 ETF**: {backups}",
-            f"- **观察池权重**: {decision.watchlist_weight_hint:.0%}",
-            f"- **置信度**: {decision.confidence}",
-            "",
-            "**支持理由**:",
-            *[f"- {reason}" for reason in decision.support_reasons],
-            "",
-            "**圆桌输出**:",
-            *roundtable_output_lines,
-            "",
-            "**圆桌对话记录**:",
-            *sector_dialogue_lines,
-            "",
-            "**反对理由**:",
-            *[f"- {reason}" for reason in (decision.objections or ["暂无重大反对意见"])],
-            "",
-            "**为什么是首选 ETF**:",
-            *[f"- {reason}" for reason in decision.why_primary_etf],
-            "",
-            "**失效条件**:",
-            *[f"- {item}" for item in decision.invalid_conditions],
-            "",
-        ])
+        lines.extend(
+            [
+                f"### {idx}. {decision.sector} - {decision.status}",
+                "",
+                f"- **首选 ETF**: {primary.code} {primary.name}",
+                f"- **备选 ETF**: {backups}",
+                f"- **观察池权重**: {decision.watchlist_weight_hint:.0%}",
+                f"- **置信度**: {decision.confidence}",
+                "",
+                "**支持理由**:",
+                *[f"- {reason}" for reason in decision.support_reasons],
+                "",
+                "**圆桌输出**:",
+                *roundtable_output_lines,
+                "",
+                "**圆桌对话记录**:",
+                *sector_dialogue_lines,
+                "",
+                "**反对理由**:",
+                *[
+                    f"- {reason}"
+                    for reason in (decision.objections or ["暂无重大反对意见"])
+                ],
+                "",
+                "**为什么是首选 ETF**:",
+                *[f"- {reason}" for reason in decision.why_primary_etf],
+                "",
+                "**失效条件**:",
+                *[f"- {item}" for item in decision.invalid_conditions],
+                "",
+            ]
+        )
     if report.excluded_sector_candidates:
         lines.extend(["## 剔除清单", ""])
         for item in report.excluded_sector_candidates:
@@ -301,13 +331,15 @@ def render_watchlist_markdown(report: DailyETFWatchlistReport) -> str:
                 f"- R{turn.get('round')} {turn.get('speaker')} "
                 f"[{turn.get('sector', 'batch')}]: {turn.get('message')}"
             )
-    lines.extend([
-        "",
-        "## 审批",
-        "",
-        f"- 状态: {report.approval.get('status', 'pending')}",
-        f"- 可执行: {report.approval.get('execution_allowed', False)}",
-    ])
+    lines.extend(
+        [
+            "",
+            "## 审批",
+            "",
+            f"- 状态: {report.approval.get('status', 'pending')}",
+            f"- 可执行: {report.approval.get('execution_allowed', False)}",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -315,7 +347,9 @@ def _decision_from_candidate(
     candidate: SectorCandidatePayload,
     limits: ETFWatchlistLimits,
 ) -> SectorWatchlistDecision:
-    etfs = sorted(candidate.raw_etf_candidates, key=lambda item: item.total_score, reverse=True)
+    etfs = sorted(
+        candidate.raw_etf_candidates, key=lambda item: item.total_score, reverse=True
+    )
     final_etfs = etfs[: limits.max_final_etfs_per_sector]
     if not final_etfs:
         raise ValueError(f"Sector {candidate.sector_name} has no ETF candidates")
@@ -323,7 +357,13 @@ def _decision_from_candidate(
     backups = final_etfs[1:3]
     objections = list(candidate.risk_flags)
     score = candidate.pre_score + min(primary.total_score / 4.0, 3.0)
-    confidence: Confidence = "high" if score >= 9 and len(objections) <= 1 else "medium" if score >= 7 else "low"
+    confidence: Confidence = (
+        "high"
+        if score >= 9 and len(objections) <= 1
+        else "medium"
+        if score >= 7
+        else "low"
+    )
     status: WatchlistStatus
     if score >= 8 and primary.liquidity_score >= 1.0:
         status = "active"
@@ -371,9 +411,20 @@ def _apply_roundtable_final_decisions(
     limits: ETFWatchlistLimits,
     roundtable_summary: dict[str, Any],
 ) -> list[SectorWatchlistDecision]:
-    """Use AutoGen Moderator JSON as the authoritative final ordering when available."""
+    """Use AutoGen Moderator JSON as the authoritative final ordering when available.
+
+    Contract (统一后): 生产者 ``etf_watchlist_autogen`` 输出
+    ``{sector, action(保留|剔除), primary_etf_code, reason}``;
+    兼容历史 ``{status, primary_etf_code, support_reasons, objections}`` 形状。
+    ``excluded_by_roundtable`` 清单中的 sector 一律从最终决策移除。
+    """
     final_items = roundtable_summary.get("final_decisions")
-    if not isinstance(final_items, list) or not final_items:
+    excluded_sectors = {
+        str(item.get("sector") or "").strip()
+        for item in roundtable_summary.get("excluded_by_roundtable", [])
+        if isinstance(item, dict)
+    }
+    if (not isinstance(final_items, list) or not final_items) and not excluded_sectors:
         roundtable_summary["final_decisions_applied"] = False
         return default_decisions
 
@@ -385,6 +436,12 @@ def _apply_roundtable_final_decisions(
     }
     by_sector.update(all_by_sector)
 
+    # Moderator 全部剔除 (final_decisions 空) → 剔除清单直接作用于默认决策
+    if not isinstance(final_items, list) or not final_items:
+        filtered = [d for d in default_decisions if d.sector not in excluded_sectors]
+        roundtable_summary["final_decisions_applied"] = bool(filtered)
+        return filtered
+
     applied: list[SectorWatchlistDecision] = []
     for item in final_items[: limits.max_final_decisions]:
         if not isinstance(item, dict):
@@ -392,36 +449,69 @@ def _apply_roundtable_final_decisions(
         sector = str(item.get("sector") or "").strip()
         if not sector or sector not in by_sector:
             continue
+        if sector in excluded_sectors:
+            continue  # Moderator 剔除清单优先
         decision = by_sector[sector].model_copy(deep=True)
-        status = str(item.get("status") or decision.status).strip().lower()
-        if status in ("active", "monitor", "excluded"):
-            decision.status = status  # type: ignore[assignment]
+        action = str(item.get("action") or "").strip().lower()
+        status = str(item.get("status") or "").strip().lower()
+        if action in ("exclude", "排除", "剔除"):
+            decision.status = "excluded"
+        elif status in ("active", "monitor", "excluded"):
+            decision.status = status
+        # 其余 (保留 / 未给 status) → 保持确定性状态, 不抬升
         confidence = str(item.get("confidence") or decision.confidence).strip().lower()
         if confidence in ("high", "medium", "low"):
             decision.confidence = confidence  # type: ignore[assignment]
-        primary_code = str(item.get("primary_etf_code") or "").strip()
+        primary_code = str(
+            item.get("primary_etf_code")
+            or item.get("primary_etf")
+            or item.get("top_etf")
+            or ""
+        ).strip()
         if primary_code:
             matched = [decision.primary_etf, *decision.backup_etfs]
             for etf in matched:
                 if etf.code == primary_code:
                     decision.primary_etf = etf
-                    decision.backup_etfs = [candidate for candidate in matched if candidate.code != primary_code][:2]
+                    decision.backup_etfs = [
+                        candidate
+                        for candidate in matched
+                        if candidate.code != primary_code
+                    ][:2]
                     break
         support_reasons = _coerce_reason_list(item.get("support_reasons"))
+        if not support_reasons:
+            reason = str(item.get("reason") or "").strip()
+            if reason:
+                support_reasons = [reason]
         objections = _coerce_reason_list(item.get("objections"))
         if support_reasons:
             decision.support_reasons = support_reasons
         if objections:
             decision.objections = objections
             decision.risk_details = objections
-        decision.watchlist_weight_hint = _weight_for_status(decision.status, decision.confidence, limits)
+        # 硬风控复检: 确定性 blocked_reasons (停牌/涨跌停/退市/ST) 不得被 Moderator
+        # 抬回 active/monitor — 项目不变量 §3.1 "硬风控不可覆盖"
+        if decision.status in ("active", "monitor"):
+            hard_blocked = list(
+                getattr(decision.primary_etf, "blocked_reasons", None) or []
+            )
+            if hard_blocked:
+                decision.status = "excluded"
+                decision.objections = [
+                    f"硬风控复检拦截: {decision.primary_etf.code} {hard_blocked}",
+                    *decision.objections,
+                ]
+        decision.watchlist_weight_hint = _weight_for_status(
+            decision.status, decision.confidence, limits
+        )
         decision.execution_requires_approval = True
         decision.execution_allowed = False
         applied.append(decision)
 
     applied = _enforce_active_limits(applied, limits)
     roundtable_summary["final_decisions_applied"] = bool(applied)
-    if not applied:
+    if not applied and not excluded_sectors:
         return default_decisions
     return applied
 
@@ -434,11 +524,15 @@ def _coerce_reason_list(value: Any) -> list[str]:
     return []
 
 
-def _rule_roundtable_outputs(candidate: SectorCandidatePayload) -> list[RoundtableAgentOutput]:
+def _rule_roundtable_outputs(
+    candidate: SectorCandidatePayload,
+) -> list[RoundtableAgentOutput]:
     """Produce deterministic fallback agent opinions from collected/processed data."""
     best_etf = max(candidate.raw_etf_candidates, key=lambda item: item.total_score)
     market_stance: Literal["support", "caution", "block"] = (
-        "support" if candidate.momentum_score >= 5 and candidate.breadth_score >= 1 else "caution"
+        "support"
+        if candidate.momentum_score >= 5 and candidate.breadth_score >= 1
+        else "caution"
     )
     event_stance: Literal["support", "caution", "block"] = (
         "support" if candidate.event_score >= 2 else "caution"
@@ -447,8 +541,11 @@ def _rule_roundtable_outputs(candidate: SectorCandidatePayload) -> list[Roundtab
         "support" if best_etf.total_score >= 7 and best_etf.tradable else "block"
     )
     risk_stance: Literal["support", "caution", "block"] = (
-        "block" if candidate.risk_flags and any("未匹配" in item or "流动性" in item for item in candidate.risk_flags)
-        else "caution" if candidate.risk_flags
+        "block"
+        if candidate.risk_flags
+        and any("未匹配" in item or "流动性" in item for item in candidate.risk_flags)
+        else "caution"
+        if candidate.risk_flags
         else "support"
     )
     return [
@@ -457,7 +554,8 @@ def _rule_roundtable_outputs(candidate: SectorCandidatePayload) -> list[Roundtab
             sector=candidate.sector_name,
             stance=market_stance,
             summary=f"板块动量 {candidate.momentum_score:.1f}，宽度 {candidate.breadth_score:.1f}",
-            evidence=candidate.evidence.get("momentum", []) + candidate.evidence.get("breadth", []),
+            evidence=candidate.evidence.get("momentum", [])
+            + candidate.evidence.get("breadth", []),
         ),
         RoundtableAgentOutput(
             agent="Event",
@@ -465,7 +563,9 @@ def _rule_roundtable_outputs(candidate: SectorCandidatePayload) -> list[Roundtab
             stance=event_stance,
             summary=f"事件/新闻评分 {candidate.event_score:.1f}",
             evidence=candidate.evidence.get("events", []),
-            objections=[] if event_stance == "support" else ["事件催化不足，状态不应仅靠动量上调"],
+            objections=[]
+            if event_stance == "support"
+            else ["事件催化不足，状态不应仅靠动量上调"],
         ),
         RoundtableAgentOutput(
             agent="Analysis",
@@ -480,7 +580,10 @@ def _rule_roundtable_outputs(candidate: SectorCandidatePayload) -> list[Roundtab
             sector=candidate.sector_name,
             stance=risk_stance,
             summary="默认不使用回测；只检查 ETF 可交易性、流动性和组合上限",
-            evidence=[f"primary_candidate={best_etf.code}", f"liquidity_score={best_etf.liquidity_score:.1f}"],
+            evidence=[
+                f"primary_candidate={best_etf.code}",
+                f"liquidity_score={best_etf.liquidity_score:.1f}",
+            ],
             objections=candidate.risk_flags,
         ),
     ]
@@ -549,7 +652,9 @@ def _rule_roundtable_dialogue(
     return turns
 
 
-def _round_history_from_dialogue(dialogue_records: list[RoundtableDialogueTurn]) -> list[dict[str, Any]]:
+def _round_history_from_dialogue(
+    dialogue_records: list[RoundtableDialogueTurn],
+) -> list[dict[str, Any]]:
     """Group dialogue turns into a compact round_history for audit consumers."""
     grouped: dict[int, list[RoundtableDialogueTurn]] = {}
     for turn in dialogue_records:
@@ -565,7 +670,9 @@ def _round_history_from_dialogue(dialogue_records: list[RoundtableDialogueTurn])
     ]
 
 
-def _support_reasons(candidate: SectorCandidatePayload, primary: WatchlistETFCandidate) -> list[str]:
+def _support_reasons(
+    candidate: SectorCandidatePayload, primary: WatchlistETFCandidate
+) -> list[str]:
     reasons = [
         f"板块预评分 {candidate.pre_score:.1f}",
         *candidate.support_evidence[:5],
@@ -600,7 +707,10 @@ def _enforce_active_limits(
             adjusted.append(decision)
             continue
         would_exceed_count = active_count >= limits.max_active_sectors
-        would_exceed_weight = total_weight + decision.watchlist_weight_hint > limits.max_total_active_weight
+        would_exceed_weight = (
+            total_weight + decision.watchlist_weight_hint
+            > limits.max_total_active_weight
+        )
         if would_exceed_count or would_exceed_weight:
             downgraded = decision.model_copy(deep=True)
             downgraded.status = "monitor"
@@ -612,7 +722,9 @@ def _enforce_active_limits(
             downgraded.risk_details = downgraded.objections
             adjusted.append(downgraded)
             continue
-        decision.watchlist_weight_hint = min(decision.watchlist_weight_hint, limits.max_single_sector_weight)
+        decision.watchlist_weight_hint = min(
+            decision.watchlist_weight_hint, limits.max_single_sector_weight
+        )
         total_weight += decision.watchlist_weight_hint
         active_count += 1
         adjusted.append(decision)

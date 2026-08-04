@@ -12,6 +12,7 @@ Red-line contract (preserved):
 - A missing/empty final_decisions list is reported as a warning, not an
   exception.
 """
+
 from __future__ import annotations
 
 import os
@@ -67,26 +68,40 @@ def run_watchlist_roundtable(
             error = error or "AutoGen produced no parseable final_decisions."
         if error:
             raise RuntimeError(error)
-        summary.update({
-            "autogen_requested": True,
-            "roundtable_engine": "autogen",
-        })
+        summary.update(
+            {
+                "autogen_requested": True,
+                "roundtable_engine": "autogen",
+            }
+        )
         return WatchlistRoundtableRun(
             summary=summary,
-            timings={"autogen_roundtable_seconds": round(time.perf_counter() - started, 3)},
+            timings={
+                "autogen_roundtable_seconds": round(time.perf_counter() - started, 3)
+            },
         )
     except Exception as exc:
         reason = _compact_exception(exc)
         raise RuntimeError(f"AutoGen roundtable failed: {reason}") from exc
 
 
-def _has_final_decisions(summary: dict[str, Any], candidates: list[SectorCandidatePayload]) -> bool:
+def _has_final_decisions(
+    summary: dict[str, Any], candidates: list[SectorCandidatePayload]
+) -> bool:
     if not candidates:
         return True
     final_decisions = summary.get("final_decisions")
-    return isinstance(final_decisions, list) and any(
-        isinstance(item, dict) and str(item.get("sector") or item.get("sector_name") or "").strip()
+    if isinstance(final_decisions, list) and any(
+        isinstance(item, dict)
+        and str(item.get("sector") or item.get("sector_name") or "").strip()
         for item in final_decisions
+    ):
+        return True
+    # Moderator 可能全部剔除 (final_decisions 空, 剔除清单非空) — 也是有效结果
+    excluded = summary.get("excluded_by_roundtable")
+    return isinstance(excluded, list) and any(
+        isinstance(item, dict) and str(item.get("sector") or "").strip()
+        for item in excluded
     )
 
 

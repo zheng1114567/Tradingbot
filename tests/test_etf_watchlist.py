@@ -399,3 +399,107 @@ def _watchlist_candidate(
             )
         ],
     )
+
+
+def _blocked_candidate(sector: str, code: str) -> SectorCandidatePayload:
+    return SectorCandidatePayload(
+        sector_name=sector,
+        pre_score=9.0,
+        momentum_score=6.0,
+        breadth_score=2.0,
+        event_score=2.0,
+        evidence={"momentum": [f"{sector}动量强"], "breadth": [], "events": []},
+        support_evidence=[],
+        raw_etf_candidates=[
+            WatchlistETFCandidate(
+                code=code,
+                name=f"{sector}ETF",
+                match_score=5.0,
+                liquidity_score=3.0,
+                tracking_purity_score=2.0,
+                total_score=10.0,
+                reason=f"{sector}首选ETF",
+                blocked_reasons=["停牌", "涨跌停"],
+            )
+        ],
+    )
+
+
+def test_apply_roundtable_honors_producer_action_contract():
+    # producer (etf_watchlist_autogen) 输出 action/primary_etf_code/reason
+    candidates = [
+        _watchlist_candidate(f"主题{i}", f"51248{i}.SH", 12 - i) for i in range(3)
+    ]
+    report = build_watchlist_report(
+        trade_date="2026-07-15",
+        candidates=candidates,
+        excluded=[],
+        roundtable_summary={
+            "final_decisions": [
+                {
+                    "sector": "主题1",
+                    "action": "保留",
+                    "primary_etf_code": "512481.SH",
+                    "reason": "圆桌认为事件质量最高",
+                }
+            ],
+            "excluded_by_roundtable": [],
+        },
+    )
+    assert report.decisions[0].sector == "主题1"
+    assert report.decisions[0].primary_etf.code == "512481.SH"
+    assert report.decisions[0].support_reasons == ["圆桌认为事件质量最高"]
+
+
+def test_roundtable_excluded_sector_removed_even_if_in_final_decisions():
+    candidates = [_watchlist_candidate("主题0", "512480.SH", 10.0)]
+    report = build_watchlist_report(
+        trade_date="2026-07-15",
+        candidates=candidates,
+        excluded=[],
+        roundtable_summary={
+            "final_decisions": [{"sector": "主题0", "action": "保留"}],
+            "excluded_by_roundtable": [{"sector": "主题0", "reason": "事件不可验证"}],
+        },
+    )
+    assert report.decisions == []
+    assert report.roundtable_summary["final_decisions_applied"] is False
+
+
+def test_roundtable_all_excluded_applies_to_defaults():
+    candidates = [
+        _watchlist_candidate(f"主题{i}", f"51248{i}.SH", 12 - i) for i in range(3)
+    ]
+    report = build_watchlist_report(
+        trade_date="2026-07-15",
+        candidates=candidates,
+        excluded=[],
+        roundtable_summary={
+            "final_decisions": [],
+            "excluded_by_roundtable": [
+                {"sector": "主题0", "reason": "全部剔除"},
+                {"sector": "主题1", "reason": "全部剔除"},
+            ],
+        },
+    )
+    sectors = [d.sector for d in report.decisions]
+    assert "主题0" not in sectors
+    assert "主题1" not in sectors
+    assert "主题2" in sectors
+
+
+def test_roundtable_hard_risk_recheck_blocks_active_override():
+    # 确定性 excluded (ETF blocked_reasons) 不得被 Moderator status=active 抬回
+    candidates = [_blocked_candidate("主题0", "512480.SH")]
+    report = build_watchlist_report(
+        trade_date="2026-07-15",
+        candidates=candidates,
+        excluded=[],
+        roundtable_summary={
+            "final_decisions": [{"sector": "主题0", "status": "active"}],
+            "excluded_by_roundtable": [],
+        },
+    )
+    assert report.decisions[0].sector == "主题0"
+    assert report.decisions[0].status == "excluded"
+    assert any("硬风控复检" in obj for obj in report.decisions[0].objections)

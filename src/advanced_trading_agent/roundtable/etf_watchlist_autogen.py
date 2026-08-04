@@ -364,10 +364,16 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
             for candidate in self._json_object_candidates(content):
                 sector_name = candidate.get("sector", "").strip()
                 action = candidate.get("action", "").strip().lower()
+                # prompt 产出 top_etf, 兼容历史 primary_etf 字段;
+                # 消费者 _apply_roundtable_final_decisions 读 primary_etf_code
+                primary_code = str(
+                    candidate.get("top_etf") or candidate.get("primary_etf") or ""
+                ).strip()
                 entry = {
                     "sector": sector_name,
                     "action": action,
-                    "primary_etf": candidate.get("primary_etf", ""),
+                    "primary_etf_code": primary_code,
+                    "primary_etf": primary_code,
                     "reason": candidate.get("reason", ""),
                 }
                 if action in ("exclude", "排除"):

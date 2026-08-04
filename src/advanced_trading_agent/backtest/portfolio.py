@@ -80,6 +80,13 @@ class ObservationPortfolioBacktester:
             remaining_positions = []
             for position in open_positions:
                 if position["exit_date"] <= current_ts:
+                    reason = self._tradable_reason(
+                        price_by_code.get(position["code"]), current_ts, "sell"
+                    )
+                    if reason:
+                        # 跌停/停牌不可卖 → 顺延到下一交易日再试
+                        remaining_positions.append(position)
+                        continue
                     exit_price = self._price_on(
                         price_by_code.get(position["code"]), current_ts, "open"
                     )
@@ -115,6 +122,12 @@ class ObservationPortfolioBacktester:
                 for _, signal in todays_signals.head(slots).iterrows():
                     code = signal["code"]
                     if any(pos["code"] == code for pos in open_positions):
+                        continue
+                    reason = self._tradable_reason(
+                        price_by_code.get(code), current_ts, "buy"
+                    )
+                    if reason:
+                        # 涨停/跌停/ST/停牌不可买 → 跳过该信号, 不虚增收益
                         continue
                     entry_price = self._price_on(
                         price_by_code.get(code), current_ts, "open"
@@ -196,7 +209,14 @@ class ObservationPortfolioBacktester:
     def _normalize_prices(prices: pd.DataFrame) -> pd.DataFrame:
         prices = prices.copy()
         prices["trade_date"] = pd.to_datetime(prices["trade_date"])
-        return prices.sort_values(["trade_date", "code"]).reset_index(drop=True)
+        prices = prices.sort_values(["trade_date", "code"]).reset_index(drop=True)
+        # 有 close+pre_close 时计算涨跌停标志 (供成交性检查); 缺列则跳过,
+        # 保持向后兼容 (无法判定时视为可成交).
+        if {"close", "pre_close"}.issubset(prices.columns):
+            from ..data_agent.cleaner import DataCleaner
+
+            prices = DataCleaner.detect_limit_up_down(prices)
+        return prices
 
     def _select_signals(
         self,
@@ -225,6 +245,48 @@ class ObservationPortfolioBacktester:
         if pd.isna(value):
             return None
         return float(value)
+
+    @staticmethod
+    def _price_row(
+        price_df: pd.DataFrame | None, trade_day: pd.Timestamp
+    ) -> pd.Series | None:
+        if price_df is None or price_df.empty:
+            return None
+        row = price_df[price_df["trade_date"] == trade_day]
+        if row.empty:
+            return None
+        return row.iloc[0]
+
+    @staticmethod
+    def _tradable_reason(
+        price_df: pd.DataFrame | None,
+        trade_day: pd.Timestamp,
+        direction: str,
+    ) -> str:
+        """Return "" if tradable, else a rejection reason (A股 成交性约束).
+
+        与单笔引擎 is_tradable / ExecutionMatcher 口径一致: 涨停不可买、
+        跌停不可卖、ST 不可买、无成交量视为停牌. 缺字段时降级为可成交
+        (无法判定), 保持对最小 fixtures 的向后兼容.
+        """
+        row = ObservationPortfolioBacktester._price_row(price_df, trade_day)
+        if row is None:
+            return "" if direction == "sell" else "无行情"
+        if direction == "buy":
+            if row.get("is_limit_up", False):
+                return "涨停不可买"
+            if row.get("is_limit_down", False):
+                return "跌停不可买"
+            name = str(row.get("name", ""))
+            if "ST" in name.upper():
+                return "ST不可买"
+        elif direction == "sell":
+            if row.get("is_limit_down", False):
+                return "跌停不可卖"
+        volume = row.get("volume", None)
+        if volume is not None and float(volume) == 0:
+            return "停牌/无成交量"
+        return ""
 
     @staticmethod
     def _previous_trading_day(

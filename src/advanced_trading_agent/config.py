@@ -61,18 +61,16 @@ _PATH_KEYS = frozenset(
 
 
 def _load_dotenv() -> None:
-    """加载 .env 文件 (如果存在)"""
+    """加载 .env 文件 (如果存在), 环境变量优先.
+
+    用 python-dotenv 而不是手写解析: 正确支持引号转义/值内注释/续行.
+    ``override=False`` 保证已存在的环境变量不被 .env 覆盖.
+    """
+    from dotenv import load_dotenv
+
     env_path = _PROJECT_ROOT / ".env"
     if env_path.exists():
-        for line in env_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, value = line.partition("=")
-            key = key.strip()
-            value = value.strip().strip("\"'")
-            if key not in os.environ:  # 环境变量优先
-                os.environ[key] = value
+        load_dotenv(dotenv_path=env_path, override=False)
 
 
 def _coerce_env(value: str, reference) -> Any:

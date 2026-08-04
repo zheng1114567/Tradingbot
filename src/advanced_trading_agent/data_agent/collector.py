@@ -1529,8 +1529,25 @@ def get_market_breadth_eastmoney(**kwargs: Any) -> dict[str, Any]:
     }
 
 
+def _realtime_list_valid(trade_date: str | None) -> bool:
+    """eastmoney push2 实时名单只对"今天"有效; 历史日期是 look-ahead.
+
+    历史 trade_date 的分析用 baostock point-in-time 快照 (query_all_stock(day)),
+    实时兜底只允许服务当日.
+    """
+    if not trade_date:
+        return True
+    return str(trade_date)[:10] == date.today().isoformat()
+
+
 def get_st_status_eastmoney(**kwargs: Any) -> list[str]:
-    """ST/*ST stock codes from eastmoney realtime list."""
+    """ST/*ST stock codes from eastmoney realtime list (仅当日有效)."""
+    if not _realtime_list_valid(kwargs.get("trade_date")):
+        logger.debug(
+            "get_st_status_eastmoney: %s 非当日, 实时名单不做 point-in-time",
+            kwargs.get("trade_date"),
+        )
+        return []
     rows = _eastmoney_diff(
         fs="m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
         fields="f12,f14",
@@ -1545,7 +1562,16 @@ def get_st_status_eastmoney(**kwargs: Any) -> list[str]:
 
 
 def get_suspended_eastmoney(**kwargs: Any) -> list[str]:
-    """Suspended stock codes from eastmoney (f20 volume = 0 on trading day)."""
+    """Suspended stock codes from eastmoney (f20 volume = 0, 仅当日有效).
+
+    停牌判定不再要求名称含"退" — 普通停牌股 (名称无"退") 之前被漏判.
+    """
+    if not _realtime_list_valid(kwargs.get("trade_date")):
+        logger.debug(
+            "get_suspended_eastmoney: %s 非当日, 实时名单不做 point-in-time",
+            kwargs.get("trade_date"),
+        )
+        return []
     rows = _eastmoney_diff(
         fs="m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
         fields="f12,f14,f20",
@@ -1553,19 +1579,20 @@ def get_suspended_eastmoney(**kwargs: Any) -> list[str]:
     suspended: list[str] = []
     for r in rows:
         vol = r.get("f20")
-        name = str(r.get("f14", ""))
-        if (
-            vol is not None
-            and (isinstance(vol, (int, float)) and vol == 0)
-            and "退" in name
-        ):
+        if vol is not None and (isinstance(vol, (int, float)) and vol == 0):
             code = str(r.get("f12", ""))
             suspended.append(_digits_to_ticker(code))
     return suspended
 
 
 def get_delisting_eastmoney(**kwargs: Any) -> list[str]:
-    """Delisting stock codes from eastmoney (name includes 退)."""
+    """Delisting stock codes from eastmoney (name includes 退, 仅当日有效)."""
+    if not _realtime_list_valid(kwargs.get("trade_date")):
+        logger.debug(
+            "get_delisting_eastmoney: %s 非当日, 实时名单不做 point-in-time",
+            kwargs.get("trade_date"),
+        )
+        return []
     rows = _eastmoney_diff(
         fs="m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
         fields="f12,f14",

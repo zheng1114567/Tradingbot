@@ -138,6 +138,23 @@ class LocalCache:
                 )
             return []
 
+        if self._scale_changed(existing, fetched):
+            # qfq 除权后整体重标度: 旧缓存 scale 过时, 全量重建到当前 scale,
+            # 否则增量合并跨边界会静默算错收益率.
+            earliest = self._earliest_daily_date(existing)
+            if earliest is not None:
+                logger.warning(
+                    "qfq scale change detected for %s; rebuilding cache from %s",
+                    ticker,
+                    earliest.date().isoformat(),
+                )
+                try:
+                    fetched = self._fetch_daily_baostock(
+                        ticker, earliest.date().isoformat(), end
+                    )
+                except Exception as exc:
+                    logger.warning("Cache rebuild failed for %s: %s", ticker, exc)
+
         merged = self._merge_daily_frames(existing, fetched)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         merged.to_parquet(cache_path, index=False)
@@ -196,6 +213,64 @@ class LocalCache:
             )
             merged = merged.sort_values(date_col)
         return merged
+
+    @staticmethod
+    def _earliest_daily_date(existing: pd.DataFrame) -> pd.Timestamp | None:
+        if existing is None or existing.empty:
+            return None
+        date_col = _daily_date_column(existing)
+        if not date_col:
+            return None
+        return existing[date_col].min()
+
+    @staticmethod
+    def _scale_changed(existing: pd.DataFrame, fetched: pd.DataFrame) -> bool:
+        """前复权 (qfq) 序列在除权后整体重标度.
+
+        增量合并旧 scale 与新 scale 的切片会在边界产生静默算错的收益率.
+        判定: 重叠日期 close 相对偏差 > 0.5%, 或无重叠时边界跳变 > 20%
+        (正常日波动一般到不了; 误报最多触发一次重建, 不会产生错数据).
+        """
+        if existing is None or existing.empty or fetched is None or fetched.empty:
+            return False
+        date_col = _daily_date_column(existing)
+        if (
+            not date_col
+            or "close" not in existing.columns
+            or "close" not in fetched.columns
+        ):
+            return False
+
+        def _as_date_str(df: pd.DataFrame) -> pd.DataFrame:
+            col = _daily_date_column(df)
+            if not col:
+                return df
+            return df.assign(
+                **{
+                    col: pd.to_datetime(df[col], errors="coerce").dt.strftime(
+                        "%Y-%m-%d"
+                    )
+                }
+            )
+
+        existing = _as_date_str(existing)
+        fetched = _as_date_str(fetched)
+        key_cols = ["code", date_col] if "code" in existing.columns else [date_col]
+        overlap = existing.merge(fetched, on=key_cols, suffixes=("_old", "_new"))
+        if not overlap.empty:
+            denom = overlap["close_old"].abs().replace(0, pd.NA)
+            rel = (overlap["close_new"] - overlap["close_old"]).abs() / denom
+            if bool((rel > 0.005).any()):
+                return True
+        old_last = existing.sort_values(date_col).iloc[-1]
+        new_first = fetched.sort_values(date_col).iloc[0]
+        old_close = old_last.get("close")
+        new_close = new_first.get("close")
+        if old_close and new_close and float(old_close) > 0:
+            gap = abs(float(new_close) - float(old_close)) / float(old_close)
+            if gap > 0.20:
+                return True
+        return False
 
     def _filter_daily_frame(
         self, df: pd.DataFrame, start_date: str, end_date: str

@@ -157,3 +157,149 @@ def test_get_ticker_recent_news_falls_back_to_prior_days(tmp_path, monkeypatch):
     result = lc_mod.get_ticker_recent_news("000001.SZ", trade_date="2026-07-31")
     assert len(result) == 1
     assert result[0]["title"] == "昨日新闻"
+
+
+def test_scale_changed_detects_overlap_conflict():
+    existing = pd.DataFrame(
+        {
+            "code": ["000001.SZ", "000001.SZ"],
+            "date": ["2026-07-09", "2026-07-10"],
+            "close": [10.0, 10.2],
+        }
+    )
+    fetched = pd.DataFrame(
+        {
+            "code": ["000001.SZ", "000001.SZ"],
+            "date": ["2026-07-09", "2026-07-10"],
+            "close": [10.8, 10.9],  # 除权后重标度
+        }
+    )
+    assert LocalCache._scale_changed(existing, fetched) is True
+
+
+def test_scale_changed_detects_boundary_jump_without_overlap():
+    existing = pd.DataFrame(
+        {
+            "code": ["000001.SZ"],
+            "date": ["2026-07-09"],
+            "close": [10.0],
+        }
+    )
+    fetched = pd.DataFrame(
+        {
+            "code": ["000001.SZ"],
+            "date": ["2026-07-10"],
+            "close": [12.5],  # >20% 边界跳变 → 重标度
+        }
+    )
+    assert LocalCache._scale_changed(existing, fetched) is True
+
+
+def test_scale_changed_false_on_consistent_series():
+    existing = pd.DataFrame(
+        {
+            "code": ["000001.SZ"],
+            "date": ["2026-07-09"],
+            "close": [10.0],
+        }
+    )
+    fetched = pd.DataFrame(
+        {
+            "code": ["000001.SZ"],
+            "date": ["2026-07-10"],
+            "close": [10.2],  # 正常日波动
+        }
+    )
+    assert LocalCache._scale_changed(existing, fetched) is False
+
+
+def test_ensure_daily_data_rebuilds_cache_on_scale_change(tmp_path, monkeypatch):
+    cache = LocalCache(cache_dir=tmp_path)
+    daily_dir = tmp_path / "daily"
+    daily_dir.mkdir()
+    old_path = daily_dir / "000001_SZ.parquet"
+    # 旧缓存: 07-09 close=10.0 (旧 scale)
+    pd.DataFrame(
+        [
+            {
+                "date": "2026-07-09",
+                "code": "000001.SZ",
+                "close": 10.0,
+                "open": 10.0,
+                "high": 10.5,
+                "low": 9.9,
+                "volume": 1000,
+                "amount": 10000000,
+                "data_source": "fixture",
+            },
+        ]
+    ).to_parquet(old_path, index=False)
+
+    calls = []
+
+    def fake_fetch(ticker, start_date, end_date):
+        calls.append((start_date, end_date))
+        if len(calls) == 1:
+            # 首次: 07-10 新 scale, 且 07-09 重叠值 10.0 vs 10.8 → 冲突
+            return pd.DataFrame(
+                [
+                    {
+                        "date": "2026-07-09",
+                        "code": ticker,
+                        "close": 10.8,
+                        "open": 10.8,
+                        "high": 10.9,
+                        "low": 10.7,
+                        "volume": 900,
+                        "amount": 9000000,
+                        "data_source": "online",
+                    },
+                    {
+                        "date": "2026-07-10",
+                        "code": ticker,
+                        "close": 10.9,
+                        "open": 10.8,
+                        "high": 11.0,
+                        "low": 10.7,
+                        "volume": 1100,
+                        "amount": 11000000,
+                        "data_source": "online",
+                    },
+                ]
+            )
+        # 重建: 从最早缓存日期全量返回当前 scale
+        return pd.DataFrame(
+            [
+                {
+                    "date": "2026-07-09",
+                    "code": ticker,
+                    "close": 10.8,
+                    "open": 10.8,
+                    "high": 10.9,
+                    "low": 10.7,
+                    "volume": 900,
+                    "amount": 9000000,
+                    "data_source": "online",
+                },
+                {
+                    "date": "2026-07-10",
+                    "code": ticker,
+                    "close": 10.9,
+                    "open": 10.8,
+                    "high": 11.0,
+                    "low": 10.7,
+                    "volume": 1100,
+                    "amount": 11000000,
+                    "data_source": "online",
+                },
+            ]
+        )
+
+    monkeypatch.setattr(cache, "_fetch_daily_baostock", fake_fetch)
+    rows = cache.ensure_daily_data(
+        "000001.SZ", start_date="2026-07-09", end_date="2026-07-10"
+    )
+    assert len(calls) == 2  # 触发重建
+    assert calls[1][0] == "2026-07-09"  # 重建从最早缓存日期
+    close_09 = [r["close"] for r in rows if str(r["date"])[:10] == "2026-07-09"]
+    assert close_09 == [10.8]  # 新 scale 覆盖旧缓存值

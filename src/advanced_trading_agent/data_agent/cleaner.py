@@ -1,6 +1,7 @@
 """
 数据清洗 — 缺失值、异常值、停牌、ST、复权、时间对齐
 """
+
 from __future__ import annotations
 
 import logging
@@ -30,15 +31,29 @@ class DataCleaner:
         # 时间索引
         if "trade_date" in df.columns:
             df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
-            sort_cols = ["code", "trade_date"] if "code" in df.columns else ["trade_date"]
+            sort_cols = (
+                ["code", "trade_date"] if "code" in df.columns else ["trade_date"]
+            )
             df = df.sort_values(sort_cols)
         for col in [
-            "open", "high", "low", "close", "pre_close", "change", "pct_chg",
-            "volume", "amount", "turnover_rate",
+            "open",
+            "high",
+            "low",
+            "close",
+            "pre_close",
+            "change",
+            "pct_chg",
+            "volume",
+            "amount",
+            "turnover_rate",
         ]:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors="coerce")
-        grouped = df.groupby("code", dropna=False, sort=False) if "code" in df.columns else None
+        grouped = (
+            df.groupby("code", dropna=False, sort=False)
+            if "code" in df.columns
+            else None
+        )
         if "close" in df.columns:
             prev_close = (
                 grouped["close"].shift(1)
@@ -65,7 +80,9 @@ class DataCleaner:
             df = df.ffill()
         # 异常值
         if "pct_chg" in df.columns:
-            df = df[df["pct_chg"].isna() | (df["pct_chg"].abs() <= 100)]  # 过滤极端涨跌幅
+            df = df[
+                df["pct_chg"].isna() | (df["pct_chg"].abs() <= 100)
+            ]  # 过滤极端涨跌幅
         return df
 
     @staticmethod
@@ -96,6 +113,11 @@ class DataCleaner:
             "volume": "volume",
             "turn": "turnover_rate",
             "amount": "amount",
+            # 证券名称 (ST 判定依赖 name, code 纯数字永不含 ST)
+            "名称": "name",
+            "股票名称": "name",
+            "name": "name",
+            "namechange": "name",
             # 兼容英文 OHLCV 字段
             "Date": "trade_date",
             "Open": "open",
@@ -133,13 +155,18 @@ class DataCleaner:
         if "close" not in df.columns or "pre_close" not in df.columns:
             return df
         denominator = pd.to_numeric(df["pre_close"], errors="coerce").replace(0, np.nan)
-        df["pct_chg"] = (pd.to_numeric(df["close"], errors="coerce") - denominator) / denominator * 100
+        df["pct_chg"] = (
+            (pd.to_numeric(df["close"], errors="coerce") - denominator)
+            / denominator
+            * 100
+        )
         df["is_limit_up"] = False
         df["is_limit_down"] = False
         for idx, row in df.iterrows():
             pct = row.get("pct_chg", 0)
             code = str(row.get("code", ""))
-            if "ST" in code:  # 同时匹配 ST 和 *ST
+            name = str(row.get("name", "")).upper()
+            if "ST" in name:  # 同时匹配 ST 和 *ST (name 列, code 是纯数字恒不含 ST)
                 limit = 5.0
             elif code.startswith(("68", "30", "300", "301")):  # 科创/创业板
                 limit = 20.0
@@ -150,9 +177,11 @@ class DataCleaner:
         return df
 
     @staticmethod
-    def filter_suspended_st(df: pd.DataFrame,
-                            suspended_list: list[str] | None = None,
-                            st_list: list[str] | None = None) -> pd.DataFrame:
+    def filter_suspended_st(
+        df: pd.DataFrame,
+        suspended_list: list[str] | None = None,
+        st_list: list[str] | None = None,
+    ) -> pd.DataFrame:
         """过滤停牌和ST股票"""
         if suspended_list:
             df = df[~df["code"].isin(suspended_list)]

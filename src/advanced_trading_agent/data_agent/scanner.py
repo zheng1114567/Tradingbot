@@ -14,10 +14,12 @@ DataAgent to re-fetch the same data later.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, TypedDict
 
 from ..core.vendor import timed_vendor_call
@@ -570,6 +572,100 @@ class MarketScanner:
         return min(self.top_n, self.base_candidates)
 
     @staticmethod
+    def _fallback_to_sector_news(
+        ticker: str,
+        trade_date: str | None,
+        sector_keyword: str | None = None,
+        max_items: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Tickers news 为空时, 多级兜底, 始终返回至少 1 条（实在没有就空数组）.
+
+        兜底链 (按命中率从高到低):
+        1. ticker 自己最近 N 天的 news (跨日期)
+        2. trade_date 当天任意 sector_news/* 文件
+        3. 上一交易日 sector_news 任意文件
+        4. trade_date 当天任意 ticker news
+        """
+        from .local_cache import get_cached_sector_news, get_ticker_recent_news
+
+        items: list[dict[str, Any]] = []
+
+        # 1. ticker 自己最近 N 天的 news (跨日期) — 命中率最高
+        if not items:
+            items = get_ticker_recent_news(
+                ticker, trade_date=trade_date, max_days_back=10, max_items=max_items
+            )
+            if items:
+                logger.debug(
+                    "_fallback_to_sector_news: ticker=%s 兜到自身历史 news %d 条",
+                    ticker,
+                    len(items),
+                )
+
+        # 2. sector_news/{trade_date}/* (按 sector_keyword 优先)
+        if not items and sector_keyword:
+            items = get_cached_sector_news(sector_keyword, trade_date=trade_date)
+
+        # 3. sector_news/{trade_date}/* 任意板块 (真实缓存路径 results_dir/local_cache)
+        if not items:
+            from ..config import config
+
+            base = Path(config.get("results_dir")) / "local_cache" / "sector_news"
+            td_dir = base / (trade_date or "")
+            if td_dir.is_dir():
+                for fp in sorted(td_dir.glob("*.json"), reverse=True)[:3]:
+                    try:
+                        data = json.loads(fp.read_text(encoding="utf-8"))
+                        if isinstance(data, list):
+                            items.extend(data[: max_items - len(items)])
+                        elif isinstance(data, dict) and "items" in data:
+                            items.extend(
+                                data.get("items", [])[: max_items - len(items)]
+                            )
+                    except Exception:
+                        continue
+                if items:
+                    logger.debug(
+                        "_fallback_to_sector_news: ticker=%s 兜到 sector_news/{td} %d 条",
+                        ticker,
+                        len(items),
+                    )
+
+        # 4. 退化到最近的 sector_news/<date> 目录 (ISO 目录名, 不得取未来日期)
+        if not items:
+            from ..config import config
+
+            sector_root = (
+                Path(config.get("results_dir")) / "local_cache" / "sector_news"
+            )
+            td = trade_date or datetime.now().date().isoformat()
+            if sector_root.is_dir():
+                dated_dirs = sorted(
+                    (d for d in sector_root.iterdir() if d.is_dir() and d.name <= td),
+                    reverse=True,
+                )
+                if dated_dirs:
+                    for fp in sorted(dated_dirs[0].glob("*.json"), reverse=True)[:3]:
+                        try:
+                            data = json.loads(fp.read_text(encoding="utf-8"))
+                            if isinstance(data, list):
+                                items.extend(data[: max_items - len(items)])
+                            elif isinstance(data, dict) and "items" in data:
+                                items.extend(
+                                    data.get("items", [])[: max_items - len(items)]
+                                )
+                        except Exception:
+                            continue
+
+        if items:
+            # 标准化: 给每条加 source + code + 兜底标记
+            for it in items[:max_items]:
+                it.setdefault("source", it.get("data_source", "sector_news"))
+                it.setdefault("code", ticker)
+                it["_fallback"] = "sector_news"
+        return items[:max_items]
+
+    @staticmethod
     def _normalize_ticker(code: str) -> str:
         """Normalize a raw stock code to 000001.SZ format."""
         code = code.strip().upper()
@@ -986,6 +1082,9 @@ class MarketScanner:
                     news = []
             if not news and not prefer_cached_news:
                 news = get_cached_news(ticker, trade_date=trade_date)
+            # v3.1: 兜底 — ticker 新闻空时, 从 sector_news 抓最近条目
+            if not news:
+                news = self._fallback_to_sector_news(ticker, trade_date, sector_keyword)
             if news_keyword and not news:
                 logger.debug(
                     "No news for %s/%s during scan collection", ticker, trade_date

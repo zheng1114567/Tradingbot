@@ -141,13 +141,20 @@ class Config:
             "max_risk_discuss_rounds": 2,
             "output_language": "Chinese",
             # 数据
+            # v3.1: 2026-08-03 应急调整 — 东财 push2 整段 IP 被反爬 ban, akshare 接口 404, sina 403.
+            # 处置: 把能用的放前面, 死掉的挪到 fallback 链最末位, 让 cache miss 时快速失败
+            # 而不是耗在 timeout 上. 后续 vendor 恢复后再调回原顺序.
             "data_vendors": {
-                "market_data": "local_cache,akshare,mootdx,baostock,tushare",  # 本地缓存优先，akshare 作为显式在线源；tushare 提供复权因子
-                "fundamental_data": "local_cache,baostock,tushare",  # 季度财务快照，命中缓存优先；tushare 财务三表是公认标准
-                "news_data": "local_cache,eastmoney_global,akshare,eastmoney,sina,cls",  # 支持板块关键词与个股新闻 fallback
+                "market_data": "local_cache,baostock,mootdx,akshare,tushare",
+                "fundamental_data": "local_cache,baostock,tushare",
+                # baostock 无 get_news/get_hot_news 实现, 移除避免惰性条目
+                "news_data": "local_cache,eastmoney,akshare,eastmoney_global,sina,cls",
+                # baostock 无 get_capital_flow 实现
                 "capital_flow": "local_cache",
-                "a_share_specific": "local_cache,akshare,efinance,eastmoney",
-                "etf_data": "local_cache,akshare,sina,eastmoney,tushare",  # tushare 补 ETF 基础信息
+                # baostock 无 get_sector/get_limit_up_tiers/get_northbound_* 实现
+                "a_share_specific": "local_cache,efinance,akshare,eastmoney",
+                # baostock 无 get_etf_* 实现
+                "etf_data": "local_cache,akshare,sina,eastmoney,tushare",
                 "analysis": "baostock",
                 "risk_data": "local_cache,baostock",
             },

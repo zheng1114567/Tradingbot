@@ -765,6 +765,61 @@ def get_cached_news(ticker: str, trade_date: str | None = None) -> list[dict[str
     return []
 
 
+def get_ticker_recent_news(
+    ticker: str,
+    trade_date: str | None = None,
+    max_days_back: int = 7,
+    max_items: int = 5,
+) -> list[dict[str, Any]]:
+    """Find the most recent cached news for *ticker* across the last
+    *max_days_back* trade days.
+
+    Used as a last-resort fallback when a scan finds zero news for the
+    requested date and the sector_news bucket is also empty.  Walks
+    ``news/<trade_date>`` directories from newest to oldest, returning
+    the first non-empty file it finds.
+
+    Returns:
+        list of news records (most recent first), up to ``max_items``.
+    """
+    cache = LocalCache()
+    news_root = cache.cache_dir / "news"
+    if not news_root.is_dir():
+        return []
+    candidates: list[Path] = []
+    if trade_date and (news_root / trade_date).is_dir():
+        candidates.append(news_root / trade_date)
+    # walk dates newest-first; never go beyond the requested trade_date,
+    # otherwise replay/backtest leaks future-dated news (look-ahead)
+    for sub in sorted(
+        (p for p in news_root.iterdir() if p.is_dir()),
+        key=lambda p: p.name,
+        reverse=True,
+    ):
+        if trade_date and sub.name > trade_date:
+            continue
+        if sub in candidates:
+            continue
+        candidates.append(sub)
+        if len(candidates) >= max_days_back:
+            break
+    safe = ticker.replace(".", "_")
+    for d in candidates:
+        fp = d / f"{safe}.json"
+        if not fp.exists():
+            continue
+        try:
+            data = json.loads(fp.read_text("utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, list):
+            continue
+        items = [r for r in data if isinstance(r, dict) and not is_noise_news_record(r)]
+        if items:
+            return items[:max_items]
+    return []
+
+
 def save_cached_daily(ticker: str, records: list[dict[str, Any]]) -> str:
     """Merge online daily records into the local parquet cache."""
     cache = LocalCache()

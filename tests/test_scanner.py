@@ -1,9 +1,15 @@
 """Tests for MarketScanner and ScanBundle."""
+
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from advanced_trading_agent.data_agent.scanner import MarketScanner, ScanBundle, ScanDataPackage, ScanResult
+from advanced_trading_agent.data_agent.scanner import (
+    MarketScanner,
+    ScanBundle,
+    ScanDataPackage,
+    ScanResult,
+)
 
 
 class TestScanResult:
@@ -32,11 +38,19 @@ class TestScanBundle:
 
     def test_creation_with_data(self):
         results = [
-            ScanResult(ticker="000001.SZ", name="平安银行", source="hot_sector",
-                       sector="银行", score=8.0, reason="test"),
+            ScanResult(
+                ticker="000001.SZ",
+                name="平安银行",
+                source="hot_sector",
+                sector="银行",
+                score=8.0,
+                reason="test",
+            ),
         ]
         shared = {"market": [], "sector_context": [], "risk": {}}
-        ticker_data = {"000001.SZ": {"daily": [{"close": 10.5}], "capital_flow": [], "news": []}}
+        ticker_data = {
+            "000001.SZ": {"daily": [{"close": 10.5}], "capital_flow": [], "news": []}
+        }
         trace = [{"method": "get_daily", "vendor": "akshare", "status": "success"}]
 
         bundle = ScanBundle(
@@ -110,14 +124,18 @@ class TestMarketScanner:
         def fake_ensure(trade_date, compute_signals=True):
             calls.append((trade_date, compute_signals))
 
-        monkeypatch.setattr("advanced_trading_agent.data_agent.scanner.ensure_scan_cache", fake_ensure)
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.scanner.ensure_scan_cache", fake_ensure
+        )
 
         scanner = MarketScanner(auto_refresh_cache=True)
         monkeypatch.setattr(scanner, "_scan_hot_sectors", lambda *args, **kwargs: None)
         monkeypatch.setattr(scanner, "_scan_limit_up", lambda *args, **kwargs: None)
         monkeypatch.setattr(scanner, "_scan_northbound", lambda *args, **kwargs: None)
         monkeypatch.setattr(scanner, "_scan_dragon_tiger", lambda *args, **kwargs: None)
-        monkeypatch.setattr(scanner, "_scan_short_term_signals", lambda *args, **kwargs: None)
+        monkeypatch.setattr(
+            scanner, "_scan_short_term_signals", lambda *args, **kwargs: None
+        )
 
         results = scanner.scan("2026-07-10")
 
@@ -126,13 +144,19 @@ class TestMarketScanner:
 
     def test_scan_without_auto_refresh_does_not_touch_network(self, monkeypatch):
         scanner = MarketScanner(auto_refresh_cache=False)
-        refresh = MagicMock(side_effect=AssertionError("fast scan must not refresh cache"))
-        monkeypatch.setattr("advanced_trading_agent.data_agent.scanner.ensure_scan_cache", refresh)
+        refresh = MagicMock(
+            side_effect=AssertionError("fast scan must not refresh cache")
+        )
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.scanner.ensure_scan_cache", refresh
+        )
         monkeypatch.setattr(scanner, "_scan_hot_sectors", lambda *args, **kwargs: None)
         monkeypatch.setattr(scanner, "_scan_limit_up", lambda *args, **kwargs: None)
         monkeypatch.setattr(scanner, "_scan_northbound", lambda *args, **kwargs: None)
         monkeypatch.setattr(scanner, "_scan_dragon_tiger", lambda *args, **kwargs: None)
-        monkeypatch.setattr(scanner, "_scan_short_term_signals", lambda *args, **kwargs: None)
+        monkeypatch.setattr(
+            scanner, "_scan_short_term_signals", lambda *args, **kwargs: None
+        )
 
         assert scanner.scan("2026-07-10") == []
         refresh.assert_not_called()
@@ -140,7 +164,10 @@ class TestMarketScanner:
     def test_default_route_reads_local_cache_only(self, monkeypatch):
         calls = []
 
-        monkeypatch.setattr("advanced_trading_agent.data_agent.scanner.ensure_default_vendor_registration", lambda: None)
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.scanner.ensure_default_vendor_registration",
+            lambda: None,
+        )
 
         def fake_get_vendor_impl(method, vendor):
             calls.append((method, vendor))
@@ -150,7 +177,10 @@ class TestMarketScanner:
 
             return impl
 
-        monkeypatch.setattr("advanced_trading_agent.data_agent.scanner.get_vendor_impl", fake_get_vendor_impl)
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.scanner.get_vendor_impl",
+            fake_get_vendor_impl,
+        )
 
         scanner = MarketScanner(auto_refresh_cache=False)
         result = scanner._route_fn("get_sector", top_n=3, trade_date="2026-07-10")
@@ -161,14 +191,60 @@ class TestMarketScanner:
     def test_select_candidates_enforces_sector_cap(self):
         scanner = MarketScanner(top_n=10, base_candidates=10, per_sector_cap=2)
         ranked = [
-            ScanResult(ticker="000001.SZ", name="A", source="hot_sector", sector="银行", score=10.0, reason=""),
-            ScanResult(ticker="000002.SZ", name="B", source="hot_sector", sector="银行", score=9.8, reason=""),
-            ScanResult(ticker="000003.SZ", name="C", source="hot_sector", sector="银行", score=9.6, reason=""),
-            ScanResult(ticker="000004.SZ", name="D", source="hot_sector", sector="券商", score=9.4, reason=""),
-            ScanResult(ticker="000005.SZ", name="E", source="hot_sector", sector="券商", score=9.2, reason=""),
-            ScanResult(ticker="000006.SZ", name="F", source="hot_sector", sector="科技", score=9.0, reason=""),
+            ScanResult(
+                ticker="000001.SZ",
+                name="A",
+                source="hot_sector",
+                sector="银行",
+                score=10.0,
+                reason="",
+            ),
+            ScanResult(
+                ticker="000002.SZ",
+                name="B",
+                source="hot_sector",
+                sector="银行",
+                score=9.8,
+                reason="",
+            ),
+            ScanResult(
+                ticker="000003.SZ",
+                name="C",
+                source="hot_sector",
+                sector="银行",
+                score=9.6,
+                reason="",
+            ),
+            ScanResult(
+                ticker="000004.SZ",
+                name="D",
+                source="hot_sector",
+                sector="券商",
+                score=9.4,
+                reason="",
+            ),
+            ScanResult(
+                ticker="000005.SZ",
+                name="E",
+                source="hot_sector",
+                sector="券商",
+                score=9.2,
+                reason="",
+            ),
+            ScanResult(
+                ticker="000006.SZ",
+                name="F",
+                source="hot_sector",
+                sector="科技",
+                score=9.0,
+                reason="",
+            ),
         ]
-        ctx = {"hot_sectors": [{"sector_name": "银行", "strength_score": 3.0, "change_pct": 2.0}]}
+        ctx = {
+            "hot_sectors": [
+                {"sector_name": "银行", "strength_score": 3.0, "change_pct": 2.0}
+            ]
+        }
 
         selected = scanner._select_candidates(ranked, ctx)
 
@@ -180,12 +256,33 @@ class TestMarketScanner:
     def test_dynamic_candidate_limit_shrinks_when_sectors_concentrated(self):
         scanner = MarketScanner(top_n=15, base_candidates=12, per_sector_cap=5)
         ranked = [
-            ScanResult(ticker=f"00000{i}.SZ", name=str(i), source="hot_sector", sector="银行", score=10 - i * 0.1, reason="")
+            ScanResult(
+                ticker=f"00000{i}.SZ",
+                name=str(i),
+                source="hot_sector",
+                sector="银行",
+                score=10 - i * 0.1,
+                reason="",
+            )
             for i in range(1, 10)
         ]
         ranked += [
-            ScanResult(ticker="600001.SH", name="X", source="hot_sector", sector="券商", score=8.0, reason=""),
-            ScanResult(ticker="600002.SH", name="Y", source="hot_sector", sector="券商", score=7.9, reason=""),
+            ScanResult(
+                ticker="600001.SH",
+                name="X",
+                source="hot_sector",
+                sector="券商",
+                score=8.0,
+                reason="",
+            ),
+            ScanResult(
+                ticker="600002.SH",
+                name="Y",
+                source="hot_sector",
+                sector="券商",
+                score=7.9,
+                reason="",
+            ),
         ]
         ctx = {
             "hot_sectors": [
@@ -201,7 +298,14 @@ class TestMarketScanner:
         scanner = MarketScanner(top_n=15, base_candidates=12, per_sector_cap=5)
         sectors = ["银行", "券商", "科技", "军工", "电力", "医药"]
         ranked = [
-            ScanResult(ticker=f"{i:06d}.SZ", name=str(i), source="hot_sector", sector=sector, score=10 - i * 0.1, reason="")
+            ScanResult(
+                ticker=f"{i:06d}.SZ",
+                name=str(i),
+                source="hot_sector",
+                sector=sector,
+                score=10 - i * 0.1,
+                reason="",
+            )
             for i, sector in enumerate(sectors, start=1)
         ]
         ctx = {
@@ -270,18 +374,24 @@ class TestMarketScanner:
             return []
 
         def fake_news(ticker, *, trade_date=None):
-            return [{
-                "title": "Ping An Bank operating update",
-                "summary": "Short summary",
-                "url": "https://example.test/news",
-            }]
+            return [
+                {
+                    "title": "Ping An Bank operating update",
+                    "summary": "Short summary",
+                    "url": "https://example.test/news",
+                }
+            ]
 
         def fake_get(url, **kwargs):
             assert url == "https://example.test/news"
             return FakeResponse()
 
-        monkeypatch.setattr("advanced_trading_agent.data_agent.local_cache.get_cached_news", fake_news)
-        monkeypatch.setattr("advanced_trading_agent.data_agent.news_text.requests.get", fake_get)
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.local_cache.get_cached_news", fake_news
+        )
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.news_text.requests.get", fake_get
+        )
 
         scanner = MarketScanner(route_fn=fake_route)
         data = scanner.collect_ticker_data("000001.SZ", "2026-07-10")
@@ -313,6 +423,7 @@ class TestMarketScanner:
         result_tickers = {r.ticker for r in bundle.results[:3]}
         for ticker in bundle.ticker_data:
             assert ticker in result_tickers
+
     def test_scan_bundle_raw_for_ticker_returns_canonical_payload(self):
         bundle = ScanBundle(
             trade_date="2026-07-10",
@@ -350,18 +461,20 @@ class TestMarketScanner:
             shared_raw={"market": [], "sector_context": [], "risk": {}},
             ticker_data={
                 "000001.SZ": {
-                    "daily": [{
-                        "ts_code": "000001.SZ",
-                        "trade_date": "20260710",
-                        "open": 10.0,
-                        "high": 10.5,
-                        "low": 9.9,
-                        "close": 10.2,
-                        "pre_close": 10.0,
-                        "pct_chg": 2.0,
-                        "vol": 1000,
-                        "amount": 10200,
-                    }],
+                    "daily": [
+                        {
+                            "ts_code": "000001.SZ",
+                            "trade_date": "20260710",
+                            "open": 10.0,
+                            "high": 10.5,
+                            "low": 9.9,
+                            "close": 10.2,
+                            "pre_close": 10.0,
+                            "pct_chg": 2.0,
+                            "vol": 1000,
+                            "amount": 10200,
+                        }
+                    ],
                     "capital_flow": [],
                     "news": [{"title": "news", "summary": "summary"}],
                 }
@@ -410,3 +523,65 @@ class TestMarketScanner:
         trace: list = []
         result = scanner._safe_fetch("get_daily", trace, code="000001.SZ")
         assert result == [{"close": 10.0}]
+
+
+class TestFallbackToSectorNews:
+    def _results_dir(self, tmp_path):
+        from advanced_trading_agent.config import config
+
+        old = config._config.get("results_dir")
+        config._config["results_dir"] = str(tmp_path)
+        return old
+
+    def _restore(self, old):
+        from advanced_trading_agent.config import config
+
+        config._config["results_dir"] = old
+
+    def _write_sector_news(self, results_dir, trade_date, sector, items):
+        import json
+
+        d = results_dir / "local_cache" / "sector_news" / trade_date
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{sector}.json").write_text(json.dumps(items), "utf-8")
+
+    def test_fallback_reads_real_cache_path(self, tmp_path, monkeypatch):
+        old = self._results_dir(tmp_path)
+        # 隔离步骤 1: local_cache 模块导入时冻结的 _CACHE_DIR 可能指向真实缓存
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.local_cache.get_ticker_recent_news",
+            lambda *a, **k: [],
+        )
+        try:
+            self._write_sector_news(
+                tmp_path,
+                "2026-07-31",
+                "半导体",
+                [{"title": "当日板块新闻", "code": "688001.SH"}],
+            )
+            result = MarketScanner._fallback_to_sector_news("000001.SZ", "2026-07-31")
+            assert result, "当日 sector_news 兜底应命中"
+            assert result[0]["title"] == "当日板块新闻"
+        finally:
+            self._restore(old)
+
+    def test_fallback_nearest_prior_day(self, tmp_path, monkeypatch):
+        old = self._results_dir(tmp_path)
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.local_cache.get_ticker_recent_news",
+            lambda *a, **k: [],
+        )
+        try:
+            self._write_sector_news(
+                tmp_path,
+                "2026-07-30",
+                "创新药",
+                [{"title": "上日板块新闻", "code": "600276.SH"}],
+            )
+            # 请求 07-31 无当日目录 → 应退化到最近的 07-30
+            result = MarketScanner._fallback_to_sector_news("000001.SZ", "2026-07-31")
+            assert result, "最近日期 sector_news 兜底应命中"
+            assert result[0]["title"] == "上日板块新闻"
+            assert result[0]["_fallback"] == "sector_news"
+        finally:
+            self._restore(old)

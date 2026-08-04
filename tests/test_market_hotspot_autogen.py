@@ -337,3 +337,37 @@ def test_coerce_etf_recommendations_drops_non_pool_codes():
     codes = [r.code for r in recs]
     assert codes == ["512480.SH", "159915.SZ"]
     assert "600999.SH" not in codes
+
+
+def test_build_etf_kline_context(monkeypatch):
+    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+        _build_etf_kline_context,
+    )
+
+    rows = [
+        {"trade_date": "2026-07-08", "open": 10.0, "high": 10.5, "low": 9.8, "close": 10.4},
+        {"trade_date": "2026-07-09", "open": 10.4, "high": 10.6, "low": 10.2, "close": 10.4},
+        {"trade_date": "2026-07-10", "open": 10.4, "high": 10.9, "low": 10.0, "close": 10.8},
+    ]
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
+        lambda code, start_date=None, end_date=None, allow_online_repair=True: rows,
+    )
+    pool = [{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5}]
+    ctx = _build_etf_kline_context(pool, "2026-07-10")
+    assert "512480.SH" in ctx
+    assert "MACD" in ctx
+
+
+def test_build_etf_kline_context_empty(monkeypatch):
+    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+        _build_etf_kline_context,
+    )
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
+        lambda code, start_date=None, end_date=None, allow_online_repair=True: [],
+    )
+    assert "(无K线数据)" in _build_etf_kline_context(
+        [{"code": "512480.SH"}], "2026-07-10"
+    )

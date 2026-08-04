@@ -394,6 +394,49 @@ def _coerce_etf_recommendations(
     return out
 
 
+def _build_etf_kline_context(
+    etf_pool: list[dict[str, Any]], trade_date: str | None
+) -> str:
+    """对 top 候选 ETF 生成 K线技术面摘要 (指标+形态), 供 Analysis_Agent.
+
+    无缓存/缺 OHLC → 返回 "(无K线数据)", 不阻断圆桌 (纯增强)。
+    """
+    from datetime import datetime, timedelta
+
+    import pandas as pd
+
+    from ..data_agent.kline_analysis import kline_summary
+    from ..data_agent.local_cache import get_cached_daily
+
+    if not etf_pool or not trade_date:
+        return "(无K线数据)"
+    try:
+        start = (
+            datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=60)
+        ).date().isoformat()
+    except ValueError:
+        return "(无K线数据)"
+    lines: list[str] = []
+    for etf in etf_pool[:3]:  # top 3 候选
+        code = str(etf.get("code") or "")
+        if not code:
+            continue
+        try:
+            rows = get_cached_daily(
+                code, start_date=start, end_date=trade_date, allow_online_repair=False
+            )
+            if not rows:
+                continue
+            df = pd.DataFrame(rows)
+            if not {"open", "high", "low", "close"}.issubset(df.columns):
+                continue
+            lines.append(f"[{code}] {kline_summary(df, n=3)}")
+        except Exception as exc:  # pragma: no cover - 纯增强, 失败不影响圆桌
+            logger.debug("etf kline context failed for %s: %s", code, exc)
+            continue
+    return "\n".join(lines) if lines else "(无K线数据)"
+
+
 # ---------------------------------------------------------------------------
 # Roundtable implementation
 # ---------------------------------------------------------------------------
@@ -552,7 +595,10 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             system_message=(
                 "你是 Analysis Agent (因子 + 技术面), 从量化角度评估板块可持续性。\n"
                 f"{system_context}\n"
-                "评估标准: 动量/拥挤度/估值分位/技术形态, 给出 1-2 个因子面最强的板块。\n"
+                f"## 候选 ETF K线技术面 (指标+蜡烛图形态)\n"
+                f"{_build_etf_kline_context(etf_pool, trade_date)}\n"
+                "评估标准: 动量/拥挤度/估值分位/技术形态 (K线形态如锤子线/吞没/十字星, "
+                "结合 MACD/KDJ/RSI/布林带判断)。\n"
                 f"{participant_contract}"
             ),
         )

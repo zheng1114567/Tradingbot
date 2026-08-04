@@ -238,6 +238,9 @@ class BaseAutoGenRoundtable(ABC):
             else cfg.get("autogen_timeout", 120.0)
         )
         self.max_turns = max_turns or cfg.get("autogen_max_turns", 20)
+        # 发言模式: 第一轮 5 人轮流独立发言 (轮流发言), 之后自由讨论至多
+        # ``max_discussion_messages`` 条 (默认 3), 由 MaxMessageTermination 精确封顶.
+        self.max_discussion_messages = int(cfg.get("autogen_discussion_messages", 3))
 
     # ------------------------------------------------------------------
     # Subclass contract
@@ -257,8 +260,13 @@ class BaseAutoGenRoundtable(ABC):
     def _build_participant_contract(self) -> str:
         """Common participant rules — overridable but rarely needed."""
         return (
-            "发言要求：只围绕给定标的或候选板块讨论；明确给出 support / caution / block；"
-            "必须写出证据、反对意见和需要人工审批的条件；不要虚构外部行情。"
+            "发言模式（两阶段）:\n"
+            "  第 1 轮: 按固定顺序轮流独立发言, 只围绕给定标的/候选讨论; 明确给出 "
+            "support / caution / block; 必须写出证据、反对意见和需要人工审批的条件; "
+            "不要虚构外部行情。\n"
+            "  后续轮为自由讨论: 只针对前序发言的实质分歧进行反驳或补充; 无新观点就简短附"
+            "和, 不重复他人已说内容。\n"
+            "语言要求: 单次发言 ≤ 200 字, 清晰明了, 直接给结论再给依据, 不要寒暄。\n"
             "在发言末尾追加一个 JSON 块，例如：\n"
             "```json\n"
             '{"agent": "<YourName>", "stance": "<support|caution|block>", "reasons": ["<r1>", "<r2>"]}\n'
@@ -297,6 +305,7 @@ class BaseAutoGenRoundtable(ABC):
         render the run as completed / degraded / failed without scanning
         the free-text ``error`` field.
         """
+        from autogen_agentchat.conditions import MaxMessageTermination
         from autogen_agentchat.teams import RoundRobinGroupChat
 
         # Tone AutoGen's log noise down before importing anything else.
@@ -305,7 +314,16 @@ class BaseAutoGenRoundtable(ABC):
 
         model_client = self._build_model_client()
         agents = self._build_agents(model_client, **kwargs)
-        team = RoundRobinGroupChat(agents, max_turns=self.max_turns)
+        # 发言模式: 第一轮轮流独立发言 (TEAM_SIZE 条) + 自由讨论至多
+        # ``max_discussion_messages`` 条; +1 是初始 task 消息.
+        max_total_messages = 1 + TEAM_SIZE + self.max_discussion_messages
+        team = RoundRobinGroupChat(
+            agents,
+            max_turns=self.max_turns,
+            termination_condition=MaxMessageTermination(
+                max_messages=max_total_messages
+            ),
+        )
         task = self._build_task_prompt(**kwargs)
 
         agent_started_at: dict[str, float] = {}

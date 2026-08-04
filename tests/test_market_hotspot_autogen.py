@@ -316,3 +316,24 @@ if __name__ == "__main__":
     test_auditor_with_thinking_prose_prelude()
     test_auditor_with_short_json_general_knowledge()
     print("\nAll tests passed.")
+
+
+def test_coerce_etf_recommendations_drops_non_pool_codes():
+    """LLM 编造格式合法但不在候选池的 ETF 代码 → 丢弃 (W5c)."""
+    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+        _coerce_etf_recommendations,
+    )
+
+    pool = [
+        {"code": "512480.SH", "name": "国联安半导体ETF", "sector": "半导体"},
+        {"code": "159915.SZ", "name": "易方达创业板ETF", "sector": "AI"},
+    ]
+    raw = [
+        {"code": "512480.SH", "name": "在池内", "reason": "ok"},
+        {"code": "600999.SH", "name": "编造的格式合法代码", "reason": "不在池内"},
+        {"code": "159915.SZ", "name": "在池内", "reason": "ok"},
+    ]
+    recs = _coerce_etf_recommendations(raw, fallback_pool=pool)
+    codes = [r.code for r in recs]
+    assert codes == ["512480.SH", "159915.SZ"]
+    assert "600999.SH" not in codes

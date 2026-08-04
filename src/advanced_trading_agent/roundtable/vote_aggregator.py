@@ -116,6 +116,11 @@ def aggregate_with_neutral_check(
 ) -> dict[str, Any]:
     """Aggregate four-seat roundtable stances.
 
+    NOTE (2026-08-04, W5d): 生产路径无调用方 — 当前 ADR-0011 的 NEUTRAL 强制由
+    ``system_agent._apply_pre_roundtable_neutral_override`` 实现, 本函数是 4 席
+    加权投票的参考实现/可执行 spec。两套逻辑可能漂移; 若 4 席 vote 链路从未接入
+    生产, 应在专项里删除本函数并迁移其测试到生产路径 (勿直接删测试, 见 AGENTS.md).
+
     NEUTRAL has priority when any evidence source reports
     ``data_status=insufficient``. Otherwise the weighted vote uses H/P/U/R
     weights summing to 0.55 and maps normalized scores >= +0.20 to

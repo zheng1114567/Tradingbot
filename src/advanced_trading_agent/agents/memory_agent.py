@@ -16,7 +16,7 @@ from threading import Lock
 from typing import Any, Callable
 
 from ..config import config
-from ..core.atomic_write import atomic_write_jsonl
+from ..core.atomic_write import append_jsonl, atomic_write_jsonl
 from ..llm.client import LLMClient
 from .schemas import DecisionType, MemoryRecall, SystemDecision
 
@@ -76,7 +76,7 @@ class MemoryStore:
                 ):
                     return
                 entries.append(event)
-                atomic_write_jsonl(self._path, entries)
+                append_jsonl(self._path, [event])
             return
 
         entry = {
@@ -101,7 +101,7 @@ class MemoryStore:
             ):
                 return
             entries.append(entry)
-            atomic_write_jsonl(self._path, entries)
+            append_jsonl(self._path, [entry])
 
     def resolve_pending(
         self,
@@ -206,8 +206,14 @@ class MemoryStore:
         with self._lock:
             entries = self.load()
             entries.append(entry)
+            before = len(entries)
             self._enforce_max_conversations(entries)
-            atomic_write_jsonl(self._path, entries)
+            if len(entries) < before:
+                # 裁剪了旧对话组 → 重写整个文件
+                atomic_write_jsonl(self._path, entries)
+            else:
+                # 未裁剪 → 追加式, 避免每次 O(N) 全量重写
+                append_jsonl(self._path, [entry])
 
     def recall_conversation(self, target: str = "", limit: int = 5) -> str:
         """Return recent conversation history filtered by target."""

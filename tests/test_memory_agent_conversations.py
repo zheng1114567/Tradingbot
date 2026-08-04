@@ -4,6 +4,7 @@ These cover the read-only API consumed by the history drawer in the web
 console. All tests use a private tmp_path-backed JSONL so they don't
 interfere with the project-wide `conftest.py` autouse fixtures.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -154,3 +155,41 @@ def test_max_cap_evicts_oldest(store):
     # to the last one.
     expected = {f"conv-{i:03d}" for i in range(1, MAX_CONVERSATIONS + 1)}
     assert kept_ids == expected
+
+
+def test_append_only_rows_survive_reload(tmp_path):
+    """追加式 JSONL: 新实例 reload 后所有行仍在 (无全量重写丢写)."""
+    p = str(tmp_path / "memory.jsonl")
+    s1 = MemoryStore(path=p)
+    for i in range(20):
+        s1.store_conversation(
+            question=f"q{i}",
+            answer=f"a{i}",
+            trade_date="2026-07-15",
+            target_type="ticker",
+            target="X",
+            conversation_id=f"c{i}",
+        )
+    s2 = MemoryStore(path=p)
+    conv_rows = [e for e in s2.load() if e.get("kind") == "conversation"]
+    assert len(conv_rows) == 20
+
+
+def test_append_only_trims_groups_at_cap(tmp_path):
+    """超过 MAX_CONVERSATIONS 时裁剪旧组, 触发整文件重写而非纯追加."""
+    p = str(tmp_path / "memory.jsonl")
+    s1 = MemoryStore(path=p)
+    for i in range(MAX_CONVERSATIONS + 5):
+        s1.store_conversation(
+            question=f"q{i}",
+            answer=f"a{i}",
+            trade_date="2026-07-15",
+            target_type="ticker",
+            target="X",
+            conversation_id=f"c{i}",
+        )
+    s2 = MemoryStore(path=p)
+    conv_ids = {
+        e.get("conversation_id") for e in s2.load() if e.get("kind") == "conversation"
+    }
+    assert len(conv_ids) == MAX_CONVERSATIONS

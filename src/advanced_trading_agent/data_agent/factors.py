@@ -4,6 +4,7 @@
 确定性计算, 不使用 LLM。
 借鉴 TradingAgents 的 stockstats_utils 技术指标计算模式。
 """
+
 from __future__ import annotations
 
 import logging
@@ -28,7 +29,9 @@ class FactorCalculator:
         if "net_profit" in df.columns and "equity" in df.columns:
             df["roe"] = df["net_profit"] / df["equity"].replace(0, np.nan)
         else:
-            logger.debug("Factor 'roe' skipped: no roe/net_profit/equity data (baostock limitation)")
+            logger.debug(
+                "Factor 'roe' skipped: no roe/net_profit/equity data (baostock limitation)"
+            )
         return df
 
     @staticmethod
@@ -37,9 +40,13 @@ class FactorCalculator:
         if "gross_margin" in df.columns:
             return df
         if "revenue" in df.columns and "cost" in df.columns:
-            df["gross_margin"] = (df["revenue"] - df["cost"]) / df["revenue"].replace(0, np.nan)
+            df["gross_margin"] = (df["revenue"] - df["cost"]) / df["revenue"].replace(
+                0, np.nan
+            )
         else:
-            logger.debug("Factor 'gross_margin' skipped: no revenue/cost data (baostock limitation)")
+            logger.debug(
+                "Factor 'gross_margin' skipped: no revenue/cost data (baostock limitation)"
+            )
         return df
 
     # ============================================================
@@ -87,7 +94,9 @@ class FactorCalculator:
         if "pb" in df.columns and len(df) > 20:
             df["pb_quantile"] = df["pb"].rank(pct=True)
         else:
-            logger.debug("Factor 'pb_quantile' skipped: missing 'pb' column (requires akshare)")
+            logger.debug(
+                "Factor 'pb_quantile' skipped: missing 'pb' column (requires akshare)"
+            )
         return df
 
     # ============================================================
@@ -139,7 +148,9 @@ class FactorCalculator:
         """N 日最大回撤"""
         if "close" in df.columns and len(df) > periods:
             rolling_max = df["close"].rolling(periods).max()
-            df["max_drawdown"] = (df["close"] - rolling_max) / rolling_max.replace(0, np.nan)
+            df["max_drawdown"] = (df["close"] - rolling_max) / rolling_max.replace(
+                0, np.nan
+            )
         return df
 
     # ============================================================
@@ -185,8 +196,9 @@ class FactorCalculator:
     # ============================================================
 
     @staticmethod
-    def composite_score(df: pd.DataFrame,
-                         weights: dict[str, float] | None = None) -> pd.DataFrame:
+    def composite_score(
+        df: pd.DataFrame, weights: dict[str, float] | None = None
+    ) -> pd.DataFrame:
         """因子综合评分 (百分位加权，容忍标量/少数据点因子)"""
         if weights is None:
             weights = {
@@ -213,14 +225,24 @@ class FactorCalculator:
                 continue
             if n_valid == 1 or series.nunique() == 1:
                 val = series[valid_mask].iloc[0]
-                if factor in ("roe", "revenue_growth", "profit_growth", "momentum_20d", "ma_trend"):
+                if factor in (
+                    "roe",
+                    "revenue_growth",
+                    "profit_growth",
+                    "momentum_20d",
+                    "ma_trend",
+                ):
                     pct = np.tanh(val * 3)  # 25% → 0.64
                 elif factor == "pe_quantile":
                     pct = val if isinstance(val, float) else 0.5
                 elif factor == "volatility":
                     pct = -np.tanh(val * 2)
                 elif factor == "turnover":
-                    pct = np.tanh(val * 20) if (isinstance(val, float) and val < 0.1) else 0.5
+                    pct = (
+                        np.tanh(val * 20)
+                        if (isinstance(val, float) and val < 0.1)
+                        else 0.5
+                    )
                 else:
                     pct = np.tanh(val * 3)
                 score += pct * weight
@@ -256,6 +278,17 @@ class FactorCalculator:
         df = FactorCalculator.turnover_rate(df)
         df = FactorCalculator.amihud_illiquidity(df)
         df = FactorCalculator.composite_score(df)
+        # K线技术指标 + 蜡烛图形态 (追加列, 不参与 composite 评分)
+        try:
+            from .kline_analysis import (
+                add_technical_indicators,
+                detect_candlestick_patterns,
+            )
+
+            df = add_technical_indicators(df)
+            df = detect_candlestick_patterns(df)
+        except Exception as exc:  # pragma: no cover - 指标计算失败不阻断因子管线
+            logger.warning("kline indicators skipped: %s", exc)
         n_added = len(df.columns) - n_before
         logger.debug("FactorCalculator.run_all: added %d columns", n_added)
         return df

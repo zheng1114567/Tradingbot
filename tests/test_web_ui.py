@@ -539,7 +539,7 @@ def test_base_html_has_five_tab_nav_links() -> None:
 
     html = _read_base_html()
 
-    for tab in ("roundtable", "account", "risk", "data", "review"):
+    for tab in ("roundtable", "account", "risk", "data"):
 
         assert f'data-tab-link="{tab}"' in html, f"missing tab nav for {tab}"
 
@@ -551,7 +551,7 @@ def test_base_html_has_five_tab_panels() -> None:
 
     html = _read_base_html()
 
-    for tab in ("roundtable", "account", "risk", "data", "review"):
+    for tab in ("roundtable", "account", "risk", "data"):
 
         assert f'data-tab-panel="{tab}"' in html, f"missing tab panel for {tab}"
 
@@ -825,9 +825,8 @@ def test_console_js_has_tab_router() -> None:
 
     assert "history.pushState" in js
 
-    # The 5 tabs are listed
-
-    for tab in ("roundtable", "account", "risk", "data", "review"):
+    # The 4 tabs are listed (v3.1: review tab dropped, see 0010-ui-design-brief.md §14)
+    for tab in ("roundtable", "account", "risk", "data"):
 
         assert f"'{tab}'" in js or f'"{tab}"' in js
 

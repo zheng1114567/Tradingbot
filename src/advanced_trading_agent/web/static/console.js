@@ -30,6 +30,50 @@
   };
   let conversationId = ensureConversationId();
   const $ = id => document.getElementById(id);
+
+  /* ── 0. ErrorBoundary (B-7: 提前到 IIFE 顶部, 覆盖整个文件) ── */
+  // B-10: 顶栏 SSE 状态点 (statusDot) 同步 helper — 复用给所有 SSE 入口
+  function setStatusDot(kind) {
+    const dot = $('statusDot');
+    if (!dot) return;
+    dot.classList.remove('is-ok', 'is-err', 'is-warn', 'is-pending');
+    if (kind) dot.classList.add(kind);
+  }
+  function showErrorBoundary(message) {
+    const banner = $('errorBoundaryBanner');
+    const text = $('errorBoundaryText');
+    if (!banner || !text) return;
+    text.textContent = message || '出错了, 请刷新页面';
+    banner.hidden = false;
+  }
+  function hideErrorBoundary() {
+    const banner = $('errorBoundaryBanner');
+    if (banner) banner.hidden = true;
+  }
+  window.addEventListener('error', (e) => {
+    // eslint-disable-next-line no-console
+    console.error('[ErrorBoundary] window error', e.error || e.message);
+    const msg = (e.error && e.error.message) || e.message || '未知错误';
+    showErrorBoundary(`出错了: ${msg}`);
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    // eslint-disable-next-line no-console
+    console.error('[ErrorBoundary] unhandled rejection', e.reason);
+    const reason = e.reason;
+    const msg = (reason && reason.message) || (typeof reason === 'string' ? reason : 'Promise rejection');
+    showErrorBoundary(`出错了: ${msg}`);
+  });
+  const errAction = $('errorBoundaryAction');
+  if (errAction) {
+    errAction.addEventListener('click', () => {
+      window.location.reload();
+    });
+  }
+  const errDismiss = $('errorBoundaryDismiss');
+  if (errDismiss) {
+    errDismiss.addEventListener('click', hideErrorBoundary);
+  }
+
   const input = $('input');
   const sendBtn = $('sendBtn');
   const previewBtn = $('previewBtn');
@@ -272,12 +316,23 @@
     });
   }
   const flow = $('rtFlow');
+  // B-13: 5 阶段常量 — 改阶段名只改这一处，避免散落硬编码
+  const PHASES = Object.freeze({
+    CONTEXT: 'context',
+    DATA: 'data',
+    DISCUSSION: 'discussion',
+    RISK: 'risk',
+    VERDICT: 'verdict',
+  });
+  const PHASE_ORDER = Object.freeze([
+    PHASES.CONTEXT, PHASES.DATA, PHASES.DISCUSSION, PHASES.RISK, PHASES.VERDICT,
+  ]);
   const phaseLabels = {
-    context: '建立上下文',
-    data: '采集市场数据',
-    discussion: '圆桌席位发言',
-    risk: '风险复核',
-    verdict: '生成最终裁定',
+    [PHASES.CONTEXT]: '建立上下文',
+    [PHASES.DATA]: '采集市场数据',
+    [PHASES.DISCUSSION]: '圆桌席位发言',
+    [PHASES.RISK]: '风险复核',
+    [PHASES.VERDICT]: '生成最终裁定',
   };
   const pageTitles = {
     meeting: '实时讨论',
@@ -697,9 +752,10 @@
     function applyTheme(t) {
       document.documentElement.setAttribute('data-theme', t);
       localStorage.setItem('ata.theme', t);
-      btn.textContent = t === 'dark' ? '☀️' : '🌙';
+      // B-6: 不再 textContent 改 btn，icon 显隐由 CSS [data-theme] 控制
       btn.title = t === 'dark' ? '切换浅色' : '切换暗色';
       btn.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false');
+      btn.setAttribute('aria-label', t === 'dark' ? '浅色' : '暗色');
     }
   })();
 
@@ -714,7 +770,11 @@
     const dataReady = document.body.dataset.dataReady === 'true';
     sendBtn.disabled = disabled || !armed || !dataReady;
     previewBtn.disabled = disabled;
-    sendBtn.textContent = armed ? '正式分析' : '需解锁 →';
+    sendBtn.disabled = disabled || !armed || !dataReady;
+    previewBtn.disabled = disabled;
+    // B-6: 只改 label textContent，保留 SVG icon
+    const sendLabel = sendBtn.querySelector('.send-btn-label');
+    if (sendLabel) sendLabel.textContent = armed ? '正式分析' : '需解锁 →';
     sendBtn.classList.toggle('is-locked', !armed);
     sendBtn.classList.toggle('is-locked-data', !dataReady);
     sendBtn.title = !dataReady
@@ -3319,13 +3379,13 @@
   (function () {
     'use strict';
 
-    const TABS = ['roundtable', 'account', 'risk', 'data', 'review'];
+    // 4-tab 极简 (v3.1): 圆桌 / 数据 / 风控 / 账户. 复盘 tab 已删, 走记忆抽屉.
+    const TABS = ['roundtable', 'account', 'risk', 'data'];
     const TAB_PATHS = {
       roundtable: '/',
       account: '/console/account',
       risk: '/console/risk',
       data: '/console/data',
-      review: '/console/review',
     };
     const INPUT_BAR_TAB = 'roundtable';
     const FETCH_CACHE = Object.create(null);   // {endpoint: {ok, data, ts}}
@@ -3664,6 +3724,8 @@
         setScanStatusBadge('运行中', 'is-active');
         setScanChannel('SSE 已建立, 等待 start 事件');
         setScanStep('start', 'is-active');
+        // B-10: 顶栏 statusDot 同步绿色
+        setStatusDot('is-ok');
       };
       es.onerror = () => {
         // P0 fix: EventSource 在流正常结束 (server side close) 时也会触发 onerror，
@@ -3675,6 +3737,8 @@
         setScanStatusBadge('连接异常', 'is-err');
         setScanChannel('SSE 连接错误 (查看事件日志)');
         setScanStep('end', 'is-error');
+        // B-10: 顶栏 statusDot 同步红色
+        setStatusDot('is-err');
       };
       es.onmessage = (msg) => {
         let ev;
@@ -3826,41 +3890,7 @@
     }
 
     /* ── 4. ErrorBoundary (Layer 2-F) ── */
-
-    function showErrorBoundary(message) {
-      const banner = $('errorBoundaryBanner');
-      const text = $('errorBoundaryText');
-      if (!banner || !text) return;
-      text.textContent = message || '出错了, 请刷新页面';
-      banner.hidden = false;
-    }
-    function hideErrorBoundary() {
-      const banner = $('errorBoundaryBanner');
-      if (banner) banner.hidden = true;
-    }
-
-    window.addEventListener('error', (e) => {
-      // eslint-disable-next-line no-console
-      console.error('[ErrorBoundary] window error', e.error || e.message);
-      const msg = (e.error && e.error.message) || e.message || '未知错误';
-      showErrorBoundary(`出错了: ${msg}`);
-    });
-    window.addEventListener('unhandledrejection', (e) => {
-      // eslint-disable-next-line no-console
-      console.error('[ErrorBoundary] unhandled rejection', e.reason);
-      const reason = e.reason;
-      const msg = (reason && reason.message) || (typeof reason === 'string' ? reason : 'Promise rejection');
-      showErrorBoundary(`出错了: ${msg}`);
-    });
-
-    const errAction = $('errorBoundaryAction');
-    if (errAction) {
-      errAction.addEventListener('click', () => {
-        window.location.reload();
-      });
-    }
-    const errDismiss = $('errorBoundaryDismiss');
-    if (errDismiss) errDismiss.addEventListener('click', hideErrorBoundary);
+    /* B-7: ErrorBoundary 已上移到 IIFE-1 顶部，覆盖整个文件早期错误 */
 
     /* ── 5. 快捷键 (Layer 2-F) ── */
 
@@ -3893,15 +3923,8 @@
       }
       if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
+        // B-11: 切到圆桌 tab；自动启动等用户填入问题后点发送
         navigateTab('roundtable', true);
-        // 触发新一轮圆桌
-        if (typeof previewBtn !== 'undefined' && previewBtn && typeof previewRoute === 'function') {
-          // 复用现有的 send/preview 流程: 仅当输入框有值时
-        }
-        const sendBtn = $('sendBtn');
-        if (sendBtn && !sendBtn.disabled && typeof streamRoundtable !== 'undefined') {
-          // 由用户填值后, 这里只是切到 roundtable
-        }
         return;
       }
       if (e.key === 'n' || e.key === 'N') {

@@ -4,6 +4,7 @@ The broker sits between the matcher and the account. We verify the
 mutations it produces (cash debit/credit, position add/reduce, realized
 PnL, cost accounting) and the rejection paths the matcher can return.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -50,7 +51,9 @@ class TestBuy:
     def test_buy_debits_cash_and_opens_position(self):
         account = Account(initial_cash=1_000_000, cash=1_000_000)
         broker = PaperBroker()
-        intent = build_intent("000001.SZ", "buy", notional=100_000, trade_date="2026-07-30")
+        intent = build_intent(
+            "000001.SZ", "buy", notional=100_000, trade_date="2026-07-30"
+        )
         order = broker.submit(account, intent, _snapshot(), decision_id="d-1")
 
         assert order.status == OrderStatus.FILLED
@@ -93,7 +96,9 @@ class TestBuy:
         # broker layer so a permissive policy never goes negative.
         account = Account(initial_cash=100, cash=100)
         broker = PaperBroker()
-        intent = OrderIntent(code="000001.SZ", side="buy", notional=50_000, price_field="open")
+        intent = OrderIntent(
+            code="000001.SZ", side="buy", notional=50_000, price_field="open"
+        )
         order = broker.submit(account, intent, _snapshot())
         assert order.status == OrderStatus.REJECTED
         assert "insufficient cash" in order.rejection_reason
@@ -114,17 +119,24 @@ class TestSell:
             _snapshot(open=10.0),
         )
         cash_after_open = account.cash
-        # Sell the lot at 12.0
+        # Sell the lot at 12.0 on the NEXT trading day (A 股 T+1)
         sell_order = broker.submit(
             account,
-            OrderIntent(code="000001.SZ", side="sell", shares=open_order.shares, price_field="open"),
-            _snapshot(open=12.0),
+            OrderIntent(
+                code="000001.SZ",
+                side="sell",
+                shares=open_order.shares,
+                price_field="open",
+            ),
+            _snapshot(open=12.0, trade_date="2026-07-31"),
         )
         assert sell_order.status == OrderStatus.FILLED
         # We sold at 12.0 so gross proceeds = 12 * 100 = 1200.
         # Cash grew by exactly (sell proceeds - sell cost) since the
         # buy leg is already in cash_after_open.
-        assert account.cash == pytest.approx(cash_after_open + 1200 - sell_order.cost_amount)
+        assert account.cash == pytest.approx(
+            cash_after_open + 1200 - sell_order.cost_amount
+        )
         # Position closed.
         assert "000001.SZ" not in account.positions
 
@@ -140,7 +152,7 @@ class TestSell:
         broker.submit(
             account,
             OrderIntent(code="X", side="sell", shares=100, price_field="open"),
-            _snapshot(code="X", open=12.0),
+            _snapshot(code="X", open=12.0, trade_date="2026-07-31"),
         )
         # Position should be fully closed. The realized PnL is the
         # sum of the position's recorded realized_pnl, which the
@@ -163,7 +175,7 @@ class TestSell:
         broker.submit(
             account,
             OrderIntent(code="X", side="sell", shares=40, price_field="open"),
-            _snapshot(code="X", open=11.0),
+            _snapshot(code="X", open=11.0, trade_date="2026-07-31"),
         )
         # Position still exists with 60 shares, realized PnL = 40
         pos = account.positions.get("X")
@@ -207,7 +219,9 @@ class TestRejectionPaths:
         broker = PaperBroker()
         order = broker.submit(
             account,
-            OrderIntent(code="000001.SZ", side="buy", notional=10_000, price_field="open"),
+            OrderIntent(
+                code="000001.SZ", side="buy", notional=10_000, price_field="open"
+            ),
             _snapshot(is_limit_up=True),
         )
         assert order.status == OrderStatus.REJECTED
@@ -229,7 +243,9 @@ class TestRejectionPaths:
         broker = PaperBroker()
         order = broker.submit(
             account,
-            OrderIntent(code="000001.SZ", side="buy", notional=10_000, price_field="open"),
+            OrderIntent(
+                code="000001.SZ", side="buy", notional=10_000, price_field="open"
+            ),
             _snapshot(is_suspended=True),
         )
         assert order.status == OrderStatus.REJECTED
@@ -285,8 +301,49 @@ class TestBuildIntent:
 
     def test_passes_through_optional_fields(self):
         intent = build_intent(
-            "000001.SZ", "sell", shares=100, trade_date="2026-07-30", price_field="close"
+            "000001.SZ",
+            "sell",
+            shares=100,
+            trade_date="2026-07-30",
+            price_field="close",
         )
         assert intent.shares == 100
         assert intent.trade_date == "2026-07-30"
         assert intent.price_field == "close"
+
+
+class TestTPlusOne:
+    def test_same_day_sell_rejected(self):
+        account = Account(initial_cash=1_000_000, cash=1_000_000)
+        broker = PaperBroker()
+        buy = broker.submit(
+            account,
+            build_intent("000001.SZ", "buy", notional=100_000, trade_date="2026-07-30"),
+            _snapshot(trade_date="2026-07-30"),
+        )
+        assert buy.status == OrderStatus.FILLED
+        sell = broker.submit(
+            account,
+            build_intent("000001.SZ", "sell", shares=100, trade_date="2026-07-30"),
+            _snapshot(trade_date="2026-07-30"),
+        )
+        assert sell.status == OrderStatus.REJECTED
+        assert "T+1" in sell.rejection_reason
+        assert account.positions["000001.SZ"].shares == buy.shares  # 未减少
+
+    def test_next_day_sell_filled(self):
+        account = Account(initial_cash=1_000_000, cash=1_000_000)
+        broker = PaperBroker()
+        buy = broker.submit(
+            account,
+            build_intent("000001.SZ", "buy", notional=100_000, trade_date="2026-07-30"),
+            _snapshot(trade_date="2026-07-30"),
+        )
+        assert buy.status == OrderStatus.FILLED
+        sell = broker.submit(
+            account,
+            build_intent("000001.SZ", "sell", shares=100, trade_date="2026-07-31"),
+            _snapshot(trade_date="2026-07-31"),
+        )
+        assert sell.status == OrderStatus.FILLED
+        assert account.positions["000001.SZ"].shares == pytest.approx(buy.shares - 100)

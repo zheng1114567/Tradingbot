@@ -7,6 +7,7 @@ enforce the lot rule). The dataclasses are intentionally simple
 helpers) because they are serialized to JSONL for persistence and
 JSON for the web API.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
@@ -54,6 +55,7 @@ class Position:
     last_price: float | None = None
     realized_pnl: float = 0.0
     open_at: str | None = None
+    last_buy_trade_date: str = ""
     updated_at: str | None = None
 
     @property
@@ -84,6 +86,7 @@ class Position:
             last_price=raw.get("last_price"),
             realized_pnl=float(raw.get("realized_pnl", 0) or 0),
             open_at=raw.get("open_at"),
+            last_buy_trade_date=str(raw.get("last_buy_trade_date", "") or ""),
             updated_at=raw.get("updated_at"),
         )
 
@@ -124,7 +127,9 @@ class Order:
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        out["status"] = self.status.value if isinstance(self.status, OrderStatus) else self.status
+        out["status"] = (
+            self.status.value if isinstance(self.status, OrderStatus) else self.status
+        )
         return out
 
     @classmethod

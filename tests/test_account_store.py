@@ -235,3 +235,78 @@ class TestBrokerExposed:
     def test_store_exposes_paper_broker(self):
         store = AccountStore.instance(persistence_path=None)
         assert isinstance(store.broker, PaperBroker)
+
+
+class TestAppendOnlyOrders:
+    def test_more_than_1000_orders_survive_reload(self, tmp_path: Path):
+        account_path = tmp_path / "account.json"
+        orders_path = tmp_path / "orders.jsonl"
+        store = AccountStore.instance(
+            persistence_path=account_path,
+            orders_path=orders_path,
+            initial_cash=10_000_000,
+        )
+        intent = OrderIntent(
+            code="000001.SZ", side="buy", shares=100, price_field="open"
+        )
+        snap = MarketSnapshot(
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=12.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
+        )
+        # 先走真实路径建 1 笔, 把 _persisted_count 校准到文件状态
+        store.submit_order(intent, snap, decision_id="d-0")
+        # 批量追加 1005 笔并一次性持久化 (测追加式写, 不逐笔过 matcher 保 CI 快)
+        from advanced_trading_agent.account.models import Order, OrderStatus
+
+        bulk = [
+            Order(
+                id=f"o-{i}",
+                code="000001.SZ",
+                side="buy",
+                shares=100,
+                status=OrderStatus.FILLED,
+                trade_date="2026-07-30",
+                decision_id=f"d-{i}",
+            )
+            for i in range(1, 1006)
+        ]
+        store.account.orders.extend(bulk)
+        store._persist_unlocked()
+
+        # 追加式 JSONL: 1006 笔全部落盘, 不再截断到 1000
+        AccountStore._instance = None
+        store2 = AccountStore.instance(
+            persistence_path=account_path,
+            orders_path=orders_path,
+            initial_cash=10_000_000,
+        )
+        assert len(store2.account.orders) == 1006
+
+    def test_reset_truncates_orders_file(self, tmp_path: Path):
+        account_path = tmp_path / "account.json"
+        orders_path = tmp_path / "orders.jsonl"
+        store = AccountStore.instance(
+            persistence_path=account_path, orders_path=orders_path
+        )
+        intent = OrderIntent(
+            code="000001.SZ", side="buy", shares=100, price_field="open"
+        )
+        snap = MarketSnapshot(
+            code="000001.SZ",
+            trade_date="2026-07-30",
+            open=12.0,
+            volume=80_000_000,
+            amount=1_000_000_000,
+        )
+        store.submit_order(intent, snap, decision_id="d-1")
+        store.reset()
+
+        AccountStore._instance = None
+        store2 = AccountStore.instance(
+            persistence_path=account_path, orders_path=orders_path
+        )
+        # reset 后 orders 清空, 文件不再残留旧订单
+        assert store2.account.orders == []

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import config
-from ..core.atomic_write import atomic_write_json, atomic_write_jsonl
+from ..core.atomic_write import append_jsonl, atomic_write_json, atomic_write_jsonl
 from .models import Account
 from .paper_broker import PaperBroker
 
@@ -81,8 +81,11 @@ class AccountStore:
         self._enabled = (
             bool(cfg.get("persistence_enabled", True)) and not caller_disabled
         )
+        # 已在 JSONL 里持久化的订单数 — 追加式写靠它定位新订单
+        self._persisted_count = 0
         if self._enabled:
             self._load()
+            self._persisted_count = len(self.account.orders)
 
     # ------------------------------------------------------------------
     # Singleton
@@ -154,8 +157,16 @@ class AccountStore:
         try:
             self._account_path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_json(self._account_path, self.account.to_dict())
-            orders = [o.to_dict() for o in self.account.orders[-1000:]]
-            atomic_write_jsonl(self._orders_path, orders)
+            orders = [o.to_dict() for o in self.account.orders]
+            if len(orders) >= self._persisted_count:
+                # 追加式: 只写新增订单, 不重写整个文件 (避免截断丢历史)
+                new_orders = orders[self._persisted_count :]
+                if new_orders:
+                    append_jsonl(self._orders_path, new_orders)
+            else:
+                # orders 被清除 (reset): 截断重写为空
+                atomic_write_jsonl(self._orders_path, orders)
+            self._persisted_count = len(orders)
         except Exception as exc:  # pragma: no cover - disk failure
             logger.warning("account persistence failed: %s", exc)
 
@@ -173,8 +184,7 @@ class AccountStore:
             # initial_cash (config changed), keep the existing positions
             # but resync cash to current policy.
             self.account = loaded
-            # Reload orders from the JSONL if it has more rows than the
-            # snapshot (the snapshot keeps only the last 1000 by design).
+            # Reload orders from the append-only JSONL (all orders, no cap).
             if self._orders_path.exists():
                 rows = []
                 for line in self._orders_path.read_text(encoding="utf-8").splitlines():

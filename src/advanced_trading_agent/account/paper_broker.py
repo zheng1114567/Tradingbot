@@ -13,6 +13,7 @@ Why not just call ``ExecutionMatcher`` directly from the workflow?
   (broker) lets us re-use the matcher in backtests and risk checks
   without dragging an account with us.
 """
+
 from __future__ import annotations
 
 import logging
@@ -105,9 +106,7 @@ class PaperBroker:
                     code=code,
                     side="buy",
                     submitted_at=submitted_at,
-                    trade_date=str(
-                        getattr(snapshot, "trade_date", None) or ""
-                    ),
+                    trade_date=str(getattr(snapshot, "trade_date", None) or ""),
                 )
                 order.status = OrderStatus.REJECTED
                 order.rejection_reason = f"invalid_intent: {exc}"
@@ -229,6 +228,7 @@ class PaperBroker:
                 avg_cost=float(order.fill_price or 0),
                 last_price=order.fill_price,
                 open_at=order.submitted_at,
+                last_buy_trade_date=order.trade_date,
                 updated_at=order.submitted_at,
             )
         else:
@@ -242,6 +242,7 @@ class PaperBroker:
             existing.security_type = order.security_type
             existing.name = order.name or existing.name
             existing.last_price = order.fill_price
+            existing.last_buy_trade_date = order.trade_date
             existing.updated_at = order.submitted_at
 
     def _apply_sell(self, account: Account, order: Order, result: Any) -> None:
@@ -261,9 +262,7 @@ class PaperBroker:
             # Close the order as a reject so the audit stays honest.
             account.cash -= cash_in  # give the cash back
             order.status = OrderStatus.REJECTED
-            order.rejection_reason = (
-                f"no position to sell: {order.code}"
-            )
+            order.rejection_reason = f"no position to sell: {order.code}"
             order.cash_after = account.cash
             return
         if order.shares > existing.shares + 1e-9:
@@ -272,6 +271,23 @@ class PaperBroker:
             order.rejection_reason = (
                 f"oversell: trying to sell {order.shares} but only "
                 f"{existing.shares} held"
+            )
+            order.cash_after = account.cash
+            return
+
+        # T+1: A 股当日买入的份额不可当日卖出 (ExecutionPolicy.enforce_t_plus_1).
+        # 保守实现: 若持仓最近一次买入与本次卖出同交易日 → 拒单.
+        # 混合批次 (昨买 + 今买) 会被整体拒, 宁严勿放 — 纸面账户不产生非法成交.
+        if (
+            self.policy.enforce_t_plus_1
+            and order.trade_date
+            and existing.last_buy_trade_date == order.trade_date
+        ):
+            account.cash -= cash_in
+            order.status = OrderStatus.REJECTED
+            order.rejection_reason = (
+                f"T+1: {order.code} 当日买入不可当日卖出 "
+                f"(last_buy={existing.last_buy_trade_date})"
             )
             order.cash_after = account.cash
             return
@@ -315,5 +331,7 @@ def build_intent(
         notional=notional,
         trade_date=trade_date,
         price_field=price_field,
-        security_type=infer_security_type(code, security_type) if security_type else None,
+        security_type=infer_security_type(code, security_type)
+        if security_type
+        else None,
     )

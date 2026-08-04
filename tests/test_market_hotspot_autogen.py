@@ -345,15 +345,35 @@ def test_build_etf_kline_context(monkeypatch):
     )
 
     rows = [
-        {"trade_date": "2026-07-08", "open": 10.0, "high": 10.5, "low": 9.8, "close": 10.4},
-        {"trade_date": "2026-07-09", "open": 10.4, "high": 10.6, "low": 10.2, "close": 10.4},
-        {"trade_date": "2026-07-10", "open": 10.4, "high": 10.9, "low": 10.0, "close": 10.8},
+        {
+            "trade_date": "2026-07-08",
+            "open": 10.0,
+            "high": 10.5,
+            "low": 9.8,
+            "close": 10.4,
+        },
+        {
+            "trade_date": "2026-07-09",
+            "open": 10.4,
+            "high": 10.6,
+            "low": 10.2,
+            "close": 10.4,
+        },
+        {
+            "trade_date": "2026-07-10",
+            "open": 10.4,
+            "high": 10.9,
+            "low": 10.0,
+            "close": 10.8,
+        },
     ]
     monkeypatch.setattr(
         "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
         lambda code, start_date=None, end_date=None, allow_online_repair=True: rows,
     )
-    pool = [{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5}]
+    pool = [
+        {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5}
+    ]
     ctx = _build_etf_kline_context(pool, "2026-07-10")
     assert "512480.SH" in ctx
     assert "MACD" in ctx
@@ -371,3 +391,151 @@ def test_build_etf_kline_context_empty(monkeypatch):
     assert "(无K线数据)" in _build_etf_kline_context(
         [{"code": "512480.SH"}], "2026-07-10"
     )
+
+
+# ── Risk veto filter regression tests (2026-08-04 incident) ──────────────
+# 复盘 2026-08-04 22:55 圆桌: Risk 全员 block 但 UI 仍推 2 只 ETF.
+# 根因: _collect_risk_blocked_etfs 用 \d{6} 抓 6 位数, 但 pool_codes
+# 存的是 "513190.SH" 带后缀 → 永远不在集合里 → 过滤层不生效.
+
+
+def test_risk_block_filter_drops_picks_bare_code_format():
+    """Risk 发言只写 6 位数代码, 也必须能从候选池里匹配到。"""
+    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    pool = [
+        {"code": "513190.SH", "name": "港股通金融ETF华夏", "sector": "J66"},
+        {"code": "159851.SZ", "name": "金融科技ETF华宝", "sector": "J66"},
+    ]
+    msgs = [
+        {
+            "type": "TextMessage",
+            "source": "Risk_Agent",
+            "content": (
+                "Risk 补充发言: 两只均不满足推荐条件, 建议空仓。\n"
+                '{"agent": "Risk", "stance": "block", '
+                '"reasons": ["无事件驱动", "513190 折溢价偏高", '
+                '"159851 流动性不足"]}\n'
+                "免责声明: 不构成交易建议。"
+            ),
+        }
+    ]
+    blocked = rt._collect_risk_blocked_etfs(msgs, pool)
+    assert sorted(blocked) == ["159851.SZ", "513190.SH"], (
+        f"Risk 显式 block 必须全部命中; 实际: {blocked}"
+    )
+
+    # 端到端: parse_output 应用过滤, etf_recommendations 应为空
+    parsed = rt._parse_output(
+        [
+            {
+                "type": "TextMessage",
+                "source": "Auditor_Agent",
+                "content": json.dumps(
+                    {
+                        "etf_recommendations": [
+                            {
+                                "code": "513190.SH",
+                                "name": "港股通金融ETF华夏",
+                                "reason": "流动性占优",
+                            },
+                            {
+                                "code": "159851.SZ",
+                                "name": "金融科技ETF华宝",
+                                "reason": "弹性高",
+                            },
+                        ],
+                        "verdict": "不构成交易建议。",
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+            *msgs,
+        ],
+        question="市场热点",
+        trade_date="2026-08-04",
+        top_sectors=[{"sector": "J66", "score": 0.2, "change_pct": 0.0}],
+        gainers=[],
+        etf_pool=pool,
+    )
+    assert parsed.etf_recommendations == [], (
+        f"被 Risk veto 的 ETF 不应进入推荐; 实际: "
+        f"{[r.code for r in parsed.etf_recommendations]}"
+    )
+    assert parsed.status == "degraded"
+    assert parsed.error_code == "all_candidates_risk_blocked"
+    assert any("risk_veto" in w for w in parsed.warnings)
+
+
+def test_risk_block_filter_accepts_full_code_format():
+    """Risk 发言带 .SH/.SZ 后缀时, 也要能识别。"""
+    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    pool = [
+        {"code": "513190.SH", "name": "x", "sector": "J66"},
+        {"code": "159851.SZ", "name": "y", "sector": "J66"},
+    ]
+    msgs = [
+        {
+            "type": "TextMessage",
+            "source": "Risk_Agent",
+            "content": (
+                '{"agent": "Risk", "stance": "block", '
+                '"reasons": ["513190.SH 流动性不够", "159851.SZ 折溢价异常"]}'
+            ),
+        }
+    ]
+    assert sorted(rt._collect_risk_blocked_etfs(msgs, pool)) == [
+        "159851.SZ",
+        "513190.SH",
+    ]
+
+
+def test_risk_block_filter_ignores_non_block_stance():
+    """stance != block 时, 6 位数被提及也不应当成 veto。"""
+    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    pool = [
+        {"code": "513190.SH", "name": "x", "sector": "J66"},
+        {"code": "159851.SZ", "name": "y", "sector": "J66"},
+    ]
+    msgs = [
+        {
+            "type": "TextMessage",
+            "source": "Risk_Agent",
+            "content": (
+                '{"agent": "Risk", "stance": "caution", '
+                '"reasons": ["513190 折溢价偏高"]}'
+            ),
+        }
+    ]
+    assert rt._collect_risk_blocked_etfs(msgs, pool) == []
+
+
+def test_risk_block_filter_ignores_codes_not_in_pool():
+    """不在候选池里的 6 位数 (例如个股), 不应被误判为 ETF veto。"""
+    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    pool = [{"code": "513190.SH", "name": "x", "sector": "J66"}]
+    msgs = [
+        {
+            "type": "TextMessage",
+            "source": "Risk_Agent",
+            "content": (
+                '{"agent": "Risk", "stance": "block", '
+                '"reasons": ["600519 估值偏高", "000001 大盘风险"]}'
+            ),
+        }
+    ]
+    assert rt._collect_risk_blocked_etfs(msgs, pool) == []
+
+
+if __name__ == "__main__":
+    test_is_valid_etf_code()
+    test_roundtable_with_mocked_stream()
+    test_fallback_when_auditor_json_missing()
+    test_auditor_with_thinking_prose_prelude()
+    test_auditor_with_short_json_general_knowledge()
+    test_coerce_etf_recommendations_drops_non_pool_codes()
+    test_build_etf_kline_context(monkeypatch=None) if False else None
+    test_risk_block_filter_drops_picks_bare_code_format()
+    test_risk_block_filter_accepts_full_code_format()
+    test_risk_block_filter_ignores_non_block_stance()
+    test_risk_block_filter_ignores_codes_not_in_pool()
+    print("\nAll tests passed.")

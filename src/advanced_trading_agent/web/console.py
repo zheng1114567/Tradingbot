@@ -1752,10 +1752,20 @@ def _run_market_hotspot_roundtable(
         MarketHotspotAutogenRoundtable,
     )
 
+    import time as _time
+
+    # P1: 阶段计时 — UI 端 metadata.timings 直接消费
+    _t0_data = _time.monotonic()
+    _t0_roundtable = 0.0
+
     yield {
         "type": "market_hotspot_start",
         "msg": "启动真 AutoGen 4 圆桌: 市场/分析/审计/风控",
     }
+
+    # ── A. Collect data context (top sectors / gainers / etf pool) ──
+    top_sectors, gainers, etf_pool = _collect_market_hotspot_data(trade_date)
+    _t_data_ms = int((_time.monotonic() - _t0_data) * 1000)
 
     # ── A. Collect data context (top sectors / gainers / etf pool) ──
     top_sectors, gainers, etf_pool = _collect_market_hotspot_data(trade_date)
@@ -1786,6 +1796,7 @@ def _run_market_hotspot_roundtable(
     _DONE = object()
     _result_holder: list[Any] = [None]
     _exc_holder: list[BaseException | None] = [None]
+    _t0_roundtable = _time.monotonic()
 
     def _drive():
         restore = _apply_llm_overrides(provider=provider, model=model, api_key=api_key)
@@ -1908,6 +1919,13 @@ def _run_market_hotspot_roundtable(
                 "provider": "fallback",
                 "mode": "market_hotspot_roundtable_fallback",
                 "model": "",
+                "final_decisions_applied": False,
+                "roundtable_status": "failed",
+                "timings": {
+                    "data_ms": _t_data_ms,
+                    "roundtable_ms": int((_time.monotonic() - _t0_roundtable) * 1000),
+                    "total_ms": int((_time.monotonic() - _t0_data) * 1000),
+                },
             },
         }
         return
@@ -1953,22 +1971,40 @@ def _run_market_hotspot_roundtable(
                 "provider": "fallback",
                 "mode": "market_hotspot_roundtable_fallback",
                 "model": "",
+                "final_decisions_applied": False,
+                "roundtable_status": "failed",
+                "timings": {
+                    "data_ms": _t_data_ms,
+                    "roundtable_ms": int((_time.monotonic() - _t0_roundtable) * 1000),
+                    "total_ms": int((_time.monotonic() - _t0_data) * 1000),
+                },
             },
         }
         return
 
     # ── D. Emit etf_recommendation event (the headline output) ──
     etf_payload = [rec.to_dict() for rec in (result.etf_recommendations or [])]
-    yield {
+    _result_status = getattr(result, "status", RoundtableStatus.COMPLETED)
+    _result_error_code = getattr(result, "error_code", "") or ""
+    _result_termination = getattr(result, "termination_reason", "") or ""
+    _etf_recommendation_event = {
         "type": "etf_recommendation",
         "items": etf_payload,
         "disclaimer": result.disclaimer or DISCLAIMER,
         "fallback": False,
         "trade_date": trade_date,
         "warnings": list(result.warnings or []),
+        "roundtable_status": str(_result_status),
+        "risk_veto": _result_error_code == "all_candidates_risk_blocked",
     }
+    yield _etf_recommendation_event
 
     # ── E. Final verdict ──
+    _t_roundtable_ms = int((_time.monotonic() - _t0_roundtable) * 1000)
+    _t_total_ms = int((_time.monotonic() - _t0_data) * 1000)
+    _final_decisions_applied = bool(etf_payload) and not (
+        _result_error_code == "all_candidates_risk_blocked"
+    )
     yield {
         "type": "verdict",
         "text": result.verdict or result.summary or "未生成最终结论",
@@ -1980,6 +2016,17 @@ def _run_market_hotspot_roundtable(
             "autogen_requested": True,
             "etf_count": len(etf_payload),
             "trade_date": trade_date,
+            # 2026-08-04 圆桌复盘: 这些字段之前一直缺, UI 端
+            # metadata.timings / final_decisions_applied 永远显示 "-"/false.
+            "timings": {
+                "data_ms": _t_data_ms,
+                "roundtable_ms": _t_roundtable_ms,
+                "total_ms": _t_total_ms,
+            },
+            "final_decisions_applied": _final_decisions_applied,
+            "roundtable_status": str(_result_status),
+            "termination_reason": _result_termination,
+            "risk_veto": _result_error_code == "all_candidates_risk_blocked",
         },
     }
 

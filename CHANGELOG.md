@@ -5,6 +5,29 @@
 
 ## [Unreleased]
 
+### Fixed
+- **fix(roundtable): Risk Agent block 静默被吞, 推荐与风控不一致**（2026-08-04 22:55 圆桌复盘）
+  - 现象: 圆桌里 Market / Analysis / Risk 三席全部 `stance=block`, 但前端仍展示 2 只 ETF 推荐 — 硬风控被旁路
+  - 根因: `_collect_risk_blocked_etfs` 用 `\d{6}` 抓 6 位数 (e.g. `513190`), 但 `pool_codes` 存的是带后缀的 `513190.SH` 形式 — `code in pool_codes` 永远 False, 过滤层不生效
+  - 修复: 双索引 `pool_codes` (canonical) + `pool_bare_codes` (无后缀), 同时识别 `513190` 和 `513190.SH` 两种写法, 输出统一为 canonical 形式供下游 filter 消费
+  - 回归测试: `tests/test_market_hotspot_autogen.py` 加 4 个 case (裸号 / 带后缀 / 非 block 不命中 / 池外 6 位数不命中)
+  - 守约: 硬风控不可覆盖 (§3.1) — 修复落在过滤层, 不改 prompt, 也不让 LLM 重新评估
+  - 详见 ADR-0012
+
+- **fix(web): verdict metadata.timings / final_decisions_applied 永远空 / false**（2026-08-04 圆桌复盘）
+  - 现象: UI 端"耗时: -" + "最终决策应用: false" 永远显示, 圆桌实际跑了但元数据没回传
+  - 修复: 后端 `_run_market_hotspot_roundtable` 用 `time.monotonic()` 计 `data_ms` / `roundtable_ms` / `total_ms` 写入 `metadata.timings`; `final_decisions_applied` 现在按 `(etf_count > 0) ∧ (¬all_candidates_risk_blocked)` 计算, fallback 路径固定 False
+  - UI: `compactPairs` 直接渲染 timings, `最终决策应用` 字段也跟着真值变化
+
+- **fix(web): verdict 后 "等待下一席位" 不清空**（22:35 旧流半截卡住, 22:55 新流叠加显示）
+  - 现象: 旧流在 verdict 之前中断, `activeSpeaker` 永远停在"等待下一席位", 下一轮圆桌开始时也没强制清场
+  - 修复: verdict 事件触发时, 强制 `activeSpeaker.textContent='圆桌已结束'` 并把所有 `is-typing/is-active` 的 seat 标 done; `setLiveStatus` / `sessionSummary` / `updateRunStep` 也按 risk_veto 走 warn 分支
+
+- **fix(web): Risk 显式 block 时 UI 没明显提示**
+  - 现象: `etf_recommendation.items=[]` + 静默 verdict 文字, 用户不知道"为什么没推荐"
+  - 修复: 事件层加 `risk_veto: True` 标志; verdict 顶部插一条 `⛔ Risk Agent 否决了所有候选 ETF` 红色 banner; `sessionSummary` / `setLiveStatus` / run step 都走 warn 分支
+  - CSS: 新增 `.verdict-banner.risk-veto` 样式 (复用 `--red-soft` 变量)
+
 ### Added
 - **fix(web): gate ready 状态区分「今日 vs 交易日」+ 数据量单位「天」**（用户反馈 P0: 时间不符 / 数据量不符）
   - 后端 `data/health` 在周末/节假日会 fallback 到最近交易日，但前端之前只显示 fallback 后的交易日，用户看不出"为啥是 7-31 不是 8-2"

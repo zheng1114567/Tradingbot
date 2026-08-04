@@ -1431,21 +1431,50 @@
         setPhase('discussion', 'done');
         setPhase('risk', 'done');
         setPhase('verdict', 'done');
+        /* 2026-08-04 圆桌复盘: 收到 verdict 立即把"等待下一席位"置为完成,
+         * 否则 22:35 这种半截被中断的流会把 UI 永远卡在 waiting。 */
+        {
+          const speaker = $('activeSpeaker');
+          if (speaker) speaker.textContent = '圆桌已结束';
+          document.querySelectorAll('.speaker-seat.is-typing, .speaker-seat.is-active')
+            .forEach((s) => {
+              s.classList.remove('is-typing', 'is-active');
+              s.classList.add('is-done');
+              const state = s.querySelector('.seat-state');
+              if (state) state.textContent = '完成';
+            });
+        }
         /* P0-2: 用 verdict text + metadata 估算 token 消耗, 仅前端参考 */
         const inTok = Number((ev.metadata && ev.metadata.input_tokens) || 0) || Math.max(1, Math.round((ev.text || '').length * 1.6));
         const outTok = Number((ev.metadata && ev.metadata.output_tokens) || 0) || Math.max(1, Math.round((ev.text || '').length * 1.0));
         const model = (ev.metadata && ev.metadata.model) || (llmModel && llmModel.value) || 'deepseek-chat';
         const costSummary = costCalculator.summary(model, inTok, outTok);
         costCalculator.recordRun(model, inTok, outTok);
+        const _verdictMd = (ev.metadata && ev.metadata.risk_veto)
+          ? `<div class="verdict-banner risk-veto">⛔ Risk Agent 否决了所有候选 ETF；本次不输出买入建议。</div>` + renderMd(ev.text)
+          : renderMd(ev.text);
         const verdictFooter = `<div class="verdict-footer">
           <span class="footer-disclaimer">⚠ 本结论仅为研究输出，不构成交易建议；系统不下单、不接券商接口。</span>
           <span class="footer-cost">${esc(costSummary)}</span>
         </div>`;
-        $('rtVerdict').innerHTML = `${renderMetadata(ev.metadata || {})}<div class="verdict-card">${renderMd(ev.text)}</div>${verdictFooter}`;
-        $('sessionSummary').textContent = '圆桌完成，已生成最终裁定。';
-        updateRunStep('audit', 'done', '最终裁定完成', '结论和行动建议已生成');
-        setLiveStatus('圆桌完成', '最终裁定已生成；数据源、新闻、因子和风控状态已记录。', 'done');
-        appendSystemTurn('主持人裁定', '所有可用席位发言已归档，最终裁定已生成。', 'verdict', 'ok');
+        $('rtVerdict').innerHTML = `${renderMetadata(ev.metadata || {})}<div class="verdict-card">${_verdictMd}</div>${verdictFooter}`;
+        if (ev.metadata && ev.metadata.risk_veto) {
+          $('sessionSummary').textContent = 'Risk Agent 否决了所有候选；本次不输出 ETF 推荐。';
+          setLiveStatus('Risk 否决', 'Risk Agent 对所有候选 ETF 显式 block；裁定被风控覆盖。', 'warn');
+        } else {
+          $('sessionSummary').textContent = '圆桌完成，已生成最终裁定。';
+          setLiveStatus('圆桌完成', '最终裁定已生成；数据源、新闻、因子和风控状态已记录。', 'done');
+        }
+        updateRunStep('audit', (ev.metadata && ev.metadata.risk_veto) ? 'warn' : 'done',
+          (ev.metadata && ev.metadata.risk_veto) ? 'Risk 否决' : '最终裁定完成',
+          (ev.metadata && ev.metadata.risk_veto) ? 'Risk 显式 block 所有候选 ETF' : '结论和行动建议已生成');
+        appendSystemTurn(
+          '主持人裁定',
+          (ev.metadata && ev.metadata.risk_veto)
+            ? 'Risk Agent 对所有候选 ETF 显式 block；本次裁定不输出买入建议。'
+            : '所有可用席位发言已归档，最终裁定已生成。',
+          'verdict',
+          (ev.metadata && ev.metadata.risk_veto) ? 'warn' : 'ok');
         /* v3.1: 圆桌完成, 主页"最近会话"小卡要刷新 (新写入的对话进列表) */
         if (typeof loadMemoryRecents === 'function') loadMemoryRecents();
         break;
@@ -1461,14 +1490,18 @@
         renderEtfRecommendation(ev);
         const etfCount = (ev.items || []).length;
         const fallbackNote = ev.fallback ? ' (走兜底)' : '';
+        const _riskVetoEarly = !!ev.risk_veto;
         if (etfCount > 0) {
           updateRunStep('audit', 'done', `ETF 推荐 ${etfCount} 只${fallbackNote}`, `基于真 AutoGen 圆桌裁决`);
           setLiveStatus('ETF 推荐已生成', `${etfCount} 只 ETF 进入推荐池${fallbackNote}; 含免责声明。`, 'done');
           appendSystemTurn('ETF 推荐', `${etfCount} 只 ETF 进入推荐${fallbackNote}。${ev.disclaimer || ''}`, 'verdict', 'ok');
         } else {
-          updateRunStep('audit', 'warn', 'ETF 推荐为空', '圆桌未输出有效推荐');
-          setLiveStatus('ETF 推荐为空', '圆桌未输出有效推荐, 请检查数据源。', 'warn');
-          appendSystemTurn('ETF 推荐', `本次未生成 ETF 推荐; ${ev.disclaimer || ''}`, 'verdict', 'warn');
+          const _emptyReason = _riskVetoEarly
+            ? 'Risk Agent 对所有候选 ETF 显式 block；不输出 ETF 推荐。'
+            : '圆桌未输出有效推荐';
+          updateRunStep('audit', 'warn', 'ETF 推荐为空', _emptyReason);
+          setLiveStatus('ETF 推荐为空', _emptyReason, 'warn');
+          appendSystemTurn('ETF 推荐', `${_emptyReason}; ${ev.disclaimer || ''}`, 'verdict', 'warn');
         }
         break;
       case 'error':

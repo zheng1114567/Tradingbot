@@ -412,8 +412,10 @@ def _build_etf_kline_context(
         return "(无K线数据)"
     try:
         start = (
-            datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=60)
-        ).date().isoformat()
+            (datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=60))
+            .date()
+            .isoformat()
+        )
     except ValueError:
         return "(无K线数据)"
     lines: list[str] = []
@@ -989,13 +991,22 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         and returns a sorted list of unique codes so the order is stable
         for tests.
         """
+        # pool entries use ``513190.SH`` / ``159851.SZ`` form, but Risk
+        # Agent's free-form text typically references the bare 6-digit
+        # ticker (``513190``).  Build a two-way index so the membership
+        # check tolerates both representations.
         pool_codes: set[str] = set()
+        pool_bare_codes: set[str] = set()
         for item in etf_pool or []:
             if not isinstance(item, dict):
                 continue
-            code = str(item.get("code", "") or "").strip()
-            if code:
-                pool_codes.add(code)
+            code = str(item.get("code", "") or "").strip().upper()
+            if not code:
+                continue
+            pool_codes.add(code)
+            bare = code.split(".", 1)[0]
+            if bare and len(bare) == 6 and bare.isdigit():
+                pool_bare_codes.add(bare)
         if not pool_codes:
             return []
 
@@ -1011,8 +1022,20 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             if stance != "block":
                 continue
             for code in re.findall(r"\d{6}", content):
-                if code in pool_codes:
-                    blocked.add(code)
+                if code in pool_bare_codes:
+                    # Always store the canonical (with-suffix) form so the
+                    # downstream filter (``rec.code not in risk_blocked_codes``)
+                    # matches consistently with the rest of the pipeline.
+                    for cand in pool_codes:
+                        if cand.split(".", 1)[0] == code:
+                            blocked.add(cand)
+            # Also catch full-form codes (e.g. Risk Agent quotes
+            # ``513190.SH`` verbatim) — keeps the filter honest if the
+            # LLM starts using the canonical form.
+            for code in re.findall(r"\d{6}\.(?:SH|SZ)", content, flags=re.IGNORECASE):
+                code_upper = code.upper()
+                if code_upper in pool_codes:
+                    blocked.add(code_upper)
         return sorted(blocked)
 
     def _build_verdict_text(

@@ -1572,6 +1572,21 @@ a { color: inherit; text-decoration: none; }
 }
 .rt-verdict .verdict-card.is-warn { border-left-color: var(--amber); }
 .rt-verdict .verdict-card.is-err, .rt-verdict .verdict-card.is-veto { border-left-color: var(--red); }
+
+/* 2026-08-04 圆桌复盘: Risk 显式 block 时, 顶部加一条红色横幅
+ * 让"为什么没推荐"这件事在 UI 上一眼能看到。 */
+.rt-verdict .verdict-banner {
+  display: flex; align-items: center; gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: 13px; font-weight: 600;
+}
+.rt-verdict .verdict-banner.risk-veto {
+  background: var(--red-soft, rgba(220, 38, 38, 0.08));
+  color: var(--red, #b91c1c);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+}
 .verdict-head {
   display: flex; align-items: center; justify-content: space-between;
   margin-bottom: 10px;

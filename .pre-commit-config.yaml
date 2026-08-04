@@ -7,8 +7,9 @@
 
 repos:
   # ── ruff: Python lint + format（仓库主语言） ──
+  # 版本与本地 venv / CI 对齐 (2026-08-04 修复: 原 pin v0.6.9 与 0.15.x 判法漂移)
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.6.9
+    rev: v0.15.21
     hooks:
       - id: ruff
         name: ruff check

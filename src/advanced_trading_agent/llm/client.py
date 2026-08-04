@@ -517,6 +517,12 @@ class LLMClient:
             )
 
         response = self.client.chat.completions.create(**kwargs)
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            self._record_usage(
+                input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                output_tokens=getattr(usage, "completion_tokens", 0) or 0,
+            )
         content = response.choices[0].message.content or ""
 
         if response_format is not None:
@@ -580,6 +586,12 @@ class LLMClient:
             params["system"] = system_msg
 
         response = self.client.messages.create(**params)
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            self._record_usage(
+                input_tokens=getattr(usage, "input_tokens", 0) or 0,
+                output_tokens=getattr(usage, "output_tokens", 0) or 0,
+            )
         content = response.content[0].text if response.content else ""
 
         if response_format is not None:
@@ -600,6 +612,25 @@ class LLMClient:
             return response_format.model_validate(parsed)
         except Exception as e:
             raise ValueError(f"Failed to parse structured output: {e}") from e
+
+    def _record_usage(self, *, input_tokens: int, output_tokens: int) -> None:
+        """Record token usage to Prometheus metrics + cost tracker.
+
+        Telemetry must never break a call — swallow any failure.
+        """
+        try:
+            from ..web.metrics import METRICS
+            from .cost_tracker import COST_TRACKER
+
+            METRICS.inc_llm_tokens(self.provider, input_tokens, output_tokens)
+            COST_TRACKER.record(
+                agent=self.provider,
+                input_tokens=int(input_tokens),
+                output_tokens=int(output_tokens),
+                model=self.model,
+            )
+        except Exception:  # pragma: no cover - telemetry is best-effort
+            pass
 
     def chat(
         self,

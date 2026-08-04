@@ -3369,11 +3369,16 @@ def serve(host="127.0.0.1", port=8766, open_browser=False):
     import uvicorn
     import webbrowser
 
+    from ..core._common import setup_logging
+
+    setup_logging()  # 生产文件日志: results_dir/runtime.log (幂等)
     url = f"http://{host}:{port}"
     print(f"钱盾·圆桌 running at {url}")
     if open_browser:
         webbrowser.open(url)
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    # log_config=None: 让 setup_logging 的 root handler 生效, 避免 uvicorn
+    # 默认 dictConfig 覆盖应用层日志配置
+    uvicorn.run(app, host=host, port=port, log_level="warning", log_config=None)
 
 
 def main():

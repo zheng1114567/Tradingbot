@@ -71,6 +71,8 @@ class MetricsRegistry:
         self._duration_count: dict[str, int] = {}
         # llm_calls_total{provider, status}
         self._llm_calls: dict[tuple[str, str], int] = {}
+        # llm_tokens_total{provider, type} (type: input|output)
+        self._llm_tokens: dict[tuple[str, str], int] = {}
         # risk_veto_total{layer, type}
         self._risk_veto: dict[tuple[str, str], int] = {}
         # rate_limit_drops_total{endpoint}
@@ -108,6 +110,17 @@ class MetricsRegistry:
         key = (str(provider), str(status))
         with self._lock:
             self._llm_calls[key] = self._llm_calls.get(key, 0) + 1
+
+    def inc_llm_tokens(
+        self, provider: str, input_tokens: int, output_tokens: int
+    ) -> None:
+        """Record token usage for one LLM call."""
+        provider = str(provider)
+        with self._lock:
+            for ttype, count in (("input", input_tokens), ("output", output_tokens)):
+                if count > 0:
+                    key = (provider, ttype)
+                    self._llm_tokens[key] = self._llm_tokens.get(key, 0) + int(count)
 
     def inc_risk_veto(self, layer: str, vtype: str) -> None:
         """Record one risk veto. ``layer`` is ``hard``/``soft``; ``vtype`` is
@@ -181,6 +194,16 @@ class MetricsRegistry:
                 )
             lines.append("")
 
+            # llm_tokens_total
+            lines.append("# HELP llm_tokens_total Total LLM tokens consumed.")
+            lines.append("# TYPE llm_tokens_total counter")
+            for (provider, ttype), value in sorted(self._llm_tokens.items()):
+                lines.append(
+                    f'llm_tokens_total{{provider="{_escape_label(provider)}",'
+                    f'type="{_escape_label(ttype)}"}} {value}'
+                )
+            lines.append("")
+
             # risk_veto_total
             lines.append("# HELP risk_veto_total Total risk veto decisions.")
             lines.append("# TYPE risk_veto_total counter")
@@ -223,6 +246,7 @@ class MetricsRegistry:
                     ("path",): v for v in self._duration_count.values()
                 },
                 "llm_calls_total": {k: v for k, v in self._llm_calls.items()},
+                "llm_tokens_total": {k: v for k, v in self._llm_tokens.items()},
                 "risk_veto_total": {k: v for k, v in self._risk_veto.items()},
                 "rate_limit_drops_total": {
                     k: v for k, v in self._rate_limit_drops.items()
@@ -237,6 +261,7 @@ class MetricsRegistry:
             self._duration_sum.clear()
             self._duration_count.clear()
             self._llm_calls.clear()
+            self._llm_tokens.clear()
             self._risk_veto.clear()
             self._rate_limit_drops.clear()
 

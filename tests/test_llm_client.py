@@ -166,3 +166,45 @@ class TestLLMClient:
         assert result.reasoning == "fallback"
         assert "response_format" not in captured
         assert "valid JSON only" in captured["messages"][-1]["content"]
+
+
+def test_openai_usage_recorded_to_cost_tracker():
+    class Message:
+        content = "ok"
+
+    class Choice:
+        message = Message()
+
+    class Usage:
+        prompt_tokens = 100
+        completion_tokens = 20
+
+    class Response:
+        choices = [Choice()]
+        usage = Usage()
+
+    class Completions:
+        def create(self, **kwargs):
+            return Response()
+
+    class Chat:
+        completions = Completions()
+
+    class FakeClient:
+        chat = Chat()
+
+    from advanced_trading_agent.llm.cost_tracker import COST_TRACKER
+
+    before = COST_TRACKER.total_tokens
+    client = create_llm(provider="openai")
+    client._client = FakeClient()
+    result = client._call_openai(
+        {
+            "model": "fake",
+            "messages": [{"role": "user", "content": "x"}],
+            "temperature": 0.1,
+            "max_tokens": 100,
+        }
+    )
+    assert result == "ok"
+    assert COST_TRACKER.total_tokens - before == 120  # 100 in + 20 out

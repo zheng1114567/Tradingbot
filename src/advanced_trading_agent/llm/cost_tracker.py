@@ -56,10 +56,18 @@ class CostTracker:
         self.warning_threshold = 5.0  # ¥5 警告
 
     def record(
-        self, agent: str, input_tokens: int, output_tokens: int, duration_sec: float = 0
+        self,
+        agent: str,
+        input_tokens: int,
+        output_tokens: int,
+        duration_sec: float = 0,
+        *,
+        model: str | None = None,
     ) -> CostRecord:
-        """记录一次 LLM 调用"""
-        prices = self.PRICES.get(self.model, {"input_per_m": 1.0, "output_per_m": 2.0})
+        """记录一次 LLM 调用 (model 缺省用 self.model 定价)."""
+        prices = self.PRICES.get(
+            model or self.model, {"input_per_m": 1.0, "output_per_m": 2.0}
+        )
         cost = (
             input_tokens / 1_000_000 * prices["input_per_m"]
             + output_tokens / 1_000_000 * prices["output_per_m"]
@@ -67,7 +75,7 @@ class CostTracker:
 
         record = CostRecord(
             agent=agent,
-            model=self.model,
+            model=model or self.model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             duration_sec=duration_sec,
@@ -110,3 +118,7 @@ class CostTracker:
                 f"= ¥{r.cost_cny:.6f} ({r.duration_sec:.1f}s)"
             )
         return "\n".join(lines)
+
+
+# 进程级单例 — 各调用点共享, 累计整个进程的 token/成本
+COST_TRACKER = CostTracker()

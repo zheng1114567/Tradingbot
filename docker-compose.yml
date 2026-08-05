@@ -4,10 +4,18 @@ services:
     image: qiandun/console:0.2.0
     container_name: qiandun-console
     ports:
-      - "8766:8766"
+      # 默认只暴露到本机 loopback (QD-SEC-002 缓释前提). 需要远程访问时:
+      #   1) 改回 "8766:8766"
+      #   2) 前置反向代理做 TLS + 访问控制
+      #   3) 注入 ATA_ALLOWED_HOSTS / ATA_TRUSTED_PROXIES
+      - "127.0.0.1:8766:8766"
     environment:
       # v7: ATA_WEB_AUTH_TOKEN 已删除 (开源项目无 token 鉴权;
       # 反向代理做访问控制). 不要在这里加回 token 变量.
+      # Host / 代理白名单 (TrustedHostMiddleware / XFF 信任): 默认 loopback,
+      # 生产经反向代理时注入真实域名与代理 IP.
+      - ATA_ALLOWED_HOSTS=${ATA_ALLOWED_HOSTS:-}
+      - ATA_TRUSTED_PROXIES=${ATA_TRUSTED_PROXIES:-}
       # LLM 路由
       - ATA_LLM_PROVIDER=${ATA_LLM_PROVIDER:-qwen}
       - ATA_LLM_MODEL=${ATA_LLM_MODEL:-qwen-flash}

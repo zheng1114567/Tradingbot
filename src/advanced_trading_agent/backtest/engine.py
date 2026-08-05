@@ -26,6 +26,25 @@ from ..config import config
 logger = logging.getLogger(__name__)
 
 
+def _num(value: Any, default: float = 0.0) -> float:
+    """Coerce a numeric value to float, treating None/NaN as *default*."""
+    if value is None:
+        return default
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return default
+    return default if pd.isna(result) else result
+
+
+def _price(row: Any, key: str, fallback: Any) -> Any:
+    """``row.get(key)`` but falls back when the value is NaN/None."""
+    value = row.get(key)
+    if value is None or pd.isna(value):
+        return fallback
+    return value
+
+
 # ============================================================
 # 输出结构
 # ============================================================
@@ -133,10 +152,10 @@ class BacktestEngine:
                 return False, "跌停不可卖"
             if row.get("is_limit_down", False) and direction == "buy":
                 return False, "跌停不可买"
-        if row.get("volume", 0) == 0:
+        if _num(row.get("volume", 0)) == 0:
             return False, "无成交量"
         min_amount = self.etf_min_amount if is_etf else 10_000_000
-        if row.get("amount", 0) < min_amount:
+        if _num(row.get("amount", 0)) < min_amount:
             return False, "成交额过低" if not is_etf else "ETF成交额过低"
         return True, ""
 
@@ -247,7 +266,7 @@ class BacktestEngine:
                 code=code,
                 decision=decision,
                 alpha_source=alpha_source,
-                entry_price=entry_row.get("open", entry_row.get("close")),
+                entry_price=_price(entry_row, "open", entry_row.get("close")),
                 returns=returns,
                 excess_returns=excess_returns,
                 tradable=False,
@@ -256,7 +275,22 @@ class BacktestEngine:
             )
 
         # T+1: 最早次日卖出
-        entry_price = entry_row.get("open", entry_row["close"])
+        entry_price = _price(entry_row, "open", entry_row["close"])
+        if pd.isna(entry_price) or entry_price <= 0:
+            returns, excess_returns = self._empty_returns()
+            return BacktestResult(
+                run_date=date.today(),
+                target_date=entry_date,
+                code=code,
+                decision=decision,
+                alpha_source=alpha_source,
+                entry_price=None,
+                returns=returns,
+                excess_returns=excess_returns,
+                tradable=False,
+                invalid_reason="无有效开盘价/收盘价",
+                benchmark=self.benchmark,
+            )
         exit_price = entry_price
         cost_buy = self.calc_trade_cost(is_buy=True)
 
@@ -277,7 +311,7 @@ class BacktestEngine:
                 continue
 
             exit_row = price_df.loc[exit_idx]
-            exit_price = exit_row.get("open", exit_row["close"])
+            exit_price = _price(exit_row, "open", exit_row["close"])
 
             # 检查卖出是否可成交
             sell_tradable, _ = self.is_tradable(exit_row, "sell", is_etf=is_etf)
@@ -289,7 +323,7 @@ class BacktestEngine:
                         break
                     next_row = price_df.loc[exit_idx + lookahead]
                     if self.is_tradable(next_row, "sell", is_etf=is_etf)[0]:
-                        exit_price = next_row.get("open", next_row["close"])
+                        exit_price = _price(next_row, "open", next_row["close"])
                         exit_idx = exit_idx + lookahead
                         found_exit = True
                         break

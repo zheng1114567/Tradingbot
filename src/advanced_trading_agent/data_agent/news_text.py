@@ -7,6 +7,7 @@ DataAgent still uses the same helpers as a standalone fallback.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from html import unescape
 from typing import Any, Callable
 
@@ -247,7 +248,15 @@ def _validate_public_http_url(url: str) -> str:
     return url
 
 
+@lru_cache(maxsize=256)
 def fetch_news_full_text(url: str) -> str:
+    """Fetch and extract article full text for *url*.
+
+    ``lru_cache`` dedupes by URL across a process: A-share sector-level news is
+    frequently shared across tickers, so the same article URL would otherwise be
+    re-fetched for every candidate in a scan. Failures raise and are *not*
+    cached, so a transient error is retried on the next reference.
+    """
     _validate_public_http_url(url)
     response = requests.get(
         url,

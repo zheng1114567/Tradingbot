@@ -508,7 +508,8 @@ class MarketScanner:
                 scorer[ticker]["score"] = max(0, scorer[ticker]["score"] - penalty)
                 scorer[ticker]["reasons"].append(f"短线信号偏弱 {composite:.0f}/100")
 
-        self._last_scan_context["short_term_signals"] = ctx_signals
+        # 只写当前 scan 的 ctx (scan() 末尾会把它赋给 _last_scan_context);
+        # 直接写 self._last_scan_context 会把信号塞进上一次的 dict, 并发时互相覆盖。
         ctx["short_term_signals"] = ctx_signals
         logger.debug("Short-term signal scan: scored %d tickers from cache", scored)
 

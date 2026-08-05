@@ -3374,6 +3374,9 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
         )
     trade_date = payload.get("trade_date")
     conversation_id = payload.get("conversation_id")
+    if trade_date is not None and str(trade_date).strip() != "":
+        if _normalize_iso_trade_date(trade_date) is None:
+            return _invalid_trade_date_response()
     if payload.get("api_key"):
         return JSONResponse(
             content={
@@ -3462,6 +3465,9 @@ async def api_roundtable_preview(
             },
             status_code=400,
         )
+    if trade_date is not None and str(trade_date).strip() != "":
+        if _normalize_iso_trade_date(trade_date) is None:
+            return _invalid_trade_date_response()
     return JSONResponse(content=preview_roundtable(q, trade_date=trade_date))
 
 
@@ -4522,6 +4528,21 @@ def serve(host="127.0.0.1", port=8766, open_browser=False):
     setup_logging()  # 生产文件日志: results_dir/runtime.log (幂等)
     url = f"http://{host}:{port}"
     print(f"钱盾·圆桌 running at {url}")
+    # 非 loopback 绑定且未显式配置 Host 白名单 → 拒绝远程 Host 伪造的唯一防线
+    # 只剩 TrustedHost 的默认 loopback 白名单, 直接暴露公网即可被直连绕过。
+    is_loopback = host in {"127.0.0.1", "localhost", "::1"}
+    if not is_loopback and _ALLOWED_HOSTS == (
+        "127.0.0.1",
+        "::1",
+        "localhost",
+        "testclient",
+        "testserver",
+    ):
+        print(
+            "WARNING: 绑定到非 loopback 地址且未设置 ATA_ALLOWED_HOSTS。"
+            "本应用无内置鉴权; 生产必须由反向代理做 TLS + 访问控制, "
+            "并设置 ATA_ALLOWED_HOSTS / ATA_TRUSTED_PROXIES 限制可访问来源。"
+        )
     if open_browser:
         webbrowser.open(url)
     # log_config=None: 让 setup_logging 的 root handler 生效, 避免 uvicorn

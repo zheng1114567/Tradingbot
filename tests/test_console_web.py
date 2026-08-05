@@ -1251,6 +1251,53 @@ def test_data_audit_rejects_invalid_trade_date_before_scan(monkeypatch):
         console._RATE_LIMITER.reset()
 
 
+def test_roundtable_run_rejects_invalid_trade_date_before_costly_work(monkeypatch):
+    """Invalid run dates must fail before the roundtable worker starts."""
+
+    run_calls = []
+
+    def fail_run_roundtable(q, **kwargs):
+        run_calls.append(kwargs.get("trade_date"))
+        raise AssertionError("roundtable should not run for invalid trade_date")
+
+    monkeypatch.setattr(console, "run_roundtable", fail_run_roundtable)
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        for trade_date in ("not-a-date", "2026-99-99", "x" * 5000):
+            response = client.post(
+                "/api/v1/roundtable/run",
+                json={
+                    "q": "分析市场热点",
+                    "trade_date": trade_date,
+                    "live_confirmed": True,
+                },
+            )
+            assert response.status_code == 400
+            error = response.json()["error"]
+            assert error["details"]["error"] == "invalid_trade_date"
+        assert run_calls == []
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_roundtable_preview_rejects_invalid_trade_date():
+    """Invalid preview dates must fail with 400 instead of flowing to intent."""
+
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        response = client.get(
+            "/api/v1/roundtable/preview",
+            params={"q": "分析市场热点", "trade_date": "2026-99-99"},
+        )
+        assert response.status_code == 400
+        error = response.json()["error"]
+        assert error["details"]["error"] == "invalid_trade_date"
+    finally:
+        console._RATE_LIMITER.reset()
+
+
 def test_ticker_roundtable_stream_keeps_only_agents_with_speech(monkeypatch):
     # 覆盖: 项目只 ETF/板块/热点（_classify_roundtable_intent 会把 6 位
     # 股票代码改成 open + 拒绝）。个股路径仍存在, 单独 mock classify

@@ -1,11 +1,18 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 
 from advanced_trading_agent.agents.memory_agent import MemoryStore
-from advanced_trading_agent.agents.schemas import DecisionType, RiskVerdict, SystemDecision
+from advanced_trading_agent.agents.schemas import (
+    DecisionType,
+    RiskVerdict,
+    SystemDecision,
+)
 from advanced_trading_agent.data_agent.data_agent import DataAgentArtifact, DataAgentRun
-from advanced_trading_agent.pipeline import run_full_analysis, workflow_payload_from_data_run
+from advanced_trading_agent.pipeline import (
+    run_full_analysis,
+    workflow_payload_from_data_run,
+)
 
 
 def _fake_run(
@@ -51,7 +58,11 @@ def _fake_run(
         manifest_path="out/manifest.json",
         response_path="out/response.json",
         final_data=final_data,
-        collection_summary={"categories_with_data": 5, "categories_failed": 0, "categories_empty": 1},
+        collection_summary={
+            "categories_with_data": 5,
+            "categories_failed": 0,
+            "categories_empty": 1,
+        },
         audit_trail=[{"stage": "data", "message": "ok"}],
     )
 
@@ -70,14 +81,24 @@ class FakeTradingSystem:
     def __init__(self):
         self.calls = []
 
-    def analyze(self, ticker, trade_date, *, tier1_data=None, tier2_data=None, skip_backtest=False):
-        self.calls.append({
-            "ticker": ticker,
-            "trade_date": trade_date,
-            "tier1_data": tier1_data,
-            "tier2_data": tier2_data,
-            "skip_backtest": skip_backtest,
-        })
+    def analyze(
+        self,
+        ticker,
+        trade_date,
+        *,
+        tier1_data=None,
+        tier2_data=None,
+        skip_backtest=False,
+    ):
+        self.calls.append(
+            {
+                "ticker": ticker,
+                "trade_date": trade_date,
+                "tier1_data": tier1_data,
+                "tier2_data": tier2_data,
+                "skip_backtest": skip_backtest,
+            }
+        )
         return {
             "execution_allowed": False,
             "round2_state": {"final_pressure": "downgrade"},
@@ -116,7 +137,9 @@ def test_run_full_analysis_rules_mode_is_fast_and_writes_report(tmp_path):
     assert len(trading_system.calls) == 0
     assert payload["analysis_mode"] == "rules"
     assert payload["stage"] == "full_analysis"
-    assert payload["analysis"]["final_report_path"].endswith("report_2026-07-10_rules.md")
+    assert payload["analysis"]["final_report_path"].endswith(
+        "report_2026-07-10_rules.md"
+    )
     assert payload["data_agent"]["collection_summary"]["categories_failed"] == 0
     assert data_agent.calls[0].start_date == "20260701"
     assert payload["data"]["cleaned_counts"]["daily"] == 2
@@ -155,7 +178,11 @@ def test_run_full_analysis_rules_mode_can_store_memory(tmp_path):
     payload = result.to_dict()
     assert result.final_state["audit_trace"]["memory_status"]["stored"] is True
     assert payload["analysis"]["rules_diagnostics"]["memory_status"]["stored"] is True
-    audit_payload = json.loads((tmp_path / "000001_SZ" / "audit_2026-07-10_rules.json").read_text(encoding="utf-8"))
+    audit_payload = json.loads(
+        (tmp_path / "000001_SZ" / "audit_2026-07-10_rules.json").read_text(
+            encoding="utf-8"
+        )
+    )
     assert audit_payload["rules_diagnostics"]["memory_status"]["stored"] is True
     entries = store.load_entries()
     assert len(entries) == 1
@@ -163,15 +190,19 @@ def test_run_full_analysis_rules_mode_can_store_memory(tmp_path):
 
 
 def test_run_full_analysis_rules_mode_downgrades_on_weak_backtest(tmp_path):
-    data_agent = FakeDataAgent(_fake_run(
-        event_direction="利好",
-        factor_score=7,
-        backtest_samples=[{
-            "sample_size": 12,
-            "win_rate": 0.35,
-            "avg_excess_return": -0.02,
-        }],
-    ))
+    data_agent = FakeDataAgent(
+        _fake_run(
+            event_direction="利好",
+            factor_score=7,
+            backtest_samples=[
+                {
+                    "sample_size": 12,
+                    "win_rate": 0.35,
+                    "avg_excess_return": -0.02,
+                }
+            ],
+        )
+    )
 
     result = run_full_analysis(
         "000001.SZ",
@@ -192,8 +223,12 @@ def test_run_full_analysis_rules_mode_downgrades_on_weak_backtest(tmp_path):
     assert any(item["agent"] == "Risk" for item in roundtable["agent_outputs"])
     assert roundtable["final_pressure"] == "downgrade"
     assert roundtable["risk_focus"]
-    market_output = next(item for item in roundtable["agent_outputs"] if item["agent"] == "Market")
-    event_output = next(item for item in roundtable["agent_outputs"] if item["agent"] == "Event")
+    market_output = next(
+        item for item in roundtable["agent_outputs"] if item["agent"] == "Market"
+    )
+    event_output = next(
+        item for item in roundtable["agent_outputs"] if item["agent"] == "Event"
+    )
     assert "资金确认" in market_output["reasoning"]
     assert event_output["pressure"] == "upgrade"
     assert "利好/中性偏多 1 条" in event_output["reasoning"]
@@ -235,7 +270,15 @@ def test_run_full_analysis_rules_roundtable_includes_a_share_specialists(tmp_pat
     roundtable = result.to_dict()["analysis"]["round2_state"]["rules_roundtable"]
     agents = {item["agent"] for item in roundtable["agent_outputs"]}
 
-    assert {"Market", "Event", "Analysis", "Backtest", "Risk", "HotMoney", "Policy"}.issubset(agents)
+    assert {
+        "Market",
+        "Event",
+        "Analysis",
+        "Backtest",
+        "Risk",
+        "HotMoney",
+        "Policy",
+    }.issubset(agents)
     assert "Unlock" not in agents
     assert roundtable["dialogue_records"]
 
@@ -279,7 +322,6 @@ def test_run_full_analysis_rules_mode_downgrades_on_memory_underperformance(tmp_
     diagnostics = payload["analysis"]["rules_diagnostics"]
     assert diagnostics["memory_summary"]["gate"] == "downgrade"
     assert diagnostics["memory_summary"]["resolved_count"] == 3
-
 
 
 def test_run_full_analysis_memory_summary_is_point_in_time(tmp_path):
@@ -334,7 +376,13 @@ def test_run_full_analysis_memory_summary_ignores_unknown_resolution_date(tmp_pa
     )
     store.store_decision("000001.SZ", "2026-07-01", decision)
     store.resolve_pending(
-        outcomes={"000001.SZ": {"horizon_days": 5, "absolute_return": -0.10, "excess_return": -0.10}},
+        outcomes={
+            "000001.SZ": {
+                "horizon_days": 5,
+                "absolute_return": -0.10,
+                "excess_return": -0.10,
+            }
+        },
         as_of="2026-07-10",
     )
     entries = store.load_entries()
@@ -354,9 +402,16 @@ def test_run_full_analysis_memory_summary_ignores_unknown_resolution_date(tmp_pa
     assert diagnostics["memory_summary"]["status"] == "empty"
     assert diagnostics["memory_summary"].get("ignored_unknown_as_of_count") == 1
 
+
 def test_run_full_analysis_resolves_pending_memory_from_price_window(tmp_path):
     price_data = [
-        {"trade_date": f"2026-07-{day:02d}", "open": 10 + day / 10, "close": 10 + day / 10, "volume": 1000000, "amount": 20000000}
+        {
+            "trade_date": f"2026-07-{day:02d}",
+            "open": 10 + day / 10,
+            "close": 10 + day / 10,
+            "volume": 1000000,
+            "amount": 20000000,
+        }
         for day in range(1, 11)
     ]
     data_agent = FakeDataAgent(_fake_run(price_data=price_data))
@@ -390,7 +445,13 @@ def test_run_full_analysis_resolves_pending_memory_from_price_window(tmp_path):
 
 def test_run_full_analysis_memory_resolution_respects_trade_date_as_of(tmp_path):
     price_data = [
-        {"trade_date": f"2026-07-{day:02d}", "open": 10 + day / 10, "close": 10 + day / 10, "volume": 1000000, "amount": 20000000}
+        {
+            "trade_date": f"2026-07-{day:02d}",
+            "open": 10 + day / 10,
+            "close": 10 + day / 10,
+            "volume": 1000000,
+            "amount": 20000000,
+        }
         for day in range(10, 21)
     ]
     data_agent = FakeDataAgent(_fake_run(price_data=price_data))
@@ -418,6 +479,7 @@ def test_run_full_analysis_memory_resolution_respects_trade_date_as_of(tmp_path)
     assert diagnostics["memory_resolution"]["resolved_count"] == 0
     assert store.load_entries()[0]["pending"] is True
 
+
 def test_run_full_analysis_workflow_mode_reuses_dataagent_payload():
     data_agent = FakeDataAgent()
     trading_system = FakeTradingSystem()
@@ -444,8 +506,6 @@ def test_run_full_analysis_workflow_mode_reuses_dataagent_payload():
     assert payload["analysis"]["final_report_path"] == "out/report.md"
 
 
-
-
 def test_main_full_data_analysis_defaults_to_compact(monkeypatch):
     import json
     import advanced_trading_agent.main as main_mod
@@ -461,7 +521,11 @@ def test_main_full_data_analysis_defaults_to_compact(monkeypatch):
                     "run_id": "run-main",
                     "response_path": "out/response.json",
                     "manifest_path": "out/manifest.json",
-                    "collection_summary": {"categories_with_data": 5, "categories_failed": 0, "categories_empty": 0},
+                    "collection_summary": {
+                        "categories_with_data": 5,
+                        "categories_failed": 0,
+                        "categories_empty": 0,
+                    },
                     "errors": [],
                 },
                 "analysis": {
@@ -477,12 +541,41 @@ def test_main_full_data_analysis_defaults_to_compact(monkeypatch):
     def fake_run_full_analysis(**kwargs):
         return Run()
 
-    monkeypatch.setattr("advanced_trading_agent.pipeline.run_full_analysis", fake_run_full_analysis)
+    monkeypatch.setattr(
+        "advanced_trading_agent.pipeline.run_full_analysis", fake_run_full_analysis
+    )
 
-    compact = json.loads(main_mod.run_full_data_analysis("000001.SZ", trade_date="2026-07-10"))
-    full = json.loads(main_mod.run_full_data_analysis("000001.SZ", trade_date="2026-07-10", compact=False))
+    compact = json.loads(
+        main_mod.run_full_data_analysis("000001.SZ", trade_date="2026-07-10")
+    )
+    full = json.loads(
+        main_mod.run_full_data_analysis(
+            "000001.SZ", trade_date="2026-07-10", compact=False
+        )
+    )
 
     assert compact["run_id"] == "run-main"
     assert "agent_payload" not in compact
     assert full["agent_payload"]["large"] == [1, 2, 3]
 
+
+def test_backtest_evidence_weights_by_sample_size():
+    """回归: win_rate/avg_excess 必须按 sample_size 加权, 不能被小样本稀释.
+
+    大样本 40% 胜率 (100 条) + 小样本 95% 胜率 (2 条):
+    - 等权平均 = 0.675 → gate neutral (旧 bug, 误导)
+    - 加权平均 = (100*0.4 + 2*0.95)/102 ≈ 0.411 → gate downgrade (正确)
+    """
+    from advanced_trading_agent.pipeline import _backtest_evidence
+
+    evidence = _backtest_evidence(
+        {
+            "backtest_samples": [
+                {"sample_size": 100, "win_rate": 0.40, "avg_excess_return": -0.03},
+                {"sample_size": 2, "win_rate": 0.95, "avg_excess_return": 0.05},
+            ]
+        }
+    )
+    assert evidence["sample_size"] == 102
+    assert evidence["win_rate"] < 0.5  # 大样本主导
+    assert evidence["gate"] == "downgrade"

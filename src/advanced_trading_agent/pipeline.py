@@ -377,13 +377,28 @@ def _backtest_evidence(tier2: dict[str, Any]) -> dict[str, Any]:
             "win_rate": None,
             "avg_excess_return": None,
         }
-    sample_size = sum(int(s.get("sample_size", 0) or 0) for s in samples)
-    win_rate = sum(float(s.get("win_rate", 0) or 0) for s in samples) / max(
-        1, len(samples)
-    )
-    avg_excess = sum(float(s.get("avg_excess_return", 0) or 0) for s in samples) / max(
-        1, len(samples)
-    )
+    # 按 sample_size 加权聚合: 大样本的胜率/超额收益必须主导, 不能被
+    # 小样本高胜率稀释 (之前是等权平均, 10 条样本 vs 1 条样本权重相同).
+    sample_size = 0
+    weighted_win = 0.0
+    weighted_excess = 0.0
+    for s in samples:
+        n = int(s.get("sample_size", 0) or 0)
+        if n <= 0:
+            continue
+        sample_size += n
+        weighted_win += float(s.get("win_rate", 0) or 0) * n
+        weighted_excess += float(s.get("avg_excess_return", 0) or 0) * n
+    if sample_size <= 0:
+        return {
+            "status": "empty",
+            "gate": "neutral",
+            "sample_size": 0,
+            "win_rate": None,
+            "avg_excess_return": None,
+        }
+    win_rate = weighted_win / sample_size
+    avg_excess = weighted_excess / sample_size
     gate = _NEUTRAL
     if sample_size >= 10 and (win_rate < 0.5 or avg_excess < 0):
         gate = _DOWNGRADE

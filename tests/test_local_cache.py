@@ -342,3 +342,28 @@ def test_nearest_cache_file_skips_non_date_files(tmp_path, monkeypatch):
     path = lc._nearest_cache_file("risk_*.json", "2026-07-31")
     assert path is not None
     assert path.name == "risk_2026-07-01.json"
+
+
+def test_save_cached_etf_spot_merges_instead_of_overwriting(tmp_path, monkeypatch):
+    """回归: 部分抓取不能冲掉先前完整快照 (对齐 news/daily 的 merge 语义)."""
+    import advanced_trading_agent.data_agent.local_cache as lc
+
+    cache_dir = tmp_path / "local_cache"
+    cache_dir.mkdir()
+    monkeypatch.setattr(lc, "_CACHE_DIR", cache_dir)
+
+    lc.save_cached_etf_spot(
+        [
+            {"code": "510300.SH", "name": "沪深300ETF", "amount": 100},
+            {"code": "588000.SH", "name": "科创50ETF", "amount": 200},
+        ],
+        trade_date="2026-08-05",
+    )
+    # 第二次只拿到 1 只 (部分抓取) — 不应覆盖掉已有的 588000
+    lc.save_cached_etf_spot(
+        [{"code": "510300.SH", "name": "沪深300ETF", "amount": 150}],
+        trade_date="2026-08-05",
+    )
+    rows = lc.get_cached_etf_spot("2026-08-05")
+    codes = {r.get("code") for r in rows}
+    assert codes == {"510300.SH", "588000.SH"}

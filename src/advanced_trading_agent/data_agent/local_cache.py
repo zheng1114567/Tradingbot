@@ -1075,15 +1075,46 @@ def get_cached_etf_spot(trade_date: str | None = None) -> list[dict[str, Any]]:
 def save_cached_etf_spot(
     records: list[dict[str, Any]], trade_date: str | None = None
 ) -> str:
-    """Persist ETF spot rows into the local cache."""
+    """Persist ETF spot rows into the local cache, merging with any existing rows.
+
+    Unlike the news/daily writers, ETF spot used to overwrite the whole file —
+    a partial fetch would clobber a previously complete snapshot. New rows are
+    merged keyed by ``code`` so a partial refresh never loses coverage.
+    """
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
     path = cache.cache_dir / "etf" / f"etf_spot_{td}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
+    existing: list[dict[str, Any]] = []
+    if path.exists():
+        try:
+            data = json.loads(path.read_text("utf-8"))
+            if isinstance(data, list):
+                existing = [item for item in data if isinstance(item, dict)]
+        except Exception as exc:
+            logger.warning("Failed to read existing ETF spot cache: %s", exc)
+    merged = _merge_etf_spot(existing, records)
     atomic_write_text(
-        path, json.dumps(records, ensure_ascii=False, indent=2, default=str)
+        path, json.dumps(merged, ensure_ascii=False, indent=2, default=str)
     )
     return str(path)
+
+
+def _merge_etf_spot(
+    existing: list[dict[str, Any]],
+    records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in [*existing, *records]:
+        if not isinstance(row, dict):
+            continue
+        key = str(row.get("code") or row.get("raw_code") or "")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        merged.append(row)
+    return merged
 
 
 def get_cached_etf_daily(

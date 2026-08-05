@@ -409,8 +409,11 @@ def test_market_hotspot_query_stays_market_wide(monkeypatch):
         "advanced_trading_agent.web.console._knowledge_snippets", lambda question: []
     )
     monkeypatch.setattr(
-        "advanced_trading_agent.web.console._ensure_market_hotspot_cache",
-        lambda trade_date: cache_ensures.append(trade_date),
+        "advanced_trading_agent.data_agent.data_coordinator.DataCoordinator.resolve",
+        lambda self, needs, trade_date=None, **kwargs: (
+            cache_ensures.append(trade_date)
+            or SimpleNamespace(refresh_actions=[], background_refresh_started=False)
+        ),
     )
     monkeypatch.setattr(
         "advanced_trading_agent.web.console.require_llm_api_key",
@@ -858,56 +861,6 @@ def test_market_data_quality_audit_no_false_missing_when_stages_tagged():
     assert snapshot["stage_method_gaps"].get("discovery") is None
     assert "热点链路方法未完全覆盖" not in audit
     assert "缺失方法" not in audit
-
-
-def test_market_hotspot_cache_refresh_requires_news(monkeypatch):
-    calls = []
-    console._NEWS_REFRESH_AT.pop("2026-07-15", None)  # 保证节流状态干净
-
-    def fake_ensure_scan_cache(*args, **kwargs):
-        calls.append((args, kwargs))
-
-    monkeypatch.setattr(
-        "advanced_trading_agent.data_agent.build_cache.ensure_scan_cache",
-        fake_ensure_scan_cache,
-    )
-
-    # 首次触发: 行情缓存 + 新闻强制刷新 (节流放行)
-    console._ensure_market_hotspot_cache("2026-07-15")
-
-    assert calls == [
-        (
-            ("2026-07-15",),
-            {
-                "compute_signals": False,
-                "require_news": False,
-                "refresh_news": False,
-            },
-        ),
-        (
-            ("2026-07-15",),
-            {
-                "compute_signals": False,
-                "require_news": False,
-                "refresh_news": True,
-                "force_news": True,
-            },
-        ),
-    ]
-
-    # 节流: 30 分钟内同一天再次触发, 不再重复强制刷新新闻
-    calls.clear()
-    console._ensure_market_hotspot_cache("2026-07-15")
-    assert calls == [
-        (
-            ("2026-07-15",),
-            {
-                "compute_signals": False,
-                "require_news": False,
-                "refresh_news": False,
-            },
-        )
-    ]
 
 
 def test_status_data_source_profile_exposes_market_hotspot_contract():

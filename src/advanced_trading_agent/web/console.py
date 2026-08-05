@@ -74,7 +74,8 @@ logger = logging.getLogger(__name__)
 # ──────────────────────────────────────────────────────────────────
 #  Build-cache progress bridge (Phase 0.7: F2 hot-path latency fix)
 # ──────────────────────────────────────────────────────────────────
-# ``_ensure_market_hotspot_cache`` synchronously calls ``build()`` which takes
+# ``_stream_build_cache_progress`` drives :class:`DataCoordinator`'s refresh
+# plan, which synchronously runs ``build()``/``ensure_scan_cache()`` that takes
 # 3-6 min cold start (efinance sector probe × 60 + board index 89 + baostock
 # daily + akshare limit-up). During that window the SSE stream is silent, so
 # the front-end looks frozen. We tap the build_cache logger and forward each
@@ -1306,48 +1307,16 @@ def _format_data_quality_audit(
     return "\n".join(lines)
 
 
-# 新闻刷新节流: 市场热点跑前最多每 N 秒强制重拉一次当日新闻, 避免整天用
-# 凌晨 00:5x 的缓存快照 (收盘后已过期), 又不至于把免费新闻源打爆。
-_NEWS_REFRESH_INTERVAL_S = 1800.0
-_NEWS_REFRESH_AT: dict[str, float] = {}
-
-
-def _ensure_market_hotspot_cache(trade_date: str) -> None:
-    from ..data_agent.build_cache import ensure_scan_cache
-
-    ensure_scan_cache(
-        trade_date,
-        compute_signals=False,
-        require_news=False,
-        refresh_news=False,
-    )
-
-    # 行情缓存只保证市场数据; 新闻在 00:5x 缓存后就再也不刷新, 到收盘全是
-    # "以前的新闻"。这里在缓存就绪后用 force_news=True 再跑一次 build()——
-    # build() 命中缓存分支只刷新新闻批 + risk snapshot, 不重建行情缓存。
-    last = _NEWS_REFRESH_AT.get(trade_date, 0.0)
-    if time.time() - last < _NEWS_REFRESH_INTERVAL_S:
-        return
-    _NEWS_REFRESH_AT[trade_date] = time.time()
-    try:
-        ensure_scan_cache(
-            trade_date,
-            compute_signals=False,
-            require_news=False,
-            refresh_news=True,
-            force_news=True,
-        )
-    except Exception as exc:  # pragma: no cover
-        logger.warning("market_hotspot news refresh for %s failed: %s", trade_date, exc)
-
-
 def _stream_build_cache_progress(
     trade_date: str,
 ) -> Generator[dict[str, Any], None, None]:
-    """Yield SSE events while ``_ensure_market_hotspot_cache`` runs in a daemon
-    thread. Stops on the first of: build finishes, the calling generator is
-    closed (e.g. SSE client disconnected), or a 90-minute wall-clock cap
-    (failsafe for a wedged worker).
+    """Yield SSE events while market-hotspot data resolves in a daemon thread.
+
+    底层由 :class:`DataCoordinator` 裁决"哪些工件陈旧/缺失、要不要刷新"
+    (规则表驱动, 见 ``data_coordinator.ARTIFACT_POLICY``), 本函数只做 SSE 适配:
+    在 worker 线程同步跑刷新计划, 把进度日志转成 SSE 事件。Stops on the first
+    of: build finishes, the calling generator is closed (e.g. SSE client
+    disconnected), or a 90-minute wall-clock cap (failsafe for a wedged worker).
 
     Events emitted (all carry ``trade_date`` for client-side correlation):
 
@@ -1356,7 +1325,7 @@ def _stream_build_cache_progress(
       throttled re-emit every 3s so the UI can show a moving "still working"
       indicator even when a stage is long.
     * ``build_cache_heartbeat`` — every 5s of silence.
-    * ``build_cache_complete`` — once, after ``ensure_scan_cache`` returns.
+    * ``build_cache_complete`` — once, after the refresh plan finishes.
 
     The corresponding worker thread is joined with a 2s grace period; if it
     is still alive (extremely slow vendor) we still emit ``complete`` so the
@@ -1381,11 +1350,30 @@ def _stream_build_cache_progress(
         tid = threading.get_ident()
         with _LOG_QUEUE_LOCK:
             _LOG_QUEUE_BY_THREAD[tid] = progress_queue
+
+        def _progress(ts: str, msg: str, level: str) -> None:
+            try:
+                progress_queue.put_nowait((ts, msg, level))
+            except queue.Full:
+                pass
+
         try:
-            _ensure_market_hotspot_cache(trade_date)
+            from ..data_agent.data_coordinator import (
+                DataCoordinator,
+                market_hotspot_needs,
+            )
+
+            coord = DataCoordinator()
+            # background=False: 不启动线程, 只拿判定+刷新计划;
+            # 本 worker 线程同步执行, 以便 build_cache 的细粒度日志
+            # 通过 _LOG_QUEUE_BY_THREAD 转成 SSE 进度。
+            res = coord.resolve(
+                market_hotspot_needs(), trade_date, background=False
+            )
+            coord.run_plan(res.refresh_actions, trade_date, on_progress=_progress)
         except BaseException as exc:  # noqa: BLE001
             failure["exc"] = exc
-            logger.warning("ensure_market_hotspot_cache failed: %s", exc)
+            logger.warning("data coordinator resolve failed: %s", exc)
         finally:
             with _LOG_QUEUE_LOCK:
                 _LOG_QUEUE_BY_THREAD.pop(tid, None)
@@ -1465,8 +1453,8 @@ def _dialog_memory_context(*args: Any, **kwargs: Any) -> str:
 
 
 def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
-    """Run the cached market scan. ``_ensure_market_hotspot_cache`` must be
-    called by the caller first (typically via ``_stream_build_cache_progress``
+    """Run the cached market scan. :class:`DataCoordinator` must be resolved
+    by the caller first (typically via ``_stream_build_cache_progress``
     which also surfaces progress to the client) — this keeps the SSE stream
     alive during the 3-6 min cold-start build instead of going silent.
 
@@ -3125,6 +3113,23 @@ def preview_roundtable(
 # ═══════════════════════════════════════════════════════════════
 
 
+def _data_freshness_note(needs: list[dict[str, Any]], td: str) -> str:
+    """只读评估数据新鲜度, 返回一行摘要; 不触发刷新 (避免与 DataAgent/
+    Scanner 自身的采集并发写 parquet 竞态)。ticker/sector 路径的实际刷新
+    仍由现有 DataAgent / scanner(auto_refresh) 负责。"""
+    try:
+        from ..data_agent.data_coordinator import DataCoordinator
+
+        res = DataCoordinator().resolve(needs, td, background=False)
+        stale = [s.artifact for s in res.statuses if s.state in ("stale", "missing")]
+        if not stale:
+            return ""
+        return f"数据状态: {'、'.join(stale[:6])} 缺失或陈旧"
+    except Exception as exc:  # pragma: no cover - 增强, 失败不影响采集
+        logger.debug("freshness note failed: %s", exc)
+        return ""
+
+
 def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
     """Collect relevant data via DataAgent and scanner. Returns (context_str, items_list)."""
     context_parts: list[str] = []
@@ -3139,6 +3144,11 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
 
         if ticker:
             # Full data collection for the specific stock
+            from ..data_agent.data_coordinator import ticker_needs
+
+            note = _data_freshness_note(ticker_needs(ticker), td)
+            if note:
+                context_parts.append(note)
             items.append(
                 {"name": f"标的数据 {ticker}", "icon": "📊", "status": "ok", "count": 0}
             )
@@ -3222,7 +3232,12 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
             # Market-level data
             items.append({"name": "市场扫描", "icon": "📡", "status": "ok", "count": 0})
             try:
+                from ..data_agent.data_coordinator import sector_needs
                 from ..data_agent.scanner import MarketScanner
+
+                note = _data_freshness_note(sector_needs(), td)
+                if note:
+                    context_parts.append(note)
 
                 scanner = MarketScanner(
                     top_sectors=5, top_n=10, auto_refresh_cache=True
@@ -4070,7 +4085,6 @@ async def api_cache_refresh(payload: dict[str, Any] | None = None):
             },
             status_code=200,
         )
-    from ..data_agent.build_cache import build as build_local_cache
     from ..data_agent.trading_calendar import session_state
 
     requested_date = payload.get("trade_date")
@@ -4120,12 +4134,13 @@ async def api_cache_refresh(payload: dict[str, Any] | None = None):
             status_code=400,
         )
     try:
-        cache_dir = build_local_cache(
+        from ..data_agent.data_coordinator import DataCoordinator
+
+        report = DataCoordinator().refresh(
             trade_date=trade_date,
+            force_news=bool(payload.get("force_news", False)),
             days_back=cache_days,
             compute_signals=True,
-            refresh_news=True,
-            force_news=bool(payload.get("force_news", False)),
         )
     except Exception as exc:
         safe_message = safe_error_message(exc)
@@ -4141,7 +4156,7 @@ async def api_cache_refresh(payload: dict[str, Any] | None = None):
         content={
             "type": "ok",
             "trade_date": trade_date,
-            "cache_dir": str(cache_dir),
+            "cache_dir": report.cache_dir,
             "cache_days": cache_days,
         },
     )
@@ -4207,6 +4222,19 @@ async def api_scan_stream(
             live_news_fallback=bool(live_news),
         )
         try:
+            # 非阻塞预热: 只后台刷新安全动作 (news_batch 等), 排除会写
+            # daily parquet 的 scan_cache/daily_ticker, 避免与只读扫描竞态;
+            # 不改变本流的事件结构。
+            try:
+                from ..data_agent.data_coordinator import DataCoordinator, market_hotspot_needs
+
+                DataCoordinator().resolve(
+                    market_hotspot_needs(),
+                    trade_date,
+                    refresh_exclude={"scan_cache", "daily_ticker"},
+                )
+            except Exception as exc:  # pragma: no cover - 预热为增强
+                logger.debug("scan_stream news warm-up skipped: %s", exc)
             for ev in scanner.scan_streaming(
                 trade_date=trade_date,
                 top_n=top_n,

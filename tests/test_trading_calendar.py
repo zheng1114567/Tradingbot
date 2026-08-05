@@ -199,10 +199,11 @@ def test_resolve_data_trade_date_probe_is_cached_per_day(
 
 
 def test_offline_holiday_table_2026_matches_official(monkeypatch, isolated_calendar):
-    """回归 (2026-08-05): 离线表对齐沪深北 2026 休市安排.
+    """回归 (2026-08-05): 离线表对齐沪深北 2025/2026 休市安排.
 
-    修正前 3 处错误: 缺 02-23 (春节), 多 06-22 (端午开市日),
-    多 09-28 (中秋开市日) — 离线回退会把它们判反.
+    修正前 2026 有 4 处错误: 缺 02-23 (春节), 多 06-22 (端午开市日),
+    多 09-28 (中秋开市日), 多 10-08 (国庆开市日); 2025 多 04-07 (清明开市日).
+    离线回退 (akshare 日历不可用) 时, 这些会把工作日误判反.
     """
     monkeypatch.setenv("ATA_CALENDAR_FETCH", "0")
 
@@ -218,6 +219,10 @@ def test_offline_holiday_table_2026_matches_official(monkeypatch, isolated_calen
     # 中秋 9/25-9/27 休市, 9/28 起开市
     assert tc.is_market_session("2026-09-25") is False
     assert tc.is_market_session("2026-09-28") is True  # 修正前误判为休市
+
+    # 2025 清明 4/4-4/6 休市, 4/7 起开市 (修正前误判 4/7 为休市)
+    assert tc.is_market_session("2025-04-04") is False
+    assert tc.is_market_session("2025-04-07") is True
 
     # 国庆 10/1-10/7 休市
     assert tc.is_market_session("2026-10-01") is False

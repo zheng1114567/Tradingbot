@@ -2,6 +2,9 @@
   let running = false;
   let turnCount = 0;
   let logCount = 0;
+  /* v6.3 (issue 0002 S5): 圆桌发言轮次推算 (5 agent roster, 每 5 条算一轮; 自由讨论累加) */
+  let agentSpeakCount = 0;
+  let currentRound = 0;
   // v3: gate 状态 (提到 IIFE 顶部, 避免函数声明在 let TDZ 里调用)
   let dataGateState = 'checking';
   let dataGateFetchCtrl = null;
@@ -394,15 +397,19 @@
     if (running && abortCtrl) abortCtrl.abort();
     conversationId = makeConversationId();
     localStorage.setItem(conversationStorageKey, conversationId);
-    $('conversationBadge').textContent = shortConversationId(conversationId);
+    const short = shortConversationId(conversationId);
+    $('conversationBadge').textContent = short;
+    /* v6 (issue 0002 S3): 同步右栏当前会话 ID 显示 */
+    const rightSession = $('session-id-display');
+    if (rightSession) rightSession.textContent = short;
     resetAll();
     $('memoryContext').textContent = '已开启新对话；后续记忆会按这个对话独立保存。';
-    appendSystemTurn('新对话', `当前对话 ID: ${shortConversationId(conversationId)}。记忆只用于对话延续，不参与交易裁定。`, 'context', 'ok');
+    appendSystemTurn('新对话', `当前对话 ID: ${short}。记忆只用于对话延续，不参与交易裁定。`, 'context', 'ok');
     // 抽屉若开着, 同步刷新列表, 保持新建项在顶部
     if (document.querySelector('[data-drawer="memory"]')?.classList.contains('is-open')) {
       loadConversations();
     }
-    // v3.1: 主页"最近会话"小卡也要刷新
+    // 右栏历史列表始终刷新
     if (typeof loadMemoryRecents === 'function') loadMemoryRecents();
   }
 
@@ -558,6 +565,53 @@
         }
       });
     });
+
+    /* v6 (issue 0002 S3): 右栏历史对话 — 镜像同步, 简化版 (无展开/删除按钮) */
+    const rightList = $('historyList');
+    if (rightList) {
+      if (!items.length) {
+        rightList.innerHTML = `<div class="history-empty">
+          <span class="empty-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12c0 4.97-4.03 9-9 9-1.74 0-3.36-.49-4.74-1.34L3 21l1.34-4.26A8.96 8.96 0 0 1 3 12c0-4.97 4.03-9 9-9s9 4.03 9 9z"/></svg>
+          </span>
+          <strong>暂无历史对话</strong>
+          <small>跑一次圆桌后这里会出现记忆。</small>
+        </div>`;
+      } else {
+        rightList.innerHTML = items.map(item => {
+          const id = esc(item.id || '');
+          const title = esc(item.title || '(空对话)');
+          const count = Number(item.count || 0);
+          const date = esc(shortDate(item.last_active));
+          return `<article class="conv-item" data-conv-id="${id}" data-history-id="${id}" title="${title}">
+            <div class="conv-title">${title}</div>
+            <div class="conv-meta">${count} 条 · ${date}</div>
+          </article>`;
+        }).join('');
+        rightList.querySelectorAll('[data-history-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const cid = btn.getAttribute('data-history-id');
+            // 点历史卡片: 跳记忆抽屉 + 触发选中(沿用原 conv-item 选中逻辑)
+            btn.dispatchEvent(new CustomEvent('history-jump', { bubbles: true, detail: { cid } }));
+            // 简化处理: 拉详情后弹个小浮层 (此处只滚动到顶部, 打开抽屉)
+            document.querySelector('[data-drawer-trigger="memory"]')?.click();
+            setTimeout(() => {
+              // 等抽屉打开, 找到同 id 的 .conv-item 触发展开
+              const drawerItem = list.querySelector(`[data-conv-id="${CSS.escape(cid)}"] [data-expand]`);
+              if (drawerItem) drawerItem.click();
+            }, 250);
+          });
+        });
+        // 高亮当前会话 (顶栏 conversationBadge 显示的就是当前)
+        const currentBadge = $('conversationBadge');
+        if (currentBadge && currentBadge.textContent && currentBadge.textContent !== '—') {
+          const currentId = currentBadge.textContent.trim();
+          rightList.querySelectorAll('.conv-item').forEach(el => {
+            if (el.getAttribute('data-conv-id') === currentId) el.classList.add('is-active');
+          });
+        }
+      }
+    }
   }
 
   async function renderConversationDetail(convId, container) {
@@ -611,7 +665,11 @@
 
   const conversationBadgeEl = $('conversationBadge');
   bindTradeDateInput(todayIso());
-  if (conversationBadgeEl) conversationBadgeEl.textContent = shortConversationId(conversationId);
+  const shortId = shortConversationId(conversationId);
+  if (conversationBadgeEl) conversationBadgeEl.textContent = shortId;
+  /* v6 (issue 0002 S3): 右栏会话 ID 同步初始化 */
+  const rightSessionInit = $('session-id-display');
+  if (rightSessionInit) rightSessionInit.textContent = shortId;
 
   document.querySelectorAll('[data-example]').forEach(button => {
     button.addEventListener('click', () => {
@@ -655,7 +713,13 @@
       else previewRoute();
     }
   });
-  $('newConversationBtn').addEventListener('click', newConversation);
+  $('newConversationBtn')?.addEventListener('click', newConversation);
+  /* v6 (issue 0002 S3): 右栏新对话按钮 — 同步走 newConversation */
+  $('newConversationBtnRight')?.addEventListener('click', newConversation);
+  /* v6: 右栏"全部"按钮 → 打开记忆抽屉 */
+  $('openMemoryDrawerBtn')?.addEventListener('click', () => {
+    document.querySelector('[data-drawer-trigger="memory"]')?.click();
+  });
   $('fetchDataBtn').addEventListener('click', runAudit);
   previewBtn.addEventListener('click', previewRoute);
   sendBtn.addEventListener('click', send);
@@ -939,6 +1003,14 @@
     const modal = $('onboardingModal');
     if (!modal) return;
     if (localStorage.getItem(storageOnboardingDone) === '1') return;
+    /* v6 (issue 0002 S3): ?nomodal=1 跳过浮层 (用于截图 / 自动化 / 嵌入) */
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('nomodal') === '1') {
+        try { localStorage.setItem(storageOnboardingDone, '1'); } catch { /* quota */ }
+        return;
+      }
+    } catch { /* ignore */ }
     const steps = Array.from(modal.querySelectorAll('.onboarding-step'));
     const dots = Array.from(modal.querySelectorAll('#onboardingDots span'));
     const closeBtn = $('onboardingCloseBtn');
@@ -986,8 +1058,8 @@
     if (!panel) return;
     panel.classList.remove('is-active', 'is-done', 'is-warn', 'is-err');
     if (status) panel.classList.add(`is-${classToken(status)}`);
-    $('liveStatusTitle').textContent = title || '执行中';
-    $('liveStatusDetail').textContent = detail || '';
+    const _lsT = $('liveStatusTitle'); if (_lsT) _lsT.textContent = title || '执行中';
+    const _lsD = $('liveStatusDetail'); if (_lsD) _lsD.textContent = detail || '';
   }
 
   function resetRunSteps() {
@@ -1041,7 +1113,9 @@
 
   function renderProgressFromItems(items = [], eventStatus = 'ok') {
     const sourceStatus = runStepStatus(eventStatus) || 'done';
-    $('sourcePlan').innerHTML = `<div class="progress-list">
+    const el = $('sourcePlan');
+    if (!el) return;
+    el.innerHTML = `<div class="progress-list">
       ${progressRow('source', '数据源回执', statusLabel(eventStatus), items.length ? `${items.length} 类数据源有返回` : '没有返回明细', sourceStatus === 'err' ? 'err' : sourceStatus === 'warn' ? 'warn' : 'ok')}
       ${progressRow('market', '正在搜集行情', itemGroupSummary(items, ['热点', '候选', '逐票', '涨停', '日线', '资金', '市场']), '板块、涨停、资金、市场宽度', itemGroupStatus(items, ['热点', '候选', '逐票', '涨停', '日线', '资金', '市场']))}
       ${progressRow('news', '正在搜集新闻', itemGroupSummary(items, ['新闻', '事件']), '个股新闻拿不到时使用本地缓存或板块新闻降级展示', itemGroupStatus(items, ['新闻', '事件']))}
@@ -1056,7 +1130,9 @@
 
   function renderEtfProgressFromItems(items = [], eventStatus = 'ok') {
     const sourceStatus = runStepStatus(eventStatus) || 'done';
-    $('sourcePlan').innerHTML = `<div class="progress-list">
+    const el = $('sourcePlan');
+    if (!el) return;
+    el.innerHTML = `<div class="progress-list">
       ${progressRow('source', 'ETF数据回执', statusLabel(eventStatus), items.length ? `${items.length} 类ETF链路数据有返回` : '没有返回明细', sourceStatus === 'err' ? 'err' : sourceStatus === 'warn' ? 'warn' : 'ok')}
       ${progressRow('market', '板块证据', itemGroupSummary(items, ['板块证据']), '板块强度、排名和宽度；只保留板块宽度摘要', itemGroupStatus(items, ['板块证据']))}
       ${progressRow('factor', 'ETF映射/趋势', itemGroupSummary(items, ['ETF现货', 'ETF日线']), 'ETF现货用于流动性，ETF日线只校验首选ETF趋势', itemGroupStatus(items, ['ETF现货', 'ETF日线']))}
@@ -1263,7 +1339,7 @@
     updateRunStep('context', 'active', '确认交易日', tradeDateValue('使用交易日历默认值') || '使用交易日历默认值');
     updateRunStep('source', 'active', '读取供应商链', '缓存优先，缺口再尝试在线源');
     setPhase('context', 'active');
-    $('meetingStatus').textContent = '建立上下文';
+    const _ms = $('meetingStatus'); if (_ms) _ms.textContent = '建立上下文';
     $('meetingClock').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
     try {
       const res = await fetch(API.roundtableAudit, {
@@ -1580,14 +1656,39 @@
         if (!ev.call_id) {
           return;
         }
+        /* v6.3 (issue 0002 S5): 过滤 system prompt 泄漏 (某些 LLM 会把 system 提示词
+           当作首条消息回显; 表现为 text 里同时出现 schema 字段名+硬性约束+中文合约) */
+        if (isSystemPromptLeak(ev.text || '')) {
+          return;
+        }
+        /* v6.3: 其他 agent 的纯 JSON 块 (按 prompt 要求输出的 stance JSON) 不在对话流展示 —
+           圆桌席位卡片已经用 stance chip 表达立场, JSON 块本身对用户没有信息增量. */
+        const _cleanText = stripAgentJson(ev.text || '');
+        if (!_cleanText.trim()) {
+          /* 整条发言只有 JSON, 不渲染对话流气泡, 但仍把 stance 同步到席位卡片 */
+          const _stEv = Object.assign({}, ev, { text: '' });
+          syncRoundSeat(_stEv, 'speaking');
+          return;
+        }
+        const _ev2 = Object.assign({}, ev, { text: _cleanText });
         setPhase(ev.phase || fallbackAgentPhase(ev.agent, ev.label), 'active');
         if (isAnalysisAgent(ev)) {
-          updateRunStep('factor', 'active', '正在计算因子', ev.text ? compactSpeech(ev.text, 96) : 'Analysis Agent 正在读取行情、资金和事件输入');
+          updateRunStep('factor', 'active', '正在计算因子', compactSpeech(_cleanText, 96));
           setLiveStatus('正在计算量化因子', `${ev.label || ev.agent || 'Analysis Agent'} 正在处理行情、资金和事件信号。`, 'active');
         } else if ((ev.phase || fallbackAgentPhase(ev.agent, ev.label)) === 'risk') {
           updateRunStep('audit', 'active', '风控复核中', ev.label || ev.agent || 'Risk Agent');
         }
-        if ((ev.text || '').trim()) addAgentCard(ev);
+        if (_cleanText.trim()) {
+          /* v6.3: 推算 round — 5 个 roster agent, 每 5 条 agent_speak 算一轮;
+             自由讨论阶段 (round > 1) 数字继续累加. */
+          agentSpeakCount += 1;
+          const round = Math.ceil(agentSpeakCount / 5);
+          if (round !== currentRound) {
+            currentRound = round;
+            addRoundHeader(round);
+          }
+          addAgentCard(_ev2);
+        }
         break;
       case 'agent_done':
         markDone(ev);
@@ -1708,8 +1809,12 @@
     $('activeTradeDate').textContent = ev.trade_date || '-';
     const memory = ev.memory || {};
     $('memoryConversations').textContent = memory.conversation_entries ?? '-';
-    $('conversationBadge').textContent = shortConversationId(conversationId);
-    $('sessionSummary').textContent = `已连接 · 交易日 ${ev.trade_date || '-'} · 点击“市场热点”或下方输入问题开始分析`;
+    const short = shortConversationId(conversationId);
+    $('conversationBadge').textContent = short;
+    /* v6 (issue 0002 S3): 右栏会话 ID 同步 */
+    const rightSession = $('session-id-display');
+    if (rightSession) rightSession.textContent = short;
+    $('sessionSummary').textContent = `已连接 · 交易日 ${ev.trade_date || '-'} · 点击"市场热点"或下方输入问题开始分析`;
   }
 
   function renderSourcePlan(dataSources) {
@@ -1763,6 +1868,7 @@
 
   function renderIntentMeta(ev) {
     const panel = $('intentPanel');
+    if (!panel) return; /* v6.2: intent-panel DOM 已下线, 路线判定在 route-bar */
     const plan = (ev.data_plan || []).map(item => `<span>${esc(item)}</span>`).join('');
     const targetMeta = [
       ev.target ? `目标: ${ev.target}` : '',
@@ -1893,7 +1999,7 @@
       if (state === 'done') el.classList.add('is-done');
       if (state === 'failed') el.classList.add('is-failed');
     });
-    $('meetingStatus').textContent = phaseLabels[phase] || '圆桌进行中';
+    const _ms2 = $('meetingStatus'); if (_ms2) _ms2.textContent = phaseLabels[phase] || '圆桌进行中';
   }
 
   function setActivePhaseFailed() {
@@ -1904,7 +2010,7 @@
       active.classList.remove('is-active');
       active.classList.add('is-failed');
     });
-    $('meetingStatus').textContent = '流程中断';
+    const _ms3 = $('meetingStatus'); if (_ms3) _ms3.textContent = '流程中断';
   }
 
   function renderDataSource(ev) {
@@ -2208,7 +2314,8 @@
         <strong>${esc(label)}</strong>
         <span>${esc(seatMeta.subtitle)}</span>
         <small class="round-seat-state">待发言</small>
-        <p class="round-seat-quote">等待发言内容。</p>`;
+        <div class="round-seat-stance"></div>
+        <p class="round-seat-summary">等待发言…</p>`;
       map.appendChild(seat);
       layoutRoundSeats();
     }
@@ -2219,9 +2326,55 @@
     applyRoundSeatStance(seat, ev.stance);
     const state = seat.querySelector('.round-seat-state');
     if (state) state.textContent = status === 'thinking' ? '读取证据' : '陈述观点';
-    const quote = seat.querySelector('.round-seat-quote');
-    if (quote) quote.textContent = compactSpeech(ev.text || '', 78);
+    /* v6.2 (issue 0002 S4): 圆桌席位只显示总结 — 完整发言在下方"对话记录"里 */
+    const summary = ev.summary || summarizeForSeat(ev.text || '');
+    const sumEl = seat.querySelector('.round-seat-summary');
+    if (sumEl) sumEl.textContent = summary || '…';
+    /* 立场 chip */
+    const stanceEl = seat.querySelector('.round-seat-stance');
+    if (stanceEl) {
+      const label = stanceLabel(ev.stance);
+      stanceEl.textContent = label;
+      stanceEl.className = 'round-seat-stance ' + stanceTone(ev.stance);
+    }
     layoutRoundSeats();
+  }
+
+  /* v6.2: 从长文本中提取短总结 (前 1-2 句, ≤ 60 字) */
+  function summarizeForSeat(text) {
+    if (!text) return '';
+    // 1) 去掉 markdown 标题/代码块/列表符号, 取首段
+    const stripped = String(text)
+      .replace(/```[\s\S]*?```/g, ' ')   // 去代码块
+      .replace(/^#{1,4}\s+/gm, '')       // 去标题
+      .replace(/^[-*]\s+/gm, '')         // 去列表
+      .replace(/^>\s?/gm, '')            // 去引用
+      .replace(/\*\*([^*]+)\*\*/g, '$1') // 去 bold
+      .replace(/`([^`]+)`/g, '$1')       // 去 inline code
+      .replace(/\s+/g, ' ')
+      .trim();
+    // 2) 找第一个句号/分号/问号/感叹号 切
+    const cut = stripped.match(/^[^。！？;；\n]{1,60}/);
+    if (cut) return cut[0].trim();
+    return compactSpeech(stripped, 60);
+  }
+
+  function stanceLabel(stance) {
+    const s = String(stance || '').toLowerCase();
+    if (s === 'support' || s === 'upgrade' || s === '买' || s === '推荐') return '推荐';
+    if (s === 'caution' || s === 'watch') return '观望';
+    if (s === 'block' || s === 'downgrade' || s === 'veto' || s === '拒绝') return '拒绝';
+    if (s === 'neutral' || s === '中性') return '中性';
+    if (!s) return '';
+    return stance;
+  }
+  function stanceTone(stance) {
+    const s = String(stance || '').toLowerCase();
+    if (s === 'support' || s === 'upgrade' || s === '买' || s === '推荐') return 'support';
+    if (s === 'caution' || s === 'watch') return 'caution';
+    if (s === 'block' || s === 'downgrade' || s === 'veto' || s === '拒绝') return 'block';
+    if (s === 'neutral' || s === '中性') return 'neutral';
+    return '';
   }
 
   function roundSeatMeta(ev) {
@@ -2524,22 +2677,51 @@
     })[scope] || scope || '-';
   }
 
-  function renderMetadata(metadata = {}) {
+    /* v6.3 (issue 0002 S5): system prompt 泄漏检测 — 某些 LLM 会把 system 提示词作为
+     第一条消息回显. 表现为 text 里同时含 schema 字段名+硬性约束/不要 Markdown 包装.
+     命中则跳过 addAgentCard. */
+  function isSystemPromptLeak(text) {
+    if (!text) return false;
+    const t = String(text);
+    /* 强信号: 出现 moderator schema + code 模板 + 硬性约束三件套之一即可判定. */
+    return /etf_recommendations/.test(t)
+      || /Auditor 在最后必须输出/.test(t)
+      || /不要 Markdown 包装/.test(t)
+      || (/5\\d{5}\\.SH/.test(t) && /硬性约束/.test(t));
+  }
+
+  /* v6.3: 剥离 agent 文本末尾的纯 JSON 块 (按 prompt 输出的 stance JSON).
+     保留 markdown 主体 (text) + 剥掉最后 ```json ... ``` 块. 圆桌席位 chip 已表达立场,
+     对话流里再渲染一遍 JSON 是噪声. */
+  function stripAgentJson(text) {
+    if (!text) return '';
+    let s = String(text);
+    /* 1) 去掉最后的 ```json ... ``` 块 (含嵌套) */
+    s = s.replace(/```(?:json)?\s*\{[\s\S]*?\}\s*```\s*$/i, '');
+    /* 2) 兜底: 如果整条只剩 JSON, 也直接剥 */
+    s = s.replace(/^\s*\{[\s\S]*\}\s*$/, '');
+    return s.trim();
+  }
+
+  /* v6.3: 圆桌发言轮次分隔 — 视觉分段 (Round 1 / Round 2 / 自由讨论) */
+  function addRoundHeader(round) {
+    if (!flow) return;
+    const label = round === 1 ? '第 1 轮 · 各席位独立发言'
+      : round === 2 ? '第 2 轮 · 自由讨论'
+      : `第 ${round} 轮 · 自由讨论`;
+    const el = document.createElement('div');
+    el.className = 'rt-round-divider';
+    el.innerHTML = `<span class="rt-round-num">${round}</span><span class="rt-round-label">${label}</span>`;
+    flow.appendChild(el);
+    flow.scrollTo({ top: flow.scrollHeight, behavior: 'smooth' });
+  }
+
+function renderMetadata(metadata = {}) {
+    /* v6.3 (issue 0002 S5): 运行元数据不在 UI 显示 — 元数据是机器可读的审计字段,
+       用户从对话流/裁定/风险卡已经能看到结论, 显示一堆 key:value 没有信息增量.
+       函数保留以便将来打开 (把这里改成原来 return) 或后端 fallback. */
     if (!metadata || !Object.keys(metadata).length) return '';
-    const timings = metadata.timings || {};
-    const pairs = [
-      ['圆桌引擎', metadata.roundtable_engine || metadata.provider || '-'],
-      ['模式', metadata.mode || '-'],
-      ['AutoGen请求', String(Boolean(metadata.autogen_requested))],
-      ['最终决策应用', String(Boolean(metadata.final_decisions_applied))],
-      ['回测参与', String(Boolean(metadata.backtest_used))],
-      ['耗时', compactPairs(timings) || '-'],
-    ];
-    return `<div class="metadata-card">
-      <div><span>运行元数据</span><strong>${esc(metadata.provider || metadata.roundtable_engine || 'engine')}</strong></div>
-      <small>元数据是机器可读的运行来源、模型/引擎和耗时记录，用于审计，不是交易信号。</small>
-      <div class="metadata-grid">${pairs.map(([k, v]) => `<span><em>${esc(k)}</em><strong>${esc(v)}</strong></span>`).join('')}</div>
-    </div>`;
+    return '';
   }
 
   function compactPairs(obj) {
@@ -2572,18 +2754,36 @@
        - # / ## / ### / ####  标题 (h1-h4)
        - ```lang\n...\n```    代码块 (单行/多行, lang 显示在角标, JSON 自动展开)
        - - / *  列表         (连续行合并成 <ul>)
-       - 1. 2.  有序列表
+       - 1. 2.  有序列表      (多行 + 单行连续 — "1. xxx 2. xxx 3. xxx" 自动展开)
        - > 引用               (合并连续行成 <blockquote>)
-       - **bold** / *italic*  (已支持)
        - 行内 `code`         (``` `` ``` 包裹)
        - ETF 代码高亮: 5XXXXX.SH / 1XXXXXX.SZ / 1XXXXXX.SH
        - 立场词高亮: 整体block / 整体拒绝 / 整体veto / 建议买入 / 谨慎 / 观望 / NEUTRAL
        - 折溢价数字高亮: +0.24% / -0.46% (绿/红) */
+  /* v6.4 (issue 0002 S6): 把单行连续的 "1. xxx 2. xxx 3. xxx" 展开成多行,
+     让后续的有序列表 parser 能正确切成 <ol><li>. 规则: 段内出现 ≥ 2 次
+     "N. xxx" 模式, 从第 2 次起在前面插入 \n. 不会切 "现在 12.5 美元" 这种
+     因为后面是数字+点+空白+中文/字母才匹配. */
+  function expandInlineList(text) {
+    if (!text) return '';
+    return String(text).split('\n').map(line => {
+      const matches = [...line.matchAll(/(\d+)\.\s+([^\d.][^\n]*?)(?=\s+\d+\.\s+|$)/g)];
+      if (matches.length < 2) return line;
+      let count = 0;
+      return line.replace(/(\d+)\.\s+/g, (m) => {
+        count += 1;
+        return count === 1 ? m : '\n' + m;
+      });
+    }).join('\n');
+  }
+
   function renderMd(md) {
     if (!md) return '';
+    // v6.4: 先把单行连续的有序列表展开成多行 (让后续 <ol> parser 能识别)
+    let s = expandInlineList(md);
     // 第一步: 提取并保护代码块 (```...```), 避免内部被改写
     const codeBlocks = [];
-    let s = String(md).replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (m, lang, body) => {
+    s = s.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (m, lang, body) => {
       const idx = codeBlocks.length;
       const langLabel = (lang || '').toLowerCase();
       let inner = esc(body.replace(/\n$/, ''));
@@ -3728,6 +3928,8 @@
   function clearRun() {
     turnCount = 0;
     logCount = 0;
+    agentSpeakCount = 0;
+    currentRound = 0;
     Object.keys(latestTurnByAgent).forEach(key => delete latestTurnByAgent[key]);
     $('rtData').innerHTML = '';
     $('evidenceStatus').textContent = '待采集';
@@ -3742,7 +3944,8 @@
     $('logCounter').textContent = '0 条日志';
     $('runLogList').innerHTML = '<div class="discussion-empty compact" id="runLogEmpty">运行开始后展示系统日志。</div>';
     $('rtVerdict').innerHTML = '';
-    $('sourcePlan').innerHTML = '<div class="empty-note">点击审计或正式分析后，实时显示正在搜集什么数据、新闻和因子。</div>';
+    const sourcePlanEl = $('sourcePlan');
+    if (sourcePlanEl) sourcePlanEl.innerHTML = '<div class="empty-note">点击审计或正式分析后，实时显示正在搜集什么数据、新闻和因子。</div>';
     const etfPanel = $('etfRecommendationPanel');
     if (etfPanel) {
       etfPanel.hidden = true;
@@ -3751,16 +3954,19 @@
     }
     $('memoryContext').textContent = '记忆仅用于延续对话表达，不参与路线判定、候选排序或交易裁定。';
     const selectedTradeDate = tradeDateValue(todayIso());
-    const intentPanel = $('intentPanel');
-    intentPanel.className = 'intent-panel is-empty';
-    intentPanel.innerHTML = `<div><span>路线判定</span><strong>点击快捷按钮</strong><small>点击上方快捷按钮或输入问题后按 Enter 自动判断分析路线。</small></div>${renderTradeDateControl(selectedTradeDate)}`;
+    /* v6.2: intent-panel DOM 已下线 (路线判定集成到 route-bar), 这里 null-safe 跳过 */
+    if ($('intentPanel')) {
+      const intentPanel = $('intentPanel');
+      intentPanel.className = 'intent-panel is-empty';
+      intentPanel.innerHTML = `<div><span>路线判定</span><strong>点击快捷按钮</strong><small>点击上方快捷按钮或输入问题后按 Enter 自动判断分析路线。</small></div>${renderTradeDateControl(selectedTradeDate)}`;
+    }
     bindTradeDateInput(selectedTradeDate);
     document.querySelectorAll('.process-step, .phase-step').forEach(step => {
       step.classList.remove('is-active', 'is-done', 'is-failed');
     });
     resetRunSteps();
-    $('meetingStatus').textContent = '准备启动';
-    $('meetingClock').textContent = '--';
+    const _ms4 = $('meetingStatus'); if (_ms4) _ms4.textContent = '准备启动';
+    const _mc4 = $('meetingClock'); if (_mc4) _mc4.textContent = '--';
   }
 
   function resetAll() {
@@ -4489,6 +4695,31 @@
   }
 
   /* v5: 渲染数据源列表 (从 /api/v1/data/health) */
+  /* v6.2 (issue 0002 S4): 数据健康可视化 — vendor 名 → 中文 + 延迟色阶 + 健康条
+     a_share_daily → A 股日线 (行情)
+     sector_ranking → 板块涨跌 (板块)
+     limit_up_pool → 涨停池 (板块)
+     ticker_news → 个股新闻 (新闻)
+     sector_news → 板块新闻 (新闻)
+     etf_spot → ETF 实时 (行情)
+     ... */
+  const VENDOR_ZH = {
+    a_share_daily:    { zh: 'A股日线',   cat: '行情', desc: '个股日 K / 复权' },
+    sector_ranking:   { zh: '板块涨跌',   cat: '板块', desc: '申万/同花顺行业涨幅' },
+    limit_up_pool:    { zh: '涨停池',     cat: '板块', desc: '涨停/连板结构' },
+    ticker_news:      { zh: '个股新闻',   cat: '新闻', desc: '公告 / 资金 / 突发' },
+    sector_news:      { zh: '板块新闻',   cat: '新闻', desc: '板块级事件' },
+    etf_spot:         { zh: 'ETF 实时',   cat: '行情', desc: '场内折溢价 / 成交' },
+    fund_flow:        { zh: '资金流向',   cat: '资金', desc: '北向 / 主力净流入' },
+    index_daily:      { zh: '指数日线',   cat: '行情', desc: '主要指数 K 线' },
+    announcement:     { zh: '公告',       cat: '新闻', desc: '上市公司公告' },
+    local_cache:      { zh: '本地缓存',   cat: '缓存', desc: '本地落盘 cache' },
+    akshare:          { zh: 'AkShare',    cat: '外部', desc: 'akshare 开源接口' },
+    eastmoney:        { zh: '东方财富',   cat: '外部', desc: 'eastmoney 公开数据' },
+    mootdx:           { zh: '通达信',     cat: '外部', desc: 'mootdx 标准通道' },
+    tushare:          { zh: 'Tushare',    cat: '外部', desc: 'Tushare Pro' },
+    baostock:         { zh: 'Baostock',   cat: '外部', desc: 'Baostock' },
+  };
   function renderDataSourceList(health) {
     const listEl = $('dataSourceList');
     const statusEl = $('dataSourceStatus');
@@ -4502,14 +4733,35 @@
       statusEl.className = 'data-source-status is-'
         + (overall === 'ok' ? 'ok' : overall === 'degraded' ? 'warn' : 'err');
     }
+    // 延迟色阶阈值 (毫秒): <800 绿 / 800-2500 琥珀 / >2500 红
+    const latencyTone = (ms) => {
+      if (ms == null) return 'unknown';
+      if (ms < 800) return 'ok';
+      if (ms < 2500) return 'warn';
+      return 'err';
+    };
     const rows = Object.entries(probes).map(([name, p]) => {
       const status = (p && p.status) || 'unknown';
-      const latency = p && p.latency_ms != null ? `${p.latency_ms}ms` : '';
-      const errNote = p && p.error ? ` — ${p.error}` : '';
-      return `<div class="data-source-row-v5 is-${classToken(status)}">
-        <span class="pulse-mini"></span>
-        <span class="ds-name">${esc(name)}</span>
-        <span class="ds-latency">${esc(latency + errNote)}</span>
+      const latency = p && p.latency_ms != null ? p.latency_ms : null;
+      const meta = VENDOR_ZH[name] || { zh: name, cat: '其他', desc: '' };
+      const tone = latency != null ? latencyTone(latency) : (status === 'ok' ? 'ok' : status === 'warn' ? 'warn' : 'err');
+      // 进度条: 把 0-3000ms 线性映射到 0-100%
+      const fill = latency != null ? Math.min(100, Math.round((latency / 3000) * 100)) : (status === 'ok' ? 100 : 30);
+      const errNote = p && p.error ? `<div class="dsv-err">${esc(p.error)}</div>` : '';
+      const latencyText = latency != null
+        ? `<span class="dsv-latency is-${tone}">${latency}ms</span>`
+        : `<span class="dsv-latency is-${tone}">--</span>`;
+      return `<div class="dsv-row is-${tone}">
+        <div class="dsv-bar"><span class="dsv-bar-fill" style="width:${fill}%"></span></div>
+        <div class="dsv-main">
+          <div class="dsv-name-line">
+            <span class="dsv-name">${esc(meta.zh)}</span>
+            <span class="dsv-cat">${esc(meta.cat)}</span>
+            ${latencyText}
+          </div>
+          <div class="dsv-desc">${esc(meta.desc)}</div>
+          ${errNote}
+        </div>
       </div>`;
     }).join('');
     listEl.innerHTML = rows || '<div class="discussion-empty compact">没有数据源</div>';

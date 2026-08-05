@@ -694,7 +694,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         auditor_payload = self._extract_auditor_payload(raw_messages)
         if not auditor_payload:
             warnings.append("auditor_json_missing")
-        etf_recs = _coerce_etf_recommendations(
+        etf_recs, is_fallback = _coerce_etf_recommendations(
             auditor_payload.get("etf_recommendations", []) if auditor_payload else [],
             fallback_pool=etf_pool,
         )
@@ -727,9 +727,16 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         # downgraded via warning when all candidates were Risk-blocked;
         # the Phase-2 audit trail reports a structured ``degraded`` /
         # ``error_code="all_candidates_risk_blocked"`` instead.
+        # 2026-08-05 (H6): moderator JSON 缺失/无效 → fallback 路径 →
+        # status=DETERMINISTIC_FALLBACK + is_fallback_recommendation=True.
+        # 优先级: DETERMINISTIC_FALLBACK > all_candidates_risk_blocked.
+        is_fallback_recommendation = is_fallback
         status = RoundtableStatus.COMPLETED
         error_code = ""
-        if risk_blocked_codes and not etf_recs:
+        if is_fallback:
+            status = RoundtableStatus.DETERMINISTIC_FALLBACK
+            error_code = "moderator_json_missing"
+        elif risk_blocked_codes and not etf_recs:
             status = RoundtableStatus.DEGRADED
             error_code = "all_candidates_risk_blocked"
             warnings.append(f"all_candidates_risk_blocked: {risk_blocked_codes}")
@@ -756,6 +763,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             disclaimer=DISCLAIMER,
             status=status,
             error_code=error_code,
+            is_fallback_recommendation=is_fallback_recommendation,
             termination_reason=(
                 "risk_veto" if status == RoundtableStatus.DEGRADED else "converged"
             ),

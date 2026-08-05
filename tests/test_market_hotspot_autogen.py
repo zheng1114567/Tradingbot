@@ -333,10 +333,144 @@ def test_coerce_etf_recommendations_drops_non_pool_codes():
         {"code": "600999.SH", "name": "编造的格式合法代码", "reason": "不在池内"},
         {"code": "159915.SZ", "name": "在池内", "reason": "ok"},
     ]
-    recs = _coerce_etf_recommendations(raw, fallback_pool=pool)
+    recs, is_fallback = _coerce_etf_recommendations(raw, fallback_pool=pool)
     codes = [r.code for r in recs]
     assert codes == ["512480.SH", "159915.SZ"]
     assert "600999.SH" not in codes
+    assert is_fallback is False  # 有合法 recs → 走主路径, 不算 fallback
+
+
+# ── 2026-08-05 H6: fallback 路径审计字段 ──────────────────────────
+
+
+def test_coerce_etf_recommendations_marks_fallback_when_no_valid_recs():
+    """raw 全无效 → 走 fallback_pool top-3, is_fallback=True."""
+    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+        _coerce_etf_recommendations,
+    )
+
+    pool = [
+        {"code": "512480.SH", "name": "国联安半导体ETF", "sector": "半导体", "score": 8.5},
+        {"code": "159915.SZ", "name": "易方达创业板ETF", "sector": "AI", "score": 8.2},
+    ]
+    recs, is_fallback = _coerce_etf_recommendations(
+        [
+            {"code": "600999.SH", "name": "编造 1"},
+            {"code": "688999.SH", "name": "编造 2"},
+        ],
+        fallback_pool=pool,
+    )
+    assert is_fallback is True
+    codes = [r.code for r in recs]
+    assert codes == ["512480.SH", "159915.SZ"]
+
+
+def test_fallback_path_writes_deterministic_fallback_status():
+    """端到端: moderator JSON 缺失 → result.status=DETERMINISTIC_FALLBACK
+    且 is_fallback_recommendation=True."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableStatus,
+    )
+    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+        MarketHotspotAutogenRoundtable,
+    )
+
+    async def _run_inner(**kwargs):
+        msgs = [
+            {"type": "TextMessage", "source": "Market_Agent", "content": "M"},
+            {"type": "TextMessage", "source": "Analysis_Agent", "content": "A"},
+            {"type": "TextMessage", "source": "Event_Agent", "content": "E"},
+            {
+                "type": "TextMessage",
+                "source": "Auditor_Agent",
+                "content": "Auditor 没给 JSON",
+            },
+            {"type": "TextMessage", "source": "Risk_Agent", "content": "R"},
+        ]
+        return rt._parse_output(
+            msgs,
+            question="市场热点",
+            trade_date="2026-08-05",
+            top_sectors=[{"sector": "半导体", "score": 8.5}],
+            gainers=[],
+            etf_pool=[
+                {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5},
+                {"code": "159915.SZ", "name": "创业板ETF", "sector": "AI", "score": 8.2},
+            ],
+        )
+
+    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    with patch.object(rt, "_run_autogen_roundtable", _run_inner):
+        result = rt.run(
+            question="市场热点",
+            trade_date="2026-08-05",
+            top_sectors=[{"sector": "半导体", "score": 8.5}],
+            gainers=[],
+            etf_pool=[
+                {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5},
+                {"code": "159915.SZ", "name": "创业板ETF", "sector": "AI", "score": 8.2},
+            ],
+        )
+
+    assert result.is_fallback_recommendation is True
+    assert result.status == RoundtableStatus.DETERMINISTIC_FALLBACK
+    assert result.error_code == "moderator_json_missing"
+    assert len(result.etf_recommendations) >= 1
+
+
+def test_normal_path_has_is_fallback_false():
+    """正常路径: moderator 给了合法 JSON → is_fallback_recommendation=False
+    且 status=COMPLETED."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableStatus,
+    )
+
+    async def _run_inner(**kwargs):
+        msgs = [
+            {"type": "TextMessage", "source": "Market_Agent", "content": "M 发言"},
+            {
+                "type": "TextMessage",
+                "source": "Auditor_Agent",
+                "content": json.dumps(
+                    {
+                        "etf_recommendations": [
+                            {
+                                "code": "512480.SH",
+                                "name": "半导体ETF",
+                                "reason": "板块热度靠前",
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+        ]
+        return rt._parse_output(
+            msgs,
+            question="市场热点",
+            trade_date="2026-08-05",
+            top_sectors=[],
+            gainers=[],
+            etf_pool=[
+                {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5}
+            ],
+        )
+
+    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    with patch.object(rt, "_run_autogen_roundtable", _run_inner):
+        result = rt.run(
+            question="市场热点",
+            trade_date="2026-08-05",
+            top_sectors=[],
+            gainers=[],
+            etf_pool=[
+                {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5}
+            ],
+        )
+
+    assert result.is_fallback_recommendation is False
+    assert result.status == RoundtableStatus.COMPLETED
+    assert result.to_summary_dict()["is_fallback_recommendation"] is False
 
 
 def test_build_etf_kline_context(monkeypatch):

@@ -71,19 +71,28 @@ def test_p0_1_verdict_footer_disclaimer_text():
 
 
 def test_p0_2_topbar_daily_cost_pill():
-    """顶栏常驻 '今日消耗 ¥X.XX' 区域."""
+    """v6.5 修订: 顶栏常驻 '今日消耗 ¥X.XX' 已删 (用户反馈不需要),
+    改为 verdict footer 一次性展示. CSS 必须 hide .daily-cost-pill."""
     template = TEMPLATES.get_template("base.html").render()
-    assert 'id="dailyCostPill"' in template
-    assert 'id="dailyCostValue"' in template
-    assert "今日消耗" in template
+    css = (console_module.static_dir / "app.css").read_text(encoding="utf-8")
+    # 1. CSS 强制隐藏 .daily-cost-pill
+    assert ".daily-cost-pill" in css, "CSS 缺失 .daily-cost-pill 隐藏规则"
+    # 2. HTML 仍然存在 (兼容, 但被 CSS 隐藏)
+    # 不强制断言 id="dailyCostPill" 还在 — 取决于实现; 我们仅断言 JS 不再读它
+    js = (console_module.static_dir / "console.js").read_text(encoding="utf-8")
+    # 3. JS 不再引用 dailyCostPill / dailyCostValue 节点
+    assert "$('dailyCostPill')" not in js, "console.js 仍引用 dailyCostPill (v6.5 已删)"
+    assert "$('dailyCostValue')" not in js, "console.js 仍引用 dailyCostValue (v6.5 已删)"
+    # 4. costCalculator 不再调用 recordRun / refreshDailyPill
+    assert "refreshDailyPill" not in js, "costCalculator.refreshDailyPill 仍存在 (v6.5 已删)"
+    assert "storageDailyCost" not in js, "storageDailyCost 仍存在 (v6.5 已删)"
 
 
 def test_p0_2_cost_calculator_in_console_js():
-    """前端 costCalculator 暴露 estimate / recordRun / summary."""
+    """前端 costCalculator 暴露 estimate / summary (v6.5: recordRun / refreshDailyPill 已删)."""
     js = (console_module.static_dir / "console.js").read_text(encoding="utf-8")
     assert "costCalculator" in js
     assert "estimate(" in js
-    assert "recordRun(" in js
     assert "summary(" in js
     # 价格表覆盖 DeepSeek / Qwen / GPT-4o / Claude
     for needle in ("deepseek-chat", "qwen-turbo", "gpt-4o", "claude-3-5-haiku-latest"):
@@ -91,16 +100,14 @@ def test_p0_2_cost_calculator_in_console_js():
 
 
 def test_p0_2_verdict_footer_cost_line_uses_cost_summary():
-    """裁定事件渲染时调用 costCalculator.summary, '本次消耗' 来自该方法."""
+    """裁定事件渲染时调用 costCalculator.summary, '本次消耗' 来自该方法
+    (v6.5: recordRun 已删, 仅留 summary 走 verdict footer)."""
     js = (console_module.static_dir / "console.js").read_text(encoding="utf-8")
-    # 找到 case 'verdict' 块
     verdict_block = re.search(r"case 'verdict':[\s\S]+?break;", js)
     assert verdict_block, "case 'verdict' block missing"
     block = verdict_block.group(0)
     assert "costCalculator.summary(" in block
-    assert "costCalculator.recordRun(" in block
     assert "footer-cost" in block
-    # summary 字符串模板 "本次消耗 ¥X (in Yk / out Zk)" 必须在 costCalculator.summary 实现里
     assert "本次消耗" in js
     assert "summary(model, inputTokens, outputTokens)" in js or "summary(model" in js
 

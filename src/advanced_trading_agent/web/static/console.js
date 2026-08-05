@@ -1,10 +1,102 @@
-﻿  let abortCtrl = null;
+﻿  /* v6.5: 对话式 UI 入口 — 必须在顶层 (Layer 2-F IIFE 之外) 定义,
+     否则 L683 等顶层调用会报 "is not defined". */
+  function initColCollapse() {
+    const shell = $('v6Shell');
+    if (!shell) return;
+    const left = $('v6ColLeft');
+    const right = $('v6ColRight');
+    const collapseLeft = $('collapseLeftBtn');
+    const collapseRight = $('collapseRightBtn');
+    const recallLeft = $('recallLeftBtn');
+    const recallRight = $('recallRightBtn');
+    const setLeft = (collapsed) => {
+      shell.dataset.left = collapsed ? 'collapsed' : 'open';
+      if (left) left.style.display = collapsed ? 'none' : '';
+      if (recallLeft) recallLeft.hidden = !collapsed;
+    };
+    const setRight = (collapsed) => {
+      shell.dataset.right = collapsed ? 'collapsed' : 'open';
+      if (right) right.style.display = collapsed ? 'none' : '';
+      if (recallRight) recallRight.hidden = !collapsed;
+    };
+    if (collapseLeft) collapseLeft.addEventListener('click', () => setLeft(true));
+    if (collapseRight) collapseRight.addEventListener('click', () => setRight(true));
+    if (recallLeft) recallLeft.addEventListener('click', () => setLeft(false));
+    if (recallRight) recallRight.addEventListener('click', () => setRight(false));
+    document.addEventListener('keydown', (e) => {
+      if (e.target && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT')) return;
+      if (e.key === '[') setLeft(shell.dataset.left !== 'collapsed');
+      else if (e.key === ']') setRight(shell.dataset.right !== 'collapsed');
+    });
+  }
+
+  function initWelcome() {
+    const sendBtn = $('welcomeSendBtn');
+    const input = $('welcomeInput');
+    const liveArm = $('welcomeLiveArm');
+    const chips = document.querySelectorAll('[data-quick]');
+    const triggerMainSend = () => {
+      const mainSend = $('sendBtn');
+      if (mainSend && !mainSend.disabled) mainSend.click();
+      else if (typeof previewRoute === 'function') previewRoute();
+    };
+    if (input && sendBtn) {
+      const handler = () => {
+        const text = (input.value || '').trim();
+        if (!text) return;
+        hideWelcome();
+        const mainInput = $('input');
+        if (mainInput) mainInput.value = text;
+        appendUserBubble(text, formatClock());
+        triggerMainSend();
+        input.value = '';
+      };
+      sendBtn.addEventListener('click', handler);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          handler();
+        }
+      });
+    }
+    if (liveArm) {
+      liveArm.addEventListener('click', () => {
+        const next = liveArm.getAttribute('aria-pressed') !== 'true';
+        liveArm.setAttribute('aria-pressed', String(next));
+        const mainArm = $('liveArm');
+        if (mainArm) mainArm.checked = next;
+      });
+    }
+    chips.forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const quick = chip.dataset.quick;
+        const mainInput = $('input');
+        const examples = {
+          hot_etf: '今天 ETF 板块最热的是哪些？半导体还能追吗？',
+          hotspot: '今天市场热点',
+          scan: '扫描一下当前板块',
+          audit: '数据健康检查',
+        };
+        if (mainInput) mainInput.value = examples[quick] || chip.textContent;
+        hideWelcome();
+        appendUserBubble(mainInput.value, formatClock());
+        if (quick === 'audit' && typeof runAudit === 'function') runAudit();
+        else triggerMainSend();
+      });
+    });
+    /* 初始为空, 确保 welcome 居中状态生效 */
+    showWelcome();
+  }
+
+  let abortCtrl = null;
   let running = false;
   let turnCount = 0;
   let logCount = 0;
   /* v6.3 (issue 0002 S5): 圆桌发言轮次推算 (5 agent roster, 每 5 条算一轮; 自由讨论累加) */
   let agentSpeakCount = 0;
   let currentRound = 0;
+  // v6.5: addTimelineTurn 包装的原始引用, 用于把 turn 注入到深度思考块内
+  let _origAddTimelineTurn;
   // v3: gate 状态 (提到 IIFE 顶部, 避免函数声明在 let TDZ 里调用)
   let dataGateState = 'checking';
   let dataGateFetchCtrl = null;
@@ -17,7 +109,7 @@
   const conversationStorageKey = 'ata.activeConversationId';
   const sessionLiveArm = 'ata.liveArm';
   const storageOnboardingDone = 'ata.onboardingDone';
-  const storageDailyCost = 'ata.dailyCost';
+  // v6.5: 顶栏 cost pill 已删, 移除对应 storage
   // LLM 设置走 localStorage (跨 tab 持久), 替代原 sessionStorage 关 tab 即清
   const storageLlm = {
     provider: 'ata.llmProvider',
@@ -84,8 +176,7 @@
   const llmApiKey = $('llmApiKey');
   const apiKeyToggle = $('apiKeyToggle');
   const apiKeyClear = $('apiKeyClear');
-  const dailyCostPill = $('dailyCostPill');
-  const dailyCostValue = $('dailyCostValue');
+  // v6.5: 顶栏 cost pill 已删
 
   function tradeDateValue(fallback = '') {
     const el = $('tradeDate');
@@ -273,27 +364,7 @@
       const o = (Number(outputTokens) || 0) / 1_000_000 * price.output;
       return i + o;
     },
-    /* 加进当日累计, 并刷新顶栏 + verdict footer */
-    recordRun(model, inputTokens, outputTokens) {
-      const cost = this.estimate(model, inputTokens, outputTokens);
-      const today = todayIso();
-      let stored = {};
-      try { stored = JSON.parse(localStorage.getItem(storageDailyCost) || '{}'); } catch { stored = {}; }
-      if (stored.date !== today) stored = { date: today, total: 0 };
-      stored.total = Number(stored.total || 0) + cost;
-      try { localStorage.setItem(storageDailyCost, JSON.stringify(stored)); } catch { /* quota */ }
-      this.refreshDailyPill();
-      return cost;
-    },
-    refreshDailyPill() {
-      if (!dailyCostValue) return;
-      let stored = {};
-      try { stored = JSON.parse(localStorage.getItem(storageDailyCost) || '{}'); } catch { stored = {}; }
-      const today = todayIso();
-      const total = (stored && stored.date === today) ? Number(stored.total || 0) : 0;
-      dailyCostValue.textContent = `¥${total.toFixed(4)}`;
-    },
-    /* verdict footer 用的本次消耗摘要 */
+    /* v6.5: 顶栏 cost pill 已删, verdict footer 用的本次消耗摘要 */
     summary(model, inputTokens, outputTokens) {
       const cost = this.estimate(model, inputTokens, outputTokens);
       const inK = (Number(inputTokens) || 0) / 1000;
@@ -301,7 +372,6 @@
       return `本次消耗 ¥${cost.toFixed(4)}（in ${inK.toFixed(1)}k / out ${outK.toFixed(1)}k）`;
     },
   };
-  costCalculator.refreshDailyPill();
 
   const MODEL_DEFAULTS = {
     qwen: 'qwen-turbo',
@@ -403,6 +473,9 @@
     const rightSession = $('session-id-display');
     if (rightSession) rightSession.textContent = short;
     resetAll();
+    /* v6.5: 新对话 → 清空对话流 + 重新显示 welcome 居中对话框 */
+    if (typeof flow !== 'undefined' && flow) flow.innerHTML = '';
+    showWelcome();
     $('memoryContext').textContent = '已开启新对话；后续记忆会按这个对话独立保存。';
     appendSystemTurn('新对话', `当前对话 ID: ${short}。记忆只用于对话延续，不参与交易裁定。`, 'context', 'ok');
     // 抽屉若开着, 同步刷新列表, 保持新建项在顶部
@@ -696,6 +769,10 @@
   initMdCodeCopy();
   /* v1.3 (issue 0002 S2): 圆桌 grid 自适应布局 (避免椭圆重叠) */
   initRoundtableGrid();
+  /* v6.5: 左/右栏折叠 + 唤回按钮 + 键盘快捷键 ([ / ]) */
+  initColCollapse();
+  /* v6.5: welcome 对话框事件 (发送按钮 / live arm toggle / 快捷任务) */
+  initWelcome();
   /* QW-5: 首次访问 5 步浮层 (localStorage 标记) */
   initOnboarding();
   /* v6: 数据准备 gate — 启动时检查缓存就绪状态 */
@@ -1257,6 +1334,12 @@
     }
     refreshActionButtons();
     clearRun();
+    /* v6.5: 隐藏 welcome 居中对话框, 同步加用户问题气泡 */
+    hideWelcome();
+    if (q) {
+      const liveArmed = isLiveRunArmed ? isLiveRunArmed() : false;
+      appendUserBubble(q, (liveArmed ? '正式分析 · ' : '预检模式 · ') + formatClock());
+    }
     $('sessionSummary').textContent = options.summary || '正在建立数据上下文...';
     setLiveStatus('正式分析启动', options.summary || '正在建立数据上下文...', 'active');
     updateRunStep('context', 'active', '建立上下文', '读取交易日、当前对话记忆和问题意图');
@@ -1745,7 +1828,7 @@
         const outTok = Number((ev.metadata && ev.metadata.output_tokens) || 0) || Math.max(1, Math.round((ev.text || '').length * 1.0));
         const model = (ev.metadata && ev.metadata.model) || (llmModel && llmModel.value) || 'deepseek-chat';
         const costSummary = costCalculator.summary(model, inTok, outTok);
-        costCalculator.recordRun(model, inTok, outTok);
+        // v6.5: costCalculator.recordRun 已删 (顶栏 cost pill 下线, 不再累计 localStorage)
         const _verdictMd = (ev.metadata && ev.metadata.risk_veto)
           ? `<div class="verdict-banner risk-veto">⛔ Risk Agent 否决了所有候选 ETF；本次不输出买入建议。</div>` + renderMd(ev.text)
           : renderMd(ev.text);
@@ -1753,6 +1836,20 @@
           <span class="footer-disclaimer">⚠ 本结论仅为研究输出，不构成交易建议；系统不下单、不接券商接口。</span>
           <span class="footer-cost">${esc(costSummary)}</span>
         </div>`;
+        // v6.5: verdict 同时写入对话流 (作为「SystemAgent 总结报告」卡) 和旧 rtVerdict 容器 (兼容)
+        const _riskVeto = !!(ev.metadata && ev.metadata.risk_veto);
+        const _summaryClass = _riskVeto ? 'summary-report is-veto' : 'summary-report';
+        const _summaryHtml = `<div class="${_summaryClass}">
+            <div class="summary-head">
+              <div class="s-icon">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              </div>
+              <strong>SystemAgent · ${_riskVeto ? '裁定被风控覆盖' : '总结报告'}</strong>
+              <small>${formatClock()}</small>
+            </div>
+            <div class="summary-body">${_verdictMd}${verdictFooter}</div>
+          </div>`;
+        appendChatSummary(_summaryHtml);
         $('rtVerdict').innerHTML = `${renderMetadata(ev.metadata || {})}<div class="verdict-card">${_verdictMd}</div>${verdictFooter}`;
         if (ev.metadata && ev.metadata.risk_veto) {
           $('sessionSummary').textContent = 'Risk Agent 否决了所有候选；本次不输出 ETF 推荐。';
@@ -2237,7 +2334,14 @@
         <div class="turn-text">${renderMd(text || '')}</div>
       </div>
       <span class="turn-index" hidden>${String(turnCount).padStart(2, '0')}</span>`;
-    flow.appendChild(el);
+    /* v6.5: 优先注入到当前 round 的 deep-think body (折叠);
+       如果还没建 deep-think (圆桌还没启动), 直接挂 flow 上 (兼容旧路径) */
+    const _roundBody = typeof getCurrentRoundBody === 'function' ? getCurrentRoundBody() : null;
+    if (_roundBody) {
+      _roundBody.appendChild(el);
+    } else {
+      flow.appendChild(el);
+    }
     latestTurnByAgent[slug] = el.id;
     el.classList.toggle('thinking', status === 'thinking');
     el.classList.toggle('warn', status === 'warn');
@@ -2743,17 +2847,119 @@
     return s.trim();
   }
 
-  /* v6.3: 圆桌发言轮次分隔 — 视觉分段 (Round 1 / Round 2 / 自由讨论) */
+  /* v6.3 → v6.5: 圆桌发言轮次分隔, 升级为「深度思考」折叠块
+     圆桌过程是「黑箱推理」, 默认折叠, 用户点开才能看到内部 agent 发言.
+     round=1 → 顺序发言 (顺序)
+     round>=2 → 自由讨论 (来回来回) */
   function addRoundHeader(round) {
     if (!flow) return;
-    const label = round === 1 ? '第 1 轮 · 各席位独立发言'
+    const isFirst = round === 1;
+    const label = isFirst ? '第 1 轮 · 各席位独立发言'
       : round === 2 ? '第 2 轮 · 自由讨论'
       : `第 ${round} 轮 · 自由讨论`;
+    const sublabel = isFirst
+      ? '4 位 Agent 按席位依次表态'
+      : 'Agent 互相回应 / 反驳 / 补刀';
+    const iconClass = isFirst ? 'is-round1' : 'is-round2';
     const el = document.createElement('div');
-    el.className = 'rt-round-divider';
-    el.innerHTML = `<span class="rt-round-num">${round}</span><span class="rt-round-label">${label}</span>`;
+    el.className = 'deep-think is-open';
+    el.dataset.round = String(round);
+    el.innerHTML = `
+      <div class="deep-think-head" data-deep-think-toggle>
+        <div class="deep-think-icon ${iconClass}">
+          ${isFirst
+            ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>'
+            : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 8h2a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2v4l-4-4H9a2 2 0 0 1-2-2v-1"/><path d="M3 6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5l-4 4V6a2 2 0 0 1 2-2z"/></svg>'}
+        </div>
+        <div class="deep-think-title">
+          <strong>深度思考 · ${label}</strong>
+          <small>${sublabel}</small>
+        </div>
+        <div class="deep-think-meta">
+          <span data-deep-think-state>点击收起</span>
+        </div>
+        <div class="deep-think-chevron">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+        </div>
+      </div>
+      <div class="deep-think-body">
+        <div class="deep-think-inner" data-round-body></div>
+      </div>`;
+    flow.appendChild(el);
+    el.querySelector('[data-deep-think-toggle]').addEventListener('click', () => toggleDeepThink(el));
+    flow.scrollTo({ top: flow.scrollHeight, behavior: 'smooth' });
+  }
+
+  /* v6.5: 深度思考折叠/展开 */
+  function toggleDeepThink(card) {
+    if (!card) return;
+    card.classList.toggle('is-open');
+    const state = card.querySelector('[data-deep-think-state]');
+    if (state) state.textContent = card.classList.contains('is-open') ? '点击收起' : '点击展开';
+  }
+
+  /* v6.5: 把 addTimelineTurn / verdict 等动态内容塞到当前 round 的 deep-think 块内
+     (Round 1 顺序发言, Round 2 自由讨论) */
+  function getCurrentRoundBody() {
+    if (!flow) return null;
+    const cards = flow.querySelectorAll('.deep-think[data-round]');
+    if (!cards.length) return null;
+    /* 取最后一个 round 的 body, 保持连续追加 */
+    return cards[cards.length - 1].querySelector('[data-round-body]');
+  }
+
+  /* v6.5: addTimelineTurn 内部已直接注入到 deep-think body, 不再需要 wrap */
+  function _unusedWrapAddTimelineTurn() {
+    // 旧实现, 保留函数以备将来回滚
+  }
+
+  /* v6.5: 追加 SystemAgent 总结报告到对话流 */
+  function appendChatSummary(html) {
+    if (!flow) return;
+    const el = document.createElement('div');
+    el.className = 'chat-msg chat-msg-assistant';
+    el.style.cssText = 'max-width: 720px; margin-left: auto; margin-right: auto; padding: 0 20px 18px;';
+    el.innerHTML = `
+      <div class="chat-msg-avatar is-system">盾</div>
+      <div class="chat-msg-body">
+        <div class="chat-msg-name">
+          <strong>钱盾</strong>
+          <span class="role-tag">主持人 / 总结</span>
+        </div>
+        ${html}
+      </div>`;
     flow.appendChild(el);
     flow.scrollTo({ top: flow.scrollHeight, behavior: 'smooth' });
+  }
+
+  /* v6.5: 用户问题气泡 (右侧) */
+  function appendUserBubble(text, meta = '') {
+    if (!flow) return;
+    const el = document.createElement('div');
+    el.className = 'msg-user';
+    el.innerHTML = `<div>
+      <div class="bubble">${esc(text)}</div>
+      <div class="bubble-meta">${esc(meta || formatClock())}</div>
+    </div>`;
+    flow.appendChild(el);
+    flow.scrollTo({ top: flow.scrollHeight, behavior: 'smooth' });
+  }
+
+  /* v6.5: 切换空状态 welcome 的显示 (在 send 按钮 / 用户开始时隐藏) */
+  function hideWelcome() {
+    const w = $('chatWelcome');
+    if (w) w.hidden = true;
+    /* 兼容旧 discussionEmpty 入口 */
+    const de = $('discussionEmpty');
+    if (de) de.hidden = true;
+    /* 切回对话态: 显示 input-bar, rt-flow 恢复 column 流式 */
+    document.body.dataset.flowEmpty = 'false';
+  }
+  function showWelcome() {
+    const w = $('chatWelcome');
+    if (w) w.hidden = false;
+    /* 空状态: 隐藏 input-bar, rt-flow 居中显示 welcome 对话框 */
+    document.body.dataset.flowEmpty = 'true';
   }
 
 function renderMetadata(metadata = {}) {
@@ -4026,7 +4232,7 @@ function renderMetadata(metadata = {}) {
     $('activeSpeaker').textContent = '等待开会';
     $('roundtableMap').innerHTML = '<div class="table-core"><span>Roundtable</span><strong>等待问题</strong></div>';
     $('speakerGrid').innerHTML = '<div class="discussion-empty compact">等待主持人点名。</div>';
-    $('rtFlow').innerHTML = '<div class="discussion-empty" id="discussionEmpty">圆桌启动后，会先显示数据和上下文，再按席位记录每轮发言。</div>';
+    /* v6.5: 不再清空 #rtFlow — 让对话流自然累积, hideWelcome 由 streamRoundtable 触发 */
     $('turnCounter').textContent = '0 条记录';
     $('logCounter').textContent = '0 条日志';
     $('runLogList').innerHTML = '<div class="discussion-empty compact" id="runLogEmpty">运行开始后展示系统日志。</div>';
@@ -4709,6 +4915,9 @@ function renderMetadata(metadata = {}) {
 
     /* ── 7. 初始化 ── */
 
+    /* v6.5: 对话式 UI 入口 (welcome / 折叠 / 深度思考) 已在 Layer 2-F IIFE 外定义
+       (见文件顶部), 这样 L683 的顶层 initColCollapse()/initWelcome() 调用能正确找到. */
+
     activateTab(tabFromPath(), { firstLoad: true });
   })();
 
@@ -5251,5 +5460,8 @@ function renderMetadata(metadata = {}) {
   }
   /* 5 分钟刷新一次 */
   setInterval(() => { loadRiskSnapshot(); loadDataSourceList(); }, 5 * 60 * 1000);
+
+  /* v6.5 initColCollapse / initWelcome 已移到主 IIFE 内部 (L4824 之前),
+     这样主 IIFE 调它们时能在同一作用域找到. */
 })();
 

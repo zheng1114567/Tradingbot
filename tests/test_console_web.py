@@ -2220,12 +2220,15 @@ def test_csrf_allows_same_origin_with_port_and_rejects_cross_origin(monkeypatch)
 
 
 def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
+    """v6.5: chat-first rewrite — 圆桌过程折叠到「深度思考」里, 总结由 SystemAgent 给."""
     template = TEMPLATES.get_template("base.html").render()
     assert 'rel="icon"' in template
-    assert '<script src="/static/console.js" defer></script>' in template
+    # v6.5.1: cache buster ?v=6.5.1 强制 reload, 避免浏览器缓存旧版本
+    assert 'src="/static/console.js?v=6.5.1" defer' in template
     assert "\n  <script>\n" not in template
     template += "\n" + (console.static_dir / "console.js").read_text(encoding="utf-8")
 
+    # 圆桌事件 → turn 渲染链路
     assert "addAgentCard(ev)" in template
     assert "if (_cleanText.trim())" in template
     assert "addAgentCard(_ev2)" in template
@@ -2237,20 +2240,38 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     )
     assert "agentLooksLikeRisk" not in template
     assert "eventSlug(ev)" in template
-    # 纯讨论流设计: 圆桌卡片直接呈现真实发言, 不用"会议进程 / 席位状态 / 逐轮" 之类的旧导航
-    assert "圆桌讨论" in template
-    assert "等待开会" in template
-    assert "agent-card" in template
-    assert "每轮发言" in template
-    assert "运行日志" in template
-    assert "全市场热点链路" in template
-    assert "不降级为单票分析" in template
-    assert "speakerGrid" in template
+    # 兼容: 旧 DOM 容器还在, 但走 .v6-legacy-block 隐藏
+    assert "v6-legacy-block" in template
+    assert "speakerGrid" in template  # 兼容 (旧 JS 引用)
     assert "turnCounter" in template
     assert "appendSystemTurn" in template
     assert "addLogTurn" in template
     assert "runLog" in template
     assert "logCounter" in template
+    # v6.5: 深度思考折叠 + SystemAgent 总结 + welcome 居中对话框
+    assert "深度思考" in template  # base.html hint 或 console.js 都行
+    assert "addRoundHeader" in template
+    assert "deep-think" in template
+    assert "summary-report" in template
+    assert "appendChatSummary" in template
+    assert "appendUserBubble" in template
+    assert "hideWelcome" in template
+    assert "showWelcome" in template
+    assert "initColCollapse" in template
+    assert "initWelcome" in template
+    assert "chatWelcome" in template
+    assert "welcome-composer" in template
+    assert "collapseLeftBtn" in template
+    assert "collapseRightBtn" in template
+    assert "recallLeftBtn" in template
+    assert "recallRightBtn" in template
+    # 路线判定 + 阶段指示
+    assert "phase-track-mini" in template
+    assert "stageTitle" in template
+    assert "sessionSummary" in template
+    assert "activeSpeaker" in template  # 兼容 (旧 JS 引用)
+    # 旧 v6.2 时代快照 — 不再是主 UI 元素, 不再断言
+    # (每轮发言 / 圆桌讨论 / 等待开会 / 运行日志 等 v6.5 都不展示)
     # v6.2: audit / logs drawer 已下线 (hint-only, 入口已迁到三栏);
     # memory / settings drawer 仍保留 (右栏历史对话全部→ + 顶栏设置 icon).
     assert 'data-drawer="memory"' in template

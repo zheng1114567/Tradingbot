@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>钱盾 · 圆桌</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v=6.5.1">
 </head>
-<body data-state="idle" data-active-tab="roundtable" data-active-page="meeting">
+<body data-state="idle" data-active-tab="roundtable" data-active-page="meeting" data-flow-empty="true">
   <!-- P0-1: ErrorBoundary banner -->
   <div class="error-boundary-banner" id="errorBoundaryBanner" role="alert" hidden>
     <span class="error-boundary-icon" aria-hidden="true">
@@ -44,9 +44,7 @@
           <span style="color: var(--ink-3);">会话</span>
           <strong id="conversationBadge">—</strong>
         </div>
-        <div class="daily-cost-pill" id="dailyCostPill" title="今日所有运行累计花费">
-          今日消耗 <span id="dailyCostValue">¥0.0000</span>
-        </div>
+        <!-- v6.5: 顶栏「今日消耗」已删 (用户反馈不需要, 改为 verdict footer 一次性展示即可) -->
       </div>
 
       <div class="topbar-actions">
@@ -74,7 +72,6 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         </span>
         <span class="tab-label">圆桌</span>
-        <span class="tab-shortcut" aria-hidden="true">r</span>
       </a>
       <!-- 2026-08-05 v6.2: ETF 评估 tab 整体下线 (单功能收敛, 数据准备区可单票走 risk 评估);
            后端 /console/etf 端点保留, 便于脚本化回测。 -->
@@ -85,10 +82,16 @@
       <!-- ═══════════════════ Tab: 圆桌 (v6 三栏布局) ═══════════════════
            左: 数据准备 + 数据健康  |  中: 圆桌 + 裁定 + 风控  |  右: 新对话 + 历史 -->
       <section class="tab-panel" data-tab-panel="roundtable">
-        <div class="v6-shell">
+        <div class="v6-shell" id="v6Shell" data-left="open" data-right="open">
 
-          <!-- ─────────── 左栏: 数据准备 + 数据健康 ─────────── -->
-          <aside class="v6-col v6-col-left">
+          <!-- ─────────── 左栏: 数据准备 + 数据健康 (v6.5 可折叠) ─────────── -->
+          <aside class="v6-col v6-col-left" id="v6ColLeft">
+            <button class="col-collapse-btn col-collapse-left" type="button" id="collapseLeftBtn" aria-label="折叠左栏" title="折叠左栏 ([)">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <button class="col-recall-btn col-recall-left" type="button" id="recallLeftBtn" aria-label="展开左栏" title="展开左栏 ([)" hidden>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
             <!-- 数据准备 (原 .data-gate 整段内嵌) -->
             <article class="data-gate" id="dataGate" data-state="checking" aria-label="数据准备">
               <header class="data-gate-head">
@@ -192,8 +195,110 @@
             </article>
           </aside>
 
-          <!-- ─────────── 中间: 路线 + 圆桌 + 裁定 + 风控 ─────────── -->
-          <main class="v6-col v6-col-center">
+          <!-- ─────────── 中间: 对话流 (v6.5 极简) ─────────── -->
+          <main class="v6-col v6-col-center chat-col" id="v6ColCenter">
+
+            <!-- 路线判定 + 日期 (v6.5: 紧凑) -->
+            <section class="route-bar">
+              <div class="route-summary">
+                <div class="route-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                </div>
+                <div class="route-info">
+                  <span class="eyebrow">路线</span>
+                  <strong id="stageTitle">等待问题</strong>
+                  <small id="sessionSummary">点击下方快捷按钮或在底部输入问题，按 Enter 启动圆桌</small>
+                </div>
+              </div>
+              <div class="route-controls">
+                <label class="route-date">
+                  <span>交易日</span>
+                  <input type="date" id="tradeDate" class="text-input route-date-input" aria-label="交易日" />
+                </label>
+                <div class="phase-track phase-track-mini" aria-hidden="true">
+                  <span class="phase-step-mini" data-phase="context" title="上下文"></span>
+                  <span class="phase-step-mini" data-phase="data" title="数据"></span>
+                  <span class="phase-step-mini" data-phase="discussion" title="圆桌"></span>
+                  <span class="phase-step-mini" data-phase="risk" title="风控"></span>
+                  <span class="phase-step-mini" data-phase="verdict" title="裁定"></span>
+                </div>
+              </div>
+            </section>
+
+            <!-- v6.5: 对话流 (含空状态 + 深度思考 + 总结报告, 全部由 console.js 注入) -->
+            <div class="rt-flow" id="rtFlow">
+              <!-- 空状态: 居中对话框 -->
+              <div class="chat-welcome" id="chatWelcome">
+                <div class="welcome-greeting">
+                  <span class="welcome-pulse"></span>
+                  <span id="welcomeGreetingText">SSE 已连接 · 等待第一个问题</span>
+                </div>
+                <h1>问点什么？<em>圆桌会在后台跑</em></h1>
+                <p class="welcome-sub">所有 Agent 的发言会折叠到「深度思考」里，最后给一份总结报告。</p>
+
+                <div class="welcome-composer" id="welcomeComposer">
+                  <textarea id="welcomeInput" rows="2" placeholder="例: 今天 ETF 板块最热的是哪些？半导体还能追吗？"></textarea>
+                  <div class="welcome-toolbar">
+                    <div class="welcome-tools">
+                      <button class="welcome-tool" type="button" id="welcomeLiveArm" aria-pressed="false">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="clearColor" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                        允许真实采集
+                      </button>
+                      <span class="welcome-hint" id="welcomeCostHint">默认只预检 · ¥0 起</span>
+                    </div>
+                    <button class="welcome-send" type="button" id="welcomeSendBtn" title="发送 (Enter)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="welcome-suggest">
+                  <button class="welcome-chip" data-quick="hot_etf" type="button">热门 ETF <span>¥0.5</span></button>
+                  <button class="welcome-chip" data-quick="hotspot" type="button">今日热点 <span>¥0.05</span></button>
+                  <button class="welcome-chip" data-quick="scan" type="button">板块扫描 <span>¥0.1</span></button>
+                  <button class="welcome-chip" data-quick="audit" type="button">数据健康 <span class="is-free">¥0</span></button>
+                </div>
+
+                <p class="welcome-disclaimer">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  本结论仅为研究输出，不构成交易建议；系统不下单，不接券商接口。
+                </p>
+              </div>
+
+              <!-- 兜底空提示 (历史轮结束后保留, 由 console.js 切换显示) -->
+              <div class="discussion-empty" id="discussionEmpty" hidden>
+                <div class="empty-icon" aria-hidden="true">
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+                </div>
+                <h3>圆桌还没开</h3>
+                <p>选择下方快捷任务，或在输入框里写一个问题。</p>
+              </div>
+            </div>
+          </main>
+
+          <!-- v6.5: 兼容旧 DOM (被 console.js 引用), 全部包到隐藏容器,
+               JS 写入这些元素的内容不会显示; verdict / stance / evidence
+               等的「可见输出」改为注入到上方 #rtFlow (turn-card / 深度思考卡 / 总结报告卡). -->
+          <div class="v6-hidden-payload" hidden>
+            <div class="rt-verdict" id="rtVerdict"></div>
+            <div class="stance-board" id="stanceBoard"></div>
+            <div class="speaker-grid" id="speakerGrid"></div>
+            <div class="roundtable-map" id="roundtableMap"></div>
+            <div class="evidence-board" id="evidenceBoard"></div>
+            <div class="etf-reco-panel" id="etfRecommendationPanel"></div>
+            <div class="kpi-grid" id="kpiGrid"></div>
+            <div class="rt-data" id="rtData"></div>
+            <div class="build-cache-progress" id="buildCacheProgress"></div>
+            <div class="run-log-list" id="runLogList"></div>
+            <div class="data-source-list" id="dataSourceList"></div>
+            <div class="quality-panel" id="qualityPanel"></div>
+          </div>
+
+          <!-- v6.5 legacy: 以下整个 main 块已废弃, 但保留所有 DOM 以兼容
+               console.js 里通过 $('xxx') 拿节点的逻辑. 走 v6-hidden-payload
+               包装不可见, 真正的中栏内容由上面的 #v6ColCenter 提供. -->
+          <div class="v6-legacy-block" hidden>
+            <main class="v6-col v6-col-center">
 
             <!-- 路线判定 + 5 步进度 + 日期选择 (v6.2: 三合一单卡, 紧凑) -->
             <section class="route-bar">
@@ -367,9 +472,16 @@
               </div>
             </article>
           </main>
+          </div>
 
-          <!-- ─────────── 右栏: 新对话 + 历史对话 ─────────── -->
-          <aside class="v6-col v6-col-right">
+          <!-- ─────────── 右栏: 新对话 + 历史对话 (v6.5 可折叠) ─────────── -->
+          <aside class="v6-col v6-col-right" id="v6ColRight">
+            <button class="col-collapse-btn col-collapse-right" type="button" id="collapseRightBtn" aria-label="折叠右栏" title="折叠右栏 (])">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <button class="col-recall-btn col-recall-right" type="button" id="recallRightBtn" aria-label="展开右栏" title="展开右栏 (])" hidden>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
             <!-- 新对话入口卡 -->
             <article class="new-chat-card">
               <div class="new-chat-head">
@@ -624,5 +736,5 @@
     </div>
   </div>
 </body>
-<script src="/static/console.js" defer></script>
+<script src="/static/console.js?v=6.5.1" defer></script>
 </html>

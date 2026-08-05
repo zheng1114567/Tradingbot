@@ -3990,7 +3990,10 @@ async def api_data_health(trade_date: str | None = Query(None)):
     from ..data_agent.data_health import _run_data_source_health_async
     from ..data_agent.trading_calendar import session_state, resolve_market_trade_date
 
-    HEALTH_PROBE_TIMEOUT_S = 5.0
+    # 内部每探针超时 15s (data_health.PROBE_TIMEOUT_S), 6 探针并发 gather 最坏 ~15s;
+    # 外层必须留足余量, 否则健康检查总被 5s 砍成 unavailable, gate 永远显示"缓存未命中"。
+    # 前端 checkDataGate 的 AbortController 是 30s, 这里取 25s 留余量。
+    HEALTH_PROBE_TIMEOUT_S = 25.0
     probe_timed_out = False
     probe_error: str | None = None
     try:

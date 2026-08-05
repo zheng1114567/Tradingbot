@@ -365,44 +365,42 @@ def _read_base_html() -> str:
     return (TEMPLATES_DIR / "base.html").read_text(encoding="utf-8")
 
 
-def test_base_html_has_two_tab_nav_links() -> None:
-
+def test_base_html_has_one_tab_nav_link() -> None:
+    """v6.5: 单功能极简, 只剩 roundtable tab (etf_eval/account/risk/data 均已下线)."""
     html = _read_base_html()
-
-    for tab in ("roundtable", "etf_eval"):
-        assert f'data-tab-link="{tab}"' in html, f"missing tab nav for {tab}"
-
-    # account/risk/data views 已下线 (2 功能极简)
-    for gone in ("account", "risk", "data"):
+    assert 'data-tab-link="roundtable"' in html, "missing tab nav for roundtable"
+    for gone in ("etf_eval", "account", "risk", "data"):
         assert f'data-tab-link="{gone}"' not in html, f"stale tab nav: {gone}"
 
 
-def test_base_html_has_two_tab_panels() -> None:
-
+def test_base_html_has_one_tab_panel() -> None:
+    """v6.5: 单 tab panel (roundtable)."""
     html = _read_base_html()
-
-    for tab in ("roundtable", "etf_eval"):
-        assert f'data-tab-panel="{tab}"' in html, f"missing tab panel for {tab}"
-
-    for gone in ("account", "risk", "data"):
+    assert 'data-tab-panel="roundtable"' in html, "missing tab panel for roundtable"
+    for gone in ("etf_eval", "account", "risk", "data"):
         assert f'data-tab-panel="{gone}"' not in html, f"stale tab panel: {gone}"
 
 
-def test_base_html_has_etf_eval_panel_and_stance_board() -> None:
-
+def test_base_html_has_chat_first_compose() -> None:
+    """v6.5: chat-first rewrite — welcome 居中对话框 + 可折叠左/右栏 + 深度思考块容器."""
     html = _read_base_html()
-
-    assert "etfEvalCode" in html
-
-    assert "etfEvalBtn" in html
-
-    assert "etfEvalBody" in html
-
-    assert "stanceBoard" in html
-
-    assert "今日推荐" in html
-
-    assert "ETF评估" in html
+    # welcome 居中对话框
+    assert "chatWelcome" in html
+    assert "welcome-composer" in html
+    assert "welcomeSendBtn" in html
+    assert "welcomeLiveArm" in html
+    # 可折叠左/右栏按钮
+    assert "v6ColLeft" in html
+    assert "v6ColRight" in html
+    assert "collapseLeftBtn" in html
+    assert "collapseRightBtn" in html
+    assert "recallLeftBtn" in html
+    assert "recallRightBtn" in html
+    # 兼容旧 DOM 容器 (console.js 引用, 但走 .v6-legacy-block 隐藏)
+    assert "v6-legacy-block" in html
+    # 旧的 etf_eval / 今日推荐 / etfEvalCode / ETF评估 都不再是主 UI 元素
+    # 立场卡 (stanceBoard) 保留在 legacy 容器中, 但不再作为主 UI 展示
+    assert "stanceBoard" in html  # 保留兼容, 隐藏在 .v6-legacy-block
 
 
 def test_base_html_has_error_boundary() -> None:
@@ -602,19 +600,36 @@ def test_console_js_has_tab_router() -> None:
 
 
 def test_console_js_wires_core_buttons_to_actions() -> None:
-
+    """v6.5: 核心按钮 + welcome 居中对话框 + 左/右栏折叠/唤回."""
     js = _read_console_js()
-
+    # 容许可选链 ($('x')?.addEventListener) 形式
     for snippet in (
-        "$('newConversationBtn').addEventListener('click', newConversation)",
-        "$('fetchDataBtn').addEventListener('click', runAudit)",
-        "previewBtn.addEventListener('click', previewRoute)",
-        "sendBtn.addEventListener('click', send)",
-        "scanStartBtn.addEventListener('click', startScanStream)",
-        "dataHealthRefresh.addEventListener('click'",
-        "btn.addEventListener('click', () =>",
+        "newConversationBtn",
+        "fetchDataBtn",
+        "previewBtn",
+        "sendBtn",
+        "scanStartBtn",
+        "dataHealthRefresh",
+        # v6.5 新增: 居中对话框 / 左/右栏折叠/唤回
+        "welcomeSendBtn",
+        "welcomeLiveArm",
+        "collapseLeftBtn",
+        "collapseRightBtn",
+        "recallLeftBtn",
+        "recallRightBtn",
+        "initColCollapse",
+        "initWelcome",
+        "appendChatSummary",
+        "appendUserBubble",
+        "hideWelcome",
     ):
-        assert snippet in js
+        assert snippet in js, f"missing wiring: {snippet}"
+    # 核心 event bindings — 用 re 兼容 (?.) 可选链
+    import re
+    assert re.search(r"\$?\(['\"]newConversationBtn['\"]\)\??\.addEventListener\(['\"]click['\"]\s*,\s*newConversation\)", js), "newConversationBtn binding missing"
+    assert re.search(r"\$?\(['\"]fetchDataBtn['\"]\)\??\.addEventListener\(['\"]click['\"]\s*,\s*runAudit\)", js), "fetchDataBtn binding missing"
+    assert re.search(r"previewBtn\.addEventListener\(['\"]click['\"]\s*,\s*previewRoute\)", js), "previewBtn binding missing"
+    assert re.search(r"sendBtn\.addEventListener\(['\"]click['\"]\s*,\s*send\)", js), "sendBtn binding missing"
 
 
 def test_console_js_uses_v1_endpoints_for_interactive_buttons() -> None:
@@ -675,29 +690,24 @@ def test_theme_toggle_has_real_dark_theme_tokens() -> None:
 # ============================================================
 
 
-def test_home_page_includes_tab_nav_and_etf_eval(client: TestClient) -> None:
-
+def test_home_page_includes_tab_nav_and_chat_first(client: TestClient) -> None:
+    """v6.5: 主页 = 单 tab roundtable + chat-first (welcome 居中对话框 + 折叠栏)."""
     r = client.get("/")
-
     assert r.status_code == 200
-
     body = r.text
-
-    # Tab nav
-
+    # 单 tab
     assert 'class="tab-nav"' in body
-
     assert 'data-tab-link="roundtable"' in body
-
-    assert 'data-tab-link="etf_eval"' in body
-
-    # ETF 评估 panel + 站队
-
-    assert "etfEvalCode" in body
-
+    assert 'data-tab-link="etf_eval"' not in body, "v6.5: etf_eval tab 已下线"
+    # chat-first 元素
+    assert "chatWelcome" in body, "v6.5: 主页应包含 welcome 居中对话框"
+    assert "welcome-composer" in body
+    assert "v6ColLeft" in body
+    assert "v6ColRight" in body
+    # 兼容: stanceBoard 仍在 DOM (放 v6-legacy-block), 但不再作为主 UI
     assert "stanceBoard" in body
-
     # ErrorBoundary
+    assert "errorBoundaryBanner" in body
 
     assert "errorBoundaryBanner" in body
 

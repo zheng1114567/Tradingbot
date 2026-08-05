@@ -1,0 +1,1570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>钱盾 · 对话式圆桌 · 预览</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Serif+SC:wght@500;700&display=swap" rel="stylesheet" />
+<style>
+  /* ═══════════════════════════════════════════
+     钱盾 · 对话式圆桌预览
+     风格沿用项目主色: 暖米白 + 深赤陶 + DM Serif
+     模式: Data UI (Dashboard) — 因为这是工作台
+     ═══════════════════════════════════════════ */
+
+  :root {
+    --bg-0: #f5f1e8;
+    --bg-1: #fbf8f1;
+    --bg-2: #ffffff;
+    --bg-3: #efe9da;
+    --bg-4: #e6dfcb;
+
+    --line: rgba(74, 58, 42, 0.10);
+    --line-strong: rgba(74, 58, 42, 0.18);
+    --line-soft: rgba(74, 58, 42, 0.05);
+
+    --ink-0: #1f1812;
+    --ink-1: #3d3225;
+    --ink-2: #6b5d4d;
+    --ink-3: #9c8e7c;
+
+    --brand: #c75f3c;
+    --brand-bright: #d97b5a;
+    --brand-dim: #9a4828;
+    --brand-soft: rgba(199, 95, 60, 0.10);
+
+    --green: #4f7558;
+    --green-soft: rgba(79, 117, 88, 0.12);
+    --amber: #b48142;
+    --amber-soft: rgba(180, 129, 66, 0.12);
+    --red: #a85046;
+    --red-soft: rgba(168, 80, 70, 0.12);
+    --blue: #5a7a8a;
+    --blue-soft: rgba(90, 122, 138, 0.12);
+    --violet: #7a5a7a;
+    --violet-soft: rgba(122, 90, 122, 0.12);
+
+    --shadow-sm: 0 1px 2px rgba(74, 58, 42, 0.05);
+    --shadow: 0 2px 8px -1px rgba(74, 58, 42, 0.08), 0 1px 2px rgba(74, 58, 42, 0.04);
+    --shadow-lg: 0 12px 32px -8px rgba(74, 58, 42, 0.18);
+
+    --radius-sm: 6px;
+    --radius: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 20px;
+
+    --font-sans: 'Outfit', "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    --font-serif: 'DM Serif Display', 'Noto Serif SC', 'Songti SC', serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, "Cascadia Code", Consolas, monospace;
+
+    --left-w: 280px;
+    --right-w: 300px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: var(--font-sans);
+    color: var(--ink-1);
+    background: var(--bg-0);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  /* ═══════════════════════════════════════════
+     顶栏
+     ═══════════════════════════════════════════ */
+  .topbar {
+    height: 52px;
+    background: var(--bg-1);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    gap: 16px;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px;
+    text-decoration: none; color: var(--ink-0);
+    min-width: 200px;
+  }
+  .brand-mark {
+    width: 28px; height: 28px;
+    background: var(--brand); color: #faf6ed;
+    border-radius: 7px;
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-serif); font-size: 18px;
+  }
+  .brand-text strong { font-size: 14px; display: block; line-height: 1.2; }
+  .brand-text small { font-size: 11px; color: var(--ink-3); letter-spacing: 0.02em; }
+  .disclaimer {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10.5px; color: var(--ink-2);
+    background: var(--bg-3); border: 1px solid var(--line);
+    padding: 3px 8px; border-radius: 999px;
+  }
+  .topbar-center { flex: 1; display: flex; align-items: center; gap: 14px; justify-content: center; }
+  .status-cluster { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-2); }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .session-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; color: var(--ink-2);
+  }
+  .session-chip strong { color: var(--ink-0); font-weight: 600; }
+  .cost-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; color: var(--ink-2);
+    background: var(--bg-3); border: 1px solid var(--line);
+    padding: 3px 9px; border-radius: 999px;
+  }
+  .cost-pill strong { color: var(--ink-0); font-family: var(--font-mono); }
+  .topbar-right { display: flex; align-items: center; gap: 4px; }
+  .icon-btn {
+    width: 28px; height: 28px;
+    background: transparent; border: 1px solid transparent;
+    border-radius: 7px; color: var(--ink-2);
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .icon-btn:hover { background: var(--bg-3); color: var(--ink-0); }
+  .divider-v { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
+
+  /* ═══════════════════════════════════════════
+     主布局: 左 / 中 / 右 三栏
+     ═══════════════════════════════════════════ */
+  .app { display: flex; flex-direction: column; height: 100vh; }
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: var(--left-w) 1fr var(--right-w);
+    min-height: 0;
+    transition: grid-template-columns 0.25s ease;
+  }
+  .workspace.left-collapsed { grid-template-columns: 0 1fr var(--right-w); }
+  .workspace.right-collapsed { grid-template-columns: var(--left-w) 1fr 0; }
+  .workspace.both-collapsed { grid-template-columns: 0 1fr 0; }
+
+  .side-col {
+    background: var(--bg-1);
+    border-right: 1px solid var(--line);
+    display: flex; flex-direction: column;
+    min-height: 0; overflow: hidden;
+    transition: opacity 0.2s;
+  }
+  .side-col.right { border-right: none; border-left: 1px solid var(--line); }
+  .side-col.collapsed { opacity: 0; pointer-events: none; }
+  .side-scroll { flex: 1; overflow-y: auto; padding: 12px; }
+
+  /* 折叠按钮 (挂在栏内侧) */
+  .collapse-btn {
+    position: absolute;
+    top: 12px;
+    width: 18px; height: 32px;
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    color: var(--ink-2);
+    border-radius: 6px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    z-index: 5;
+    transition: all 0.2s;
+  }
+  .collapse-btn:hover { background: var(--bg-3); color: var(--ink-0); }
+  .left-col-wrap { position: relative; }
+  .collapse-btn.left { right: -9px; }
+  .collapse-btn.right { left: -9px; }
+  .right-col-wrap { position: relative; }
+
+  /* 唤回按钮 (栏收起后显示在中央边缘) */
+  .recall-btn {
+    position: absolute;
+    top: 50%; transform: translateY(-50%);
+    width: 22px; height: 56px;
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--ink-2);
+    cursor: pointer;
+    display: none; align-items: center; justify-content: center;
+    z-index: 4;
+  }
+  .recall-btn:hover { background: var(--brand); color: #fff; border-color: var(--brand); }
+  .workspace.left-collapsed .recall-btn.left { display: flex; left: 0; }
+  .workspace.right-collapsed .recall-btn.right { display: flex; right: 0; }
+
+  /* ═══════════════════════════════════════════
+     左栏: 数据准备 + 数据健康
+     ═══════════════════════════════════════════ */
+  .panel {
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin-bottom: 10px;
+    overflow: hidden;
+  }
+  .panel-head {
+    padding: 10px 12px;
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .panel-head h3 { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--ink-0); }
+  .eyebrow { font-size: 9.5px; color: var(--brand); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
+
+  .data-gate {
+    padding: 12px;
+  }
+  .data-gate-hero {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px; background: var(--bg-3); border-radius: 8px;
+    margin: 10px 0;
+  }
+  .data-gate-icon {
+    width: 32px; height: 32px;
+    background: var(--brand-soft);
+    border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--brand);
+  }
+  .data-gate-hero-text { flex: 1; }
+  .data-gate-hero-text strong { display: block; font-size: 12.5px; color: var(--ink-0); }
+  .data-gate-hero-text small { display: block; font-size: 11px; color: var(--ink-2); margin-top: 2px; }
+  .data-gate-hero-stat { text-align: right; }
+  .data-gate-hero-stat strong { font-family: var(--font-mono); font-size: 14px; color: var(--ink-0); display: block; }
+  .data-gate-hero-stat small { font-size: 9.5px; color: var(--ink-3); }
+
+  .vendor-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 0; font-size: 11.5px;
+  }
+  .vendor-row .vd-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
+  .vendor-row.ok .vd-dot { background: var(--green); }
+  .vendor-row.err .vd-dot { background: var(--red); }
+  .vendor-row .vd-name { flex: 1; color: var(--ink-1); font-family: var(--font-mono); font-size: 11px; }
+  .vendor-row .vd-meta { color: var(--ink-3); font-size: 10.5px; }
+
+  .gate-actions {
+    display: flex; gap: 6px; margin-top: 10px;
+  }
+  .btn {
+    border: 1px solid var(--line);
+    background: var(--bg-2);
+    color: var(--ink-1);
+    border-radius: 7px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    font-family: inherit;
+  }
+  .btn:hover { background: var(--bg-3); }
+  .btn-primary {
+    background: var(--brand); color: #fff; border-color: var(--brand);
+    flex: 1; justify-content: center; font-weight: 500;
+  }
+  .btn-primary:hover { background: var(--brand-dim); }
+
+  .data-source-list { padding: 4px 12px 12px; }
+  .source-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 0; font-size: 11.5px;
+    border-top: 1px solid var(--line-soft);
+  }
+  .source-row:first-child { border-top: none; }
+  .source-row .src-name { flex: 1; font-family: var(--font-mono); }
+  .source-row .src-meta { color: var(--ink-3); font-size: 10.5px; }
+  .source-row .src-pill { font-size: 9.5px; padding: 1px 6px; border-radius: 999px; }
+  .pill-ok { background: var(--green-soft); color: var(--green); }
+  .pill-warn { background: var(--amber-soft); color: var(--amber); }
+
+  /* ═══════════════════════════════════════════
+     右栏: 新对话 + 历史
+     ═══════════════════════════════════════════ */
+  .new-chat-card { padding: 12px; }
+  .new-chat-card .nc-head {
+    display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px;
+  }
+  .new-chat-card .nc-head strong { font-size: 12.5px; color: var(--ink-0); }
+  .new-chat-card .nc-head small { font-size: 10.5px; color: var(--ink-3); font-family: var(--font-mono); }
+  .new-chat-card .nc-meta {
+    display: flex; justify-content: space-between;
+    font-size: 10.5px; color: var(--ink-2); margin-top: 8px;
+  }
+  .new-chat-card .nc-meta strong { color: var(--ink-0); font-family: var(--font-mono); }
+
+  .history-list { padding: 4px 12px 12px; }
+  .history-item {
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: var(--bg-3);
+    border: 1px solid transparent;
+    margin-bottom: 6px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .history-item:hover { background: var(--bg-4); }
+  .history-item.is-active { background: var(--brand-soft); border-color: var(--brand); }
+  .history-item .h-title {
+    font-size: 12px; color: var(--ink-0); font-weight: 500;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    line-height: 1.4;
+  }
+  .history-item .h-meta {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 10px; color: var(--ink-3); margin-top: 5px;
+  }
+  .history-item .h-badge {
+    background: var(--green-soft); color: var(--green);
+    padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 600;
+  }
+
+  /* ═══════════════════════════════════════════
+     中央: 对话流 (核心)
+     ═══════════════════════════════════════════ */
+  .chat-col {
+    display: flex; flex-direction: column;
+    min-height: 0; background: var(--bg-0);
+    position: relative;
+  }
+  .chat-stream {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px 0 0;
+  }
+  .chat-stream-inner {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 0 24px 24px;
+  }
+
+  /* 消息气泡 */
+  .msg { margin-bottom: 22px; }
+  .msg-user { display: flex; justify-content: flex-end; }
+  .msg-user .bubble {
+    background: var(--brand);
+    color: #faf6ed;
+    padding: 10px 16px;
+    border-radius: 18px 18px 4px 18px;
+    max-width: 75%;
+    font-size: 14px;
+    line-height: 1.55;
+    box-shadow: var(--shadow-sm);
+  }
+  .msg-user .bubble-meta {
+    font-size: 10.5px; color: var(--ink-3);
+    text-align: right; margin-top: 4px; padding-right: 4px;
+  }
+
+  /* 助手块 (含深度思考 + 总结) */
+  .msg-assistant { display: flex; gap: 12px; }
+  .avatar {
+    flex-shrink: 0;
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-serif); font-size: 14px;
+    color: #faf6ed;
+    background: var(--brand);
+  }
+  .assistant-body { flex: 1; min-width: 0; }
+  .assistant-name {
+    font-size: 11.5px; color: var(--ink-2); margin-bottom: 6px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .assistant-name strong { color: var(--ink-0); font-weight: 600; }
+  .assistant-name .phase-tag {
+    font-size: 9.5px; padding: 1px 6px; border-radius: 4px;
+    background: var(--bg-3); color: var(--ink-2);
+  }
+
+  /* 深度思考: 折叠块 */
+  .deep-think {
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin-bottom: 10px;
+    overflow: hidden;
+    box-shadow: var(--shadow-sm);
+  }
+  .deep-think-head {
+    padding: 10px 14px;
+    display: flex; align-items: center; gap: 10px;
+    cursor: pointer;
+    user-select: none;
+    background: var(--bg-2);
+    transition: background 0.15s;
+  }
+  .deep-think-head:hover { background: var(--bg-3); }
+  .deep-think-icon {
+    width: 24px; height: 24px;
+    background: var(--violet-soft);
+    color: var(--violet);
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .deep-think-title { flex: 1; }
+  .deep-think-title strong { font-size: 12.5px; color: var(--ink-0); display: block; line-height: 1.3; }
+  .deep-think-title small { font-size: 10.5px; color: var(--ink-3); }
+  .deep-think-meta {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 10.5px; color: var(--ink-3);
+  }
+  .deep-think-chevron {
+    width: 20px; height: 20px;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--ink-3);
+    transition: transform 0.2s;
+  }
+  .deep-think.is-open .deep-think-chevron { transform: rotate(180deg); }
+  .deep-think-body {
+    max-height: 0; overflow: hidden;
+    transition: max-height 0.3s ease;
+  }
+  .deep-think.is-open .deep-think-body { max-height: 2000px; }
+  .deep-think-inner {
+    padding: 0 14px 14px 14px;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  /* 圆桌席位: 折角气泡 */
+  .rt-timeline {
+    position: relative;
+    padding-left: 16px;
+    margin-top: 10px;
+  }
+  .rt-timeline::before {
+    content: "";
+    position: absolute;
+    left: 5px; top: 8px; bottom: 8px;
+    width: 1.5px;
+    background: linear-gradient(to bottom, var(--line-strong), var(--line-soft));
+  }
+  .rt-row {
+    position: relative;
+    padding: 8px 0 8px 18px;
+  }
+  .rt-row::before {
+    content: "";
+    position: absolute;
+    left: -3px; top: 14px;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--bg-2);
+    border: 2px solid var(--ink-3);
+  }
+  .rt-row.is-speak::before { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  .rt-row.is-summarize::before { border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+  .rt-row.is-veto::before { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+  .rt-head {
+    display: flex; align-items: baseline; gap: 6px;
+    margin-bottom: 4px;
+  }
+  .rt-role {
+    font-size: 11.5px; font-weight: 600; color: var(--ink-0);
+  }
+  .rt-row.is-speak .rt-role { color: var(--brand-dim); }
+  .rt-row.is-summarize .rt-role { color: var(--green); }
+  .rt-row.is-veto .rt-role { color: var(--red); }
+  .rt-stance {
+    font-size: 9.5px; padding: 1px 6px; border-radius: 4px;
+    text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .stance-bull { background: var(--green-soft); color: var(--green); }
+  .stance-bear { background: var(--red-soft); color: var(--red); }
+  .stance-neutral { background: var(--bg-3); color: var(--ink-2); }
+  .stance-downgrade { background: var(--amber-soft); color: var(--amber); }
+  .stance-veto { background: var(--red-soft); color: var(--red); }
+  .rt-evidence {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--blue);
+    margin-left: auto;
+  }
+  .rt-bubble {
+    background: var(--bg-3);
+    border-radius: 8px 12px 12px 12px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--ink-1);
+  }
+  .rt-bubble strong { color: var(--ink-0); }
+  .rt-bubble em { color: var(--ink-2); font-style: normal; font-size: 11px; display: block; margin-top: 4px; }
+  .rt-ev-list { font-size: 10.5px; color: var(--ink-3); margin-top: 5px; }
+  .rt-ev-list code {
+    font-family: var(--font-mono); font-size: 10px;
+    background: var(--bg-2); padding: 1px 4px; border-radius: 3px;
+    color: var(--blue);
+  }
+
+  /* 自由讨论: 配对气泡 (左右交替) */
+  .rt-pair {
+    display: flex; flex-direction: column; gap: 8px;
+    margin-top: 10px;
+  }
+  .rt-msg {
+    display: flex; gap: 8px; align-items: flex-start;
+    max-width: 88%;
+  }
+  .rt-msg.from-other { align-self: flex-start; }
+  .rt-msg.from-self { align-self: flex-end; flex-direction: row-reverse; }
+  .rt-msg .rt-mini-avatar {
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    background: var(--brand-soft);
+    color: var(--brand);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9.5px; font-weight: 700;
+    flex-shrink: 0;
+  }
+  .rt-msg .rt-mini-name {
+    font-size: 10px; color: var(--ink-2); margin-bottom: 2px;
+    font-weight: 600;
+  }
+  .rt-msg .rt-mini-bubble {
+    background: var(--bg-3);
+    padding: 7px 11px;
+    border-radius: 10px 12px 12px 12px;
+    font-size: 12px; line-height: 1.55;
+    color: var(--ink-1);
+  }
+  .rt-msg.from-self .rt-mini-bubble {
+    background: var(--brand-soft);
+    border-radius: 12px 10px 12px 12px;
+  }
+  .rt-msg .rt-mini-bubble strong { color: var(--ink-0); }
+  .rt-msg .rt-mini-bubble code {
+    font-family: var(--font-mono); font-size: 10.5px;
+    background: rgba(255,255,255,0.6); padding: 0 4px; border-radius: 3px;
+  }
+  .rt-msg .rt-reply-tag {
+    display: inline-block;
+    font-size: 9.5px;
+    color: var(--brand);
+    background: var(--brand-soft);
+    padding: 0 5px; border-radius: 3px;
+    margin-right: 4px;
+    font-weight: 600;
+  }
+
+  /* SystemAgent 总结报告 */
+  .summary-report {
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--green);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    margin-top: 4px;
+    box-shadow: var(--shadow-sm);
+  }
+  .summary-head {
+    display: flex; align-items: center; gap: 8px;
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px dashed var(--line);
+  }
+  .summary-head .s-icon {
+    width: 22px; height: 22px;
+    background: var(--green-soft);
+    color: var(--green);
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .summary-head strong { font-size: 13px; color: var(--ink-0); font-weight: 600; }
+  .summary-head small { font-size: 10.5px; color: var(--ink-3); margin-left: auto; }
+  .summary-body { font-size: 12.5px; line-height: 1.65; color: var(--ink-1); }
+  .summary-body p { margin: 0 0 8px; }
+  .summary-section { margin-top: 10px; }
+  .summary-section-title {
+    font-size: 10.5px; color: var(--brand);
+    text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600;
+    margin-bottom: 5px;
+  }
+  .etf-list { display: flex; flex-direction: column; gap: 6px; }
+  .etf-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 10px;
+    background: var(--bg-3);
+    border-radius: 7px;
+  }
+  .etf-code {
+    font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+    color: var(--ink-0);
+    min-width: 64px;
+  }
+  .etf-name { flex: 1; font-size: 12px; color: var(--ink-1); }
+  .etf-score {
+    font-family: var(--font-mono); font-size: 11px;
+    color: var(--green); font-weight: 600;
+    background: var(--green-soft);
+    padding: 1px 7px; border-radius: 4px;
+  }
+  .disclaimer-line {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--line);
+    font-size: 10.5px; color: var(--ink-3);
+    display: flex; align-items: center; gap: 5px;
+  }
+  .summary-actions {
+    display: flex; gap: 6px; margin-top: 10px;
+  }
+  .summary-actions .btn { font-size: 10.5px; padding: 4px 9px; }
+
+  /* 输入区 */
+  .input-bar {
+    background: var(--bg-1);
+    border-top: 1px solid var(--line);
+    padding: 12px 24px 16px;
+  }
+  .input-bar-inner {
+    max-width: 760px; margin: 0 auto;
+  }
+  .quick-row {
+    display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;
+  }
+  .chip {
+    border: 1px solid var(--line);
+    background: var(--bg-2);
+    color: var(--ink-1);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    cursor: pointer;
+    font-family: inherit;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
+  .chip:hover { background: var(--bg-3); }
+  .chip .chip-cost { color: var(--ink-3); font-family: var(--font-mono); font-size: 10px; }
+  .input-wrap {
+    background: var(--bg-2);
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+    padding: 4px 6px 4px 12px;
+    display: flex; align-items: end; gap: 6px;
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.2s;
+  }
+  .input-wrap:focus-within { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  .chat-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    resize: none;
+    outline: none;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+    padding: 8px 0;
+    color: var(--ink-0);
+    max-height: 120px;
+  }
+  .chat-input::placeholder { color: var(--ink-3); }
+  .send-btn {
+    background: var(--brand); color: #faf6ed;
+    border: none; border-radius: 9px;
+    width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    margin-bottom: 2px;
+  }
+  .send-btn:hover { background: var(--brand-dim); }
+  .input-hint {
+    display: flex; gap: 12px; margin-top: 6px;
+    font-size: 10.5px; color: var(--ink-3);
+  }
+  .input-hint kbd {
+    font-family: var(--font-mono); font-size: 9.5px;
+    background: var(--bg-3); border: 1px solid var(--line);
+    padding: 0 4px; border-radius: 3px; color: var(--ink-1);
+  }
+
+  /* 打字中 */
+  .typing-dots { display: inline-flex; gap: 3px; align-items: center; }
+  .typing-dots span {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--ink-3);
+    animation: bounce 1.2s infinite;
+  }
+  .typing-dots span:nth-child(2) { animation-delay: 0.15s; }
+  .typing-dots span:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes bounce { 0%, 60%, 100% { transform: translateY(0); opacity: 0.4; } 30% { transform: translateY(-3px); opacity: 1; } }
+
+  /* 状态切换 tab (预览用) */
+  .state-switcher {
+    position: fixed; bottom: 16px; right: 16px;
+    background: var(--bg-2);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    padding: 6px;
+    display: flex; gap: 4px;
+    z-index: 100;
+    box-shadow: var(--shadow-lg);
+  }
+  .state-switcher button {
+    background: transparent;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    color: var(--ink-2);
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .state-switcher button.is-active {
+    background: var(--brand);
+    color: #faf6ed;
+  }
+
+  /* 标签 */
+  .hint-banner {
+    position: fixed; top: 60px; left: 50%;
+    transform: translateX(-50%);
+    background: var(--ink-0);
+    color: #faf6ed;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    z-index: 200;
+    box-shadow: var(--shadow-lg);
+    opacity: 0;
+    transition: opacity 0.3s;
+    pointer-events: none;
+  }
+  .hint-banner.is-show { opacity: 1; }
+  .hint-banner strong { color: var(--brand-bright); }
+
+  /* 状态 1: 空 (欢迎页) */
+  .empty-state {
+    text-align: center;
+    padding: 80px 24px 40px;
+    max-width: 720px;
+    margin: 0 auto;
+  }
+  .empty-greeting {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; color: var(--ink-3);
+    background: var(--bg-3);
+    border: 1px solid var(--line);
+    padding: 3px 10px; border-radius: 999px;
+    margin-bottom: 16px;
+  }
+  .empty-greeting .pulse {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--green);
+    animation: pulse 1.5s infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+  .empty-state h1 {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: 32px;
+    color: var(--ink-0);
+    margin: 0 0 6px;
+    letter-spacing: -0.015em;
+    line-height: 1.2;
+  }
+  .empty-state h1 em {
+    font-style: normal;
+    color: var(--brand);
+  }
+  .empty-state .sub {
+    color: var(--ink-2);
+    font-size: 14px;
+    margin: 0 0 32px;
+  }
+
+  /* 居中对话框 */
+  .empty-composer {
+    background: var(--bg-2);
+    border: 1px solid var(--line-strong);
+    border-radius: 18px;
+    padding: 14px 14px 10px;
+    text-align: left;
+    box-shadow: var(--shadow);
+    margin: 0 auto 24px;
+    transition: all 0.2s;
+  }
+  .empty-composer:focus-within {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px var(--brand-soft), var(--shadow);
+  }
+  .empty-composer textarea {
+    width: 100%;
+    background: transparent;
+    border: none; outline: none; resize: none;
+    font-family: inherit; font-size: 15px; line-height: 1.55;
+    color: var(--ink-0);
+    min-height: 48px; max-height: 200px;
+  }
+  .empty-composer textarea::placeholder { color: var(--ink-3); }
+  .empty-composer .ec-toolbar {
+    display: flex; align-items: center; gap: 6px;
+    margin-top: 8px;
+  }
+  .empty-composer .ec-tools {
+    display: flex; gap: 4px; flex: 1;
+  }
+  .ec-tool {
+    border: 1px solid var(--line);
+    background: var(--bg-1);
+    color: var(--ink-2);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 11px;
+    cursor: pointer;
+    font-family: inherit;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .ec-tool:hover { background: var(--bg-3); color: var(--ink-0); }
+  .ec-tool.is-on {
+    background: var(--brand-soft);
+    color: var(--brand);
+    border-color: var(--brand);
+  }
+  .ec-send {
+    background: var(--brand); color: #faf6ed;
+    border: none; border-radius: 8px;
+    width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  .ec-send:hover { background: var(--brand-dim); }
+  .ec-send:disabled { background: var(--ink-3); cursor: not-allowed; }
+  .ec-cost-hint {
+    font-size: 10.5px; color: var(--ink-3);
+    margin-right: auto; padding-left: 2px;
+  }
+
+  .empty-suggest-row {
+    display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .suggest-card {
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 9px 13px;
+    font-size: 12px;
+    color: var(--ink-1);
+    cursor: pointer;
+    text-align: left;
+    max-width: 220px;
+    font-family: inherit;
+    transition: all 0.15s;
+  }
+  .suggest-card:hover { border-color: var(--brand); background: var(--bg-1); transform: translateY(-1px); }
+  .suggest-card .sc-title { font-weight: 500; }
+  .suggest-card .sc-cost {
+    display: inline-block; margin-top: 3px;
+    font-size: 10px; color: var(--ink-3);
+    font-family: var(--font-mono);
+  }
+  .suggest-card .sc-cost.is-free { color: var(--green); }
+
+  .empty-tiles {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .empty-tile {
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.15s;
+  }
+  .empty-tile:hover { border-color: var(--brand); background: var(--bg-1); transform: translateY(-1px); }
+  .empty-tile-icon {
+    width: 28px; height: 28px;
+    background: var(--brand-soft);
+    color: var(--brand);
+    border-radius: 7px;
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 8px;
+  }
+  .empty-tile-title { font-size: 12.5px; font-weight: 600; color: var(--ink-0); }
+  .empty-tile-sub { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; line-height: 1.4; }
+
+  /* 状态 3: 失败 */
+  .msg-assistant.has-error .deep-think { border-color: rgba(168, 80, 70, 0.3); }
+  .msg-assistant.has-error .summary-report { border-left-color: var(--red); }
+
+</style>
+</head>
+<body data-state="state-2" data-left="open" data-right="open">
+<div class="app">
+
+  <!-- 顶栏 -->
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="钱盾">
+      <span class="brand-mark">盾</span>
+      <span class="brand-text">
+        <strong>钱盾</strong>
+        <small>对话式圆桌</small>
+      </span>
+    </a>
+    <span class="disclaimer">
+      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      研究辅助 · 不构成交易建议
+    </span>
+    <div class="topbar-center">
+      <span class="status-cluster">
+        <span class="status-dot"></span>
+        <span>实时 · SSE 已连接</span>
+      </span>
+      <span class="session-chip">
+        会话 <strong>·a3f2</strong>
+      </span>
+      <span class="cost-pill">今日消耗 <strong>¥2.3140</strong></span>
+    </div>
+    <div class="topbar-right">
+      <button class="icon-btn" title="记忆" aria-label="记忆">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12c0 4.97-4.03 9-9 9-1.74 0-3.36-.49-4.74-1.34L3 21l1.34-4.26A8.96 8.96 0 0 1 3 12c0-4.97 4.03-9 9-9s9 4.03 9 9z"/></svg>
+      </button>
+      <button class="icon-btn" title="设置" aria-label="设置">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace" id="workspace">
+
+    <!-- 左栏 -->
+    <div class="left-col-wrap">
+      <aside class="side-col" id="leftCol">
+        <button class="collapse-btn left" id="collapseLeft" title="折叠左栏 (←)">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <div class="side-scroll">
+
+          <!-- 数据准备 -->
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="eyebrow">数据</div>
+                <h3>数据准备</h3>
+              </div>
+              <span class="status-dot" style="background: var(--green);"></span>
+            </div>
+            <div class="data-gate">
+              <div class="data-gate-hero">
+                <div class="data-gate-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a7 7 0 0 1-7 7"/><path d="M3 12a7 7 0 0 1 7-7"/><path d="M21 12h-4"/><path d="M3 12h4"/></svg>
+                </div>
+                <div class="data-gate-hero-text">
+                  <strong>2026-08-05 已就绪</strong>
+                  <small>本地缓存 5 通道 · 24 ETF</small>
+                </div>
+                <div class="data-gate-hero-stat">
+                  <strong>24</strong>
+                  <small>ETF</small>
+                </div>
+              </div>
+
+              <div class="vendor-row ok"><span class="vd-dot"></span><span class="vd-name">local_cache</span><span class="vd-meta">今日 12:03</span></div>
+              <div class="vendor-row ok"><span class="vd-dot"></span><span class="vd-name">akshare</span><span class="vd-meta">38ms</span></div>
+              <div class="vendor-row ok"><span class="vd-dot"></span><span class="vd-name">eastmoney</span><span class="vd-meta">42ms</span></div>
+              <div class="vendor-row err"><span class="vd-dot"></span><span class="vd-name">mootdx</span><span class="vd-meta">超时</span></div>
+
+              <div class="gate-actions">
+                <button class="btn-primary btn">重新采集</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 数据健康 -->
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="eyebrow">健康</div>
+                <h3>数据健康</h3>
+              </div>
+              <span class="src-pill pill-warn">3 警示</span>
+            </div>
+            <div class="data-source-list">
+              <div class="source-row">
+                <span class="src-name">板块扫描</span>
+                <span class="src-pill pill-ok">OK</span>
+                <span class="src-meta">38ms</span>
+              </div>
+              <div class="source-row">
+                <span class="src-name">资金流</span>
+                <span class="src-pill pill-ok">OK</span>
+                <span class="src-meta">52ms</span>
+              </div>
+              <div class="source-row">
+                <span class="src-name">新闻</span>
+                <span class="src-pill pill-warn">部分</span>
+                <span class="src-meta">62ms</span>
+              </div>
+              <div class="source-row">
+                <span class="src-name">涨停板</span>
+                <span class="src-pill pill-ok">OK</span>
+                <span class="src-meta">45ms</span>
+              </div>
+              <div class="source-row">
+                <span class="src-name">估值分位</span>
+                <span class="src-pill pill-warn">缺 1</span>
+                <span class="src-meta">—</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </aside>
+    </div>
+
+    <!-- 中央: 对话 -->
+    <main class="chat-col">
+      <div class="chat-stream">
+        <div class="chat-stream-inner" id="chatStream">
+
+          <!-- ════════ 状态 1: 空 ════════ -->
+          <div class="empty-state" id="state-1" hidden>
+            <div class="empty-icon">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            </div>
+            <h2>问点什么？</h2>
+            <p>圆桌会在后台跑，结果会自动总结成报告。</p>
+            <div class="empty-suggest">
+              <button class="suggest-card">今天 ETF 板块最热的是什么？<small>¥0.50 · 正式分析</small></button>
+              <button class="suggest-card">扫一下当前市场热点<small>¥0.10 · 预检</small></button>
+              <button class="suggest-card">数据健康检查<small>¥0.00</small></button>
+            </div>
+          </div>
+
+          <!-- ════════ 状态 2: 一轮圆桌完成 ════════ -->
+          <div id="state-2-content">
+
+            <!-- 用户问题 -->
+            <div class="msg msg-user">
+              <div>
+                <div class="bubble">今天 ETF 板块最热的是哪些？半导体还能追吗？</div>
+                <div class="bubble-meta">14:23 · 预检模式</div>
+              </div>
+            </div>
+
+            <!-- 助手回复 -->
+            <div class="msg msg-assistant">
+              <div class="avatar">盾</div>
+              <div class="assistant-body">
+                <div class="assistant-name">
+                  <strong>钱盾</strong>
+                  <span class="phase-tag">圆桌 · 2 轮 · 4 位 Agent</span>
+                  <span class="phase-tag" style="background: var(--green-soft); color: var(--green);">已完成</span>
+                </div>
+
+                <!-- 深度思考 1: 顺序发言 -->
+                <div class="deep-think is-open" data-deep-think data-round="1">
+                  <div class="deep-think-head" data-deep-think-toggle>
+                    <div class="deep-think-icon" style="background: var(--brand-soft); color: var(--brand);">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                    </div>
+                    <div class="deep-think-title">
+                      <strong>第 1 轮 · 顺序发言</strong>
+                      <small>4 位 Agent 按席位依次表态 · 3 证据块 · 7.2s</small>
+                    </div>
+                    <div class="deep-think-meta">
+                      <span>点击收起</span>
+                    </div>
+                    <div class="deep-think-chevron">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </div>
+                  </div>
+                  <div class="deep-think-body">
+                    <div class="deep-think-inner">
+                      <div class="rt-timeline">
+
+                        <div class="rt-row is-speak">
+                          <div class="rt-head">
+                            <span class="rt-role">MarketAnalyst</span>
+                            <span class="rt-stance stance-bull">BULL</span>
+                            <span class="rt-evidence">3 证据</span>
+                          </div>
+                          <div class="rt-bubble">
+                            半导体今日资金净流入 <strong>+12.3 亿</strong>，板块涨幅 <strong>+2.8%</strong>，成交占比 18.4%。<br>
+                            但 <em>估值分位 82%，已经接近 1 年高位</em>，继续追的赔率偏低。
+                            <div class="rt-ev-list">引用: <code>ev_8a3c1</code> <code>ev_8a3c2</code> <code>ev_8a3c4</code></div>
+                          </div>
+                        </div>
+
+                        <div class="rt-row is-speak">
+                          <div class="rt-head">
+                            <span class="rt-role">RiskManager</span>
+                            <span class="rt-stance stance-downgrade">DOWNGRADE</span>
+                            <span class="rt-evidence">2 证据</span>
+                          </div>
+                          <div class="rt-bubble">
+                            当前 <strong>行业集中度 38%</strong>，单板块超阈值。半导体估值分位高于 80% 时，历史回撤中位数 -7.2%。<br>
+                            <em>建议降至 25% 以下，等回踩 5 日线再观察</em>。
+                          </div>
+                        </div>
+
+                        <div class="rt-row is-speak">
+                          <div class="rt-head">
+                            <span class="rt-role">PortfolioManager</span>
+                            <span class="rt-stance stance-bull">BULL</span>
+                            <span class="rt-evidence">1 证据</span>
+                          </div>
+                          <div class="rt-bubble">
+                            同意降仓位，但板块 <strong>趋势没坏</strong>。建议保留核心仓位（≤15%），短线资金等回调。<br>
+                            关注 <code>512480</code> (国联安半导体) 和 <code>159995</code> (华夏国证半导体)。
+                          </div>
+                        </div>
+
+                        <div class="rt-row is-veto">
+                          <div class="rt-head">
+                            <span class="rt-role">DataSteward</span>
+                            <span class="rt-stance stance-veto">VETO</span>
+                            <span class="rt-evidence">数据缺口</span>
+                          </div>
+                          <div class="rt-bubble">
+                            估值分位缺 1 个标的（<code>512760</code>），无法完成 1 年回撤压力测试。<br>
+                            <em>该数据已申请重采，预计下次刷新可补齐</em>。
+                          </div>
+                        </div>
+
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 深度思考 2: 自由讨论 -->
+                <div class="deep-think is-open" data-deep-think data-round="2">
+                  <div class="deep-think-head" data-deep-think-toggle>
+                    <div class="deep-think-icon" style="background: var(--violet-soft); color: var(--violet);">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 8h2a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2v4l-4-4H9a2 2 0 0 1-2-2v-1"/><path d="M3 6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5l-4 4V6a2 2 0 0 1 2-2z"/></svg>
+                    </div>
+                    <div class="deep-think-title">
+                      <strong>第 2 轮 · 自由讨论</strong>
+                      <small>Agent 互相回应/反驳/补刀 · 5.2s</small>
+                    </div>
+                    <div class="deep-think-meta">
+                      <span>点击收起</span>
+                    </div>
+                    <div class="deep-think-chevron">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </div>
+                  </div>
+                  <div class="deep-think-body">
+                    <div class="deep-think-inner">
+                      <div class="rt-pair">
+
+                        <div class="rt-msg from-other">
+                          <div class="rt-mini-avatar">RM</div>
+                          <div>
+                            <div class="rt-mini-name">RiskManager</div>
+                            <div class="rt-mini-bubble">
+                              <span class="rt-reply-tag">@PM</span>"趋势没坏" 我同意，但你说的 <strong>核心仓位 ≤ 15%</strong> 和我"降至 25% 以下"并不冲突。
+                              把 <strong>25% 当上限</strong> 就行，趋势在就拿住，破了 5 日线再砍。
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="rt-msg from-self">
+                          <div class="rt-mini-avatar" style="background: var(--green-soft); color: var(--green);">PM</div>
+                          <div>
+                            <div class="rt-mini-name">PortfolioManager</div>
+                            <div class="rt-mini-bubble">
+                              <span class="rt-reply-tag" style="background: var(--green-soft); color: var(--green);">@Risk</span>收到，<strong>25% 上限 + 5 日线止损</strong> 这套规则可以写进裁定。
+                              不过 @MarketAnalyst — 你说"赔率偏低"，<strong>设备 vs 材料</strong> 哪个赔率还行？
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="rt-msg from-other">
+                          <div class="rt-mini-avatar" style="background: var(--blue-soft); color: var(--blue);">MA</div>
+                          <div>
+                            <div class="rt-mini-name">MarketAnalyst</div>
+                            <div class="rt-mini-bubble">
+                              <span class="rt-reply-tag" style="background: var(--blue-soft); color: var(--blue);">@PM</span>设备 <strong>估值分位 64%</strong>，比材料（89%）低一档。
+                              <strong>设备子板块赔率更好</strong>，对应 <code>159319</code>。
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="rt-msg from-other">
+                          <div class="rt-mini-avatar" style="background: var(--red-soft); color: var(--red);">DS</div>
+                          <div>
+                            <div class="rt-mini-name">DataSteward</div>
+                            <div class="rt-mini-bubble" style="background: var(--red-soft);">
+                              ⚠ 提醒：<code>159319</code> 的<strong>流动性数据缺失</strong>（成交样本 < 20 个交易日），
+                              建议先验证流动性再做推荐。
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="rt-msg from-self">
+                          <div class="rt-mini-avatar" style="background: var(--violet-soft); color: var(--violet);">SA</div>
+                          <div>
+                            <div class="rt-mini-name">SystemAgent</div>
+                            <div class="rt-mini-bubble" style="background: var(--violet-soft); color: var(--violet);">
+                              自由讨论结束，核心结论已收敛：<br>
+                              <strong>25% 上限 + 5 日线止损 + 设备子板块优先（流动性待验证）</strong>。↓
+                            </div>
+                          </div>
+                        </div>
+
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- SystemAgent 总结报告 -->
+                <div class="summary-report">
+                  <div class="summary-head">
+                    <div class="s-icon">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                    </div>
+                    <strong>SystemAgent · 总结报告</strong>
+                    <small>14:23 · 用时 12.4s</small>
+                  </div>
+                  <div class="summary-body">
+                    <p>圆桌结论：<strong>半导体板块仍处强势但赔率下降，建议持有不追高</strong>。
+                    资金面 + 趋势面偏多，估值面提示风险。</p>
+
+                    <div class="summary-section">
+                      <div class="summary-section-title">关注 ETF</div>
+                      <div class="etf-list">
+                        <div class="etf-row">
+                          <span class="etf-code">512480</span>
+                          <span class="etf-name">国联安半导体 ETF</span>
+                          <span class="etf-score">7.8</span>
+                        </div>
+                        <div class="etf-row">
+                          <span class="etf-code">159995</span>
+                          <span class="etf-name">华夏国证半导体芯片 ETF</span>
+                          <span class="etf-score">7.2</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="summary-section">
+                      <div class="summary-section-title">关键风险</div>
+                      <p>① 估值分位 > 80%  ·  ② 行业集中度超阈值  ·  ③ 1 个标的估值数据缺失</p>
+                    </div>
+
+                    <div class="disclaimer-line">
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      本结论仅为研究输出，不构成交易建议。系统不下单，不接券商接口。
+                    </div>
+
+                    <div class="summary-actions">
+                      <button class="btn">复制报告</button>
+                      <button class="btn">导出 JSON</button>
+                      <button class="btn" style="margin-left: auto;">追问 →</button>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+            <!-- 第二轮: 用户追问 -->
+            <div class="msg msg-user">
+              <div>
+                <div class="bubble">那 5G 通信呢？今天有没有启动迹象？</div>
+                <div class="bubble-meta">14:25</div>
+              </div>
+            </div>
+
+            <div class="msg msg-assistant">
+              <div class="avatar">盾</div>
+              <div class="assistant-body">
+                <div class="assistant-name">
+                  <strong>钱盾</strong>
+                  <span class="phase-tag">圆桌 · 3 位 Agent</span>
+                  <span class="phase-tag" style="background: var(--amber-soft); color: var(--amber);">数据不足</span>
+                </div>
+
+                <div class="deep-think" data-deep-think>
+                  <div class="deep-think-head" data-deep-think-toggle>
+                    <div class="deep-think-icon">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2z"/></svg>
+                    </div>
+                    <div class="deep-think-title">
+                      <strong>深度思考 · 圆桌过程</strong>
+                      <small>3 位 Agent · 1 证据缺口 · 6.1s</small>
+                    </div>
+                    <div class="deep-think-meta">
+                      <span>点击展开</span>
+                    </div>
+                    <div class="deep-think-chevron">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="summary-report" style="border-left-color: var(--amber);">
+                  <div class="summary-head">
+                    <div class="s-icon" style="background: var(--amber-soft); color: var(--amber);">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </div>
+                    <strong>SystemAgent · 数据不足</strong>
+                    <small>14:25 · 6.1s</small>
+                  </div>
+                  <div class="summary-body">
+                    <p>5G 通信板块的<strong>实时资金流数据缺失</strong>（mootdx 数据源超时），
+                    圆桌无法完成强度判定。</p>
+                    <p>建议：<strong>重试 mootdx</strong> 或<strong>明天再问</strong>。已自动标记 <code>needs_review=True</code>。</p>
+                    <div class="summary-actions">
+                      <button class="btn-primary btn">重试数据源</button>
+                      <button class="btn" style="margin-left: auto;">追问 →</button>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+          </div>
+
+        </div>
+      </div>
+
+      <!-- 输入栏 -->
+      <footer class="input-bar">
+        <div class="input-bar-inner">
+          <div class="quick-row">
+            <button class="chip">热门 ETF <span class="chip-cost">¥0.5</span></button>
+            <button class="chip">今日热点 <span class="chip-cost">¥0.05</span></button>
+            <button class="chip">板块扫描 <span class="chip-cost">¥0.1</span></button>
+            <button class="chip">数据健康 <span class="chip-cost" style="color: var(--green);">¥0</span></button>
+          </div>
+          <div class="input-wrap">
+            <textarea class="chat-input" rows="1" placeholder="问点什么, 圆桌会在后台跑... (Enter 发送)">今天半导体板块的资金流入情况</textarea>
+            <button class="send-btn" title="发送 (Enter)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </div>
+          <div class="input-hint">
+            <span>默认只预检，正式分析需解锁</span>
+            <span><kbd>Enter</kbd> 发送</span>
+            <span><kbd>Shift</kbd>+<kbd>Enter</kbd> 换行</span>
+            <span style="margin-left: auto;">成本: 按所选模型实时估算</span>
+          </div>
+        </div>
+      </footer>
+    </main>
+
+    <!-- 右栏 -->
+    <div class="right-col-wrap">
+      <aside class="side-col right" id="rightCol">
+        <button class="collapse-btn right" id="collapseRight" title="折叠右栏 (→)">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+        <div class="side-scroll">
+
+          <!-- 新对话 -->
+          <div class="panel">
+            <div class="new-chat-card">
+              <div class="nc-head">
+                <div class="eyebrow" style="margin-bottom: 2px;">会话</div>
+                <strong>当前会话</strong>
+                <small>·a3f2</small>
+              </div>
+              <button class="btn-primary btn" style="width: 100%; justify-content: center;">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                新建对话
+              </button>
+              <div class="nc-meta">
+                <span>记忆 <strong>23</strong></span>
+                <span>交易日 <strong>08-05</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 历史对话 -->
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="eyebrow">历史</div>
+                <h3>历史对话</h3>
+              </div>
+              <span style="font-size: 10.5px; color: var(--ink-3);">23 条</span>
+            </div>
+            <div class="history-list">
+              <div class="history-item is-active">
+                <div class="h-title">今天 ETF 板块最热的是哪些？半导体还能追吗？</div>
+                <div class="h-meta">
+                  <span>14:23 · 4 Agent</span>
+                  <span class="h-badge">BULL</span>
+                </div>
+              </div>
+              <div class="history-item">
+                <div class="h-title">5G 通信今天有没有启动迹象？</div>
+                <div class="h-meta">
+                  <span>14:25 · 3 Agent</span>
+                  <span class="h-badge" style="background: var(--amber-soft); color: var(--amber);">DATA_GAP</span>
+                </div>
+              </div>
+              <div class="history-item">
+                <div class="h-title">数据健康检查</div>
+                <div class="h-meta">
+                  <span>14:08 · 0 Agent</span>
+                  <span class="h-badge" style="background: var(--bg-3); color: var(--ink-2);">AUDIT</span>
+                </div>
+              </div>
+              <div class="history-item">
+                <div class="h-title">扫描当前板块轮动情况</div>
+                <div class="h-meta">
+                  <span>昨日 15:02</span>
+                  <span class="h-badge">BULL</span>
+                </div>
+              </div>
+              <div class="history-item">
+                <div class="h-title">新规对券商股的影响</div>
+                <div class="h-meta">
+                  <span>昨日 11:24</span>
+                  <span class="h-badge" style="background: var(--red-soft); color: var(--red);">BEAR</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 当前上下文 -->
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="eyebrow">上下文</div>
+                <h3>记忆摘要</h3>
+              </div>
+            </div>
+            <div style="padding: 4px 12px 12px; font-size: 11.5px; color: var(--ink-2); line-height: 1.6;">
+              用户关注<strong>半导体 + 5G 通信</strong>，最近连续追问板块强度。已积累 23 条记忆，
+              涉及 6 个板块、14 只 ETF。
+              <div style="margin-top: 8px; font-size: 10.5px; color: var(--ink-3);">
+                记忆仅用于延续对话，不参与路线判定。
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </aside>
+    </div>
+
+    <!-- 唤回按钮 (栏收起后显示) -->
+    <button class="recall-btn left" id="recallLeft" title="展开左栏 (←)">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+    </button>
+    <button class="recall-btn right" id="recallRight" title="展开右栏 (→)">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+    </button>
+
+  </div>
+
+  <!-- 状态切换 (预览用) -->
+  <div class="state-switcher">
+    <button data-state="state-1">空状态</button>
+    <button data-state="state-2" class="is-active">有历史</button>
+    <button data-state="state-3">圆桌中</button>
+  </div>
+
+  <!-- 提示 -->
+  <div class="hint-banner" id="hintBanner">点击左/右栏的 <strong>◀ ▶</strong> 折叠按钮，体会收起效果</div>
+
+</div>
+
+<script>
+  // ════════════════════════════════════════
+  //  折叠 / 展开栏
+  // ════════════════════════════════════════
+  const workspace = document.getElementById('workspace');
+  const leftCol = document.getElementById('leftCol');
+  const rightCol = document.getElementById('rightCol');
+
+  function setLeft(collapsed) {
+    if (collapsed) workspace.classList.add('left-collapsed');
+    else workspace.classList.remove('left-collapsed');
+  }
+  function setRight(collapsed) {
+    if (collapsed) workspace.classList.add('right-collapsed');
+    else workspace.classList.remove('right-collapsed');
+  }
+  function isLeftCollapsed() { return workspace.classList.contains('left-collapsed'); }
+  function isRightCollapsed() { return workspace.classList.contains('right-collapsed'); }
+
+  document.getElementById('collapseLeft').addEventListener('click', () => setLeft(true));
+  document.getElementById('collapseRight').addEventListener('click', () => setRight(true));
+  document.getElementById('recallLeft').addEventListener('click', () => setLeft(false));
+  document.getElementById('recallRight').addEventListener('click', () => setRight(false));
+
+  // 快捷键
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+    if (e.key === '[') setLeft(!isLeftCollapsed());
+    if (e.key === ']') setRight(!isRightCollapsed());
+  });
+
+  // ════════════════════════════════════════
+  //  深度思考 折叠
+  // ════════════════════════════════════════
+  document.querySelectorAll('[data-deep-think]').forEach(card => {
+    const head = card.querySelector('[data-deep-think-toggle]');
+    const meta = card.querySelector('.deep-think-meta');
+    head.addEventListener('click', () => {
+      card.classList.toggle('is-open');
+      if (meta) meta.querySelector('span').textContent = card.classList.contains('is-open') ? '点击收起' : '点击展开';
+    });
+  });
+
+  // ════════════════════════════════════════
+  //  状态切换 (预览用)
+  // ════════════════════════════════════════
+  const stateEmpty = document.getElementById('state-1');
+  const stateContent = document.getElementById('state-2-content');
+  let currentState = 'state-2';
+
+  document.querySelectorAll('.state-switcher button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const s = btn.dataset.state;
+      document.querySelectorAll('.state-switcher button').forEach(b => b.classList.toggle('is-active', b === btn));
+      currentState = s;
+      if (s === 'state-1') {
+        stateEmpty.hidden = false;
+        stateContent.style.display = 'none';
+      } else if (s === 'state-2') {
+        stateEmpty.hidden = true;
+        stateContent.style.display = 'block';
+        // 收起第二个 deep-think 演示折叠效果
+      } else if (s === 'state-3') {
+        // 圆桌中: 隐藏历史，只显示第一轮正在思考
+        stateEmpty.hidden = true;
+        stateContent.style.display = 'block';
+        // 关闭所有 deep-think，第一轮显示 typing
+        document.querySelectorAll('.deep-think').forEach((d, i) => d.classList.remove('is-open'));
+        // 只保留第一个圆桌
+      }
+    });
+  });
+
+  // 自动滚动到底部
+  const stream = document.getElementById('chatStream');
+  setTimeout(() => { stream.scrollTop = stream.scrollHeight; }, 100);
+
+  // 提示横幅
+  setTimeout(() => {
+    const banner = document.getElementById('hintBanner');
+    banner.classList.add('is-show');
+    setTimeout(() => banner.classList.remove('is-show'), 4000);
+  }, 600);
+
+  // 自动 textarea 高度
+  document.querySelectorAll('.chat-input').forEach(t => {
+    t.addEventListener('input', () => {
+      t.style.height = 'auto';
+      t.style.height = Math.min(t.scrollHeight, 120) + 'px';
+    });
+  });
+</script>
+
+</body>
+</html>

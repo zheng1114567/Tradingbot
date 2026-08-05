@@ -139,7 +139,7 @@ class Config:
             "max_risk_discuss_rounds": 2,
             "output_language": "Chinese",
             # 圆桌发言模式: 第一轮流轮独立发言后, 自由讨论至多 N 条 (MaxMessageTermination)
-            "autogen_discussion_messages": 3,
+            "autogen_discussion_messages": 5,
             # 数据
             # v3.1: 2026-08-03 应急调整 — 东财 push2 整段 IP 被反爬 ban, akshare 接口 404, sina 403.
             # 处置: 把能用的放前面, 死掉的挪到 fallback 链最末位, 让 cache miss 时快速失败

@@ -2581,12 +2581,22 @@ def get_northbound_top10_local(trade_date: str | None = None) -> list[dict[str, 
 
 
 def get_northbound_flow_local(trade_date: str | None = None) -> dict[str, Any]:
-    """Northbound flow proxy from cached top-10 records."""
-    rows = get_northbound_top10_local(trade_date)
+    """Northbound flow proxy from cached top-10 records.
+
+    Never raises on a cache miss: returns a well-formed zero dict so the
+    vendor router reports a structured result instead of the raw
+    ``NO_DATA_AVAILABLE: ...`` string sentinel (which downstream consumers
+    would try to ``.get()`` on).
+    """
+    try:
+        rows = get_northbound_top10_local(trade_date)
+    except NoMarketDataError:
+        rows = []
     net_buy = sum(float(item.get("net_buy", 0) or 0) for item in rows)
     return {
         "trade_date": trade_date,
         "net_buy": net_buy,
+        "net_inflow": net_buy,
         "record_count": len(rows),
         "data_source": "local_cache",
         "coverage_note": "proxy_from_cached_northbound_top10",

@@ -3101,3 +3101,12 @@ def get_financial_tushare(
 
 
 register_all_vendors()
+
+# Phase 0.7: apply once at module import so BOTH ``get_news_akshare`` and
+# ``get_news_eastmoney`` (and any future adapter that calls
+# ``ak.stock_news_em``) hit the patched function. Without this, the
+# eastmoney path falls through to the unpatched akshare body and
+# pandas 3.x's PyArrow backend rejects the ``r"\\u3000"`` /
+# ``r"\\r\\n"`` raw-string patterns with
+# ``ArrowInvalid: Invalid regular expression: invalid escape sequence: \\u``.
+_patch_akshare_news_escapes()

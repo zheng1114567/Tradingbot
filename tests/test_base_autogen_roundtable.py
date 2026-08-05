@@ -426,10 +426,13 @@ def test_discussion_budget_and_phase_contract():
     """发言模式: 默认 5 条自由讨论 (5 角色每人至少一次反驳) + 两阶段契约 + 语言要求.
 
     2026-08-05 (H5): 默认 3 → 5, 因为 5 角色下 3 条只够 1 轮反驳 + 1 总结.
+    2026-08-06 (v6.2): 字数上限 120 → 200 (留出 summary 字段空间); 同时约束
+    summary ≤ 50 字. 测试同步更新.
     """
     rt = _MinimalRoundtable()
     assert rt.max_discussion_messages == 5
     contract = rt._build_participant_contract()
     assert "自由讨论" in contract
-    assert "120 字" in contract
+    assert "200" in contract and "≤ 200" in contract
+    assert "summary" in contract and "50" in contract
     assert "第 1 轮" in contract

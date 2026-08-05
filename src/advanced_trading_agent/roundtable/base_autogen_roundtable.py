@@ -258,19 +258,45 @@ class BaseAutoGenRoundtable(ABC):
         """Plain-text contract describing the JSON Moderator must emit."""
 
     def _build_participant_contract(self) -> str:
-        """Common participant rules — overridable but rarely needed."""
+        """Common participant rules — overridable but rarely needed.
+
+        v6.2 (issue 0002 S4): 限长 + summary/full 分离 + 协调改进
+        - 圆桌席位只显示短总结 (≤ 50 字), 完整发言进"对话记录"
+        - 每个 agent 必须严格遵守 ≤ 200 字上限, 关键信息前置
+        - 输出格式固定为「结论: 1 句 + 理由: 2-3 短句 + 风险/条件: 1 短句」
+        - 末尾追加 JSON {agent, stance, summary, reasons} 四个字段
+        """
         return (
-            "发言模式（两阶段）:\n"
+            "【发言模式 (两阶段)】\n"
             "  第 1 轮: 按固定顺序轮流独立发言, 只围绕给定标的/候选讨论; 明确给出 "
             "support / caution / block; 必须写出证据、反对意见和需要人工审批的条件; "
             "不要虚构外部行情。\n"
             "  后续轮为自由讨论: 只针对前序发言的实质分歧进行反驳或补充; 无新观点就简短附"
             "和, 不重复他人已说内容。\n"
-            "语言要求: 单次发言 ≤ 120 字, 结论先行, 只给关键依据, 不要寒暄。\n"
-            "在发言末尾追加一个 JSON 块，例如：\n"
+            "\n"
+            "【限长 + 总结/全文分离 (硬约束)】\n"
+            "  全文 text 字段 ≤ 200 中文字符, 关键信息前置, 结论先行, 不寒暄。\n"
+            "  summary 字段 ≤ 50 中文字符, 是发言的「圆桌席位卡片」显示内容 — "
+            "必须能让人扫一眼就知道你的立场和最关键的 1 个理由。\n"
+            "  例如 summary: \"推荐: 半导体板块资金净流入 + 政策面支持, 流动性 OK\"; "
+            "  完整理由在 text 字段展开。\n"
+            "\n"
+            "【输出格式 (严格按此)】\n"
+            "  1) 一段不超过 200 字的发言 (text 全文), 顺序: 结论 → 1-2 条关键理由 → 风险/条件。\n"
+            "  2) 末尾追加 JSON 块 (必须含 summary 字段):\n"
             "```json\n"
-            '{"agent": "<YourName>", "stance": "<support|caution|block>", "reasons": ["<r1>", "<r2>"]}\n'
-            "```"
+            "{\n"
+            '  "agent": "<YourName>",\n'
+            '  "stance": "<support|caution|block|neutral>",\n'
+            '  "summary": "≤50 字短总结, 给圆桌席位卡片用",\n'
+            '  "reasons": ["<r1>", "<r2>"]\n'
+            "}\n"
+            "```\n"
+            "\n"
+            "【协调 (system)】\n"
+            "  - 不要复述其他 agent 已说过的证据; 只补充新视角或反驳。\n"
+            "  - stance 必须从 support / caution / block / neutral 中选; 数据不足用 neutral。\n"
+            "  - 不要重复「开始发言」「以下是分析」之类客套, 第一句就是结论。\n"
         )
 
     @abstractmethod

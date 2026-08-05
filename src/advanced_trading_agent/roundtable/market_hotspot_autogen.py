@@ -181,7 +181,7 @@ def _is_fresh_news(record: dict[str, Any], trade_date: str) -> bool:
     所以隔夜美股收盘等"前一交易日晚上"的新闻仍算新鲜上下文。
     """
     try:
-        from datetime import datetime, timedelta
+        from datetime import datetime
 
         trade_dt = datetime.strptime(trade_date, "%Y-%m-%d")
     except ValueError:
@@ -572,18 +572,29 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         )
 
     def _build_moderator_contract(self) -> str:  # type: ignore[override]
-        # Auditor 兼任 Moderator: 强制 JSON 输出 + 免责声明
+        # v6.2 (issue 0002 S4): Auditor 兼任 Moderator: 强制 JSON + 免责声明 + summary 限长
         return (
-            "最终输出要求：最后一轮只输出一个 JSON 对象 (不要 Markdown 包装):\n"
+            "【最终输出 (硬约束)】\n"
+            "最后一轮只输出一个 JSON 对象 (不要 Markdown 包装):\n"
             "{\n"
+            '  "summary": "≤60 字裁定总结, 给圆桌中心用",\n'
+            '  "verdict": "2-3 句裁定说明, 末尾必须含「不构成交易建议」",\n'
             '  "etf_recommendations": [\n'
-            '    {"code": "5XXXXX.SH 或 1XXXXX.SZ", "name": "...", "reason": "..."}\n'
+            '    {"code": "5XXXXX.SH 或 1XXXXX.SZ", "name": "...", "reason": "≤30 字, 给 ETF 卡片用"}\n'
             "  ]\n"
             "}\n"
-            "顶层字段必须包含 etf_recommendations。\n"
-            "code 必须严格匹配 ^5\\d{5}\\.SH$ 或 ^1\\d{5}\\.SZ$。\n"
-            "选 1-3 只, 每只 reason 不超过 30 个中文字符。\n"
-            "verdict 文本必须包含「不构成交易建议」。"
+            "\n"
+            "【字段规则】\n"
+            "  - 顶层必须有 etf_recommendations。\n"
+            "  - code 必须严格匹配 ^5\\d{5}\\.SH$ 或 ^1\\d{5}\\.SZ$。\n"
+            "  - 选 1-3 只 ETF, 不要 0 只 (除非所有候选都 block)。\n"
+            "  - summary 是圆桌中心的总览卡片, 让人一眼看懂结论和关键依据。\n"
+            "  - verdict 必须包含「不构成交易建议」声明。\n"
+            "\n"
+            "【协调要求】\n"
+            "  - 综合 Market/Analysis/Event/Risk 四方意见, 冲突时说明取舍。\n"
+            "  - 若 Risk Agent block, 但 Market+Analysis 都 support, 必须在 summary 里说明「人工复核」。\n"
+            "  - 数据不足时 verdict 必须明确说「数据不足, 不输出推荐」。"
         )
 
     def _build_agents(  # type: ignore[override]

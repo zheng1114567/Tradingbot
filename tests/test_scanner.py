@@ -539,7 +539,7 @@ class TestChannelStatusAlignment:
         scanner._route_fn = boom
         scorer: dict = {}
         ctx: dict = {}
-        scanner._scan_limit_up("2026-08-05", scorer, ctx)
+        scanner._scan_limit_up("2026-08-05", scorer, ctx, [])
 
         assert ctx["limit_up_status"]["status"] == "unavailable"
         assert "vendor timeout" in ctx["limit_up_status"]["reason"]
@@ -550,7 +550,7 @@ class TestChannelStatusAlignment:
         scanner._route_fn = MagicMock(return_value="not a dict")
         scorer: dict = {}
         ctx: dict = {}
-        scanner._scan_limit_up("2026-08-05", scorer, ctx)
+        scanner._scan_limit_up("2026-08-05", scorer, ctx, [])
 
         assert ctx["limit_up_status"]["status"] == "unavailable"
         assert "non-dict" in ctx["limit_up_status"]["reason"]
@@ -565,7 +565,7 @@ class TestChannelStatusAlignment:
         scanner._route_fn = boom
         scorer: dict = {}
         ctx: dict = {}
-        scanner._scan_dragon_tiger("2026-08-05", scorer, ctx)
+        scanner._scan_dragon_tiger("2026-08-05", scorer, ctx, [])
 
         assert ctx["dragon_tiger_status"]["status"] == "unavailable"
         assert "akshare 502" in ctx["dragon_tiger_status"]["reason"]
@@ -576,7 +576,7 @@ class TestChannelStatusAlignment:
         scanner._route_fn = MagicMock(return_value={"wrong": "shape"})
         scorer: dict = {}
         ctx: dict = {}
-        scanner._scan_dragon_tiger("2026-08-05", scorer, ctx)
+        scanner._scan_dragon_tiger("2026-08-05", scorer, ctx, [])
 
         assert ctx["dragon_tiger_status"]["status"] == "unavailable"
         assert "non-list" in ctx["dragon_tiger_status"]["reason"]
@@ -642,3 +642,82 @@ class TestFallbackToSectorNews:
             assert result[0]["_fallback"] == "sector_news"
         finally:
             self._restore(old)
+
+
+class TestScanRouteTraceStage:
+    """Route trace rows must carry a pipeline-stage tag (discovery/shared/ticker).
+
+    The console audit (_market_data_quality_snapshot) buckets methods by the
+    ``stage`` field; production trace rows previously had no stage, so every
+    hotspot-chain method was reported missing regardless of actual coverage.
+    """
+
+    @staticmethod
+    def _fake_route(method, **kwargs):
+        if method == "get_sector":
+            return [{"sector_name": "新能源", "strength_score": 3.0, "change_pct": 2.0}]
+        if method == "get_sector_constituents":
+            return [{"code": "300750.SZ", "name": "宁德时代"}]
+        if method == "get_limit_up_tiers":
+            return {
+                "first_board": 1,
+                "stocks": [{"code": "300750.SZ", "board_count": 1}],
+            }
+        if method == "get_northbound_top10":
+            return [{"code": "300750.SZ", "net_buy": 1e8}]
+        if method == "get_dragon_tiger":
+            return [{"代码": "300750.SZ"}]
+        if method == "get_daily":
+            return [{"trade_date": "2026-07-10", "close": 10.0}]
+        if method == "get_market_breadth":
+            return {"advance_count": 10}
+        return []
+
+    def test_scan_tags_discovery_methods_into_route_trace(self):
+        scanner = MarketScanner(top_sectors=3, top_n=5, route_fn=self._fake_route)
+        trace: list[dict] = []
+        results = scanner.scan("2026-07-10", route_trace=trace)
+
+        assert results  # fake universe must yield at least one candidate
+        assert trace, "discovery phase should record route attempts"
+        methods = {row["method"] for row in trace}
+        for expected in (
+            "get_sector",
+            "get_sector_constituents",
+            "get_limit_up_tiers",
+            "get_northbound_top10",
+            "get_dragon_tiger",
+        ):
+            assert expected in methods
+        for row in trace:
+            assert row.get("stage") == "discovery"
+
+    def test_scan_and_collect_tags_each_stage(self):
+        scanner = MarketScanner(top_sectors=3, top_n=5, route_fn=self._fake_route)
+        bundle = scanner.scan_and_collect("2026-07-10", top_n=3)
+
+        assert bundle.route_trace
+        assert all(row.get("stage") for row in bundle.route_trace)
+        staged = {(row["stage"], row["method"]) for row in bundle.route_trace}
+        for method in (
+            "get_sector",
+            "get_sector_constituents",
+            "get_limit_up_tiers",
+            "get_northbound_top10",
+            "get_dragon_tiger",
+        ):
+            assert ("discovery", method) in staged
+        for method in (
+            "get_daily",
+            "get_sector",
+            "get_limit_up_tiers",
+            "get_dragon_tiger",
+            "get_market_breadth",
+            "get_st_status",
+            "get_suspended",
+            "get_delisting",
+        ):
+            assert ("shared", method) in staged
+        assert any(
+            (stage, method) == ("ticker", "get_daily") for stage, method in staged
+        )

@@ -178,24 +178,33 @@ class MarketScanner:
         )
         self._last_scan_context: dict[str, Any] = {}
 
-    def scan(self, trade_date: str | None = None) -> list[ScanResult]:
-        """Run full market scan and return ranked results."""
+    def scan(
+        self,
+        trade_date: str | None = None,
+        route_trace: list[dict[str, Any]] | None = None,
+    ) -> list[ScanResult]:
+        """Run full market scan and return ranked results.
+
+        *route_trace* (optional) receives per-vendor attempts for the
+        discovery phase, tagged with ``stage="discovery"``.
+        """
         td = resolve_market_trade_date(trade_date)
         self._ensure_cache_ready(td)
+        trace = [] if route_trace is None else route_trace
         scorer: dict[str, _ScorerEntry] = {}  # ticker -> accumulated evidence
         ctx: dict[str, Any] = {"trade_date": td}
 
         # Channel 1: Hot sectors → constituents (primary)
-        self._scan_hot_sectors(td, scorer, ctx)
+        self._scan_hot_sectors(td, scorer, ctx, trace)
 
         # Channel 2: Limit-up pool
-        self._scan_limit_up(td, scorer, ctx)
+        self._scan_limit_up(td, scorer, ctx, trace)
 
         # Channel 3: Northbound top holdings
-        self._scan_northbound(td, scorer, ctx)
+        self._scan_northbound(td, scorer, ctx, trace)
 
         # Channel 4: Dragon-tiger
-        self._scan_dragon_tiger(td, scorer, ctx)
+        self._scan_dragon_tiger(td, scorer, ctx, trace)
 
         # Channel 5: Short-term technical signals (from local cache, no API)
         self._scan_short_term_signals(td, scorer, ctx)
@@ -211,12 +220,20 @@ class MarketScanner:
     # ------------------------------------------------------------------
 
     def _scan_hot_sectors(
-        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+        self,
+        td: str,
+        scorer: dict[str, _ScorerEntry],
+        ctx: dict[str, Any],
+        route_trace: list[dict[str, Any]],
     ) -> None:
         """Find top sectors and their constituent stocks."""
         try:
-            sectors = self._route_fn(
-                "get_sector", top_n=self.top_sectors * 2, trade_date=td
+            sectors = self._route_traced(
+                "get_sector",
+                route_trace,
+                "discovery",
+                top_n=self.top_sectors * 2,
+                trade_date=td,
             )
         except Exception as exc:
             logger.warning("Sector scan failed: %s", exc)
@@ -240,8 +257,10 @@ class MarketScanner:
                 continue
 
             try:
-                constituents = self._route_fn(
+                constituents = self._route_traced(
                     "get_sector_constituents",
+                    route_trace,
+                    "discovery",
                     sector_name=sector_name,
                     trade_date=td,
                 )
@@ -283,11 +302,17 @@ class MarketScanner:
                 )
 
     def _scan_limit_up(
-        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+        self,
+        td: str,
+        scorer: dict[str, _ScorerEntry],
+        ctx: dict[str, Any],
+        route_trace: list[dict[str, Any]],
     ) -> None:
         """Score stocks in the limit-up pool."""
         try:
-            data = self._route_fn("get_limit_up_tiers", trade_date=td)
+            data = self._route_traced(
+                "get_limit_up_tiers", route_trace, "discovery", trade_date=td
+            )
         except Exception as exc:
             # 2026-08-05 (H7): 对齐 _scan_northbound 黄金标准, 把失败原因
             # 写入 ctx 供审计 (status="unavailable"), 不再静默 return.
@@ -330,11 +355,17 @@ class MarketScanner:
                 scorer[ticker]["reasons"].append(f"{board}连板涨停")
 
     def _scan_northbound(
-        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+        self,
+        td: str,
+        scorer: dict[str, _ScorerEntry],
+        ctx: dict[str, Any],
+        route_trace: list[dict[str, Any]],
     ) -> None:
         """Score stocks with northbound net buying."""
         try:
-            top10 = self._route_fn("get_northbound_top10", trade_date=td)
+            top10 = self._route_traced(
+                "get_northbound_top10", route_trace, "discovery", trade_date=td
+            )
         except Exception as exc:
             ctx["northbound_status"] = {
                 "status": "unavailable",
@@ -373,11 +404,17 @@ class MarketScanner:
                 scorer[ticker]["reasons"].append(f"北向净买入 {net_buy / 1e8:.1f}亿")
 
     def _scan_dragon_tiger(
-        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+        self,
+        td: str,
+        scorer: dict[str, _ScorerEntry],
+        ctx: dict[str, Any],
+        route_trace: list[dict[str, Any]],
     ) -> None:
         """Score stocks appearing on dragon-tiger list."""
         try:
-            dt_list = self._route_fn("get_dragon_tiger", trade_date=td)
+            dt_list = self._route_traced(
+                "get_dragon_tiger", route_trace, "discovery", trade_date=td
+            )
         except Exception as exc:
             # 2026-08-05 (H7): 对齐 _scan_northbound 黄金标准, 把失败原因
             # 写入 ctx 供审计. 之前是静默 return, 4 channel 里 2 个 silent
@@ -998,25 +1035,32 @@ class MarketScanner:
         market = self._safe_fetch(
             "get_daily",
             trace,
+            stage="shared",
             code="000001.SH",
             start_date=trade_date,
             end_date=trade_date,
         )
         sector_context = self._safe_fetch(
-            "get_sector", trace, top_n=20, trade_date=trade_date
+            "get_sector", trace, stage="shared", top_n=20, trade_date=trade_date
         )
         limit_up_summary = self._safe_fetch(
-            "get_limit_up_tiers", trace, trade_date=trade_date
+            "get_limit_up_tiers", trace, stage="shared", trade_date=trade_date
         )
         dragon_tiger = self._safe_fetch(
-            "get_dragon_tiger", trace, trade_date=trade_date
+            "get_dragon_tiger", trace, stage="shared", trade_date=trade_date
         )
         market_breadth = self._safe_fetch(
-            "get_market_breadth", trace, trade_date=trade_date
+            "get_market_breadth", trace, stage="shared", trade_date=trade_date
         )
-        st_status = self._safe_fetch("get_st_status", trace, trade_date=trade_date)
-        suspended = self._safe_fetch("get_suspended", trace, trade_date=trade_date)
-        delisting = self._safe_fetch("get_delisting", trace, trade_date=trade_date)
+        st_status = self._safe_fetch(
+            "get_st_status", trace, stage="shared", trade_date=trade_date
+        )
+        suspended = self._safe_fetch(
+            "get_suspended", trace, stage="shared", trade_date=trade_date
+        )
+        delisting = self._safe_fetch(
+            "get_delisting", trace, stage="shared", trade_date=trade_date
+        )
 
         return {
             "market": market if isinstance(market, list) else [],
@@ -1062,13 +1106,19 @@ class MarketScanner:
             trace = route_trace
 
         daily = self._safe_fetch(
-            "get_daily", trace, code=ticker, start_date=start_date, end_date=trade_date
+            "get_daily",
+            trace,
+            stage="ticker",
+            code=ticker,
+            start_date=start_date,
+            end_date=trade_date,
         )
         capital_flow = []
         if include_capital_flow:
             capital_flow = self._safe_fetch(
                 "get_capital_flow",
                 trace,
+                stage="ticker",
                 code=ticker,
                 start_date=start_date,
                 end_date=trade_date,
@@ -1090,14 +1140,15 @@ class MarketScanner:
                     else self._route_fn
                 )
                 try:
-                    news, _elapsed = timed_vendor_call(
+                    news = self._route_traced(
                         "get_news",
+                        trace,
+                        "ticker",
+                        route_fn=news_route_fn,
                         code=ticker,
                         sector=sector_keyword,
                         keyword=news_keyword,
                         trade_date=trade_date,
-                        route_fn=news_route_fn,
-                        route_trace=trace,
                     )
                 except Exception:
                     news = []
@@ -1140,19 +1191,20 @@ class MarketScanner:
             market = self._safe_fetch(
                 "get_daily",
                 trace,
+                stage="shared",
                 code="000001.SH",
                 start_date=request.start_date or end_date,
                 end_date=end_date,
             )
             shared["market"] = market if isinstance(market, list) else []
             limit_up_summary = self._safe_fetch(
-                "get_limit_up_tiers", trace, trade_date=trade_date
+                "get_limit_up_tiers", trace, stage="shared", trade_date=trade_date
             )
             dragon_tiger = self._safe_fetch(
-                "get_dragon_tiger", trace, trade_date=trade_date
+                "get_dragon_tiger", trace, stage="shared", trade_date=trade_date
             )
             market_breadth = self._safe_fetch(
-                "get_market_breadth", trace, trade_date=trade_date
+                "get_market_breadth", trace, stage="shared", trade_date=trade_date
             )
             shared["limit_up_summary"] = (
                 limit_up_summary if isinstance(limit_up_summary, dict) else {}
@@ -1173,6 +1225,7 @@ class MarketScanner:
             sector_context = self._safe_fetch(
                 "get_sector",
                 trace,
+                stage="shared",
                 top_n=request.sector_top_n,
                 trade_date=trade_date,
             )
@@ -1183,9 +1236,15 @@ class MarketScanner:
             shared["sector_context"] = []
 
         if request.include_risk:
-            st_status = self._safe_fetch("get_st_status", trace, trade_date=trade_date)
-            suspended = self._safe_fetch("get_suspended", trace, trade_date=trade_date)
-            delisting = self._safe_fetch("get_delisting", trace, trade_date=trade_date)
+            st_status = self._safe_fetch(
+                "get_st_status", trace, stage="shared", trade_date=trade_date
+            )
+            suspended = self._safe_fetch(
+                "get_suspended", trace, stage="shared", trade_date=trade_date
+            )
+            delisting = self._safe_fetch(
+                "get_delisting", trace, stage="shared", trade_date=trade_date
+            )
             shared["risk"] = {
                 "st_status": self._risk_value("get_st_status", st_status, trace),
                 "suspended": self._risk_value("get_suspended", suspended, trace),
@@ -1445,7 +1504,7 @@ class MarketScanner:
         route_trace: list[dict[str, Any]] = []
 
         # Phase 1: scan (lightweight discovery)
-        results = self.scan(td)
+        results = self.scan(td, route_trace=route_trace)
 
         if not results:
             return ScanBundle(trade_date=td, results=[], route_trace=route_trace)
@@ -1490,9 +1549,17 @@ class MarketScanner:
         self,
         method: str,
         route_trace: list[dict[str, Any]],
+        *,
+        stage: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Call route_to_vendor with timing and error tracking."""
+        """Call route_to_vendor with timing and error tracking.
+
+        Trace rows appended by this call get tagged with *stage* (e.g.
+        "shared"/"ticker") so the console audit can bucket per-method
+        coverage per pipeline stage.
+        """
+        start = len(route_trace)
         try:
             result, elapsed_ms = timed_vendor_call(
                 method,
@@ -1519,3 +1586,36 @@ class MarketScanner:
                     }
                 )
             return []
+        finally:
+            if stage and route_trace is not None:
+                for row in route_trace[start:]:
+                    row.setdefault("stage", stage)
+
+    def _route_traced(
+        self,
+        method: str,
+        route_trace: list[dict[str, Any]],
+        stage: str,
+        *,
+        route_fn: Callable[..., Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Route call recorded into the trace with a stage tag; re-raises.
+
+        Unlike :meth:`_safe_fetch` this does not swallow exceptions — scan
+        channels keep their own try/except so failures are still reported in
+        the scan context (e.g. ``ctx["northbound_status"]``).
+        """
+        start = len(route_trace)
+        fn = route_fn if route_fn is not None else self._route_fn
+        try:
+            result, _elapsed = timed_vendor_call(
+                method,
+                route_trace=route_trace,
+                route_fn=fn,
+                **kwargs,
+            )
+            return result
+        finally:
+            for row in route_trace[start:]:
+                row.setdefault("stage", stage)

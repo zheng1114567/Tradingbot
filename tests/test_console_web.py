@@ -35,6 +35,7 @@ def _reset_rate_limiter():
     yield
     console._RATE_LIMITER.reset()
 
+
 # 2026-08-05: safe_error_message 在 25cf71e 被从 web/security.py 移除
 # (并发 reset 后的清理), 但 test_safe_error_message_redacts_common_secret_values
 # 还在引用. 模块级 try-import 让 test 集合能 collect, 失败测试单独 skip.
@@ -802,6 +803,48 @@ def test_market_data_quality_audit_explains_collected_candidate_scope():
     assert "采集层：daily, capital_flow, news" in audit
 
 
+def test_market_data_quality_audit_no_false_missing_when_stages_tagged():
+    """Regression: 生产 trace 行带 stage 后, 审计不应再全量误报缺失.
+
+    旧 bug: vendor_router 写出的 trace 行没有 ``stage`` 字段, 审计按
+    discovery/shared/ticker 分组全部落空, 导致已采集的方法也被报成缺失,
+    覆盖评分被低估 (如 9/16≈56%) 且误报"热点链路方法未完全覆盖".
+    """
+    from advanced_trading_agent.data_agent.scanner import MarketScanner
+
+    def fake_route(method, **kwargs):
+        if method == "get_sector":
+            return [{"sector_name": "新能源", "strength_score": 3.0, "change_pct": 2.0}]
+        if method == "get_sector_constituents":
+            return [{"code": "300750.SZ", "name": "宁德时代"}]
+        if method == "get_limit_up_tiers":
+            return {
+                "first_board": 1,
+                "stocks": [{"code": "300750.SZ", "board_count": 1}],
+            }
+        if method == "get_northbound_top10":
+            return [{"code": "300750.SZ", "net_buy": 1e8}]
+        if method == "get_dragon_tiger":
+            return [{"代码": "300750.SZ"}]
+        if method == "get_daily":
+            return [{"trade_date": "2026-07-10", "close": 10.0}]
+        if method == "get_market_breadth":
+            return {"advance_count": 10}
+        return []
+
+    scanner = MarketScanner(top_sectors=3, top_n=5, route_fn=fake_route)
+    bundle = scanner.scan_and_collect("2026-07-10", top_n=3)
+    assert bundle.route_trace
+
+    snapshot = _market_data_quality_snapshot(bundle, {})
+    audit = _format_data_quality_audit(bundle, {})
+
+    assert snapshot["coverage_score"] >= 80
+    assert snapshot["stage_method_gaps"].get("discovery") is None
+    assert "热点链路方法未完全覆盖" not in audit
+    assert "缺失方法" not in audit
+
+
 def test_market_hotspot_cache_refresh_requires_news(monkeypatch):
     calls = []
 
@@ -1186,7 +1229,9 @@ def test_data_audit_rejects_invalid_trade_date_before_scan(monkeypatch):
 
     def fail_scan_market_hotspots(td):
         scan_calls.append(td)
-        raise AssertionError("market hotspot scan should not run for invalid trade_date")
+        raise AssertionError(
+            "market hotspot scan should not run for invalid trade_date"
+        )
 
     monkeypatch.setattr(console, "_scan_market_hotspots", fail_scan_market_hotspots)
     console._RATE_LIMITER.reset()
@@ -1497,7 +1542,9 @@ def test_cache_refresh_rejects_non_integer_cache_days(monkeypatch):
     def fail_build(*args, **kwargs):
         raise AssertionError("build_cache.build should not run for invalid cache_days")
 
-    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.build_cache.build", fail_build
+    )
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
     try:
@@ -1524,7 +1571,9 @@ def test_cache_refresh_rejects_out_of_range_cache_days(monkeypatch):
     def fail_build(*args, **kwargs):
         raise AssertionError("build_cache.build should not run for invalid cache_days")
 
-    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.build_cache.build", fail_build
+    )
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
     try:
@@ -1539,7 +1588,9 @@ def test_cache_refresh_rejects_out_of_range_cache_days(monkeypatch):
             )
             assert response.status_code == 400
             error = response.json()["error"]
-            assert error["message"] == "cache_days must be an integer between 1 and 365."
+            assert (
+                error["message"] == "cache_days must be an integer between 1 and 365."
+            )
             assert error["details"]["error"] == "invalid_cache_days"
     finally:
         console._RATE_LIMITER.reset()
@@ -1551,7 +1602,9 @@ def test_cache_refresh_rejects_invalid_trade_date_before_cache_build(monkeypatch
     def fail_build(*args, **kwargs):
         raise AssertionError("build_cache.build should not run for invalid trade_date")
 
-    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.build_cache.build", fail_build
+    )
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
     try:
@@ -1821,7 +1874,9 @@ def test_cache_refresh_error_redacts_exception_secrets(monkeypatch):
     def fail_build(*args, **kwargs):
         raise RuntimeError(f"cache failed {fake_api_key}")
 
-    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.build_cache.build", fail_build
+    )
     client = TestClient(app, headers={"Origin": "http://testserver"})
     response = client.post(
         "/api/v1/data/cache/refresh",
@@ -1842,7 +1897,9 @@ def test_cache_refresh_error_logs_redact_exception_secrets(monkeypatch, caplog):
     def fail_build(*args, **kwargs):
         raise RuntimeError(f"cache failed {fake_api_key}; Authorization: {fake_bearer}")
 
-    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.build_cache.build", fail_build
+    )
     client = TestClient(app, headers={"Origin": "http://testserver"})
     with caplog.at_level(logging.ERROR, logger=console.logger.name):
         response = client.post(
@@ -2168,7 +2225,10 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "const s = classToken(it.stance || 'caution')" in template
     assert "const decCls = classToken(a.decision || 'unknown')" in template
     assert "const actCls = classToken(a.action || 'unknown')" in template
-    assert "['local_cache', 'akshare', 'eastmoney', 'mootdx'].includes(vendorId)" in template
+    assert (
+        "['local_cache', 'akshare', 'eastmoney', 'mootdx'].includes(vendorId)"
+        in template
+    )
     assert 'class="kpi is-${status}"' not in template
     assert 'class="risk-row is-${status}"' not in template
     assert 'class="data-source-row-v5 is-${status}"' not in template

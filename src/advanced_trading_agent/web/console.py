@@ -1482,7 +1482,7 @@ def _detect_vendor_fallback_message(
     for r in route_trace:
         if r.get("status") in {"rate_limited", "fallback", "error"}:
             vendor = r.get("vendor", "vendor")
-            stage = r.get("stage", "ticker")
+            stage = r.get("stage", "unknown")
             return f"数据源 {vendor} 在 {stage} 阶段降级到备用方案, 已自动重试。"
     return ""
 

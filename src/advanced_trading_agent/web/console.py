@@ -2177,7 +2177,7 @@ def _ticker_change_pct(ticker: str, trade_date: str) -> float | None:
         logger.debug("ticker change %s failed: %s", ticker, exc)
         return None
     closes: list[float] = []
-    for r in sorted(rows, key=lambda x: str(x.get("date") or "")):
+    for r in sorted(rows, key=lambda x: str(x.get("date") or x.get("trade_date") or "")):
         close = r.get("close")
         if isinstance(close, (int, float)) and not pd.isna(close):
             closes.append(float(close))

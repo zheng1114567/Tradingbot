@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import config
+from .daily_store import DailyStore
 
 logger = logging.getLogger(__name__)
 
@@ -140,29 +141,21 @@ class ShortTermSignalEngine:
         return self._data_loaded
 
     def _load_daily_all(self) -> int:
-        """读取所有 daily parquet 到内存。"""
-        daily_dir = self.cache_dir / "daily"
-        if not daily_dir.exists():
-            logger.warning("Daily cache dir not found: %s", daily_dir)
+        """读取所有 daily 数据 (SQLite 主读, 旧 parquet 全量迁移) 到内存。"""
+        store = DailyStore(self.cache_dir)
+        store.ensure_all_migrated()
+        frame = store.read_universe()
+        if frame.empty:
+            logger.warning("No daily data in store: %s", self.cache_dir)
             return 0
 
         count = 0
-        for path in sorted(daily_dir.glob("*.parquet")):
-            # 文件名: 000001_SZ.parquet → 000001.SZ
-            ticker = path.stem.replace("_", ".")
-            # 统一格式: 6位数字带后缀
+        for ticker, grp in frame.groupby("ticker"):
             if not self._valid_ticker(ticker):
                 continue
-            try:
-                df = pd.read_parquet(path)
-                if df.empty:
-                    continue
-                df = self._normalize_daily(df, ticker)
-                self._daily_cache[ticker] = df
-                count += 1
-            except Exception as exc:
-                logger.debug("Failed to load daily %s: %s", path.name, exc)
-                continue
+            grp = self._normalize_daily(grp.reset_index(drop=True), ticker)
+            self._daily_cache[ticker] = grp
+            count += 1
 
         logger.info("Loaded %d tickers from daily cache", count)
         return count

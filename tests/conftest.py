@@ -34,6 +34,24 @@ def _reset_circuit_breakers():
 
 
 @pytest.fixture(autouse=True)
+def _reset_vendor_implementations():
+    """test_vendor_router 用 register_vendor_impl 注入的 mock 是进程级全局;
+    每个测试后清空并恢复默认注册, 防止临时 impl 泄漏到其他测试文件。"""
+    from advanced_trading_agent.data_agent.collector import register_all_vendors
+    from advanced_trading_agent.data_agent.news_text import fetch_news_full_text
+    from advanced_trading_agent.data_agent.vendor_router import (
+        reset_vendor_implementations,
+    )
+
+    yield
+    reset_vendor_implementations()  # 清 mock + 重置一次性注册标志
+    register_all_vendors()  # 恢复默认 (含 tushare)
+    # fetch_news_full_text 是进程级 lru_cache (按 URL 键); 多个测试用同一
+    # fake URL + 不同内容时互相污染 → 测试间清空。
+    fetch_news_full_text.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_test_env(tmp_path, monkeypatch):
     """Phase 0.5: each test is sandboxed to a fresh tmp_path.
 

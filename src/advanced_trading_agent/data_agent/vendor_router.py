@@ -25,6 +25,7 @@ from enum import Enum
 from typing import Any, Callable
 
 from ..config import config
+from .contracts import ContractValidationError, validate_and_normalize
 from .vendor_throttle import VendorCoolingDownError, call_with_vendor_guard
 
 logger = logging.getLogger(__name__)
@@ -254,6 +255,18 @@ def register_vendor_impl(method: str, vendor: str, impl: Callable) -> None:
         _VENDOR_IMPLEMENTATIONS[method][vendor] = impl
 
 
+def reset_vendor_implementations() -> None:
+    """清空供应商实现并重置默认注册标志 (测试隔离 / 热重载用)。
+
+    清除测试里残留的 mock 注册, 避免 test_vendor_router 的临时 impl 泄漏
+    到其他测试文件 (顺序相关失败)。
+    """
+    global _DEFAULT_VENDOR_REGISTRATION_ATTEMPTED
+    with _VENDOR_LOCK:
+        _VENDOR_IMPLEMENTATIONS.clear()
+    _DEFAULT_VENDOR_REGISTRATION_ATTEMPTED = False
+
+
 def get_vendor_impl(method: str, vendor: str) -> Callable | None:
     """获取供应商实现"""
     return _VENDOR_IMPLEMENTATIONS.get(method, {}).get(vendor)
@@ -361,6 +374,29 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
                     vendor, lambda: impl(*args, **kwargs)
                 )
                 elapsed_ms += (time.perf_counter() - start) * 1000
+                # 数据访问契约: 校验+归一化 (必填字段缺失/字段漂移 → schema_fail,
+                # 视为该供应商失败, fall through 下一家)。
+                try:
+                    result = validate_and_normalize(method, vendor, result)
+                except ContractValidationError as e:
+                    logger.warning(
+                        "Vendor %s schema drift for %s: %s; trying next",
+                        vendor,
+                        method,
+                        e,
+                    )
+                    _record_route_attempt(
+                        route_trace,
+                        method=method,
+                        vendor=vendor,
+                        status="schema_fail",
+                        error=str(e),
+                        attempts=attempt_count,
+                    )
+                    if first_error is None:
+                        first_error = e
+                    vendor_outcome = "fail"
+                    break
                 # Treat None and empty list/dict as "no data" → stop retry, fall through
                 is_empty = result is None or (
                     isinstance(result, (list, dict)) and len(result) == 0

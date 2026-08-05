@@ -21,6 +21,7 @@ import pandas as pd
 from ..config import config
 from ..core.atomic_write import atomic_write_text
 from .cache_manifest import CacheManifest
+from .daily_store import DailyStore
 from .news_text import is_noise_news_record
 
 logger = logging.getLogger(__name__)
@@ -76,12 +77,11 @@ class LocalCache:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Get daily OHLCV data, incrementally repairing local parquet gaps.
+        """Get daily OHLCV data, incrementally repairing local cache gaps.
 
-        The local cache is still preferred. If the requested date range is not
-        covered, only that requested range is fetched from BaoStock and merged
-        into the existing parquet file. When online repair fails, existing
-        cached rows are returned with ``_cache_status=stale_cache_used``.
+        SQLite (``daily.db``) 是主存储: 先读 SQLite, 无该 ticker 且旧 parquet
+        存在则惰性迁移; 抓取后 ``merge_and_upsert`` 原子写 SQLite, 并保留
+        parquet 双写 (Phase A) 以维持 manifest/checksum/readiness 一致。
         """
         end = _normalize_date(end_date or date.today().isoformat())
         start = _normalize_date(
@@ -90,21 +90,23 @@ class LocalCache:
         )
         cache_path = self.cache_dir / "daily" / f"{ticker.replace('.', '_')}.parquet"
         manifest = CacheManifest(self.cache_dir)
+        store = DailyStore(self.cache_dir)
 
-        existing = pd.DataFrame()
-        if cache_path.exists():
-            existing = self._read_daily_cache(cache_path)
-            if self._covers_range(existing, start, end):
-                self._update_daily_manifest(
-                    manifest, ticker, cache_path, existing, status="cache_hit"
-                )
-                return self._records_with_cache_status(
-                    self._filter_daily_frame(existing, start, end),
-                    "cache_hit",
-                )
+        # 惰性迁移: SQLite 无该 ticker 且旧 parquet 在 → 迁入
+        store.ensure_migrated(ticker)
+
+        existing = store.read_range(ticker)
+        if self._covers_range(existing, start, end):
+            self._update_daily_manifest(
+                manifest, ticker, cache_path, existing, status="cache_hit"
+            )
+            return self._records_with_cache_status(
+                self._filter_daily_frame(existing, start, end),
+                "cache_hit",
+            )
 
         try:
-            fetched = self._fetch_daily_baostock(ticker, start, end)
+            fetched = _canonicalize_daily_df(self._fetch_daily_baostock(ticker, start, end))
         except Exception as exc:
             logger.warning("Daily cache repair failed for %s: %s", ticker, exc)
             if not existing.empty:
@@ -149,13 +151,18 @@ class LocalCache:
                     earliest.date().isoformat(),
                 )
                 try:
-                    fetched = self._fetch_daily_baostock(
-                        ticker, earliest.date().isoformat(), end
+                    fetched = _canonicalize_daily_df(
+                        self._fetch_daily_baostock(
+                            ticker, earliest.date().isoformat(), end
+                        )
                     )
                 except Exception as exc:
                     logger.warning("Cache rebuild failed for %s: %s", ticker, exc)
 
         merged = self._merge_daily_frames(existing, fetched)
+
+        # 写 SQLite (并发安全 upsert) + parquet 双写 (Phase A)
+        store.merge_and_upsert(ticker, merged.to_dict("records"))
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         merged.to_parquet(cache_path, index=False)
         self._update_daily_manifest(
@@ -207,7 +214,10 @@ class LocalCache:
         if date_col:
             merged[date_col] = pd.to_datetime(merged[date_col], errors="coerce")
             dedupe_cols = [date_col]
-            if "code" in merged.columns:
+            # code 仅在两侧都有真实值时参与去重; 否则 (如 SQLite existing 无
+            # code 列 + baostock fetched 有 code) 按 code+trade_date 去重会
+            # 把同一天当成两行, 产生重复。
+            if "code" in merged.columns and not merged["code"].isna().any():
                 dedupe_cols.insert(0, "code")
             merged = merged.dropna(subset=[date_col]).drop_duplicates(
                 subset=dedupe_cols, keep="last"
@@ -557,6 +567,9 @@ class LocalCache:
                 df["data_source"] = "baostock"
                 df["code"] = ticker
                 df.to_parquet(cache_path, index=False)
+                DailyStore(self.cache_dir).merge_and_upsert(
+                    ticker, df.to_dict("records")
+                )
                 return True
             except Exception:
                 return False
@@ -675,14 +688,25 @@ def get_cached_daily(
     *,
     allow_online_repair: bool = True,
 ) -> list[dict[str, Any]]:
-    """Convenience: get daily data from local parquet cache.
+    """Convenience: get daily data from local cache (SQLite-primary).
 
     Uses ``LocalCache.ensure_daily_data`` so callers get incremental cache
-    repair and manifest updates instead of a raw parquet read.
+    repair and manifest updates. ``allow_online_repair=False`` 走 SQLite 直读
+    (旧 parquet 惰性迁移兜底), 不改签名 → 8 个调用方零改动。
     """
     cache = LocalCache()
     if allow_online_repair:
         return cache.ensure_daily_data(ticker, start_date, end_date)
+
+    store = DailyStore(cache.cache_dir)
+    store.ensure_migrated(ticker)
+    existing = store.read_range(
+        ticker,
+        _normalize_date(start_date) if start_date else None,
+        _normalize_date(end_date) if end_date else None,
+    )
+    if not existing.empty:
+        return cache._records_with_cache_status(existing, "cache_only")
 
     cache_path = cache.cache_dir / "daily" / f"{ticker.replace('.', '_')}.parquet"
     if not cache_path.exists():
@@ -751,11 +775,16 @@ def _nearest_cache_file(pattern: str, trade_date: str | None = None) -> Path | N
 
 
 def get_cached_market_breadth(trade_date: str | None = None) -> dict[str, Any]:
-    """Compute a market-breadth proxy from cached daily parquet files."""
+    """Compute a market-breadth proxy from cached daily data (SQLite-primary)."""
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
-    daily_dir = cache.cache_dir / "daily"
-    if not daily_dir.exists():
+    store = DailyStore(cache.cache_dir)
+    store.ensure_all_migrated()
+    target = pd.to_datetime(td).date()
+    # 只读最近窗口 (目标日 + 前 ~20 天, 覆盖 pre_close/前收兜底)
+    window_start = (target - timedelta(days=20)).isoformat()
+    df = store.read_universe(window_start, td)
+    if df.empty:
         return {}
 
     advance_count = 0
@@ -763,81 +792,36 @@ def get_cached_market_breadth(trade_date: str | None = None) -> dict[str, Any]:
     flat_count = 0
     sample_size = 0
     matched_rows = 0
-    target = pd.to_datetime(td).date()
-    # 只读最近窗口的 parquet row-group (目标日 + 前 ~20 天, 覆盖 pre_close 兜底),
-    # 避免为取一行而全量读整个市场每只股票的历史 K 线 (N+1 大文件)。
-    window_start = (target - timedelta(days=20)).isoformat()
 
-    for path in daily_dir.glob("*.parquet"):
-        try:
-            import pyarrow.parquet as pq
-
-            pf = pq.ParquetFile(path)
-            names = pf.schema.names
-            date_col = next(
-                (c for c in ("trade_date", "datetime", "date") if c in names),
-                None,
-            )
-            if date_col is None:
-                continue
-            try:
-                # 日期列类型不匹配时回退全量读, 不静默丢标的
-                df = pf.read(filters=[(date_col, ">=", window_start)]).to_pandas()
-            except Exception:
-                df = pf.read().to_pandas()
-        except Exception:
+    for _, grp in df.groupby("ticker"):
+        grp = grp.sort_values("trade_date").reset_index(drop=True)
+        target_rows = grp[grp["trade_date"].dt.date == target]
+        if target_rows.empty:
             continue
-        if df.empty:
-            continue
-        date_col = None
-        for candidate in ("trade_date", "datetime", "date"):
-            if candidate in df.columns:
-                date_col = candidate
-                break
-        if date_col is None:
-            continue
-        df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
-        df = df.sort_values(date_col)
-        matched = df[df[date_col].dt.date == target]
-        if matched.empty:
-            continue
-        row = matched.iloc[-1]
-        row_position = int(matched.index[-1])
+        idx = int(target_rows.index[-1])
+        row = grp.iloc[idx]
         pct = None
-        for candidate in ("pct_chg", "pctChg", "change_pct"):
-            if candidate in row.index:
+        if pd.notna(row.get("pct_chg")) and row["pct_chg"] is not None:
+            try:
+                pct = float(row["pct_chg"])
+            except (TypeError, ValueError):
+                pct = None
+        if pct is None and pd.notna(row.get("pre_close")) and pd.notna(row.get("close")):
+            try:
+                pre = float(row["pre_close"])
+                if pre:
+                    pct = (float(row["close"]) / pre - 1.0) * 100
+            except (TypeError, ValueError):
+                pct = None
+        if pct is None and idx > 0 and pd.notna(row.get("close")):
+            prev = grp.iloc[idx - 1]
+            if pd.notna(prev.get("close")):
                 try:
-                    pct = float(row[candidate])
-                    break
+                    prev_close = float(prev["close"])
+                    if prev_close:
+                        pct = (float(row["close"]) / prev_close - 1.0) * 100
                 except (TypeError, ValueError):
                     pct = None
-        if pct is None and "close" in df.columns:
-            close_series = pd.to_numeric(df["close"], errors="coerce")
-            pre_close = None
-            for candidate in ("preclose", "pre_close"):
-                if candidate in df.columns:
-                    pre_close_series = pd.to_numeric(df[candidate], errors="coerce")
-                    try:
-                        pre_close = float(pre_close_series.loc[row_position])
-                    except (KeyError, TypeError, ValueError):
-                        pre_close = None
-                    break
-            if pre_close is None:
-                positions = list(df.index)
-                ordinal = (
-                    positions.index(row_position) if row_position in positions else -1
-                )
-                if ordinal > 0:
-                    try:
-                        pre_close = float(close_series.loc[positions[ordinal - 1]])
-                    except (KeyError, TypeError, ValueError):
-                        pre_close = None
-            try:
-                last_close = float(close_series.loc[row_position])
-                if pre_close:
-                    pct = (last_close / pre_close - 1.0) * 100
-            except (KeyError, TypeError, ValueError, ZeroDivisionError):
-                pct = None
         if pct is None:
             continue
         matched_rows += 1
@@ -970,6 +954,7 @@ def save_cached_daily(ticker: str, records: list[dict[str, Any]]) -> str:
     merged = cache._merge_daily_frames(existing, fetched)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     merged.to_parquet(cache_path, index=False)
+    DailyStore(cache.cache_dir).merge_and_upsert(ticker, merged.to_dict("records"))
     cache._update_daily_manifest(
         CacheManifest(cache.cache_dir),
         ticker,
@@ -1183,6 +1168,7 @@ def save_cached_etf_daily(etf_code: str, records: list[dict[str, Any]]) -> str:
     merged = cache._merge_daily_frames(existing, fetched)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     merged.to_parquet(cache_path, index=False)
+    DailyStore(cache.cache_dir).merge_and_upsert(etf_code, merged.to_dict("records"))
     return str(cache_path)
 
 
@@ -1330,6 +1316,26 @@ def _coerce_numeric_columns(df: pd.DataFrame) -> pd.DataFrame:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
     return df
+
+
+_DAILY_COLUMN_RENAME = {
+    "date": "trade_date",
+    "pctChg": "pct_chg",
+    "turn": "turnover_rate",
+    "preclose": "pre_close",
+}
+
+
+def _canonicalize_daily_df(df: pd.DataFrame) -> pd.DataFrame:
+    """把 baostock 风格列名 (date/pctChg/turn/preclose) 归一到 canonical,
+    与 SQLite ``daily_bars`` 表 / ``DailyStore`` 读出的列保持一致。"""
+    if df is None or df.empty:
+        return df
+    df = df.copy()
+    rename = {k: v for k, v in _DAILY_COLUMN_RENAME.items() if k in df.columns}
+    if rename:
+        df = df.rename(columns=rename)
+    return _coerce_numeric_columns(df)
 
 
 def _normalize_date(value: str) -> str:

@@ -54,7 +54,7 @@ def test_ensure_daily_data_repairs_missing_trade_date(tmp_path, monkeypatch):
         }
     ]
     assert len(rows) == 1
-    assert str(rows[0]["date"])[:10] == "2026-07-10"
+    assert str(rows[0]["trade_date"])[:10] == "2026-07-10"
     assert rows[0]["_cache_status"] == "vendor_fetch"
 
 
@@ -301,7 +301,7 @@ def test_ensure_daily_data_rebuilds_cache_on_scale_change(tmp_path, monkeypatch)
     )
     assert len(calls) == 2  # 触发重建
     assert calls[1][0] == "2026-07-09"  # 重建从最早缓存日期
-    close_09 = [r["close"] for r in rows if str(r["date"])[:10] == "2026-07-09"]
+    close_09 = [r["close"] for r in rows if str(r["trade_date"])[:10] == "2026-07-09"]
     assert close_09 == [10.8]  # 新 scale 覆盖旧缓存值
 
 

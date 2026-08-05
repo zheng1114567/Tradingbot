@@ -149,7 +149,7 @@ class TestVendorChain:
 
         def mootdx(code):
             order.append("mootdx")
-            return [{"code": code, "close": 10.0, "data_source": "mootdx"}]
+            return [{"code": code, "close": 10.0, "data_source": "mootdx", "trade_date": "2026-08-05"}]
 
         register_vendor_impl("get_daily", "local_cache", local_cache)
         register_vendor_impl("get_daily", "akshare", akshare)
@@ -162,7 +162,9 @@ class TestVendorChain:
         finally:
             config.update({"data_vendors": original})
 
-        assert result == [{"code": "000001.SZ", "close": 10.0, "data_source": "mootdx"}]
+        assert result[0]["code"] == "000001.SZ"
+        assert result[0]["close"] == 10.0
+        assert result[0]["trade_date"] == "2026-08-05"
         assert order == ["local_cache", "akshare", "mootdx"]
         assert [row["status"] for row in trace] == ["no_data", "error", "success"]
 
@@ -173,7 +175,7 @@ class TestVendorChain:
             raise VendorRateLimitError("limit", vendor="akshare")
 
         def b(code):
-            return [{"code": code}]
+            return [{"code": code, "trade_date": "2026-08-05"}]
 
         register_vendor_impl("get_daily", "akshare", a)
         register_vendor_impl("get_daily", "baostock", b)
@@ -185,7 +187,8 @@ class TestVendorChain:
         finally:
             config.update({"data_vendors": original})
 
-        assert result == [{"code": "000001.SZ"}]
+        assert result[0]["code"] == "000001.SZ"
+        assert result[0]["trade_date"] == "2026-08-05"
         assert trace[0]["vendor"] == "akshare"
         assert trace[0]["status"] == "rate_limited"
         assert trace[1]["vendor"] == "baostock"
@@ -204,7 +207,7 @@ class TestVendorChain:
 
         def sina(code):
             calls["sina"] += 1
-            return [{"code": code, "source": "sina"}]
+            return [{"code": code, "source": "sina", "title": "测试新闻"}]
 
         register_vendor_impl("get_news", "eastmoney", eastmoney)
         register_vendor_impl("get_news", "sina", sina)
@@ -213,12 +216,16 @@ class TestVendorChain:
 
         try:
             for _ in range(3):
-                assert route_to_vendor("get_news", code="000001.SZ") == [
-                    {"code": "000001.SZ", "source": "sina"}
-                ]
-            assert route_to_vendor(
+                out = route_to_vendor("get_news", code="000001.SZ")
+                assert out[0]["code"] == "000001.SZ"
+                assert out[0]["source"] == "sina"
+                assert out[0]["title"] == "测试新闻"
+            out = route_to_vendor(
                 "get_news", code="000001.SZ", _route_trace=trace
-            ) == [{"code": "000001.SZ", "source": "sina"}]
+            )
+            assert out[0]["code"] == "000001.SZ"
+            assert out[0]["source"] == "sina"
+            assert out[0]["title"] == "测试新闻"
         finally:
             config.update({"data_vendors": original})
 

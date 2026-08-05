@@ -26,6 +26,7 @@ from typing import Any
 
 from ..config import config
 from ..core.atomic_write import atomic_write_text
+from .daily_store import DailyStore
 from .news_text import is_noise_news_record
 from .vendor_router import ensure_default_vendor_registration, get_vendor_impl
 
@@ -589,6 +590,14 @@ def ensure_candidate_daily_cache(
         global_source = global_daily_dir / target.name
         if _daily_file_covers(global_source, trade_date):
             shutil.copy2(global_source, target)
+            try:
+                import pandas as _pd
+
+                DailyStore(cache_dir).merge_and_upsert(
+                    ticker, _pd.read_parquet(target).to_dict("records")
+                )
+            except Exception as _exc:  # pragma: no cover - 双写增强, 失败不阻断
+                logger.debug("sqlite upsert after copy failed: %s", _exc)
             status.update(
                 {
                     "status": "copied",
@@ -606,6 +615,7 @@ def ensure_candidate_daily_cache(
             import pandas as pd
 
             pd.DataFrame(fetched).to_parquet(target, index=False)
+            DailyStore(cache_dir).merge_and_upsert(ticker, fetched)
             status.update(
                 {
                     "status": "fetched",
@@ -939,6 +949,9 @@ def _cache_via_mootdx(
                 df["code"] = ticker
                 df["data_source"] = "mootdx"
                 df.to_parquet(cache_path, index=False)
+                DailyStore(daily_dir.parent).merge_and_upsert(
+                    ticker, df.to_dict("records")
+                )
                 if _daily_file_covers(cache_path, trade_date):
                     cached += 1
         except Exception:
@@ -1016,6 +1029,9 @@ def _cache_via_baostock(
             df["data_source"] = "baostock_cached"
             df["code"] = ticker
             df.to_parquet(cache_path, index=False)
+            DailyStore(daily_dir.parent).merge_and_upsert(
+                ticker, df.to_dict("records")
+            )
             return True
         except Exception as exc:
             logger.debug("baostock daily fetch failed for %s: %s", ticker, exc)
@@ -1314,64 +1330,47 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
 
     Real northbound flow data requires akshare; this proxy uses the
     highest-turnover stocks as a reasonable approximation for scan scoring.
+    SQLite 主读 (旧 parquet 全量迁移)。
     """
     path = cache_dir / f"northbound_top10_{trade_date}.json"
     if path.exists():
         logger.debug("Northbound proxy already cached for %s", trade_date)
         return
 
-    daily_dir = cache_dir / "daily"
-    if not daily_dir.exists():
-        logger.debug("No daily cache, skipping northbound proxy")
-        return
-
     import pandas as pd
 
+    store = DailyStore(cache_dir)
+    store.ensure_all_migrated()
+    df = store.read_universe(trade_date, trade_date)
+    if df.empty:
+        logger.debug("No daily data, skipping northbound proxy")
+        return
+
+    target = pd.to_datetime(trade_date).date()
     top_stocks: list[dict[str, Any]] = []
-    for parquet_path in daily_dir.glob("*.parquet"):
-        try:
-            df = pd.read_parquet(parquet_path)
-        except Exception:
+    for ticker, grp in df.groupby("ticker"):
+        grp = grp.sort_values("trade_date").reset_index(drop=True)
+        target_rows = grp[grp["trade_date"].dt.date == target]
+        if target_rows.empty:
             continue
-        if df.empty:
-            continue
-
-        # Find a date column
-        date_col = None
-        for c in ("trade_date", "datetime", "date"):
-            if c in df.columns:
-                date_col = c
-                break
-        if date_col is None:
-            continue
-
-        df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
-        target = pd.to_datetime(trade_date).date()
-        matched = df[df[date_col].dt.date == target]
-        if matched.empty:
-            continue
-
-        row = matched.iloc[-1]
+        row = target_rows.iloc[-1]
         amount = None
-        for col in ("amount", "成交额"):
-            if col in row.index:
-                try:
-                    amount = float(row[col])
-                except (TypeError, ValueError):
-                    amount = 0
-                break
-        if amount is None and "volume" in row.index and "close" in row.index:
+        if pd.notna(row.get("amount")) and row["amount"] is not None:
+            try:
+                amount = float(row["amount"])
+            except (TypeError, ValueError):
+                amount = None
+        if amount is None and pd.notna(row.get("volume")) and pd.notna(row.get("close")):
             try:
                 amount = float(row["volume"]) * float(row["close"])
             except (TypeError, ValueError):
-                amount = 0
-
-        code = str(row.get("code", parquet_path.stem.replace("_", ".")))
-        name = str(row.get("name", ""))
+                amount = None
+        if amount is None:
+            amount = 0
         top_stocks.append(
             {
-                "code": code,
-                "name": name,
+                "code": str(row.get("ticker") or ticker),
+                "name": "",
                 "net_buy": amount,  # proxy: turnover amount as pseudo northbound interest
             }
         )

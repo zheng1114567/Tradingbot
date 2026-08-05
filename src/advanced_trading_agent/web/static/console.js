@@ -1179,9 +1179,20 @@
 
     try {
       const params = new URLSearchParams({ q, trade_date: tradeDateValue(), conversation_id: conversationId });
-      const res = await fetch(`${API.roundtablePreview}?${params.toString()}`, {
+      let res = await fetch(`${API.roundtablePreview}?${params.toString()}`, {
         headers: apiHeaders({ Accept: 'application/json' }),
       });
+      /* v6.5 (对齐后端限流): 预检是廉价 JSON 调用, 收到 429 自动按
+         Retry-After 等一次再试, 避免把限流错误甩到用户脸上。
+         第二次仍 429 → 落到 catch, friendlyNetworkError 会给出具体提示。 */
+      if (res.status === 429) {
+        const retryAfter = _readRetryAfterSeconds(res);
+        showFallbackToast(`预检被限流, ${retryAfter}秒后自动重试一次…`);
+        await new Promise(r => setTimeout(r, retryAfter * 1000));
+        res = await fetch(`${API.roundtablePreview}?${params.toString()}`, {
+          headers: apiHeaders({ Accept: 'application/json' }),
+        });
+      }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = unwrap(await res.json());
       const runtime = data.runtime_context || {};
@@ -1275,6 +1286,14 @@
         body: JSON.stringify(payload),
         signal: abortCtrl.signal,
       });
+      /* v6.5 (对齐后端限流): 圆桌 run 是昂贵 SSE 调用, 不自动重试 — 后端
+         可能已经启动 LLM 分析, 重试会重复烧 token。仅捕获 429 → 透传
+         retry_after, 让 friendlyNetworkError 给出 "请等候 N 秒再试"。 */
+      if (res.status === 429) {
+        const err = new Error('HTTP ' + res.status);
+        err.retryAfter = _readRetryAfterSeconds(res);
+        throw err;
+      }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -1351,6 +1370,14 @@
           live_confirmed: true,
         }),
       });
+      /* v6.5 (对齐后端限流): 审计 SSE 不能自动重试 (会重复触发 build_cache
+         / 供应商采集), 捕获 429 → 透传 retry_after, friendlyNetworkError
+         引导用户等候再点。 */
+      if (res.status === 429) {
+        const err = new Error('HTTP ' + res.status);
+        err.retryAfter = _readRetryAfterSeconds(res);
+        throw err;
+      }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -2537,10 +2564,21 @@
       : 'unknown';
   }
 
+  function _readRetryAfterSeconds(res) {
+    const header = parseInt(res.headers.get('Retry-After') || '', 10);
+    if (Number.isFinite(header) && header > 0) return Math.min(60, header);
+    return 5;
+  }
+
   function friendlyNetworkError(err, prefix = '请求失败') {
     const raw = String(err?.message || err || '未知错误');
     if (/Failed to fetch|NetworkError|network error|Load failed/i.test(raw)) {
       return `${prefix}: 网络连接失败。常见原因是本地后端服务已断开、浏览器中断 SSE 流，或外部新闻/行情供应商不可达；先确认服务仍在运行，再重试审计。`;
+    }
+    if (/HTTP\s*429/.test(raw)) {
+      const seconds = Number(err?.retryAfter) || 0;
+      const waitHint = seconds > 0 ? `请等候 ${seconds} 秒后再试` : '请稍候 5–10 秒再试';
+      return `${prefix}: 请求频率过高 (后端 per-IP 限流)。${waitHint}，避免 1 分钟内连续点 "正式分析" 或 "数据源审计"。`;
     }
     if (/HTTP\s*40[13]/.test(raw)) {
       return `${prefix}: 请求被后端拒绝。本地部署请确认页面与后端来自同一地址，或刷新页面后重试。`;
@@ -2596,7 +2634,9 @@
     [/timeout|timed out|ETIMEDOUT/i,
       '请求超时。该轮分析涉及的供应商可能在排队或网络抖动；稍候重试，或先只走预检确认数据源可达。'],
     [/rate[_ ]?limit|429|too many requests/i,
-      '供应商限流 (429)。系统已自动切换备用源；如果仍然失败，请稍候几分钟再试，或减少并行请求。'],
+      '供应商限流 (429)。系统已自动切换备用源；如果仍然失败，请稍候 1-5 分钟再试，或减少并行请求。'],
+    [/AllVendorsRateLimitedError|所有.*供应商.*限流|所有.*vendor.*限流/i,
+      '所有数据源都被限流 (HTTP 429)。这是外部数据源整体限流，**不要立刻重试** — 请稍候 1-5 分钟再发起采集，或先只走预检确认市场状态。'],
     [/auth|401|403|api[_ ]?key|unauthor/i,
       '鉴权失败 (401/403)。请在「LLM 设置」抽屉里检查 API Key 是否正确，以及供应商是否需要额外 Header。'],
     [/insufficient[_ ]?quota|quota|billing/i,
@@ -3217,10 +3257,32 @@ function renderMetadata(metadata = {}) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort('timeout'), 30000);
     try {
-      const res = await fetch(`/api/v1/data/health?trade_date=${encodeURIComponent(td)}`, {
+      let res = await fetch(`/api/v1/data/health?trade_date=${encodeURIComponent(td)}`, {
         headers: apiHeaders({ Accept: 'application/json' }),
         signal: ctrl.signal,
       });
+      /* v6.5 (对齐后端限流): health 是廉价 JSON, 429 自动按 Retry-After
+         等一次再试, 避免冷启动后立刻开多个 tab 把数据桶撞满。 */
+      if (res.status === 429) {
+        const retryAfter = _readRetryAfterSeconds(res);
+        clearTimeout(timer);
+        await new Promise(r2 => setTimeout(r2, retryAfter * 1000));
+        const ctrl2 = new AbortController();
+        const timer2 = setTimeout(() => ctrl2.abort('timeout'), 30000);
+        try {
+          res = await fetch(`/api/v1/data/health?trade_date=${encodeURIComponent(td)}`, {
+            headers: apiHeaders({ Accept: 'application/json' }),
+            signal: ctrl2.signal,
+          });
+        } finally {
+          clearTimeout(timer2);
+        }
+        if (res.status === 429) {
+          const err = new Error('HTTP ' + res.status);
+          err.retryAfter = retryAfter;
+          throw err;
+        }
+      }
       clearTimeout(timer);
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const payload = unwrap(await res.json());
@@ -3443,6 +3505,14 @@ function renderMetadata(metadata = {}) {
         headers: apiHeaders({ Accept: 'text/event-stream' }),
         signal: dataGateFetchCtrl.signal,
       });
+      /* v6.5 (对齐后端限流): SSE 起始响应拿到 429 → 透传 retry_after,
+         startDataGateFetch 会进 catch 分支并显示 degraded + 重试按钮,
+         用户按重试按钮再发起就能拿到数据。 */
+      if (res.status === 429) {
+        const err = new Error('HTTP ' + res.status);
+        err.retryAfter = _readRetryAfterSeconds(res);
+        throw err;
+      }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -3483,13 +3553,13 @@ function renderMetadata(metadata = {}) {
       setDataGateState(
         'degraded',
         '采集失败',
-        friendlyNetworkError(err, '数据采集失败') + ' · 点「重试数据源」按钮再试, 或检查网络 / live mode 开关。',
+        friendlyNetworkError(err, '采集失败') + ' · 点「重试数据源」按钮再试，或检查网络 / live mode 开关。',
         {
           hero: { title: '采集失败', stat: '✕', statLabel: '需重试' },
         }
       );
       // v3.1: 立即给视觉反馈, 配合 hero「采集失败」+ 顶部 toast
-      showFallbackToast('采集失败：' + friendlyNetworkError(err, '网络错误'));
+      showFallbackToast('采集失败：' + friendlyNetworkError(err, '采集失败'));
     } finally {
       stopDataGateElapsedTimer();
       dataGateFetchCtrl = null;
@@ -3844,7 +3914,9 @@ function renderMetadata(metadata = {}) {
     const empty = $('cfEmpty');
     if (empty) empty.textContent = '跑对照中…';
     try {
-      const r = await fetch('/api/v1/simulator/counterfactual', {
+      /* v6.5 (对齐后端限流): 对照是廉价 JSON 调用, 收到 429 自动按
+         Retry-After 等一次再试, 避免把限流错误甩到用户脸上。 */
+      let r = await fetch('/api/v1/simulator/counterfactual', {
         method: 'POST',
         headers: apiHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
         body: JSON.stringify({
@@ -3854,6 +3926,21 @@ function renderMetadata(metadata = {}) {
           unit_shares: parseInt(unitEl?.value || '100', 10),
         }),
       });
+      if (r.status === 429) {
+        const retryAfter = _readRetryAfterSeconds(r);
+        showFallbackToast(`对照被限流, ${retryAfter}秒后自动重试一次…`);
+        await new Promise(r2 => setTimeout(r2, retryAfter * 1000));
+        r = await fetch('/api/v1/simulator/counterfactual', {
+          method: 'POST',
+          headers: apiHeaders({ 'Content-Type': 'application/json', Accept: 'application/json' }),
+          body: JSON.stringify({
+            holdings,
+            start_date: startEl.value,
+            end_date: endEl.value,
+            unit_shares: parseInt(unitEl?.value || '100', 10),
+          }),
+        });
+      }
       const env = await r.json();
       // Envelope shape: {ok, data, meta} on success; {ok:false, error:{code, message, details}, meta} on failure.
       // The error envelope's ``error.message`` carries the user-facing

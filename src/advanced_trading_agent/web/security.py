@@ -97,25 +97,60 @@ class RateLimiter:
     permissive for interactive single-user use and tight enough to stop
     obvious abuse:
 
-    * ``/api/rt`` and ``/api/rt/audit``: 6 calls / minute / IP
+    * ``/api/rt`` and ``/api/rt/audit`` (and the matching ``/api/v1`` paths):
+      15 calls / minute / IP — enough for a real-user session to chain
+      preview → run → audit → re-run without bumping the cap, while still
+      making brute-force abuse expensive. Bump via
+      ``ATA_RT_RATE_LIMIT_PER_MIN`` if your workflow needs more headroom.
     * everything else: 60 calls / minute / IP (still per-IP, just
-      generous — these endpoints are read-mostly)
+      generous — these endpoints are read-mostly). Bump via
+      ``ATA_DATA_RATE_LIMIT_PER_MIN`` for the ``data`` family.
+
+    Previous default was 6/min — too tight for the natural preview→run→
+    audit→re-run cadence of the v6 console, which surfaced as 429s on a
+    single user-session. 15/min matches "human-paced" usage.
     """
 
     DEFAULT_LIMITS: dict[str, tuple[float, int]] = {
         # (window_seconds, max_requests)
-        "rt": (60.0, 6),  # 圆桌 run/preview/audit — 贵
-        "data": (60.0, 6),  # 缓存刷新 — 贵
+        "rt": (60.0, 15),  # 圆桌 run/preview/audit — 默认 15/min (ATA_RT_RATE_LIMIT_PER_MIN 可调)
+        "data": (60.0, 15),  # 缓存刷新 — 默认 15/min (ATA_DATA_RATE_LIMIT_PER_MIN 可调)
         "write": (60.0, 30),  # 写操作 — 防止误操作轰炸
         "default": (60.0, 60),
     }
 
+    ENV_OVERRIDES: dict[str, str] = {
+        "rt": "ATA_RT_RATE_LIMIT_PER_MIN",
+        "data": "ATA_DATA_RATE_LIMIT_PER_MIN",
+    }
+
     def __init__(self, limits: dict[str, tuple[float, int]] | None = None) -> None:
-        self._limits = dict(limits or self.DEFAULT_LIMITS)
+        if limits is None:
+            limits = self._limits_from_env(self.DEFAULT_LIMITS)
+        self._limits = dict(limits)
         self._buckets: dict[tuple[str, str], _Bucket] = defaultdict(
             lambda: _Bucket(window_seconds=60.0, max_requests=60)
         )
         self._lock = threading.Lock()
+
+    @classmethod
+    def _limits_from_env(
+        cls, base: dict[str, tuple[float, int]]
+    ) -> dict[str, tuple[float, int]]:
+        merged = dict(base)
+        for family, env_name in cls.ENV_OVERRIDES.items():
+            raw = os.environ.get(env_name, "").strip()
+            if not raw:
+                continue
+            try:
+                value = int(raw)
+            except ValueError:
+                continue
+            if value <= 0:
+                continue
+            window = merged.get(family, (60.0, 60))[0]
+            merged[family] = (window, value)
+        return merged
 
     def _family_for(self, path: str, method: str | None = None) -> str:
         """Classify a request into a rate-limit family.

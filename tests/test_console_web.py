@@ -36,6 +36,17 @@ def _reset_rate_limiter():
     console._RATE_LIMITER.reset()
 
 
+def _family_max_requests(family: str) -> int:
+    """Return the configured max_requests for ``family`` (rt/data/write/default).
+
+    Tests use this to stay in lockstep with ``RateLimiter.DEFAULT_LIMITS`` /
+    env overrides — bumping the cap no longer requires editing every test.
+    """
+    window, max_req = console._RATE_LIMITER._limits[family]
+    assert window == 60.0, "tests assume 60-second window"
+    return max_req
+
+
 @pytest.fixture(autouse=True)
 def _clear_thread_llm_overrides():
     """每个测试前后清 thread LLM provider/model override.
@@ -1536,17 +1547,18 @@ def test_v1_roundtable_run_uses_rt_rate_limit(monkeypatch):
     monkeypatch.setattr(console, "run_roundtable", lambda *args, **kwargs: iter([]))
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
+    rt_cap = _family_max_requests("rt")
     try:
         responses = [
             client.post(
                 "/api/v1/roundtable/run",
                 json={"q": "分析市场热点", "live_confirmed": False},
             )
-            for _ in range(7)
+            for _ in range(rt_cap + 1)
         ]
-        assert all(r.status_code != 429 for r in responses[:6])
-        assert responses[6].status_code == 429
-        retry_after = int(responses[6].headers["Retry-After"])
+        assert all(r.status_code != 429 for r in responses[:rt_cap])
+        assert responses[rt_cap].status_code == 429
+        retry_after = int(responses[rt_cap].headers["Retry-After"])
         assert 0 < retry_after <= 60
     finally:
         console._RATE_LIMITER.reset()
@@ -1561,17 +1573,18 @@ def test_cache_refresh_uses_data_rate_limit(monkeypatch):
     )
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
+    data_cap = _family_max_requests("data")
     try:
         responses = [
             client.post(
                 "/api/v1/data/cache/refresh",
                 json={"trade_date": "2026-07-15", "live_confirmed": True},
             )
-            for _ in range(7)
+            for _ in range(data_cap + 1)
         ]
-        assert all(r.status_code != 429 for r in responses[:6])
-        assert responses[6].status_code == 429
-        assert "data" in responses[6].text
+        assert all(r.status_code != 429 for r in responses[:data_cap])
+        assert responses[data_cap].status_code == 429
+        assert "data" in responses[data_cap].text
     finally:
         console._RATE_LIMITER.reset()
 
@@ -1666,6 +1679,7 @@ def test_legacy_cache_refresh_redirect_uses_data_rate_limit():
 
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
+    data_cap = _family_max_requests("data")
     try:
         responses = [
             client.post(
@@ -1673,11 +1687,11 @@ def test_legacy_cache_refresh_redirect_uses_data_rate_limit():
                 json={"trade_date": "2026-07-15", "live_confirmed": True},
                 follow_redirects=False,
             )
-            for _ in range(7)
+            for _ in range(data_cap + 1)
         ]
-        assert all(r.status_code != 429 for r in responses[:6])
-        assert responses[6].status_code == 429
-        assert "data" in responses[6].text
+        assert all(r.status_code != 429 for r in responses[:data_cap])
+        assert responses[data_cap].status_code == 429
+        assert "data" in responses[data_cap].text
     finally:
         console._RATE_LIMITER.reset()
 
@@ -1696,14 +1710,15 @@ def test_counterfactual_uses_data_rate_limit(monkeypatch):
         "start_date": "2026-07-01",
         "end_date": "2026-07-05",
     }
+    data_cap = _family_max_requests("data")
     try:
         responses = [
             client.post("/api/v1/simulator/counterfactual", json=payload)
-            for _ in range(7)
+            for _ in range(data_cap + 1)
         ]
-        assert all(r.status_code != 429 for r in responses[:6])
-        assert responses[6].status_code == 429
-        assert "data" in responses[6].text
+        assert all(r.status_code != 429 for r in responses[:data_cap])
+        assert responses[data_cap].status_code == 429
+        assert "data" in responses[data_cap].text
     finally:
         console._RATE_LIMITER.reset()
 
@@ -1723,11 +1738,14 @@ def test_scan_stream_uses_data_rate_limit(monkeypatch):
     )
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
+    data_cap = _family_max_requests("data")
     try:
-        responses = [client.get("/api/v1/scan/stream") for _ in range(7)]
-        assert all(r.status_code != 429 for r in responses[:6])
-        assert responses[6].status_code == 429
-        assert "data" in responses[6].text
+        responses = [
+            client.get("/api/v1/scan/stream") for _ in range(data_cap + 1)
+        ]
+        assert all(r.status_code != 429 for r in responses[:data_cap])
+        assert responses[data_cap].status_code == 429
+        assert "data" in responses[data_cap].text
     finally:
         console._RATE_LIMITER.reset()
 
@@ -1751,11 +1769,14 @@ def test_data_health_uses_data_rate_limit(monkeypatch):
     )
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
+    data_cap = _family_max_requests("data")
     try:
-        responses = [client.get("/api/v1/data/health") for _ in range(7)]
-        assert all(r.status_code != 429 for r in responses[:6])
-        assert responses[6].status_code == 429
-        assert "data" in responses[6].text
+        responses = [
+            client.get("/api/v1/data/health") for _ in range(data_cap + 1)
+        ]
+        assert all(r.status_code != 429 for r in responses[:data_cap])
+        assert responses[data_cap].status_code == 429
+        assert "data" in responses[data_cap].text
     finally:
         console._RATE_LIMITER.reset()
 
@@ -2206,7 +2227,8 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     template += "\n" + (console.static_dir / "console.js").read_text(encoding="utf-8")
 
     assert "addAgentCard(ev)" in template
-    assert "if ((ev.text || '').trim()) addAgentCard(ev)" in template
+    assert "if (_cleanText.trim())" in template
+    assert "addAgentCard(_ev2)" in template
     assert "if (!text.trim()) return;" in template
     assert "正在读取数据源、交叉核对上下文并形成观点" not in template
     assert (
@@ -2229,10 +2251,9 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "addLogTurn" in template
     assert "runLog" in template
     assert "logCounter" in template
-    # 当前设计用 drawer 切换审计 / 记忆 / 日志 / 设置, 不再使用 page-tabs
-    assert 'data-drawer="audit"' in template
+    # v6.2: audit / logs drawer 已下线 (hint-only, 入口已迁到三栏);
+    # memory / settings drawer 仍保留 (右栏历史对话全部→ + 顶栏设置 icon).
     assert 'data-drawer="memory"' in template
-    assert 'data-drawer="logs"' in template
     assert 'data-drawer="settings"' in template
     assert "aria-selected" in template
     assert "setActivePage" in template
@@ -2247,7 +2268,10 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "覆盖策略" in template
     assert "compactSpeech" in template
     assert "seat-quote" in template
-    assert "round-seat-quote" in template
+    # v6.2: 圆桌席位用 .round-seat-summary (短总结) + .round-seat-stance (立场 chip),
+    # 不再在席位上展示全文. .seat-quote 仍保留给 speaker-grid (兼容老 selector)
+    assert "round-seat-summary" in template
+    assert "round-seat-stance" in template
     assert "roundtableMap" in template
     assert "evidenceBoard" in template
     assert "证据看板" in template

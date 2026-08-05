@@ -423,9 +423,12 @@ def test_run_stream_falls_back_on_timeout():
 
 
 def test_discussion_budget_and_phase_contract():
-    """发言模式: 默认 3 条自由讨论 + 两阶段契约 + 语言要求."""
+    """发言模式: 默认 5 条自由讨论 (5 角色每人至少一次反驳) + 两阶段契约 + 语言要求.
+
+    2026-08-05 (H5): 默认 3 → 5, 因为 5 角色下 3 条只够 1 轮反驳 + 1 总结.
+    """
     rt = _MinimalRoundtable()
-    assert rt.max_discussion_messages == 3
+    assert rt.max_discussion_messages == 5
     contract = rt._build_participant_contract()
     assert "自由讨论" in contract
     assert "120 字" in contract

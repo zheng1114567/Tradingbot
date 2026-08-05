@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TypeAlias
 
 from ..config import config
+from ..core.atomic_write import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -335,12 +336,8 @@ def _save_cached_calendar(days: set[str]) -> None:
             "fetched_at": datetime.now().isoformat(),
             "trade_dates": sorted(days),
         }
-        json.dump(
-            payload,
-            open(path, "w", encoding="utf-8"),
-            ensure_ascii=False,
-            indent=2,
-        )
+        # 原子写: 崩溃/断电不会损坏日历缓存 (其余缓存写均走 atomic_write)
+        atomic_write_json(path, payload)
     except Exception as exc:
         logger.warning("trade calendar cache write failed: %s", exc)
 
@@ -400,3 +397,26 @@ def reset_trading_calendar_cache() -> None:
     with _TRADING_DAYS_LOCK:
         _TRADING_DAYS_CACHE = None
         _TRADING_DAYS_LOADED = False
+
+
+def back_n_trading_days(trade_date: DateLike = None, n: int = 1) -> str | None:
+    """Return the ISO date *n* trading days before *trade_date* (inclusive of
+    the anchor when it is itself a trading day), or None when the calendar is
+    unavailable (offline) or *trade_date* precedes every cached session.
+
+    Used for lookback windows so a backtest still gets ``n`` *trading* days of
+    history across long holidays instead of ``n`` natural days.
+    """
+    anchor = _parse_date(trade_date)
+    if anchor is None:
+        return None
+    days = _trading_days()
+    if not days:
+        return None
+    iso_anchor = anchor.isoformat()
+    prior = sorted(d for d in days if d <= iso_anchor)
+    if not prior:
+        return None
+    if len(prior) >= n + 1:
+        return prior[-(n + 1)]
+    return prior[0]

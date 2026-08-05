@@ -11,7 +11,10 @@ from typing import Any
 
 from .core.atomic_write import atomic_write_json
 from .data_agent.data_agent import DataAgent, DataAgentRequest, DataAgentRun
-from .data_agent.trading_calendar import resolve_market_trade_date
+from .data_agent.trading_calendar import (
+    back_n_trading_days,
+    resolve_market_trade_date,
+)
 
 
 @dataclass(frozen=True)
@@ -757,6 +760,11 @@ def _normalize_compact_date(value: str) -> str:
 
 def _default_start_date(trade_date: str, *, lookback_days: int) -> str:
     anchor = datetime.strptime(_normalize_iso_date(trade_date), "%Y-%m-%d").date()
+    # 按交易日回退, 长假后仍能取到 lookback_days 个交易日的样本
+    trading_start = back_n_trading_days(anchor.isoformat(), lookback_days)
+    if trading_start:
+        return trading_start.replace("-", "")
+    # 日历不可用 (离线) 时退回自然日
     return (anchor - timedelta(days=max(0, lookback_days))).strftime("%Y%m%d")
 
 

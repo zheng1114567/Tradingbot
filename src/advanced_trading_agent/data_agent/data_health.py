@@ -229,7 +229,7 @@ async def _run_data_source_health_async(
         },
     ]
 
-    # v3.1+ (W2b): asyncio.to_thread 并发跑 6 个 probe, 每个独立 8s 超时
+    # v3.1+ (W2b): asyncio.to_thread 并发跑 6 个 probe, 每个独立 15s 超时
     # (asyncio.wait_for) — 替代原来的共享 wall-clock 截止线, 不再有"晚启动的
     # 探针被饿死"问题. to_thread 底层仍是线程 (Python 无强制 kill), 但 wait_for
     # 取消的是 await, 超时后不再等待; baostock socket 并发由 collector 的

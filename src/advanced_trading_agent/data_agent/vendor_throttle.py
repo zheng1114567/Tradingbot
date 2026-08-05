@@ -64,9 +64,9 @@ _COOLDOWN_CAP_SECONDS = 300.0
 
 
 def _compute_cooldown_seconds(consecutive_failures: int) -> float:
-    """Exponential backoff: 180s base, doubling per extra failure, capped at 300s.
+    """Exponential backoff: 60s base, doubling per extra failure, capped at 300s.
 
-    Sequence: 3 fails→180s, 4→360s→capped 300s, 5→720s→capped 300s, ...
+    Sequence: 3 fails→60s, 4→120s, 5→240s, 6→480s→capped 300s, ...
     """
     if consecutive_failures < _FAILURE_THRESHOLD:
         return 0.0

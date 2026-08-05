@@ -367,3 +367,42 @@ def test_save_cached_etf_spot_merges_instead_of_overwriting(tmp_path, monkeypatc
     rows = lc.get_cached_etf_spot("2026-08-05")
     codes = {r.get("code") for r in rows}
     assert codes == {"510300.SH", "588000.SH"}
+
+
+def test_get_cached_market_breadth_reads_target_window(tmp_path, monkeypatch):
+    """回归: market breadth 按最近窗口读 parquet, 目标日计数正确."""
+    import pandas as pd
+
+    import advanced_trading_agent.data_agent.local_cache as lc
+
+    cache_dir = tmp_path / "local_cache"
+    daily_dir = cache_dir / "daily"
+    daily_dir.mkdir(parents=True)
+    monkeypatch.setattr(lc, "_CACHE_DIR", cache_dir)
+
+    def write(code, rows):
+        pd.DataFrame(rows).to_parquet(daily_dir / f"{code}.parquet", index=False)
+
+    # A 涨 (+10%), B 跌 (-10%); 各带 07-09 前收 + 06-01 旧行 (验证 window 过滤)
+    write(
+        "000001_SZ",
+        [
+            {"datetime": "2026-06-01 15:00", "close": 5.0, "code": "000001.SZ"},
+            {"datetime": "2026-07-09 15:00", "close": 10.0, "code": "000001.SZ"},
+            {"datetime": "2026-07-10 15:00", "close": 11.0, "code": "000001.SZ"},
+        ],
+    )
+    write(
+        "000002_SZ",
+        [
+            {"datetime": "2026-06-01 15:00", "close": 5.0, "code": "000002.SZ"},
+            {"datetime": "2026-07-09 15:00", "close": 10.0, "code": "000002.SZ"},
+            {"datetime": "2026-07-10 15:00", "close": 9.0, "code": "000002.SZ"},
+        ],
+    )
+
+    result = lc.get_cached_market_breadth("2026-07-10")
+    assert result["advance_count"] == 1  # A
+    assert result["decline_count"] == 1  # B
+    assert result["sample_size"] == 2
+    assert result["matched_rows"] == 2

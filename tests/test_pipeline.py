@@ -146,7 +146,24 @@ def test_run_full_analysis_rules_mode_is_fast_and_writes_report(tmp_path):
     assert payload["data"]["latest"]["code"] == "000001.SZ"
 
 
-def test_run_full_analysis_defaults_to_lookback_window(tmp_path):
+def test_run_full_analysis_defaults_to_lookback_window(tmp_path, monkeypatch):
+    """lookback 窗口按交易日回退 (长假后仍取足样本), 不用自然日."""
+    from datetime import date, timedelta
+
+    def weekdays(start: date, end: date) -> set[str]:
+        days: set[str] = set()
+        d = start
+        while d <= end:
+            if d.weekday() < 5:
+                days.add(d.isoformat())
+            d += timedelta(days=1)
+        return days
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.trading_calendar._trading_days",
+        lambda: weekdays(date(2026, 5, 1), date(2026, 7, 10)),
+    )
+
     data_agent = FakeDataAgent()
 
     run_full_analysis(
@@ -158,7 +175,8 @@ def test_run_full_analysis_defaults_to_lookback_window(tmp_path):
         lookback_days=30,
     )
 
-    assert data_agent.calls[0].start_date == "20260610"
+    # 30 个交易日前 = 2026-05-29 (自然日会算到 06-10, 少 4 个交易日)
+    assert data_agent.calls[0].start_date == "20260529"
     assert data_agent.calls[0].end_date == "20260710"
 
 

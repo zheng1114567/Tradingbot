@@ -764,10 +764,27 @@ def get_cached_market_breadth(trade_date: str | None = None) -> dict[str, Any]:
     sample_size = 0
     matched_rows = 0
     target = pd.to_datetime(td).date()
+    # 只读最近窗口的 parquet row-group (目标日 + 前 ~20 天, 覆盖 pre_close 兜底),
+    # 避免为取一行而全量读整个市场每只股票的历史 K 线 (N+1 大文件)。
+    window_start = (target - timedelta(days=20)).isoformat()
 
     for path in daily_dir.glob("*.parquet"):
         try:
-            df = pd.read_parquet(path)
+            import pyarrow.parquet as pq
+
+            pf = pq.ParquetFile(path)
+            names = pf.schema.names
+            date_col = next(
+                (c for c in ("trade_date", "datetime", "date") if c in names),
+                None,
+            )
+            if date_col is None:
+                continue
+            try:
+                # 日期列类型不匹配时回退全量读, 不静默丢标的
+                df = pf.read(filters=[(date_col, ">=", window_start)]).to_pandas()
+            except Exception:
+                df = pf.read().to_pandas()
         except Exception:
             continue
         if df.empty:

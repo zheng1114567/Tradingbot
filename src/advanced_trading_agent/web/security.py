@@ -23,6 +23,7 @@ Design notes
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -31,6 +32,32 @@ from typing import Any
 
 
 # ----- Per-IP rate limit --------------------------------------------------
+
+
+# 昂贵端点: 圆桌 run / preview / audit (含 legacy /api/rt*)
+_RT_PATHS = frozenset(
+    {
+        "/api/rt",
+        "/api/rt/preview",
+        "/api/rt/audit",
+        "/api/v1/roundtable/run",
+        "/api/v1/roundtable/preview",
+        "/api/v1/roundtable/audit",
+    }
+)
+_DATA_PATHS = frozenset(
+    {
+        "/api/v1/data/cache/refresh",
+        "/api/cache/refresh",
+        "/api/v1/simulator/counterfactual",
+    }
+)
+# 会话资源路径: 写 (DELETE/POST) 限流, 读 (GET) 放行
+_CONVERSATION_PATHS_PREFIX = (
+    "/api/conversations/",
+    "/api/v1/roundtable/conversations/",
+)
+_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 @dataclass
@@ -75,7 +102,9 @@ class RateLimiter:
 
     DEFAULT_LIMITS: dict[str, tuple[float, int]] = {
         # (window_seconds, max_requests)
-        "rt": (60.0, 6),
+        "rt": (60.0, 6),  # 圆桌 run/preview/audit — 贵
+        "data": (60.0, 6),  # 缓存刷新 — 贵
+        "write": (60.0, 30),  # 写操作 — 防止误操作轰炸
         "default": (60.0, 60),
     }
 
@@ -86,13 +115,47 @@ class RateLimiter:
         )
         self._lock = threading.Lock()
 
-    def _family_for(self, path: str) -> str:
-        if path.startswith("/api/rt"):
+    def _family_for(self, path: str, method: str | None = None) -> str:
+        """Classify a request into a rate-limit family.
+
+        路径优先 (昂贵端点 / 会话资源), 其次按方法 (写操作)。
+        """
+        if path in _RT_PATHS or path.startswith("/api/rt"):
             return "rt"
+        if path in _DATA_PATHS:
+            return "data"
+        if path.startswith(_CONVERSATION_PATHS_PREFIX):
+            # 会话资源路径: 按写语义分类 (DELETE/POST); 读放行在 is_limited_path 处理
+            return "write"
+        m = (method or "GET").upper()
+        if m in _WRITE_METHODS:
+            return "write"
         return "default"
 
+    def is_limited_path(self, path: str, method: str | None = None) -> bool:
+        """Return True if ``path`` + ``method`` should be rate-limited.
+
+        - 昂贵端点 (rt / data): 无论方法都限。
+        - 会话资源路径: 只限写 (DELETE/POST), 读 (GET) 放行。
+        - 其他写操作: 限。
+        - 其他读取: 不限。
+        """
+        family = self._family_for(path, method)
+        if family in {"rt", "data"}:
+            return True
+        if family == "write":
+            m = (method or "GET").upper()
+            if path.startswith(_CONVERSATION_PATHS_PREFIX):
+                return m in _WRITE_METHODS
+            return True
+        return False
+
     def check(
-        self, ip: str, path: str, now: float | None = None
+        self,
+        ip: str,
+        path: str,
+        method: str | None = None,
+        now: float | None = None,
     ) -> tuple[bool, int, str]:
         """Return ``(ok, retry_after_seconds, family)``.
 
@@ -101,7 +164,7 @@ class RateLimiter:
         or reject. The lock is held only over the deque mutation; the
         math inside ``_Bucket.allow`` is short and idempotent.
         """
-        family = self._family_for(path)
+        family = self._family_for(path, method)
         window, max_req = self._limits.get(family, self._limits["default"])
         now = now if now is not None else time.time()
         with self._lock:
@@ -195,3 +258,50 @@ def _ip_in_cidr(ip: str, cidrs: list[str] | str) -> bool:
         except ValueError:
             continue
     return False
+
+
+# ----- Secret redaction --------------------------------------------------
+
+# 已知的 LLM / 数据源 API key 环境变量, 打日志 / 报错时脱敏
+_SECRET_ENV_VARS = (
+    "DASHSCOPE_API_KEY",
+    "QWEN_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "OPENAI_API_KEY",
+    "KIMI_API_KEY",
+    "MOONSHOT_API_KEY",
+    "GLM_API_KEY",
+    "ZHIPU_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "TUSHARE_TOKEN",
+)
+
+
+def safe_error_message(exc: Any, max_length: int = 1000) -> str:
+    """Return an audit-safe exception string without leaking configured secrets.
+
+    Replaces every configured API key (env) and common secret-shaped tokens
+    (``sk-...`` / ``Bearer ...``) with ``<redacted-secret>`` so error reports
+    and audit logs are safe to share.
+    """
+    if isinstance(exc, BaseException):
+        text = f"{type(exc).__name__}: {exc}"
+    else:
+        text = str(exc or "")
+    for key in _SECRET_ENV_VARS:
+        secret = os.environ.get(key)
+        if secret and secret in text:
+            text = text.replace(secret, "<redacted-secret>")
+    # sk-... / Bearer <token> / KEY=value secret shapes
+    text = re.sub(r"(sk-[A-Za-z0-9_\-]{8,})", "<redacted-secret>", text)
+    text = re.sub(
+        r"(Authorization\s*:\s*Bearer\s+)[A-Za-z0-9._\-]{8,}",
+        r"\1<redacted-secret>",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"(Bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1<redacted-secret>", text)
+    text = re.sub(r"([A-Z_]*API_KEY=)[^\s,]+", r"\1<redacted-secret>", text)
+    if len(text) > max_length:
+        text = text[: max_length - 3] + "..."
+    return text

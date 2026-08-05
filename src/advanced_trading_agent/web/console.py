@@ -62,7 +62,11 @@ from ..llm.client import (
 )
 from .metrics import METRICS
 from .routers.memory import router as memory_router
-from .security import RateLimiter, client_ip_from_headers
+from .security import (
+    RateLimiter,
+    client_ip_from_headers,
+    safe_error_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -309,7 +313,9 @@ async def _security_middleware(request: Request, call_next):
         ip = client_ip_from_headers(request) or (
             request.client.host if request.client else "unknown"
         )
-        ok, retry_after, family = _RATE_LIMITER.check(ip, request.url.path)
+        ok, retry_after, family = _RATE_LIMITER.check(
+            ip, request.url.path, request.method
+        )
         if not ok:
             METRICS.inc_rate_limit_drop(request.url.path)
             rate_response = JSONResponse(
@@ -1580,7 +1586,7 @@ def run_roundtable(
             except MissingAPIKeyError as exc:
                 yield {
                     "type": "error",
-                    "message": f"no apikey: {exc}",
+                    "message": f"no apikey: {safe_error_message(exc)}",
                 }
                 return
 
@@ -1704,7 +1710,7 @@ def run_roundtable(
                 logger.error("sector ETF analysis failed: %s", exc)
                 yield {
                     "type": "error",
-                    "message": f"sector_etf failed: {exc}",
+                    "message": f"sector_etf failed: {safe_error_message(exc)}",
                 }
                 return
             if final_report:
@@ -1814,12 +1820,10 @@ def run_roundtable(
                         persisted_verdict = True
                     yield ev
             except Exception as exc:
-                logger.error(
-                    "market hotspot roundtable failed: %s", exc
-                )
+                logger.error("market hotspot roundtable failed: %s", exc)
                 yield {
                     "type": "error",
-                    "message": f"market_hotspot failed: {exc}",
+                    "message": f"market_hotspot failed: {safe_error_message(exc)}",
                 }
             return
 
@@ -1864,7 +1868,7 @@ def run_roundtable(
             logger.error("analyze failed: %s", exc)
             yield {
                 "type": "error",
-                "message": f"analyze failed: {exc}",
+                "message": f"analyze failed: {safe_error_message(exc)}",
             }
             return
 
@@ -2943,9 +2947,7 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
 
             except Exception as e:
                 logger.warning("ticker data failed: %s", e)
-                context_parts.append(
-                    f"标的 {ticker} 数据采集失败: {e}"
-                )
+                context_parts.append(f"标的 {ticker} 数据采集失败: {e}")
                 items.append(
                     {
                         "name": f"{ticker} 数据",
@@ -3218,7 +3220,7 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
                     queue.put_nowait(ev)
             except Exception as e:
                 logger.error("roundtable failed: %s", e)
-                queue.put_nowait({"type": "error", "message": e})
+                queue.put_nowait({"type": "error", "message": safe_error_message(e)})
             finally:
                 queue.put_nowait(None)
 
@@ -3411,7 +3413,7 @@ async def api_post_order(payload: dict[str, Any], request: Request):
                 "detail": "invalid order intent",
             },
             status_code=400,
-    )
+        )
     # Phase 0.3 — snapshot 由 server 从 LocalMarketCache 构建, 不再接受 client 注入.
     # client 提供的 volume/amount/is_limit_up 一律忽略, 防止伪造绕过 matcher 检查.
     from ..data_agent.local_cache import get_cached_daily
@@ -3852,10 +3854,13 @@ async def api_cache_refresh(payload: dict[str, Any] | None = None):
             force_news=bool(payload.get("force_news", False)),
         )
     except Exception as exc:
-        safe_message = exc
+        safe_message = safe_error_message(exc)
         logger.error("cache refresh failed: %s", safe_message)
         return JSONResponse(
-            content={"type": "error", "detail": f"cache refresh failed: {safe_message}"},
+            content={
+                "type": "error",
+                "detail": f"cache refresh failed: {safe_message}",
+            },
             status_code=500,
         )
     return JSONResponse(
@@ -3949,7 +3954,7 @@ async def api_scan_stream(
             err = {
                 "event": "error",
                 "phase": "stream",
-                "message": f"scan stream failed: {exc}",
+                "message": f"scan stream failed: {safe_error_message(exc)}",
             }
             yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
 

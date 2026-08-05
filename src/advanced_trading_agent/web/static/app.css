@@ -594,6 +594,87 @@ a { color: inherit; text-decoration: none; }
   0%, 100% { opacity: 0.3; transform: scale(0.8); }
   50% { opacity: 1; transform: scale(1); }
 }
+
+/* ───────────── Build-cache progress card (Phase 0.7) ───────────── */
+/* Shown while ensure_scan_cache is running on a cold deploy. Mirrors the
+   SSE ``build_cache_*`` events: indeterminate progress bar + elapsed timer
+   + current stage text. Auto-hidden after complete (or 8s later). */
+.build-cache-progress {
+  margin: 0 20px 16px;
+  padding: 12px 14px;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--brand);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-1);
+  transition: border-color 0.2s, background 0.2s, opacity 0.3s;
+}
+.build-cache-progress.is-error {
+  border-left-color: var(--red, #d05a4a);
+  background: var(--red-soft, rgba(208, 90, 74, 0.08));
+}
+.build-cache-progress.is-done {
+  border-left-color: var(--green, #4a9d6a);
+  background: var(--green-soft, rgba(74, 157, 106, 0.06));
+}
+.build-cache-progress.is-fading { opacity: 0.4; }
+
+.bcp-head { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink-0); }
+.bcp-icon { font-size: 14px; }
+.bcp-title { flex: 1; }
+.bcp-elapsed {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink-2);
+  padding: 2px 8px;
+  background: var(--bg-2, rgba(0, 0, 0, 0.04));
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+.bcp-bar {
+  position: relative;
+  height: 4px;
+  background: var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.bcp-bar-fill {
+  position: absolute;
+  inset: 0;
+  width: 30%;
+  background: var(--brand);
+  border-radius: 999px;
+  animation: bcp-indeterminate 1.4s ease-in-out infinite;
+  transition: background 0.2s, width 0.3s;
+}
+.build-cache-progress.is-error .bcp-bar-fill { background: var(--red, #d05a4a); animation: none; width: 100%; }
+.build-cache-progress.is-done .bcp-bar-fill {
+  background: var(--green, #4a9d6a);
+  animation: none;
+  width: 100%;
+  transition: width 0.4s;
+}
+@keyframes bcp-indeterminate {
+  0%   { left: -30%; }
+  100% { left: 100%; }
+}
+
+.bcp-stage {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 16px;
+}
+.build-cache-progress.is-error .bcp-stage { color: var(--red, #d05a4a); }
+.build-cache-progress.is-done .bcp-stage { color: var(--green, #4a9d6a); }
 .data-source-table {
   display: grid; grid-template-columns: 1.5fr 1fr 0.6fr 1.4fr;
   gap: 6px;

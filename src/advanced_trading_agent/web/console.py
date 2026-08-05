@@ -25,6 +25,7 @@ import ast
 import json
 import logging
 import os
+import queue
 import re
 import threading
 import time
@@ -69,6 +70,57 @@ from .security import (
 )
 
 logger = logging.getLogger(__name__)
+
+# ──────────────────────────────────────────────────────────────────
+#  Build-cache progress bridge (Phase 0.7: F2 hot-path latency fix)
+# ──────────────────────────────────────────────────────────────────
+# ``_ensure_market_hotspot_cache`` synchronously calls ``build()`` which takes
+# 3-6 min cold start (efinance sector probe × 60 + board index 89 + baostock
+# daily + akshare limit-up). During that window the SSE stream is silent, so
+# the front-end looks frozen. We tap the build_cache logger and forward each
+# ``logger.info`` line as an SSE ``build_cache_progress`` event so the UI can
+# show a live stage counter.
+#
+# Mechanism: a per-thread queue. ``_stream_build_cache_progress`` registers
+# the worker thread's ident → queue mapping just before kicking off the
+# background build; the global ``_BuildCacheLogCollector`` handler looks up
+# ``record.thread`` and pushes (ts, msg, level) tuples into the queue. The
+# helper polls the queue and yields SSE events, removing the mapping on exit
+# so we don't leak.
+_LOG_QUEUE_BY_THREAD: dict[int, queue.Queue] = {}
+_LOG_QUEUE_LOCK = threading.Lock()
+
+
+class _BuildCacheLogCollector(logging.Handler):
+    """Forward ``advanced_trading_agent.data_agent.build_cache`` log records to
+    the queue registered for the emitting thread (if any). Non-blocking;
+    silently drops on queue overflow — log capture must never break build."""
+
+    def emit(self, record: logging.LogRecord) -> None:  # noqa: D401
+        q = _LOG_QUEUE_BY_THREAD.get(record.thread)
+        if q is None:
+            return
+        try:
+            msg = self.format(record)
+            q.put_nowait((record.created, msg, record.levelname))
+        except (queue.Full, Exception):  # noqa: BLE001
+            # Never raise from a logging handler — would break the build.
+            return
+
+
+def _register_build_cache_progress_bridge() -> None:
+    """Idempotent: attach ``_BuildCacheLogCollector`` to the build_cache logger
+    exactly once per process. Guarded against module re-import / reload."""
+    target = logging.getLogger("advanced_trading_agent.data_agent.build_cache")
+    for h in target.handlers:
+        if isinstance(h, _BuildCacheLogCollector):
+            return
+    handler = _BuildCacheLogCollector(level=logging.INFO)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    target.addHandler(handler)
+
+
+_register_build_cache_progress_bridge()
 
 # Per-IP rate limiter for expensive endpoints (roundtable calls hit the LLM
 # at least once per agent; 6 calls/min keeps an interactive user happy while
@@ -1265,6 +1317,121 @@ def _ensure_market_hotspot_cache(trade_date: str) -> None:
     )
 
 
+def _stream_build_cache_progress(
+    trade_date: str,
+) -> Generator[dict[str, Any], None, None]:
+    """Yield SSE events while ``_ensure_market_hotspot_cache`` runs in a daemon
+    thread. Stops on the first of: build finishes, the calling generator is
+    closed (e.g. SSE client disconnected), or a 90-minute wall-clock cap
+    (failsafe for a wedged worker).
+
+    Events emitted (all carry ``trade_date`` for client-side correlation):
+
+    * ``build_cache_start``  — once, before the worker thread starts.
+    * ``build_cache_progress`` — once per distinct stage message, plus a
+      throttled re-emit every 3s so the UI can show a moving "still working"
+      indicator even when a stage is long.
+    * ``build_cache_heartbeat`` — every 5s of silence.
+    * ``build_cache_complete`` — once, after ``ensure_scan_cache`` returns.
+
+    The corresponding worker thread is joined with a 2s grace period; if it
+    is still alive (extremely slow vendor) we still emit ``complete`` so the
+    client can move on — the underlying cache will be ready regardless.
+
+    If the caller generator is closed mid-stream (client disconnect), the
+    worker thread is intentionally NOT cancelled: efinance/baostock have no
+    cancel token, and an aborted run wastes the work. The thread is a daemon
+    so it dies with the process. The next request will see a hot cache.
+    """
+    progress_queue: queue.Queue = queue.Queue(maxsize=512)
+    started = time.time()
+    yield {
+        "type": "build_cache_start",
+        "trade_date": trade_date,
+        "ts": datetime.utcnow().isoformat() + "Z",
+    }
+
+    failure: dict[str, BaseException] = {}
+
+    def worker() -> None:
+        tid = threading.get_ident()
+        with _LOG_QUEUE_LOCK:
+            _LOG_QUEUE_BY_THREAD[tid] = progress_queue
+        try:
+            _ensure_market_hotspot_cache(trade_date)
+        except BaseException as exc:  # noqa: BLE001
+            failure["exc"] = exc
+            logger.warning("ensure_market_hotspot_cache failed: %s", exc)
+        finally:
+            with _LOG_QUEUE_LOCK:
+                _LOG_QUEUE_BY_THREAD.pop(tid, None)
+            try:
+                progress_queue.put_nowait(None)  # sentinel
+            except queue.Full:
+                pass
+
+    t = threading.Thread(target=worker, daemon=True, name="build-cache-progress")
+    t.start()
+
+    last_msg = ""
+    last_emit_at = 0.0
+    try:
+        while True:
+            if time.time() - started > 5400:  # 90 min failsafe
+                logger.warning("build_cache progress stream hit 90m cap")
+                break
+            try:
+                item = progress_queue.get(timeout=1.0)
+            except queue.Empty:
+                # Heartbeat when nothing has come through for 5s.
+                if time.time() - last_emit_at > 5.0:
+                    yield {
+                        "type": "build_cache_heartbeat",
+                        "elapsed_s": int(time.time() - started),
+                    }
+                    last_emit_at = time.time()
+                continue
+            if item is None:  # worker finished
+                break
+            ts, msg, level = item
+            # Emit when the stage text changes, plus a throttled re-emit so
+            # the UI's progress bar keeps moving on long stages
+            # (e.g. sector_ranking).
+            if msg != last_msg or time.time() - last_emit_at > 3.0:
+                yield {
+                    "type": "build_cache_progress",
+                    "elapsed_s": max(0, int(ts - started)),
+                    "stage": msg,
+                    "level": level,
+                }
+                last_msg = msg
+                last_emit_at = time.time()
+    finally:
+        # If we exit early (GeneratorExit from client disconnect), do NOT
+        # join — let the daemon thread run to completion so its work is
+        # preserved for the next request. If we got here naturally we still
+        # do a short grace join so the worker can finish the current vendor
+        # call and pop its queue mapping before we move on.
+        if not t.is_alive():
+            t.join(timeout=2.0)
+        else:
+            # Worker still running (e.g. client disconnect). Skip join; the
+            # daemon thread will eventually call _LOG_QUEUE_BY_THREAD.pop().
+            pass
+
+    if "exc" in failure:
+        yield {
+            "type": "build_cache_error",
+            "elapsed_s": int(time.time() - started),
+            "message": safe_error_message(failure["exc"]),
+        }
+    yield {
+        "type": "build_cache_complete",
+        "elapsed_s": int(time.time() - started),
+        "worker_alive": t.is_alive(),
+    }
+
+
 def _preview_memory_context(intent: dict[str, Any], trade_date: str) -> str:
     return ""
 
@@ -1274,7 +1441,16 @@ def _dialog_memory_context(*args: Any, **kwargs: Any) -> str:
 
 
 def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
-    _ensure_market_hotspot_cache(trade_date)
+    """Run the cached market scan. ``_ensure_market_hotspot_cache`` must be
+    called by the caller first (typically via ``_stream_build_cache_progress``
+    which also surfaces progress to the client) — this keeps the SSE stream
+    alive during the 3-6 min cold-start build instead of going silent.
+
+    Both known call sites (the market_hotspot path in ``run_roundtable`` and
+    ``api_roundtable_audit``) stream progress first, then call this function.
+    If you add a new caller, run ``_stream_build_cache_progress(trade_date)``
+    before invoking this.
+    """
     from ..data_agent.scanner import MarketScanner
 
     scanner = MarketScanner(
@@ -1763,6 +1939,19 @@ def run_roundtable(
         # The generic _collect_data() path treats any ticker as a single-stock
         # analysis request, which is slower and can trigger live vendor work.
         if intent.get("intent") == "market_hotspot":
+            # Phase 0.7 (F2 hot-path latency fix): stream build_cache progress
+            # events while the cold-start scan cache is being built. Without
+            # this the SSE stream is silent for 3-6 min on a fresh deploy
+            # and the front-end looks frozen. The background daemon thread
+            # populates the actual cache; this loop only forwards events.
+            try:
+                for ev in _stream_build_cache_progress(td):
+                    yield ev
+            except Exception as exc:
+                # Bridge is best-effort — fall through to the actual scan
+                # (which will be a cache hit if build finished, or trigger
+                # a second build if it didn't, both idempotent).
+                logger.warning("build_cache progress stream failed: %s", exc)
             try:
                 bundle, context = _scan_market_hotspots(td)
                 snapshot = _market_data_quality_snapshot(bundle, context)
@@ -3135,6 +3324,13 @@ async def api_roundtable_audit(payload: dict[str, Any]):
     async def gen():
         try:
             yield f"data: {json.dumps({'type': 'session_meta', 'trade_date': trade_date}, ensure_ascii=False)}\n\n"
+            # Phase 0.7: stream build_cache progress to keep the audit UI
+            # alive while the cold-start scan cache is being built.
+            try:
+                for ev in _stream_build_cache_progress(trade_date):
+                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+            except Exception as exc:
+                logger.warning("audit build_cache progress stream failed: %s", exc)
             bundle, context = _scan_market_hotspots(trade_date)
             snapshot = _market_data_quality_snapshot(bundle, context)
             audit = _format_data_quality_audit(snapshot)

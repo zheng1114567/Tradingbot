@@ -1262,6 +1262,21 @@
             if (!line.startsWith('data: ')) continue;
             let ev;
             try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+            /* Phase 0.7: build_cache progress events (audit path). Render
+               into the same shared #buildCacheProgress card as the
+               roundtable path so cold-start latency is visible here too. */
+            if (
+              ev.type === 'build_cache_start' ||
+              ev.type === 'build_cache_progress' ||
+              ev.type === 'build_cache_heartbeat' ||
+              ev.type === 'build_cache_complete' ||
+              ev.type === 'build_cache_error'
+            ) {
+              if (typeof renderBuildCacheProgress === 'function') {
+                renderBuildCacheProgress(ev);
+              }
+              continue;
+            }
             if (ev.type === 'session_meta') {
               renderSessionMeta(ev);
               appendSystemTurn('上下文确认', `交易日 ${ev.trade_date || '-'}`, 'context', 'ok');
@@ -1331,6 +1346,111 @@
     refreshActionButtons();
   }
 
+  /* Phase 0.7: format seconds for the build_cache progress card elapsed
+     timer. Kept short (e.g. "47s", "3m25s", "1h12m") so it fits the chip. */
+  function formatBuildCacheElapsed(seconds) {
+    const s = Number(seconds) || 0;
+    if (s < 60) return s + 's';
+    if (s < 3600) {
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return m + 'm' + (r < 10 ? '0' + r : r) + 's';
+    }
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h + 'h' + (m < 10 ? '0' + m : m) + 'm';
+  }
+
+  /* Phase 0.7: render one build_cache_* event into the progress card.
+     State machine: start / progress / heartbeat / complete / error.
+     The card uses an indeterminate bar during build; switches to a full
+     green bar on complete, red on error. Fades 8s after complete so the
+     user gets confirmation without cluttering the panel. */
+  function renderBuildCacheProgress(ev) {
+    const card = $('buildCacheProgress');
+    if (!card) return;
+    const elapsedEl = $('buildCacheElapsed');
+    const stageEl = $('buildCacheStage');
+    const elapsedS = Number(ev.elapsed_s) || 0;
+    if (elapsedEl) elapsedEl.textContent = formatBuildCacheElapsed(elapsedS);
+
+    switch (ev.type) {
+      case 'build_cache_start':
+        card.hidden = false;
+        card.classList.remove('is-error', 'is-done', 'is-fading');
+        if (stageEl) {
+          stageEl.textContent = '启动扫描缓存构建（交易日 ' + (ev.trade_date || '-') + '）…';
+        }
+        setLiveStatus(
+          '正在构建扫描缓存',
+          '首次冷启动需要 3-6 分钟，build 完成后所有请求都会很快。',
+          'active',
+        );
+        appendSystemTurn(
+          '扫描缓存构建',
+          '启动 build_cache：' + (ev.trade_date || '-') + '。前端会持续推送进度。',
+          'data',
+          'active',
+        );
+        break;
+      case 'build_cache_progress':
+        card.hidden = false;
+        card.classList.remove('is-error', 'is-done', 'is-fading');
+        if (stageEl && ev.stage) stageEl.textContent = ev.stage;
+        break;
+      case 'build_cache_heartbeat':
+        /* Only the elapsed chip updates; the stage text stays put so the
+           card does not flicker every 5s. */
+        break;
+      case 'build_cache_complete':
+        card.classList.remove('is-error', 'is-fading');
+        card.classList.add('is-done');
+        if (stageEl) {
+          stageEl.textContent = '✓ 扫描缓存就绪（耗时 ' + formatBuildCacheElapsed(elapsedS) + '）';
+        }
+        if (ev.worker_alive) {
+          /* Worker is still running past the 2s grace join — usually a
+             slow vendor — but the cache is ready. Note it for the user. */
+          if (stageEl) stageEl.textContent += ' · 兜底进程仍在收尾';
+        }
+        setLiveStatus(
+          '扫描缓存已就绪',
+          '后续请求会直接命中缓存。',
+          'done',
+        );
+        appendSystemTurn(
+          '扫描缓存就绪',
+          'build_cache 用时 ' + formatBuildCacheElapsed(elapsedS) + '。',
+          'data',
+          'ok',
+        );
+        /* Fade the card so it does not occupy screen real estate forever
+           while still giving a clear "we did the slow work" signal. */
+        setTimeout(() => {
+          if (!card.classList.contains('is-error')) card.classList.add('is-fading');
+        }, 8000);
+        break;
+      case 'build_cache_error':
+        card.classList.remove('is-done', 'is-fading');
+        card.classList.add('is-error');
+        if (stageEl) {
+          stageEl.textContent = '✗ build_cache 失败：' + (ev.message || '未知错误');
+        }
+        setLiveStatus(
+          '扫描缓存构建失败',
+          ev.message || '未知错误；将尝试降级路径。',
+          'err',
+        );
+        appendSystemTurn(
+          '扫描缓存失败',
+          ev.message || '未知错误。',
+          'data',
+          'err',
+        );
+        break;
+    }
+  }
+
   function handle(ev) {
     switch (ev.type) {
       case 'session_meta':
@@ -1353,6 +1473,24 @@
         $('memoryContext').textContent = ev.text || '当前对话没有匹配记忆。';
         updateRunStep('context', ev.text ? 'done' : 'warn', '对话记忆完成', ev.text ? '已读取当前对话记忆，仅用于表达上下文' : '当前对话没有匹配记忆');
         appendSystemTurn('对话记忆', ev.text || '当前对话没有匹配记忆。', 'context', ev.text ? 'ok' : 'warn');
+        break;
+      /* Phase 0.7: build_cache progress events (F2 hot-path latency fix).
+         Rendered into the #buildCacheProgress card; lives outside #rtData so
+         the later data_start handler's innerHTML reset does not wipe it. */
+      case 'build_cache_start':
+        renderBuildCacheProgress(ev);
+        break;
+      case 'build_cache_progress':
+        renderBuildCacheProgress(ev);
+        break;
+      case 'build_cache_heartbeat':
+        renderBuildCacheProgress(ev);
+        break;
+      case 'build_cache_complete':
+        renderBuildCacheProgress(ev);
+        break;
+      case 'build_cache_error':
+        renderBuildCacheProgress(ev);
         break;
       case 'data_start':
         setPhase('data', 'active');

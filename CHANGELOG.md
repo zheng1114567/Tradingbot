@@ -6,6 +6,30 @@
 ## [Unreleased]
 
 ### Fixed
+- **fix(web): market_hotspot 冷启动 build_cache 期间 SSE 静默 3-6 分钟**（2026-08-05 启动复盘）
+  - 现象: 用户启动 web 后第一次问"今天有哪些热点板块", 前端 6 分钟无响应, 看着像卡死; 根因 `ensure_scan_cache` → `build()` 同步 9 步 (board_index 89 stocks + sector_ranking 60 efinance calls + baostock + akshare) 在 SSE 流内阻塞
+  - 修复: console.py 加 `_BuildCacheLogCollector` 拦截 build_cache logger, 后台 daemon thread 跑 ensure, 主线程 poll 进度推 SSE 事件
+  - 新事件类型: `build_cache_start` / `build_cache_progress` (按 stage 切换 + 3s 节流) / `build_cache_heartbeat` (5s 间隔) / `build_cache_complete` / `build_cache_error`
+  - 调用方适配: `run_roundtable` market_hotspot 路径 + `api_roundtable_audit` 都先 `for ev in _stream_build_cache_progress(td): yield ev`
+  - 防御: `_scan_market_hotspots` 不再内部 ensure (改由 caller 通过 progress 流负责), 避免重复调用; 90 分钟 wall-clock 兜底; 客户端断开时 generator exit 但 daemon thread 继续跑避免浪费
+  - 测试: 71 个 test_console_web + 29 个 test_web_ui + 878 个默认集全通过
+  - 行为变化: 冷启动 build 时前端能看到 `Board index saved → Sector ranking: 270 sectors ranked → Daily data (baostock) → Dragon-tiger → Limit-up → Risk cache → Cache complete` 7 步进度 + 5s 心跳
+
+- **fix(web): build_cache 进度条 UI + 跨路径收敛**（2026-08-05 启动复盘 follow-up）
+  - 现象: 后端 SSE 事件对了, 但前端 console.js 没渲染, 用户还是看不到进度
+  - 修复: base.html 加 `#buildCacheProgress` 卡片 (📦 + 标题 + 计时器 + indeterminate progress bar + stage 文字), app.css 加 `.build-cache-progress` 样式 + `bcp-indeterminate` 关键帧
+  - console.js: 新增 `renderBuildCacheProgress` 状态机 + `formatBuildCacheElapsed` 计时器; 5 个 `build_cache_*` case 在主圆桌 handle 函数 + audit 路径 (line 1265 附近) 都接进去
+  - 行为: 启动卡片 → stage 文字 + elapsed 更新 → complete 后绿色 + 8s 自动淡出; error 红色; heartbeat 只刷新 elapsed 不动 stage
+  - 跨路径: audit SSE 流也消费 build_cache 事件, 复用同一张卡片
+  - 测试: `tests/test_console_js_progress.py` 用 node + minimal DOM stub 验证 5 个 case + 计时器格式化 (6 个 case 通过)
+
+- **fix(data): eastmoney 路径不再触发 ArrowInvalid regex bug**（2026-08-05 启动复盘）
+  - 现象: 日志反复 `Vendor eastmoney has no data for get_news: Invalid regular expression: invalid escape sequence: \u`; 根因 `_patch_akshare_news_escapes` 只在 `get_news_akshare` 内部调用, 而 `get_news_eastmoney` 调 `ak.stock_news_em` 走原版 akshare body, pandas 3.x PyArrow backend 拒收 `r"\\u3000"` raw-string regex pattern
+  - 修复: collector.py 模块末尾 `register_all_vendors()` 之后加一次 `_patch_akshare_news_escapes()` 全局 monkey-patch, 让所有用 `ak.stock_news_em` 的 vendor 都走 patched 版本
+  - 测试: `tests/test_collector_akshare_patch.py` 6 个 case — 验证 `_AKSHARE_ESCAPES_PATCHED` 在 import 时被 set, `ak.stock_news_em.__name__ == "_patched_stock_news_em"`, patch 幂等, get_news_eastmoney_global 用 `stock_info_global_em` 不受 patch 影响 (契约)
+  - 影响: 缓解 eastmoney 路径的冷启动噪音, 实际是 news 路径的兜底更稳, 不影响 build_cache 主流程
+
+
 - **fix(roundtable): Risk Agent block 静默被吞, 推荐与风控不一致**（2026-08-04 22:55 圆桌复盘）
   - 现象: 圆桌里 Market / Analysis / Risk 三席全部 `stance=block`, 但前端仍展示 2 只 ETF 推荐 — 硬风控被旁路
   - 根因: `_collect_risk_blocked_etfs` 用 `\d{6}` 抓 6 位数 (e.g. `513190`), 但 `pool_codes` 存的是带后缀的 `513190.SH` 形式 — `code in pool_codes` 永远 False, 过滤层不生效

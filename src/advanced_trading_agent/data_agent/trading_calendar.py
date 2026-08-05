@@ -243,13 +243,25 @@ def resolve_data_trade_date(
 
     Returns the calendar fallback when nothing is found within
     ``max_lookback`` sessions.
+
+    The probe result is cached per (input, calendar-day) — the baostock probe
+    opens a socket per call (~1s), and walking back up to 8 sessions on every
+    health check is wasteful when the same date is re-resolved within a run.
     """
-    d = effective_data_trade_date(value, now=now)
     now = now or datetime.now()
+    day_key = now.date().isoformat()
+    val_key = str(value or "")
+    cache_key = (val_key, day_key, probe_code, max_lookback)
+    cached = _DATA_TRADE_DATE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    d = effective_data_trade_date(value, now=now)
     today = now.date()
     # 超过 ~10 个自然日的历史日期: 数据早已发布, 直接返回, 不探测 (快, 不依赖网络)。
     # 只有今天 / 最近几天的日期才需要探测确认 + 回落 (当日未发布 / 供应商缺口)。
     if _parse_date(d) < today - timedelta(days=10):
+        _DATA_TRADE_DATE_CACHE[cache_key] = d
         return d
     from .collector import get_daily_baostock
 
@@ -257,12 +269,21 @@ def resolve_data_trade_date(
         try:
             rows = get_daily_baostock(probe_code, start_date=d, end_date=d)
             if isinstance(rows, list) and rows:
+                _DATA_TRADE_DATE_CACHE[cache_key] = d
                 return d
         except Exception:
             pass
         # 严格向前一个交易日回落 (effective 返回的是 ISO 字符串, 先解析成 date)
         d = resolve_market_trade_date(_parse_date(d) - timedelta(days=1))
-    return effective_data_trade_date(value, now=now)
+    result = effective_data_trade_date(value, now=now)
+    if len(_DATA_TRADE_DATE_CACHE) < 256:
+        _DATA_TRADE_DATE_CACHE[cache_key] = result
+    return result
+
+
+def reset_data_trade_date_cache() -> None:
+    """Clear the per-day resolved-date cache. Used by tests."""
+    _DATA_TRADE_DATE_CACHE.clear()
 
 
 def _data_publish_cutoff() -> time:
@@ -304,6 +325,10 @@ def _parse_date(value: DateLike) -> date:
 _TRADING_DAYS_CACHE: set[str] | None = None
 _TRADING_DAYS_LOADED = False
 _TRADING_DAYS_LOCK = threading.Lock()
+
+# Per-day resolved live-data trade date (resolve_data_trade_date probe cache).
+# Key: (value, day_of_now, probe_code, max_lookback) → resolved ISO date.
+_DATA_TRADE_DATE_CACHE: dict[tuple[str, str, str, int], str] = {}
 
 
 def _calendar_cache_path() -> Path:

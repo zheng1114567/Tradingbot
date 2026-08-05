@@ -23,8 +23,10 @@ def isolated_calendar(tmp_path, monkeypatch):
         tc, "_calendar_cache_path", lambda: tmp_path / "trade_dates.json"
     )
     tc.reset_trading_calendar_cache()
+    tc.reset_data_trade_date_cache()
     yield
     tc.reset_trading_calendar_cache()
+    tc.reset_data_trade_date_cache()
 
 
 def _use_fake_calendar(monkeypatch, trading_days):
@@ -162,3 +164,35 @@ def test_calendar_cache_roundtrip(tmp_path, monkeypatch):
     )
     tc._save_cached_calendar(days)
     assert tc._load_cached_calendar() == days
+
+
+def test_resolve_data_trade_date_probe_is_cached_per_day(
+    monkeypatch, isolated_calendar
+):
+    """同一 (输入, 当日) 第二次调用不再重复 baostock 探测 (ADR: 健康探针冷启动慢)."""
+    from datetime import datetime
+
+    import advanced_trading_agent.data_agent.collector as coll
+
+    _use_fake_calendar(
+        monkeypatch,
+        {"2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10"},
+    )
+    now = datetime(2026, 7, 9, 9, 0)
+    calls = []
+
+    def fake_baostock(code, start_date=None, end_date=None, **kw):
+        calls.append(end_date or start_date)
+        d = end_date or start_date
+        if d == "2026-07-08":
+            return [{"trade_date": d, "close": 1.0}]
+        raise ValueError("NoMarketData")
+
+    monkeypatch.setattr(coll, "get_daily_baostock", fake_baostock)
+
+    first = tc.resolve_data_trade_date("2026-07-09", now=now)
+    second = tc.resolve_data_trade_date("2026-07-09", now=now)
+    third = tc.resolve_data_trade_date("2026-07-09", now=now)
+    assert first == second == third == "2026-07-08"
+    # 盘前请求: effective 已回落 07-08 → 探测 1 次; 后两次调用走缓存 (0 新增)
+    assert len(calls) == 1

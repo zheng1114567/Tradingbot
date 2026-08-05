@@ -325,8 +325,8 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
         if t not in seen:
             seen.add(t)
             unique_tickers.append(t)
-    target_tickers = unique_tickers[:10]
-    hot_sector_names = hot_sector_names[:10]
+    target_tickers = unique_tickers[:12]
+    hot_sector_names = hot_sector_names[:12]
 
     if not target_tickers and not hot_sector_names:
         logger.debug("No targets for batch news caching")
@@ -364,7 +364,7 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
         try:
             records = [
                 record
-                for record in _fetch_news_records(ticker, keyword=None, limit=10)
+                for record in _fetch_news_records(ticker, keyword=None, limit=15)
                 if not is_noise_news_record(record)
             ]
             if records:
@@ -385,7 +385,7 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
             sector_cached += 1
             continue
 
-        direct_records = _fetch_sector_news_records(sector_name, limit=10)
+        direct_records = _fetch_sector_news_records(sector_name, limit=15)
         if direct_records:
             atomic_write_text(
                 sec_path, json.dumps(direct_records, ensure_ascii=False, indent=2)
@@ -416,7 +416,7 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
             else:
                 records = [
                     record
-                    for record in _fetch_news_records(ticker, keyword=None, limit=5)
+                    for record in _fetch_news_records(ticker, keyword=None, limit=8)
                     if not is_noise_news_record(record)
                 ]
                 if records:

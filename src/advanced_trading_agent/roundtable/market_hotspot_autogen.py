@@ -161,11 +161,47 @@ def _build_sector_context(top_sectors: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+# 只把 trade_date 前 N 天内发布的新闻注入 Event_Agent, 过滤掉缓存里躺着的
+# 历史旧闻 (例如 6 月/7 月的个股消息), 否则 Agent 会被过时消息误导。
+_NEWS_FRESH_DAYS = 3
+
+
+def _news_item_date(record: dict[str, Any]) -> str | None:
+    """Extract the ``YYYY-MM-DD`` date part of a news record's time field."""
+    raw = str(
+        record.get("time") or record.get("publish_time") or record.get("date") or ""
+    ).strip()
+    return raw[:10] if len(raw) >= 10 else (raw or None)
+
+
+def _is_fresh_news(record: dict[str, Any], trade_date: str) -> bool:
+    """True when the record was published within ``_NEWS_FRESH_DAYS`` of ``trade_date``.
+
+    没有可解析日期的记录保留 (无法证明它过期); 阈值以 trade_date 为基准,
+    所以隔夜美股收盘等"前一交易日晚上"的新闻仍算新鲜上下文。
+    """
+    try:
+        from datetime import datetime, timedelta
+
+        trade_dt = datetime.strptime(trade_date, "%Y-%m-%d")
+    except ValueError:
+        return True
+    d = _news_item_date(record)
+    if not d:
+        return True
+    try:
+        pub = datetime.strptime(d[:10], "%Y-%m-%d")
+    except ValueError:
+        return True
+    return (trade_dt - pub).days <= _NEWS_FRESH_DAYS
+
+
 def _load_news_context(
-    trade_date: str, *, max_sector: int = 5, max_ticker: int = 5
+    trade_date: str, *, max_sector: int = 8, max_ticker: int = 8
 ) -> str:
     """从 local_cache 读板块新闻 + 个股新闻, 渲染成多行 context (注入到 Event_Agent prompt)。
 
+    只保留 trade_date 前 ``_NEWS_FRESH_DAYS`` 天内发布的新闻 (过滤历史缓存旧闻)。
     找不到任何文件 → 返回 "(暂无新闻数据, 仅按盘面分析)" — 让 Agent 显式说"没数据",
     不让它瞎编。
     """
@@ -198,7 +234,8 @@ def _load_news_context(
             if not isinstance(items, list):
                 continue
             sector_name = f.stem
-            for it in items[:2]:  # 每个板块最多 2 条
+            fresh_items = [it for it in items if _is_fresh_news(it, trade_date)]
+            for it in fresh_items[:3]:  # 每个板块最多 3 条
                 if not isinstance(it, dict):
                     continue
                 title = (it.get("title") or "").strip()
@@ -226,7 +263,8 @@ def _load_news_context(
             if not isinstance(items, list):
                 continue
             ticker = f.stem
-            for it in items[:1]:  # 每个 ticker 最多 1 条
+            fresh_items = [it for it in items if _is_fresh_news(it, trade_date)]
+            for it in fresh_items[:2]:  # 每个 ticker 最多 2 条
                 if not isinstance(it, dict):
                     continue
                 title = (it.get("title") or "").strip()

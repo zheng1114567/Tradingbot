@@ -862,6 +862,7 @@ def test_market_data_quality_audit_no_false_missing_when_stages_tagged():
 
 def test_market_hotspot_cache_refresh_requires_news(monkeypatch):
     calls = []
+    console._NEWS_REFRESH_AT.pop("2026-07-15", None)  # 保证节流状态干净
 
     def fake_ensure_scan_cache(*args, **kwargs):
         calls.append((args, kwargs))
@@ -871,8 +872,32 @@ def test_market_hotspot_cache_refresh_requires_news(monkeypatch):
         fake_ensure_scan_cache,
     )
 
+    # 首次触发: 行情缓存 + 新闻强制刷新 (节流放行)
     console._ensure_market_hotspot_cache("2026-07-15")
 
+    assert calls == [
+        (
+            ("2026-07-15",),
+            {
+                "compute_signals": False,
+                "require_news": False,
+                "refresh_news": False,
+            },
+        ),
+        (
+            ("2026-07-15",),
+            {
+                "compute_signals": False,
+                "require_news": False,
+                "refresh_news": True,
+                "force_news": True,
+            },
+        ),
+    ]
+
+    # 节流: 30 分钟内同一天再次触发, 不再重复强制刷新新闻
+    calls.clear()
+    console._ensure_market_hotspot_cache("2026-07-15")
     assert calls == [
         (
             ("2026-07-15",),

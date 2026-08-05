@@ -1306,6 +1306,12 @@ def _format_data_quality_audit(
     return "\n".join(lines)
 
 
+# 新闻刷新节流: 市场热点跑前最多每 N 秒强制重拉一次当日新闻, 避免整天用
+# 凌晨 00:5x 的缓存快照 (收盘后已过期), 又不至于把免费新闻源打爆。
+_NEWS_REFRESH_INTERVAL_S = 1800.0
+_NEWS_REFRESH_AT: dict[str, float] = {}
+
+
 def _ensure_market_hotspot_cache(trade_date: str) -> None:
     from ..data_agent.build_cache import ensure_scan_cache
 
@@ -1315,6 +1321,24 @@ def _ensure_market_hotspot_cache(trade_date: str) -> None:
         require_news=False,
         refresh_news=False,
     )
+
+    # 行情缓存只保证市场数据; 新闻在 00:5x 缓存后就再也不刷新, 到收盘全是
+    # "以前的新闻"。这里在缓存就绪后用 force_news=True 再跑一次 build()——
+    # build() 命中缓存分支只刷新新闻批 + risk snapshot, 不重建行情缓存。
+    last = _NEWS_REFRESH_AT.get(trade_date, 0.0)
+    if time.time() - last < _NEWS_REFRESH_INTERVAL_S:
+        return
+    _NEWS_REFRESH_AT[trade_date] = time.time()
+    try:
+        ensure_scan_cache(
+            trade_date,
+            compute_signals=False,
+            require_news=False,
+            refresh_news=True,
+            force_news=True,
+        )
+    except Exception as exc:  # pragma: no cover
+        logger.warning("market_hotspot news refresh for %s failed: %s", trade_date, exc)
 
 
 def _stream_build_cache_progress(
@@ -2138,6 +2162,42 @@ _MARKET_HOTSPOT_AGENT_DISPLAY = {
 }
 
 
+def _ticker_change_pct(ticker: str, trade_date: str) -> float | None:
+    """当日涨跌幅 (%) from the local daily parquet cache.
+
+    Computed as ``(close[last] - close[prev]) / close[prev]`` over the last
+    two cached bars on/before ``trade_date``. Returns ``None`` when the
+    ticker has no cached daily data or fewer than two bars — the caller
+    treats ``None`` as "no data" (never a fabricated 0.0).
+    """
+    from datetime import timedelta
+
+    from ..data_agent.local_cache import get_cached_daily
+
+    try:
+        start = (datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=10)).date()
+    except ValueError:
+        return None
+    try:
+        rows = get_cached_daily(
+            ticker,
+            start_date=start.isoformat(),
+            end_date=trade_date,
+            allow_online_repair=False,
+        )
+    except Exception as exc:  # pragma: no cover - cache is best-effort
+        logger.debug("ticker change %s failed: %s", ticker, exc)
+        return None
+    closes: list[float] = []
+    for r in sorted(rows, key=lambda x: str(x.get("date") or "")):
+        close = r.get("close")
+        if isinstance(close, (int, float)) and not pd.isna(close):
+            closes.append(float(close))
+    if len(closes) < 2 or closes[-2] == 0:
+        return None
+    return (closes[-1] - closes[-2]) / closes[-2] * 100
+
+
 def _collect_market_hotspot_data(
     trade_date: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -2160,6 +2220,7 @@ def _collect_market_hotspot_data(
     # ── MarketScanner (no auto-refresh, no cache-only: trust the existing
     #    behaviour of MarketScanner and let the user-facing slow data
     #    collection take its course). ──
+    scanner: Any = None
     try:
         from ..data_agent.scanner import MarketScanner
 
@@ -2168,6 +2229,18 @@ def _collect_market_hotspot_data(
     except Exception as exc:  # pragma: no cover - depends on data availability
         logger.warning("scanner.scan failed: %s", exc)
         scan_results = []
+
+    # Real sector 涨跌幅 comes from the scan's own context: the scanner keeps
+    # sector_ranking's change_pct on ``ctx["hot_sectors"]`` but never carries
+    # it on ``ScanResult.extra``, so reading ``extra.get("change_pct")`` used
+    # to return None → every sector showed 0.0%. Look it up from the context
+    # instead so the roundtable sees the true sector move.
+    scan_ctx = getattr(scanner, "_last_scan_context", {}) or {}
+    sector_change_map = {
+        str(s.get("sector_name") or "").strip(): float(s.get("change_pct") or 0)
+        for s in (scan_ctx.get("hot_sectors") or [])
+        if str(s.get("sector_name") or "").strip()
+    }
 
     # Aggregate sectors from scan results
     sector_acc: dict[str, dict[str, Any]] = {}
@@ -2180,18 +2253,17 @@ def _collect_market_hotspot_data(
             {
                 "sector": sector,
                 "score": 0.0,
-                "change_pct": 0.0,
+                "change_pct": sector_change_map.get(sector, 0.0),
                 "members": [],
             },
         )
         acc["score"] = max(acc["score"], float(r.score or 0))
         if r.name and r.ticker:
-            change = (r.extra or {}).get("change_pct")
             acc["members"].append(
                 {
                     "code": r.ticker,
                     "name": r.name,
-                    "change_pct": change,
+                    "change_pct": _ticker_change_pct(r.ticker, trade_date),
                 }
             )
     top_sectors = sorted(

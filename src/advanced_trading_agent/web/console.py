@@ -1701,10 +1701,10 @@ def run_roundtable(
                     store_memory=False,
                 )
             except Exception as exc:
-                logger.error("sector ETF analysis failed: %s", safe_error_message(exc))
+                logger.error("sector ETF analysis failed: %s", exc)
                 yield {
                     "type": "error",
-                    "message": f"sector_etf failed: {safe_error_message(exc)}",
+                    "message": f"sector_etf failed: {exc}",
                 }
                 return
             if final_report:
@@ -1763,8 +1763,8 @@ def run_roundtable(
                 data_context = _format_data_quality_audit(snapshot)
                 data_items = list(snapshot.get("items", []) or [])
             except Exception as exc:
-                logger.warning("market hotspot scan failed: %s", safe_error_message(exc))
-                safe_message = safe_error_message(exc)
+                logger.warning("market hotspot scan failed: %s", exc)
+                safe_message = exc
                 snapshot = {
                     "coverage_score": 0,
                     "route_attempt_count": 0,
@@ -1815,18 +1815,18 @@ def run_roundtable(
                     yield ev
             except Exception as exc:
                 logger.error(
-                    "market hotspot roundtable failed: %s", safe_error_message(exc)
+                    "market hotspot roundtable failed: %s", exc
                 )
                 yield {
                     "type": "error",
-                    "message": f"market_hotspot failed: {safe_error_message(exc)}",
+                    "message": f"market_hotspot failed: {exc}",
                 }
             return
 
         try:
             data_context, data_items = _collect_data(q, td)
         except Exception as exc:
-            logger.warning("data collection failed: %s", safe_error_message(exc))
+            logger.warning("data collection failed: %s", exc)
             data_context, data_items = "", []
         yield {"type": "data_source", "items": data_items, "msg": data_context[:200]}
         # v5 UI: 8-KPI evidence grid (one event right after data_source)
@@ -1861,10 +1861,10 @@ def run_roundtable(
                 conversation_id=conversation_id,
             )
         except Exception as exc:
-            logger.error("analyze failed: %s", safe_error_message(exc))
+            logger.error("analyze failed: %s", exc)
             yield {
                 "type": "error",
-                "message": f"analyze failed: {safe_error_message(exc)}",
+                "message": f"analyze failed: {exc}",
             }
             return
 
@@ -1973,7 +1973,7 @@ def _collect_market_hotspot_data(
         scanner = MarketScanner(top_sectors=5, top_n=20, auto_refresh_cache=False)
         scan_results = scanner.scan(trade_date) or []
     except Exception as exc:  # pragma: no cover - depends on data availability
-        logger.warning("scanner.scan failed: %s", safe_error_message(exc))
+        logger.warning("scanner.scan failed: %s", exc)
         scan_results = []
 
     # Aggregate sectors from scan results
@@ -2043,7 +2043,7 @@ def _collect_market_hotspot_data(
                     }
                 )
     except Exception as exc:  # pragma: no cover
-        logger.warning("SectorETFSelector failed: %s", safe_error_message(exc))
+        logger.warning("SectorETFSelector failed: %s", exc)
 
     return top_sectors, gainers, etf_pool
 
@@ -2211,7 +2211,7 @@ def _run_market_hotspot_roundtable(
             _result_holder[0] = _payload
 
     if _exc_holder[0] is not None:
-        safe_message = safe_error_message(_exc_holder[0])
+        safe_message = _exc_holder[0]
         logger.error("market-hotspot AutoGen roundtable crashed: %s", safe_message)
         yield {
             "type": "error",
@@ -2524,7 +2524,7 @@ def _run_single_etf_evaluation(
         logger.warning(
             "etf_eval daily failed for %s: %s",
             etf_code,
-            safe_error_message(exc),
+            exc,
         )
     try:
         spots = route_to_vendor(
@@ -2539,7 +2539,7 @@ def _run_single_etf_evaluation(
         logger.warning(
             "etf_eval spot failed for %s: %s",
             etf_code,
-            safe_error_message(exc),
+            exc,
         )
     try:
         info = route_to_vendor("get_etf_info", code=etf_code)
@@ -2549,7 +2549,7 @@ def _run_single_etf_evaluation(
         logger.warning(
             "etf_eval info failed for %s: %s",
             etf_code,
-            safe_error_message(exc),
+            exc,
         )
 
     df = _normalize_etf_daily_frame(daily_rows)
@@ -2716,7 +2716,7 @@ def _run_single_etf_evaluation(
             )
         ).strip()
     except Exception as exc:
-        logger.warning("etf_eval LLM synthesis failed: %s", safe_error_message(exc))
+        logger.warning("etf_eval LLM synthesis failed: %s", exc)
         premium_note = (
             f"折溢价 {premium_f:+.2f}% 合规"
             if premium_f is not None
@@ -2808,7 +2808,7 @@ def preview_roundtable(
 
             readiness = cache_readiness.build_local_cache_readiness(td)
         except Exception as exc:
-            safe_message = safe_error_message(exc)
+            safe_message = exc
             readiness = {
                 "status": "unknown",
                 "score": 0,
@@ -2942,9 +2942,9 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
                 )
 
             except Exception as e:
-                logger.warning("ticker data failed: %s", safe_error_message(e))
+                logger.warning("ticker data failed: %s", e)
                 context_parts.append(
-                    f"标的 {ticker} 数据采集失败: {safe_error_message(e)}"
+                    f"标的 {ticker} 数据采集失败: {e}"
                 )
                 items.append(
                     {
@@ -2993,8 +2993,8 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
                         {"name": "热点标的", "icon": "🔥", "count": 0, "status": "warn"}
                     )
             except Exception as e:
-                logger.warning("scan failed: %s", safe_error_message(e))
-                context_parts.append(f"市场扫描失败: {safe_error_message(e)}")
+                logger.warning("scan failed: %s", e)
+                context_parts.append(f"市场扫描失败: {e}")
                 items.append(
                     {"name": "市场扫描", "icon": "❌", "count": 0, "status": "err"}
                 )
@@ -3024,11 +3024,11 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
                             for r in reasons:
                                 context_parts.append(f"  - {r}")
                 except Exception as e:
-                    logger.warning("sector data failed: %s", safe_error_message(e))
+                    logger.warning("sector data failed: %s", e)
 
     except Exception as e:
-        logger.error("data collection failed: %s", safe_error_message(e))
-        context_parts.append(f"数据采集异常: {safe_error_message(e)}")
+        logger.error("data collection failed: %s", e)
+        context_parts.append(f"数据采集异常: {e}")
         items.append({"name": "系统", "icon": "❌", "count": 0, "status": "err"})
 
     return "\n".join(context_parts), items
@@ -3046,7 +3046,7 @@ def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
 
         return SectorETFTradingSystem(*args, **kwargs)
     except Exception as exc:  # pragma: no cover - production runtime
-        logger.warning("sector ETF system unavailable: %s", safe_error_message(exc))
+        logger.warning("sector ETF system unavailable: %s", exc)
         return None
 
 
@@ -3139,8 +3139,8 @@ async def api_roundtable_audit(payload: dict[str, Any]):
             yield f"data: {json.dumps({'type': 'data_source', 'status': 'ok', 'msg': audit, 'snapshot': snapshot, 'items': snapshot.get('items', [])}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'type': 'audit_complete', 'status': 'ok', 'msg': '数据源审计完成'}, ensure_ascii=False)}\n\n"
         except Exception as exc:
-            logger.error("data audit failed: %s", safe_error_message(exc))
-            yield f"data: {json.dumps({'type': 'error', 'message': safe_error_message(exc)}, ensure_ascii=False)}\n\n"
+            logger.error("data audit failed: %s", exc)
+            yield f"data: {json.dumps({'type': 'error', 'message': exc}, ensure_ascii=False)}\n\n"
         finally:
             _LIVE_RUN_LOCK.release()
 
@@ -3217,8 +3217,8 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
                         break
                     queue.put_nowait(ev)
             except Exception as e:
-                logger.error("roundtable failed: %s", safe_error_message(e))
-                queue.put_nowait({"type": "error", "message": safe_error_message(e)})
+                logger.error("roundtable failed: %s", e)
+                queue.put_nowait({"type": "error", "message": e})
             finally:
                 queue.put_nowait(None)
 
@@ -3403,7 +3403,7 @@ async def api_post_order(payload: dict[str, Any], request: Request):
             security_type=payload.get("security_type"),
         )
     except (ValidationError, ValueError, TypeError) as exc:
-        logger.warning("raw order intent validation failed: %s", safe_error_message(exc))
+        logger.warning("raw order intent validation failed: %s", exc)
         return JSONResponse(
             content={
                 "type": "error",
@@ -3731,7 +3731,7 @@ async def api_data_health(trade_date: str | None = Query(None)):
             "probes": {},
         }
     except Exception as exc:  # pragma: no cover - defensive
-        probe_error = safe_error_message(exc)
+        probe_error = exc
         logger.error("run_data_source_health crashed: %s", probe_error)
         td = resolve_market_trade_date(trade_date)
         payload = {
@@ -3852,7 +3852,7 @@ async def api_cache_refresh(payload: dict[str, Any] | None = None):
             force_news=bool(payload.get("force_news", False)),
         )
     except Exception as exc:
-        safe_message = safe_error_message(exc)
+        safe_message = exc
         logger.error("cache refresh failed: %s", safe_message)
         return JSONResponse(
             content={"type": "error", "detail": f"cache refresh failed: {safe_message}"},
@@ -3945,11 +3945,11 @@ async def api_scan_stream(
             # even when the generator above returns silently.
             yield 'data: {"event": "stream_close", "ok": true}\n\n'
         except Exception as exc:  # noqa: BLE001
-            logger.error("scan_stream failed: %s", safe_error_message(exc))
+            logger.error("scan_stream failed: %s", exc)
             err = {
                 "event": "error",
                 "phase": "stream",
-                "message": f"scan stream failed: {safe_error_message(exc)}",
+                "message": f"scan stream failed: {exc}",
             }
             yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
 
@@ -4063,7 +4063,7 @@ async def api_simulator_counterfactual(request: Request):
             holdings, start_date, end_date, unit_shares=unit_shares
         )
     except Exception as exc:
-        safe_message = safe_error_message(exc)
+        safe_message = exc
         logger.error("counterfactual failed: %s", safe_message)
         return JSONResponse(
             status_code=500,
@@ -4154,12 +4154,12 @@ def _safe_check(probe: str, fn):
         logger.warning(
             "readiness check %s raised: %s",
             probe,
-            safe_error_message(exc),
+            exc,
         )
         # Include a redacted, truncated error so the operator can tell
         # *why* the probe died from the 503 body without having to
         # scrape pod logs.
-        msg = safe_error_message(exc, max_length=300)
+        msg = exc
         return {
             "ok": False,
             "detail": f"{probe} check raised {exc.__class__.__name__}: {msg}",
@@ -4186,7 +4186,7 @@ def _check_memory() -> tuple[bool, str | None]:
         with open(probe, "w", encoding="utf-8") as f:
             f.write("ok")
     except OSError as exc:
-        return False, f"memory dir not writable: {safe_error_message(exc)}"
+        return False, f"memory dir not writable: {exc}"
     finally:
         try:
             probe.unlink()
@@ -4210,7 +4210,7 @@ def _check_cache() -> tuple[bool, str | None]:
         with open(probe, "w", encoding="utf-8") as f:
             f.write("ok")
     except OSError as exc:
-        return False, f"cache dir not writable: {safe_error_message(exc)}"
+        return False, f"cache dir not writable: {exc}"
     finally:
         try:
             probe.unlink()

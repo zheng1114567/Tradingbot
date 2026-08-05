@@ -62,7 +62,7 @@ from ..llm.client import (
 )
 from .metrics import METRICS
 from .routers.memory import router as memory_router
-from .security import RateLimiter, client_ip_from_headers, safe_error_message
+from .security import RateLimiter, client_ip_from_headers
 
 logger = logging.getLogger(__name__)
 
@@ -1580,7 +1580,7 @@ def run_roundtable(
             except MissingAPIKeyError as exc:
                 yield {
                     "type": "error",
-                    "message": f"no apikey: {safe_error_message(exc)}",
+                    "message": f"no apikey: {exc}",
                 }
                 return
 
@@ -1595,9 +1595,7 @@ def run_roundtable(
 
                 intent = _reclassify_open_with_llm(q, td, intent, get_llm())
             except Exception as exc:
-                logger.warning(
-                    "LLM open-intent reclassify failed: %s", safe_error_message(exc)
-                )
+                logger.warning("LLM open-intent reclassify failed: %s", exc)
         # intent_meta carries the full ``_classify_roundtable_intent`` shape
         # so the front-end's ``renderIntentMeta`` / ``renderProgressPlan``
         # can show label, reason, data_plan and trade_date without falling

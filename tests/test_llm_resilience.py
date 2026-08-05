@@ -89,6 +89,40 @@ class TestRetryWithBackoff:
         assert httpx.ConnectError in RETRYABLE_EXCEPTIONS
         assert httpx.ReadTimeout in RETRYABLE_EXCEPTIONS
 
+    def test_retryable_exceptions_include_openai_sdk(self):
+        """回归: openai SDK 异常 (429/5xx/超时) 必须进重试白名单.
+
+        openai 的 APITimeoutError/APIConnectionError 不继承标准 TimeoutError/
+        ConnectionError, 之前白名单只列标准 + httpx 类型, 与 SDK 零交集,
+        退避层完全死掉, 429/5xx 直接切 provider failover.
+        """
+        from openai import APIConnectionError, APITimeoutError
+        from openai._exceptions import InternalServerError, RateLimitError
+
+        for exc in (
+            APITimeoutError,
+            APIConnectionError,
+            InternalServerError,
+            RateLimitError,
+        ):
+            assert exc in RETRYABLE_EXCEPTIONS, exc
+
+    def test_retry_retries_openai_rate_limit_error(self, monkeypatch):
+        """429 (RateLimitError) 走重试退避, 不再直接 failover."""
+        from openai._exceptions import RateLimitError
+
+        calls = {"n": 0}
+
+        @retry_with_backoff(max_attempts=3, base_delay=0.01)
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise RateLimitError("rate limited", response=MagicMock(), body=None)
+            return {"text": "ok"}
+
+        assert flaky() == {"text": "ok"}
+        assert calls["n"] == 3
+
 
 # ── CircuitBreaker ─────────────────────────────────────────────────
 class TestCircuitBreaker:

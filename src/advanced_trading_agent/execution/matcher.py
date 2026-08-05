@@ -198,7 +198,18 @@ class ExecutionMatcher:
             code, intent.security_type or snapshot.security_type
         )
         price = self._execution_price(intent, snapshot)
-        reason = self._reject_reason(intent, snapshot, price, security_type)
+        requested_notional = self._notional(intent, price)
+        shares = self._resolved_shares(
+            intent, price, requested_notional, code, security_type
+        )
+        # notional 路径: 实际成交金额 = 取整后股数 × 价格, 记账/费用与之对齐,
+        # 避免 10000 元请求只成交 800 股却按 10000 扣现金.
+        notional = requested_notional
+        if intent.shares is None and shares is not None and price:
+            notional = shares * price
+        reason = self._reject_reason(
+            intent, snapshot, price, security_type, shares=shares
+        )
         participation_rate = self._participation_rate(intent, snapshot, price)
 
         if (
@@ -228,12 +239,6 @@ class ExecutionMatcher:
             intent.side, security_type
         )
         impact_bps = self._impact_bps(participation_rate)
-        notional = self._notional(intent, price)
-        shares = (
-            intent.shares
-            if intent.shares is not None
-            else (notional / price if notional is not None and price else None)
-        )
 
         # A-share retail commission floor (5 CNY per order): commission_amount
         # = max(notional * commission_bps / 10_000, min_commission_cny).
@@ -338,6 +343,8 @@ class ExecutionMatcher:
         snapshot: MarketSnapshot,
         price: float | None,
         security_type: SecurityType,
+        *,
+        shares: float | None = None,
     ) -> str:
         if price is None or price <= 0:
             return "成交价缺失或非正"
@@ -354,16 +361,30 @@ class ExecutionMatcher:
         # A-share board-lot rule. A 0-share intent is treated as a no-op
         # (skip the check) so callers that build sentinel "test" intents with
         # shares=0 don't trip the rule; only positive-but-sub-lot shares are
-        # rejected as 碎股.
+        # rejected as 碎股. Uses the *resolved* share count so notional intents
+        # are validated too.
         code = intent.code or snapshot.code
-        if intent.shares is not None and intent.shares > 0 and is_a_share_listing(code):
+        if shares is not None and shares > 0 and is_a_share_listing(code):
             min_lot = (
                 self.policy.min_lot_etfs
                 if security_type == "etf"
                 else self.policy.min_lot_stocks
             )
-            if min_lot > 0 and intent.shares < min_lot:
+            if min_lot > 0 and shares < min_lot:
                 return f"碎股: 至少 {min_lot} {security_type}"
+        if (
+            shares is not None
+            and shares == 0
+            and intent.shares is None
+            and is_a_share_listing(code)
+        ):
+            min_lot = (
+                self.policy.min_lot_etfs
+                if security_type == "etf"
+                else self.policy.min_lot_stocks
+            )
+            if min_lot > 0:
+                return f"碎股: 金额不足以买入一手 (至少 {min_lot} {security_type})"
         if snapshot.volume is None or snapshot.volume < self.policy.min_volume:
             return "成交量缺失或为零"
         if snapshot.amount is None or snapshot.amount < self.policy.min_amount_cny:
@@ -409,6 +430,37 @@ class ExecutionMatcher:
         if intent.shares is not None and price is not None:
             return float(intent.shares) * price
         return None
+
+    def _resolved_shares(
+        self,
+        intent: OrderIntent,
+        price: float | None,
+        notional: float | None,
+        code: str,
+        security_type: SecurityType,
+    ) -> float | None:
+        """Resolve the executed share count.
+
+        ``intent.shares`` is used verbatim. A notional intent is converted to
+        whole shares and, for A-share listings, rounded *down* to a board lot
+        (100-share multiple) so fractional / illegal quantities like 990.099 or
+        150 shares never book. Returns ``None`` when there is no resolvable
+        quantity.
+        """
+        if intent.shares is not None:
+            return float(intent.shares)
+        if notional is None or price is None or price <= 0:
+            return None
+        shares = int(notional / price)
+        if is_a_share_listing(code):
+            min_lot = (
+                self.policy.min_lot_etfs
+                if security_type == "etf"
+                else self.policy.min_lot_stocks
+            )
+            if min_lot > 0:
+                shares = (shares // min_lot) * min_lot
+        return float(shares)
 
     def _participation_rate(
         self, intent: OrderIntent, snapshot: MarketSnapshot, price: float | None

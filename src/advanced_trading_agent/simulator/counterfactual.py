@@ -119,12 +119,14 @@ def _apply_qiandun_action(
     """
     if decision is None:
         return current_shares, cash, "hold"
-    dec = decision.upper()
-    if dec == "RECOMMEND":
+    # memory 存的是 DecisionType.value (中文 "推荐"/"拒绝"), 兼容英文字面量;
+    # 之前只比英文 "RECOMMEND"/"REJECT", 生产里恒不匹配 → 钱盾永远不动.
+    dec = str(decision).strip().upper()
+    if dec in {"RECOMMEND", "推荐"}:
         if current_shares == 0 and cash >= close * unit_shares:
             return unit_shares, cash - close * unit_shares, "buy"
         return current_shares, cash, "hold"
-    if dec == "REJECT":
+    if dec in {"REJECT", "拒绝"}:
         if current_shares > 0:
             proceeds = current_shares * close
             return 0, cash + proceeds, "sell"
@@ -180,7 +182,9 @@ def run_counterfactual(
     # 1. 拉决策历史
     decision_history = _load_decision_history(start_date, end_date)
     if not decision_history:
-        logger.info("no decision history in [%s, %s]; 钱盾 = 持仓不动", start_date, end_date)
+        logger.info(
+            "no decision history in [%s, %s]; 钱盾 = 持仓不动", start_date, end_date
+        )
 
     # 2. 拉每个持仓标的的日线
     close_cache: dict[str, dict[str, float]] = {}
@@ -199,13 +203,11 @@ def run_counterfactual(
     # 实际持仓: 全程不变, 用 daily close 估值
     # 钱盾持仓: 按每日决策调整, 现金余额跟着变
     actual_total_cost = sum(
-        float(h.get("shares", 0)) * float(h.get("cost_basis", 0))
-        for h in holdings
+        float(h.get("shares", 0)) * float(h.get("cost_basis", 0)) for h in holdings
     )
     qiandun_cash_start = 0.0
     qiandun_initial_buy = sum(
-        float(h.get("shares", 0)) * float(h.get("cost_basis", 0))
-        for h in holdings
+        float(h.get("shares", 0)) * float(h.get("cost_basis", 0)) for h in holdings
     )
     # 钱盾从同等现金 + 初始持仓开始 (这样能公平对比)
     qiandun_cash = qiandun_cash_start
@@ -241,15 +243,17 @@ def run_counterfactual(
             )
             if new_shares != qiandun_shares.get(code, 0):
                 qiandun_shares[code] = new_shares
-                actions.append({
-                    "date": d,
-                    "code": code,
-                    "action": action_label,
-                    "decision": decision or "—",
-                    "shares_after": new_shares,
-                    "cash_after": round(qiandun_cash, 2),
-                    "close": round(close, 4),
-                })
+                actions.append(
+                    {
+                        "date": d,
+                        "code": code,
+                        "action": action_label,
+                        "decision": decision or "—",
+                        "shares_after": new_shares,
+                        "cash_after": round(qiandun_cash, 2),
+                        "close": round(close, 4),
+                    }
+                )
             qiandun_value += new_shares * close
         # 加上现金
         qiandun_value += qiandun_cash
@@ -260,7 +264,9 @@ def run_counterfactual(
     actual_final = actual_curve[-1] if actual_curve else 0.0
     qiandun_final = qiandun_curve[-1] if qiandun_curve else 0.0
     outperformance = qiandun_final - actual_final
-    outperformance_pct = (outperformance / abs(actual_final) * 100.0) if actual_final else 0.0
+    outperformance_pct = (
+        (outperformance / abs(actual_final) * 100.0) if actual_final else 0.0
+    )
 
     return {
         "dates": dates,

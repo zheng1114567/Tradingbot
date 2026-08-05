@@ -59,7 +59,9 @@ class TestBuy:
         assert order.status == OrderStatus.FILLED
         assert order.shares > 0
         # Cost + notional both come out of cash.
-        assert account.cash < 1_000_000 - 100_000 + 1  # tolerance for cost
+        # notional 取整到一手 (100 股): 100000/12=8333 → 8300 股 = 99,600 元,
+        # 不超过请求金额 (修复前会入账 8333.33 股这类 A 股不存在的零碎).
+        assert account.cash < 1_000_000 - 99_600 + 1  # tolerance for cost
         pos = account.positions["000001.SZ"]
         assert pos.shares == pytest.approx(order.shares)
         assert pos.avg_cost == pytest.approx(12.0)
@@ -347,3 +349,33 @@ class TestTPlusOne:
         )
         assert sell.status == OrderStatus.FILLED
         assert account.positions["000001.SZ"].shares == pytest.approx(buy.shares - 100)
+
+
+class TestNotionalBoardLot:
+    def test_notional_buy_rounds_down_to_board_lot(self):
+        """回归: notional 下单取整到 100 股一手, 不产生 8333.33 这类零碎股."""
+        account = Account(initial_cash=1_000_000, cash=1_000_000)
+        broker = PaperBroker()
+        intent = build_intent(
+            "000001.SZ", "buy", notional=100_000, trade_date="2026-07-30"
+        )
+        order = broker.submit(account, intent, _snapshot(), decision_id="d-lot")
+        assert order.status == OrderStatus.FILLED
+        assert order.shares % 100 == 0  # A 股一手
+        assert order.shares * 12.0 <= 100_000  # 不超过请求金额
+        pos = account.positions["000001.SZ"]
+        assert pos.shares == order.shares
+
+    def test_notional_too_small_for_one_lot_rejects(self):
+        """回归: 金额不足以买一手的 notional 单被拒, 不再入账 0 股."""
+        account = Account(initial_cash=1_000_000, cash=1_000_000)
+        broker = PaperBroker()
+        intent = build_intent(
+            "000001.SZ",
+            "buy",
+            notional=50,
+            trade_date="2026-07-30",  # 50/12 = 4 股
+        )
+        order = broker.submit(account, intent, _snapshot(), decision_id="d-tiny")
+        assert order.status == OrderStatus.REJECTED
+        assert "碎股" in (order.rejection_reason or "")

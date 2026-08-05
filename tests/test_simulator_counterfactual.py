@@ -14,7 +14,13 @@ from advanced_trading_agent.simulator.counterfactual import (
 class TestIterDates:
     def test_basic_range(self):
         dates = _iter_dates("2026-07-01", "2026-07-05")
-        assert dates == ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04", "2026-07-05"]
+        assert dates == [
+            "2026-07-01",
+            "2026-07-02",
+            "2026-07-03",
+            "2026-07-04",
+            "2026-07-05",
+        ]
 
     def test_single_day(self):
         assert _iter_dates("2026-07-01", "2026-07-01") == ["2026-07-01"]
@@ -24,8 +30,29 @@ class TestIterDates:
 
 
 class TestApplyQiandunAction:
+    def test_chinese_decision_values_match_memory_format(self):
+        """回归: memory 存 DecisionType.value (中文 "推荐"/"拒绝"), 不是英文.
+
+        修复前 _apply_qiandun_action 只比英文 "RECOMMEND"/"REJECT", 生产恒不匹配.
+        """
+        # 推荐 (cash 足够) → buy
+        shares, cash, action = _apply_qiandun_action(
+            0, "推荐", 10.0, 5000.0, unit_shares=100
+        )
+        assert (shares, action) == (100, "buy")
+        assert cash == pytest.approx(4000.0)
+        # 拒绝 (有持仓) → sell
+        shares, cash, action = _apply_qiandun_action(500, "拒绝", 12.0, 0.0)
+        assert (shares, action) == (0, "sell")
+        assert cash == pytest.approx(6000.0)
+        # 观察/中性 → hold
+        _, _, action = _apply_qiandun_action(100, "观察", 10.0, 1000.0)
+        assert action == "hold"
+
     def test_recommend_when_flat_buys(self):
-        new_shares, new_cash, action = _apply_qiandun_action(0, "RECOMMEND", 10.0, 5000.0, unit_shares=100)
+        new_shares, new_cash, action = _apply_qiandun_action(
+            0, "RECOMMEND", 10.0, 5000.0, unit_shares=100
+        )
         assert new_shares == 100
         assert new_cash == pytest.approx(4000.0)
         assert action == "buy"

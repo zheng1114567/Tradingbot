@@ -1,4 +1,5 @@
 """Post-trade review loop for signal outcomes and strategy calibration."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -88,10 +89,12 @@ class ReviewEngine:
             if len(df[df["trade_date"] > pd.Timestamp(signal_date)]) < horizon:
                 return None
 
-        engine = BacktestEngine(config_override={
-            "default_holding_days": self.holding_days,
-            "primary_holding_days": horizon,
-        })
+        engine = BacktestEngine(
+            config_override={
+                "default_holding_days": self.holding_days,
+                "primary_holding_days": horizon,
+            }
+        )
         result = engine.run_single(
             price_df=df,
             entry_date=date.fromisoformat(signal_date),
@@ -102,9 +105,21 @@ class ReviewEngine:
         return self.outcome_from_result(result, horizon=horizon)
 
     @staticmethod
-    def outcome_from_result(result: BacktestResult, horizon: int) -> dict[str, Any]:
-        """Convert a BacktestResult into MemoryStore.resolve_pending outcome shape."""
+    def outcome_from_result(
+        result: BacktestResult, horizon: int
+    ) -> dict[str, Any] | None:
+        """Convert a BacktestResult into MemoryStore.resolve_pending outcome shape.
+
+        Returns ``None`` when there is no executable holding-period return
+        (entry date missing / no next tradable session). Returning a dict with
+        ``absolute_return=None`` would let ``resolve_pending`` consume the
+        decision and count it as a 0% miss (``_hit_decision`` turns None into
+        0.0) — a false miss that also permanently consumes the decision.
+        Returning ``None`` keeps it pending for a later re-resolution.
+        """
         absolute_return = result.returns.get(horizon)
+        if absolute_return is None:
+            return None
         excess_return = result.excess_returns.get(horizon)
         if excess_return is None:
             excess_return = absolute_return
@@ -132,14 +147,18 @@ class ReviewEngine:
         as_of_date = as_of or datetime.now().date().isoformat()
 
         def loader(entry: dict[str, Any]) -> dict[str, Any] | None:
-            prices = price_loader(str(entry.get("ticker", "")), str(entry.get("date", "")))
+            prices = price_loader(
+                str(entry.get("ticker", "")), str(entry.get("date", ""))
+            )
             if prices is None:
                 return None
             return self.outcome_from_prices(entry, prices, as_of=as_of_date)
 
         return store.resolve_pending(outcome_loader=loader, as_of=as_of_date)
 
-    def summarize_entries(self, entries: list[dict[str, Any]]) -> list[AlphaPerformance]:
+    def summarize_entries(
+        self, entries: list[dict[str, Any]]
+    ) -> list[AlphaPerformance]:
         """Group resolved entries by alpha source and rule version."""
         buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for entry in entries:
@@ -214,20 +233,28 @@ class ReviewEngine:
     ) -> tuple[str, list[str]]:
         reasons: list[str] = []
         if sample_size < self.min_samples_to_adjust:
-            return "KEEP_OBSERVING", [f"样本不足 {sample_size} < {self.min_samples_to_adjust}，不自动调权"]
+            return "KEEP_OBSERVING", [
+                f"样本不足 {sample_size} < {self.min_samples_to_adjust}，不自动调权"
+            ]
 
         if avg_excess <= self.pause_avg_excess or hit_rate <= self.pause_hit_rate:
             if avg_excess <= self.pause_avg_excess:
-                reasons.append(f"平均超额 {avg_excess:+.2%} <= 暂停阈值 {self.pause_avg_excess:+.2%}")
+                reasons.append(
+                    f"平均超额 {avg_excess:+.2%} <= 暂停阈值 {self.pause_avg_excess:+.2%}"
+                )
             if hit_rate <= self.pause_hit_rate:
-                reasons.append(f"命中率 {hit_rate:.1%} <= 暂停阈值 {self.pause_hit_rate:.1%}")
+                reasons.append(
+                    f"命中率 {hit_rate:.1%} <= 暂停阈值 {self.pause_hit_rate:.1%}"
+                )
             return "PAUSE", reasons
 
         if avg_excess <= self.min_avg_excess or hit_rate < self.min_hit_rate:
             if avg_excess <= self.min_avg_excess:
                 reasons.append(f"平均超额 {avg_excess:+.2%} 未跑赢阈值")
             if hit_rate < self.min_hit_rate:
-                reasons.append(f"命中率 {hit_rate:.1%} < 最低要求 {self.min_hit_rate:.1%}")
+                reasons.append(
+                    f"命中率 {hit_rate:.1%} < 最低要求 {self.min_hit_rate:.1%}"
+                )
             return "DOWNWEIGHT", reasons
 
         return "KEEP", ["表现达标，维持当前权重"]
@@ -238,16 +265,18 @@ class ReviewEngine:
         if not summary:
             return "# 复盘绩效与策略建议\n\n暂无已结算样本。"
         for item in summary:
-            lines.extend([
-                f"## {item.alpha_source} ({item.rule_version})",
-                f"- 样本数: {item.sample_size}",
-                f"- 可成交数: {item.tradable_count}",
-                f"- 命中率: {item.hit_rate:.1%}",
-                f"- 平均收益: {item.avg_return:+.2%}",
-                f"- 平均超额: {item.avg_excess_return:+.2%}",
-                f"- 最大回撤: {item.max_drawdown:.1%}",
-                f"- 策略建议: {item.recommendation}",
-                f"- 原因: {'; '.join(item.reasons)}",
-                "",
-            ])
+            lines.extend(
+                [
+                    f"## {item.alpha_source} ({item.rule_version})",
+                    f"- 样本数: {item.sample_size}",
+                    f"- 可成交数: {item.tradable_count}",
+                    f"- 命中率: {item.hit_rate:.1%}",
+                    f"- 平均收益: {item.avg_return:+.2%}",
+                    f"- 平均超额: {item.avg_excess_return:+.2%}",
+                    f"- 最大回撤: {item.max_drawdown:.1%}",
+                    f"- 策略建议: {item.recommendation}",
+                    f"- 原因: {'; '.join(item.reasons)}",
+                    "",
+                ]
+            )
         return "\n".join(lines).rstrip()

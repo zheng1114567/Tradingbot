@@ -141,3 +141,34 @@ def test_jsonl_writes_are_atomic(tmp_path):
     assert len(rows) == 1
     assert rows[0]["pending"] is True
     assert rows[0]["ticker"] == "000001.SZ"
+
+
+def test_outcome_from_result_returns_none_when_no_return():
+    """回归: 无实际收益 (entry 未找到/无次日) 返回 None, 不消费成 0% 假 miss."""
+    from datetime import date
+
+    from advanced_trading_agent.backtest.engine import BacktestResult
+    from advanced_trading_agent.backtest.review import ReviewEngine
+
+    loader = ReviewEngine()
+    empty = BacktestResult(
+        run_date=date(2026, 8, 1),
+        target_date=date(2026, 8, 1),
+        code="000001.SZ",
+        decision="推荐",
+        returns={5: None},
+        excess_returns={5: None},
+    )
+    assert loader.outcome_from_result(empty, horizon=5) is None
+
+    filled = BacktestResult(
+        run_date=date(2026, 8, 1),
+        target_date=date(2026, 8, 1),
+        code="000001.SZ",
+        decision="推荐",
+        returns={5: 0.05},
+        excess_returns={5: 0.02},
+    )
+    outcome = loader.outcome_from_result(filled, horizon=5)
+    assert outcome is not None
+    assert outcome["absolute_return"] == 0.05

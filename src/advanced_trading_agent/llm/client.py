@@ -25,8 +25,9 @@ from functools import wraps
 from typing import Any
 
 import httpx
-from openai import BadRequestError
+from openai import APIConnectionError, APITimeoutError, BadRequestError
 from openai import OpenAI
+from openai._exceptions import InternalServerError, RateLimitError
 
 from ..config import config
 from .provider_registry import first_env_value, provider_spec, resolve_base_url
@@ -36,11 +37,18 @@ logger = logging.getLogger(__name__)
 
 # ── 弹性: 重试 + 熔断 ──────────────────────────────────────────────
 # 仅对底层网络 / 握手类错误重试; 业务错误 (4xx) 不应重试。
+# 注意: openai SDK 的 APITimeoutError/APIConnectionError 不继承标准
+# TimeoutError/ConnectionError, 429/5xx 也走独立的 _exceptions 类型 —
+# 之前白名单只列标准/httpx 类型, 与 SDK 异常零交集, 退避层是死代码。
 RETRYABLE_EXCEPTIONS: tuple[type[BaseException], ...] = (
     TimeoutError,
     ConnectionError,
     httpx.ConnectError,
     httpx.ReadTimeout,
+    APITimeoutError,
+    APIConnectionError,
+    InternalServerError,
+    RateLimitError,
 )
 
 

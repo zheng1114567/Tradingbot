@@ -575,8 +575,12 @@ def create_memory_agent(llm: LLMClient):
         store = MemoryStore()
         context = store.get_context(ticker, as_of=trade_date)
         entries = store.load_entries()
+        # 最新在前 (与 get_context 的 reversed 一致): 喂给 roundtable 的应是
+        # 最近 3 条同标的案例, 不是文件序最旧的 3 条.
         same_ticker = [
-            e for e in entries if e["ticker"] == ticker and not e.get("pending")
+            e
+            for e in reversed(entries)
+            if e["ticker"] == ticker and not e.get("pending")
         ]
 
         from .contract import basic_self_check, build_node_audit_update

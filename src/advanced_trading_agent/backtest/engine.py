@@ -302,6 +302,9 @@ class BacktestEngine:
         invalid_triggered = False
 
         for days in self.holding_days:
+            # 每个 holding 周期是独立场景 (买入→持有 N 天→卖出): 回撤须从本
+            # 周期入场价重新算, 不能沿用上一周期的 peak (跨周期累计会夸大回撤).
+            peak = entry_price
             # 找到 days 个交易日后的位置 (T+1 起算)
             exit_idx = entry_idx + days
             # 跳过第一个交易日 (T+1)

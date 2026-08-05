@@ -116,8 +116,20 @@ class AccountStore:
         *,
         decision_id: str | None = None,
     ) -> Any:
-        """Match the intent, update the account, persist, return the new Order."""
+        """Match the intent, update the account, persist, return the new Order.
+
+        Idempotent by ``decision_id``: a retry / double-click carrying the same
+        decision id returns the already-recorded order instead of double-filling.
+        Manual orders (no ``decision_id``) are never deduped.
+        """
         with self._lock:
+            if decision_id:
+                existing = next(
+                    (o for o in self.account.orders if o.decision_id == decision_id),
+                    None,
+                )
+                if existing is not None:
+                    return existing
             order = self.broker.submit(
                 self.account, intent, snapshot, decision_id=decision_id
             )

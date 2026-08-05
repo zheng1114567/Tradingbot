@@ -310,3 +310,25 @@ class TestAppendOnlyOrders:
         )
         # reset 后 orders 清空, 文件不再残留旧订单
         assert store2.account.orders == []
+
+
+def test_submit_order_is_idempotent_by_decision_id():
+    """回归: 同 decision_id 重复提交返回已记订单, 不 double-fill."""
+    from advanced_trading_agent.execution.matcher import MarketSnapshot, OrderIntent
+
+    store = AccountStore.instance(persistence_path=None, initial_cash=1_000_000)
+    intent = OrderIntent(code="000001.SZ", side="buy", shares=100, price_field="open")
+    snap = MarketSnapshot(
+        code="000001.SZ",
+        trade_date="2026-07-30",
+        open=12.0,
+        volume=80_000_000,
+        amount=1_000_000_000,
+    )
+    first = store.submit_order(intent, snap, decision_id="d-idem")
+    cash_after_first = store.account.cash
+    second = store.submit_order(intent, snap, decision_id="d-idem")
+
+    assert second.id == first.id  # 同一订单
+    assert store.account.cash == cash_after_first  # 现金不再扣
+    assert sum(o.shares for o in store.account.orders) == 100  # 只成交一次

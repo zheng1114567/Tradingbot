@@ -36,6 +36,7 @@ from advanced_trading_agent.agents.system_agent import (
     RiskInputs,
     Round2Context,
     _apply_hard_veto_override,
+    _apply_neutral_override,
     _apply_soft_assessment_override,
     _apply_soft_veto_override,
     _build_final_evidence,
@@ -428,3 +429,71 @@ def _make_round2_ctx() -> Round2Context:
         fallback_reason="",
         has_unresolved_conflicts=False,
     )
+
+
+def _base_decision() -> SystemDecision:
+    return SystemDecision(
+        decision=DecisionType.RECOMMEND,
+        position=0.3,
+        alpha_source=["因子"],
+        reasons=["测试"],
+        objections=[],
+        reasoning="mock",
+    )
+
+
+def test_apply_neutral_override_forces_neutral_on_insufficient_state() -> None:
+    """ADR-0013: pre_roundtable_evidence insufficient → decision 强制 NEUTRAL.
+
+    回归: 生产只经 vote_aggregator.aggregate_with_neutral_check 单一实现,
+    不再有平行的 _apply_pre_roundtable_neutral_override 漂移。
+    """
+    decision = _base_decision()
+    state = {
+        "pre_roundtable_evidence_report": {
+            "data_status": "insufficient",
+            "neutral_sources": ["market"],
+            "data_dimensions_degraded": ["指数收盘价缺失"],
+        }
+    }
+
+    assert _apply_neutral_override(decision, state) is True
+    assert decision.decision == DecisionType.NEUTRAL
+    assert decision.position is None
+    assert decision.alpha_source == []
+    assert decision.neutral_sources == ["market"]
+    assert "指数收盘价缺失" in decision.data_dimensions_degraded
+    assert any("NEUTRAL" in r for r in decision.reasons)
+
+
+def test_apply_neutral_override_noop_on_ok_state() -> None:
+    decision = _base_decision()
+    state = {
+        "pre_roundtable_evidence_report": {
+            "data_status": "ok",
+            "neutral_sources": [],
+            "data_dimensions_degraded": [],
+        }
+    }
+
+    assert _apply_neutral_override(decision, state) is False
+    assert decision.decision == DecisionType.RECOMMEND
+    assert decision.position == 0.3
+
+
+def test_apply_neutral_override_reads_report_from_tier2() -> None:
+    """报告放在 tier2_data.pre_roundtable_evidence 时同样触发 (workflow 路径)."""
+    decision = _base_decision()
+    state = {
+        "tier2_data": {
+            "pre_roundtable_evidence": {
+                "data_status": "insufficient",
+                "neutral_sources": ["event"],
+                "data_dimensions_degraded": ["新闻 0 条"],
+            }
+        }
+    }
+
+    assert _apply_neutral_override(decision, state) is True
+    assert decision.decision == DecisionType.NEUTRAL
+    assert "event" in decision.neutral_sources

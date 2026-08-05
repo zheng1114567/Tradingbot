@@ -30,6 +30,7 @@ from ..llm.client import LLMClient
 from ..risk.hard_risk import HardRiskController
 from ..risk.soft_risk import SignalType, SoftRiskAssessment, SoftRiskController
 from ..roundtable.contradiction_detector import ContradictionDetector
+from ..roundtable.vote_aggregator import aggregate_with_neutral_check
 from .contract import basic_self_check, build_node_audit_update
 from .schemas import (
     AnalysisReport,
@@ -629,41 +630,52 @@ def _apply_soft_assessment_override(
             decision.reasons = ["软风控建议减仓，推荐降级为观察", *decision.reasons]
 
 
-def _pre_roundtable_report_from_state(state: dict[str, Any]) -> dict[str, Any]:
-    """Extract the pre-roundtable evidence report from state or tier2_data."""
+def _roundtable_stances_from_state(state: dict[str, Any]) -> list[Any]:
+    """Collect Round 1/2 agent stances available in state (ADR-0011 §决策 4).
+
+    Only sources that write a ``{source}_stance`` key are included today
+    (industry_quality / etf_microstructure). Once market/event/analysis/backtest
+    write stances carrying ``agent`` + ``data_status``, they slot in here and
+    the per-stance NEUTRAL trigger activates automatically.
+    """
+    stances: list[Any] = []
+    for key in ("industry_quality_stance", "etf_microstructure_stance"):
+        stance = state.get(key)
+        if stance is not None:
+            stances.append(stance)
+    return stances
+
+
+def _apply_neutral_override(decision: SystemDecision, state: dict[str, Any]) -> bool:
+    """Force NEUTRAL when pre-roundtable evidence reports insufficient data.
+
+    Single production implementation (ADR-0013, H1 方案 A). Delegates to
+    ``vote_aggregator.aggregate_with_neutral_check`` — the ADR-0011 §决策 4 spec —
+    instead of maintaining a parallel override, so the spec is the runtime and
+    the two implementations can no longer drift.
+    """
+    tier2 = dict(state.get("tier2_data") or {})
     report = state.get("pre_roundtable_evidence_report")
     if isinstance(report, dict):
-        return report
-    tier2 = state.get("tier2_data") or {}
-    report = tier2.get("pre_roundtable_evidence")
-    return report if isinstance(report, dict) else {}
-
-
-def _apply_pre_roundtable_neutral_override(
-    decision: SystemDecision,
-    pre_report: dict[str, Any],
-) -> bool:
-    """Force NEUTRAL when pre-roundtable evidence reports insufficient data."""
-    if pre_report.get("data_status") != "insufficient":
+        tier2.setdefault("pre_roundtable_evidence", report)
+    result = aggregate_with_neutral_check(_roundtable_stances_from_state(state), tier2)
+    neutral_sources = [str(x) for x in result.get("neutral_sources", [])]
+    if not neutral_sources:
         return False
 
-    neutral_sources = [str(x) for x in pre_report.get("neutral_sources", [])]
-    degraded = [str(x) for x in pre_report.get("data_dimensions_degraded", [])]
-    source_text = ", ".join(neutral_sources) if neutral_sources else "unknown"
-
+    degraded = [str(x) for x in result.get("data_dimensions_degraded", [])]
+    source_text = ", ".join(neutral_sources)
     decision.decision = DecisionType.NEUTRAL
     decision.position = None
     decision.alpha_source = []
     decision.neutral_sources = neutral_sources
     decision.data_dimensions_degraded = degraded
-    decision.reasons = [
-        f"数据不足触发 NEUTRAL: {source_text}",
-        *decision.reasons,
-    ]
+    decision.reasons = [f"数据不足触发 NEUTRAL: {source_text}", *decision.reasons]
     decision.objections = [*decision.objections, *degraded]
     decision.reasoning = (
-        f"pre_roundtable_evidence.data_status=insufficient; "
-        f"neutral_sources={neutral_sources}; data_dimensions_degraded={degraded}"
+        f"aggregate_with_neutral_check=NEUTRAL; "
+        f"neutral_sources={neutral_sources}; "
+        f"data_dimensions_degraded={degraded}"
     )
     return True
 
@@ -892,10 +904,7 @@ def create_system_agent(llm: LLMClient):
         if not is_veto:
             _apply_soft_veto_override(decision, risks)
             _apply_soft_assessment_override(decision, risks.soft_assessment)
-            is_neutral = _apply_pre_roundtable_neutral_override(
-                decision,
-                _pre_roundtable_report_from_state(state),
-            )
+            is_neutral = _apply_neutral_override(decision, state)
 
         rubric_downgraded = False
         if not is_veto and not is_neutral:

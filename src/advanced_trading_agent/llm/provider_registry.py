@@ -21,6 +21,9 @@ class ProviderSpec:
     base_url: str | None = None
     base_url_envs: tuple[str, ...] = ()
     openai_compatible: bool = True
+    native_json_schema: bool = (
+        True  # 支持 response_format json_schema (如 MiniMax 只认 json_object)
+    )
     pricing_hint: str = ""
 
 
@@ -67,7 +70,8 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
         base_url="https://api.minimax.chat/v1",
         base_url_envs=("MINIMAX_BASE_URL",),
         default_model="MiniMax-Text-01",
-        pricing_hint="MiniMax: MiniMax-Text-01 标准文本模型; M1 为推理模型.",
+        native_json_schema=False,  # MiniMax 拒绝 json_schema, 只认 json_object + prompt 内嵌 schema
+        pricing_hint="MiniMax: MiniMax-Text-01 标准文本模型; M1/M2.7 为推理模型.",
     ),
     "anthropic": ProviderSpec(
         provider="anthropic",

@@ -273,8 +273,9 @@ class TestLLMClientResilience:
             MagicMock(side_effect=ConnectionError("down")),
         )
         # 重试 4 次后抛出 — 每一次都会经过熔断器
+        # (_allow_failover=False: 只测 retry/熔断, 不触发 provider failover)
         with pytest.raises(ConnectionError):
-            client.chat([{"role": "user", "content": "hi"}])
+            client.chat([{"role": "user", "content": "hi"}], _allow_failover=False)
         # 4 次失败全部被熔断器计数
         assert client._circuit_breaker.metrics["failure"] == 4
         assert client._circuit_breaker.metrics["success"] == 0
@@ -289,7 +290,7 @@ class TestLLMClientResilience:
             MagicMock(side_effect=ConnectionError("down")),
         )
         with pytest.raises(ConnectionError):
-            client.chat([{"role": "user", "content": "x"}])
+            client.chat([{"role": "user", "content": "x"}], _allow_failover=False)
         # 4 次重试全部进入熔断器 → 计数 == 4
         assert client._circuit_breaker._failure_count == 4
 
@@ -390,3 +391,44 @@ class TestCrossProviderFailover:
         client = LLMClient(provider="qwen")
         with pytest.raises(ConnectionError):
             client.chat([{"role": "user", "content": "hi"}])
+
+
+def test_chat_value_error_does_not_trigger_provider_failover(monkeypatch):
+    """回归: 客户端 ValueError 是代码问题, 不触发 provider failover.
+
+    之前 failover 对任意异常触发; 加了真实可用的 minimax 供应商后, 测试 mock
+    的 ValueError 会真的 failover 到 minimax 并成功, 掩盖业务错误.
+    """
+
+    monkeypatch.delenv("ATA_DISABLE_LLM", raising=False)
+    client = LLMClient(provider="openai")
+    monkeypatch.setattr(
+        client, "_dispatch", MagicMock(side_effect=ValueError("client bug"))
+    )
+    monkeypatch.setattr(
+        client,
+        "_call_with_failover",
+        MagicMock(side_effect=AssertionError("ValueError 不应触发 failover")),
+    )
+    with pytest.raises(ValueError):
+        client.chat([{"role": "user", "content": "x"}])
+
+
+def test_thread_llm_override_selects_provider_and_model():
+    """回归: 前端选的 provider/model 通过 thread override 生效 (多供应商按需切换)."""
+    from advanced_trading_agent.llm.client import (
+        clear_thread_llm_overrides,
+        set_thread_llm_overrides,
+    )
+
+    try:
+        set_thread_llm_overrides(provider="deepseek", model="deepseek-chat")
+        client = LLMClient()
+        assert client.provider == "deepseek"
+        assert client.model == "deepseek-chat"
+    finally:
+        clear_thread_llm_overrides()
+
+    # 清除后回落 config 默认
+    fallback = LLMClient()
+    assert fallback.provider != "deepseek"

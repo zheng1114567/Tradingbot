@@ -36,6 +36,21 @@ def _reset_rate_limiter():
     console._RATE_LIMITER.reset()
 
 
+@pytest.fixture(autouse=True)
+def _clear_thread_llm_overrides():
+    """每个测试前后清 thread LLM provider/model override.
+
+    ``_thread_llm_overrides`` 是模块级 dict, 前序测试若设置了 provider/model
+    override 且未清, 会泄漏到后序测试 (LLMClient 现在会消费它)."""
+    from advanced_trading_agent.llm.client import (
+        clear_thread_llm_overrides,
+    )
+
+    clear_thread_llm_overrides()
+    yield
+    clear_thread_llm_overrides()
+
+
 # 2026-08-05: safe_error_message 在 25cf71e 被从 web/security.py 移除
 # (并发 reset 后的清理), 但 test_safe_error_message_redacts_common_secret_values
 # 还在引用. 模块级 try-import 让 test 集合能 collect, 失败测试单独 skip.

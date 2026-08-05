@@ -447,12 +447,19 @@ class LLMClient:
         temperature: float | None = None,
     ):
         cfg = config.get_all()
-        configured_provider = str(cfg.get("llm_provider", "qwen")).lower()
+        # 用户在前端选的 provider/model (per-request thread override) 优先于 config,
+        # 这样 web 请求里任何无参 LLMClient() 都尊重用户选择 (多供应商按需切换).
+        thread_override = get_thread_llm_overrides()
+        configured_provider = str(
+            thread_override.get("provider") or cfg.get("llm_provider", "qwen")
+        ).lower()
         self.provider = str(provider or configured_provider).lower()
         spec = provider_spec(self.provider)
         configured_model = cfg.get("llm_model") or cfg.get("deep_think_llm")
         if model is not None:
             self.model = model
+        elif thread_override.get("model"):
+            self.model = thread_override["model"]
         elif provider is not None and self.provider != configured_provider:
             self.model = spec.default_model
         else:
@@ -526,6 +533,15 @@ class LLMClient:
         )
         return [*messages, {"role": "system", "content": instruction}]
 
+    def _native_json_schema_supported(self) -> bool:
+        """True when the current provider accepts ``response_format=json_schema``."""
+        from .provider_registry import provider_spec
+
+        try:
+            return provider_spec(self.provider).native_json_schema
+        except Exception:
+            return True
+
     def _call_openai(
         self,
         kwargs: dict[str, Any],
@@ -535,14 +551,22 @@ class LLMClient:
     ) -> str:
         """调用 OpenAI 兼容 API"""
         if response_format is not None and use_native_response_format:
-            kwargs["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": response_format.__name__,
-                    "strict": True,
-                    "schema": response_format.model_json_schema(),
-                },
-            }
+            if self._native_json_schema_supported():
+                kwargs["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": response_format.__name__,
+                        "strict": True,
+                        "schema": response_format.model_json_schema(),
+                    },
+                }
+            else:
+                # 供应商只认 json_object (如 MiniMax) — 用 json_object + 把 schema
+                # 内嵌进 system message, 否则 400 "response_format type unavailable".
+                kwargs["messages"] = self._build_structured_messages(
+                    kwargs["messages"], response_format
+                )
+                kwargs["response_format"] = {"type": "json_object"}
         elif response_format is not None:
             kwargs["messages"] = self._build_structured_messages(
                 kwargs["messages"], response_format
@@ -636,6 +660,12 @@ class LLMClient:
         """解析 JSON 到 Pydantic"""
         try:
             text = content.strip()
+            # 推理模型 (MiniMax M2.7 / DeepSeek-reasoner) 会在输出前后包
+            # <think>...</think> 推理块, 解析前必须先剥离.
+            if text.startswith("<think>"):
+                end = text.find("</think>")
+                if end != -1:
+                    text = text[end + len("</think>") :].strip()
             if text.startswith("```"):
                 text = text.strip("`").strip()
                 if text.lower().startswith("json"):
@@ -792,7 +822,9 @@ class LLMClient:
             except Exception as e:
                 outcome = "error"
                 logger.error("LLM call failed: %s", e)
-                if _allow_failover:
+                # 客户端/业务错误 (ValueError) 是代码问题, 不是供应商故障 —
+                # 不应触发 provider failover (换了供应商也会同样报错).
+                if _allow_failover and not isinstance(e, ValueError):
                     result = self._call_with_failover(
                         normalized_messages,
                         response_format=response_format,

@@ -525,6 +525,63 @@ class TestMarketScanner:
         assert result == [{"close": 10.0}]
 
 
+# ── 2026-08-05 H7: 2 channel 静默失败对齐 northbound 黄金标准 ──────────
+# 之前 _scan_limit_up / _scan_dragon_tiger 失败时只 logger.warning + return,
+# ctx 不写入 status. 新行为: except 分支 + 非预期类型分支都写 ctx[xxx_status].
+class TestChannelStatusAlignment:
+    def test_limit_up_writes_ctx_status_on_exception(self):
+        """`_route_fn` 抛异常时, ctx 必须写入 limit_up_status=unavailable."""
+        scanner = MarketScanner()
+
+        def boom(method, **kwargs):
+            raise RuntimeError("vendor timeout")
+
+        scanner._route_fn = boom
+        scorer: dict = {}
+        ctx: dict = {}
+        scanner._scan_limit_up("2026-08-05", scorer, ctx)
+
+        assert ctx["limit_up_status"]["status"] == "unavailable"
+        assert "vendor timeout" in ctx["limit_up_status"]["reason"]
+
+    def test_limit_up_writes_ctx_status_on_non_dict(self):
+        """vendor 返回非 dict 时, ctx 也必须写入 unavailable."""
+        scanner = MarketScanner()
+        scanner._route_fn = MagicMock(return_value="not a dict")
+        scorer: dict = {}
+        ctx: dict = {}
+        scanner._scan_limit_up("2026-08-05", scorer, ctx)
+
+        assert ctx["limit_up_status"]["status"] == "unavailable"
+        assert "non-dict" in ctx["limit_up_status"]["reason"]
+
+    def test_dragon_tiger_writes_ctx_status_on_exception(self):
+        """_scan_dragon_tiger 抛异常时, ctx 必须写入 dragon_tiger_status."""
+        scanner = MarketScanner()
+
+        def boom(method, **kwargs):
+            raise RuntimeError("akshare 502")
+
+        scanner._route_fn = boom
+        scorer: dict = {}
+        ctx: dict = {}
+        scanner._scan_dragon_tiger("2026-08-05", scorer, ctx)
+
+        assert ctx["dragon_tiger_status"]["status"] == "unavailable"
+        assert "akshare 502" in ctx["dragon_tiger_status"]["reason"]
+
+    def test_dragon_tiger_writes_ctx_status_on_non_list(self):
+        """vendor 返回非 list 时, ctx 也必须写入 unavailable."""
+        scanner = MarketScanner()
+        scanner._route_fn = MagicMock(return_value={"wrong": "shape"})
+        scorer: dict = {}
+        ctx: dict = {}
+        scanner._scan_dragon_tiger("2026-08-05", scorer, ctx)
+
+        assert ctx["dragon_tiger_status"]["status"] == "unavailable"
+        assert "non-list" in ctx["dragon_tiger_status"]["reason"]
+
+
 class TestFallbackToSectorNews:
     def _results_dir(self, tmp_path):
         from advanced_trading_agent.config import config

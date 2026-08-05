@@ -195,7 +195,7 @@ class MarketScanner:
         self._scan_northbound(td, scorer, ctx)
 
         # Channel 4: Dragon-tiger
-        self._scan_dragon_tiger(td, scorer)
+        self._scan_dragon_tiger(td, scorer, ctx)
 
         # Channel 5: Short-term technical signals (from local cache, no API)
         self._scan_short_term_signals(td, scorer, ctx)
@@ -289,10 +289,20 @@ class MarketScanner:
         try:
             data = self._route_fn("get_limit_up_tiers", trade_date=td)
         except Exception as exc:
+            # 2026-08-05 (H7): 对齐 _scan_northbound 黄金标准, 把失败原因
+            # 写入 ctx 供审计 (status="unavailable"), 不再静默 return.
+            ctx["limit_up_status"] = {
+                "status": "unavailable",
+                "reason": str(exc),
+            }
             logger.warning("Limit-up scan failed: %s", exc)
             return
 
         if not isinstance(data, dict):
+            ctx["limit_up_status"] = {
+                "status": "unavailable",
+                "reason": "non-dict response",
+            }
             return
 
         ctx["limit_up_summary"] = {
@@ -362,15 +372,28 @@ class MarketScanner:
             if net_buy > 0:
                 scorer[ticker]["reasons"].append(f"北向净买入 {net_buy / 1e8:.1f}亿")
 
-    def _scan_dragon_tiger(self, td: str, scorer: dict[str, _ScorerEntry]) -> None:
+    def _scan_dragon_tiger(
+        self, td: str, scorer: dict[str, _ScorerEntry], ctx: dict[str, Any]
+    ) -> None:
         """Score stocks appearing on dragon-tiger list."""
         try:
             dt_list = self._route_fn("get_dragon_tiger", trade_date=td)
         except Exception as exc:
+            # 2026-08-05 (H7): 对齐 _scan_northbound 黄金标准, 把失败原因
+            # 写入 ctx 供审计. 之前是静默 return, 4 channel 里 2 个 silent
+            # failure (limit_up + dragon_tiger) 没人能区分.
+            ctx["dragon_tiger_status"] = {
+                "status": "unavailable",
+                "reason": str(exc),
+            }
             logger.warning("Dragon-tiger scan failed: %s", exc)
             return
 
         if not isinstance(dt_list, list):
+            ctx["dragon_tiger_status"] = {
+                "status": "unavailable",
+                "reason": "non-list response",
+            }
             return
 
         for stock in dt_list:

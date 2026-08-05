@@ -12,7 +12,7 @@ import json
 import logging
 import os
 import threading
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import TypeAlias
 
@@ -188,6 +188,91 @@ def resolve_market_trade_date(value: DateLike = None) -> str:
     while current.weekday() >= 5:
         current -= timedelta(days=1)
     return current.isoformat()
+
+
+def effective_data_trade_date(
+    value: DateLike = None, now: datetime | None = None
+) -> str:
+    """Resolve a request date to the latest trade date whose daily bar is
+    actually **published**.
+
+    ``resolve_market_trade_date`` only walks back weekends/holidays. This
+    additionally treats the *current* session as not-yet-available **before the
+    daily-bar publication cutoff** (default 15:30, override
+    ``ATA_DATA_PUBLISH_HHMM``). Consequences:
+
+    - 凌晨 / 盘前打开: 请求今日 → 回落到上一交易日, 采集只请求已发布的 K 线,
+      不会把"上一交易日"的数据标成当日, 也不会把未发布的当日写进稳定缓存。
+    - 下午收盘后: 用当日数据。
+    - 未来日期 / 非交易日: 回落到上一交易日 (未来不可能有数据)。
+    - 显式历史日期: 原样返回。
+    """
+    d = _parse_date(value)
+    st = session_state(d)
+    if not st["is_session"]:
+        # 非交易日: previous_session 已是严格之前的交易日
+        return st["previous_session"]
+    now = now or datetime.now()
+    today = now.date()
+    if d > today:
+        # 未来会话日: 数据不可能已发布
+        return resolve_market_trade_date(d - timedelta(days=1))
+    if d == today and now.time() < _data_publish_cutoff():
+        # 今日盘前: 当日 K 线尚未发布 → 严格之前的交易日
+        # (注意: session_state["previous_session"] 在会话日返回它自己, 不能用)
+        return resolve_market_trade_date(d - timedelta(days=1))
+    return st["date"]
+
+
+def resolve_data_trade_date(
+    value: DateLike = None,
+    *,
+    now: datetime | None = None,
+    max_lookback: int = 8,
+    probe_code: str = "000001.SZ",
+) -> str:
+    """Walk back to the most recent trade date whose **real (live)** daily bar
+    is obtainable.
+
+    ``effective_data_trade_date`` is calendar/time based — it can't know
+    whether the vendor actually published data (outage / not-yet-published).
+    This probes the live daily source directly (baostock, bypassing the local
+    cache) and walks back one session at a time until rows exist. It never
+    treats "has a local cache entry" as availability.
+
+    Returns the calendar fallback when nothing is found within
+    ``max_lookback`` sessions.
+    """
+    d = effective_data_trade_date(value, now=now)
+    now = now or datetime.now()
+    today = now.date()
+    # 超过 ~10 个自然日的历史日期: 数据早已发布, 直接返回, 不探测 (快, 不依赖网络)。
+    # 只有今天 / 最近几天的日期才需要探测确认 + 回落 (当日未发布 / 供应商缺口)。
+    if _parse_date(d) < today - timedelta(days=10):
+        return d
+    from .collector import get_daily_baostock
+
+    for _ in range(max_lookback):
+        try:
+            rows = get_daily_baostock(probe_code, start_date=d, end_date=d)
+            if isinstance(rows, list) and rows:
+                return d
+        except Exception:
+            pass
+        # 严格向前一个交易日回落 (effective 返回的是 ISO 字符串, 先解析成 date)
+        d = resolve_market_trade_date(_parse_date(d) - timedelta(days=1))
+    return effective_data_trade_date(value, now=now)
+
+
+def _data_publish_cutoff() -> time:
+    """Daily-bar publication cutoff (local time). Default 15:30 (A 股收盘 +
+    供应商发布缓冲). 用 ``ATA_DATA_PUBLISH_HHMM`` 覆盖."""
+    raw = os.environ.get("ATA_DATA_PUBLISH_HHMM", "15:30")
+    try:
+        hh, mm = (int(x) for x in raw.split(":", 1))
+        return time(hh, mm)
+    except (ValueError, TypeError):
+        return time(15, 30)
 
 
 def compact_market_trade_date(value: DateLike = None) -> str:

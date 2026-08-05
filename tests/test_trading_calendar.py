@@ -49,6 +49,88 @@ def test_real_calendar_marks_custom_holiday_non_session(monkeypatch, isolated_ca
     assert tc.is_market_session("2026-07-07") is False  # 周一但休市
 
 
+def test_effective_data_trade_date_pre_publish_falls_back(
+    monkeypatch, isolated_calendar
+):
+    """凌晨/盘前请求当日 → 回落到严格之前的交易日; 盘后 → 当日."""
+    from datetime import datetime
+
+    _use_fake_calendar(
+        monkeypatch,
+        {"2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10"},
+    )
+    now_pre = datetime(2026, 7, 9, 9, 0)  # 盘前 09:00
+    now_post = datetime(2026, 7, 9, 16, 0)  # 盘后 16:00
+
+    # 交易日盘前请求当日 → 上一交易日
+    assert tc.effective_data_trade_date("2026-07-09", now=now_pre) == "2026-07-08"
+    # 交易日盘后请求当日 → 当日
+    assert tc.effective_data_trade_date("2026-07-09", now=now_post) == "2026-07-09"
+    # 周末 → 上一交易日
+    assert tc.effective_data_trade_date("2026-07-11", now=now_post) == "2026-07-10"
+    # 过去已发布会话日 → 原样
+    assert tc.effective_data_trade_date("2026-07-06", now=now_post) == "2026-07-06"
+    # 未来会话日 → 上一交易日
+    assert tc.effective_data_trade_date("2026-07-13", now=now_post) == "2026-07-10"
+
+
+def test_resolve_data_trade_date_walks_back_to_real_data(
+    monkeypatch, isolated_calendar
+):
+    """回落目标是"能拿到真实数据的交易日", 不是日历日, 也不是本地缓存日."""
+    from datetime import datetime
+
+    import advanced_trading_agent.data_agent.collector as coll
+
+    _use_fake_calendar(
+        monkeypatch,
+        {"2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10"},
+    )
+    avail = {"2026-07-06", "2026-07-07", "2026-07-08"}  # 07-09/07-10 无真实数据
+    now = datetime(2026, 7, 9, 9, 0)
+
+    def fake_baostock(code, start_date=None, end_date=None, **kw):
+        d = end_date or start_date
+        if d in avail:
+            return [{"trade_date": d, "close": 1.0}]
+        raise ValueError("NoMarketData")
+
+    monkeypatch.setattr(coll, "get_daily_baostock", fake_baostock)
+
+    # 盘前请求 07-09, 当日无数据 → 回落到有真实数据的 07-08
+    assert tc.resolve_data_trade_date("2026-07-09", now=now) == "2026-07-08"
+    # 盘后请求 07-09, 当日无数据 → 同样回落 07-08
+    assert (
+        tc.resolve_data_trade_date("2026-07-09", now=datetime(2026, 7, 9, 16, 0))
+        == "2026-07-08"
+    )
+    # 周末请求 → 上一交易日且真实有数据
+    assert tc.resolve_data_trade_date("2026-07-11", now=now) == "2026-07-08"
+
+
+def test_resolve_data_trade_date_falls_back_when_no_real_data(
+    monkeypatch, isolated_calendar
+):
+    """所有候选日都拿不到真实数据 → 回落到日历 effective 日 (不抛错)."""
+    from datetime import datetime
+
+    import advanced_trading_agent.data_agent.collector as coll
+
+    _use_fake_calendar(
+        monkeypatch,
+        {"2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09"},
+    )
+
+    def no_data(code, **kw):
+        raise ValueError("NoMarketData")
+
+    monkeypatch.setattr(coll, "get_daily_baostock", no_data)
+    assert (
+        tc.resolve_data_trade_date("2026-07-09", now=datetime(2026, 7, 9, 9, 0))
+        == "2026-07-08"
+    )
+
+
 def test_resolve_handles_long_closure_via_real_calendar(monkeypatch, isolated_calendar):
     """长假 (07-04..07-14 休) → resolve 走到 07-03, next 走到 07-15."""
     _use_fake_calendar(

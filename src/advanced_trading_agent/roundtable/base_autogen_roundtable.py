@@ -266,7 +266,7 @@ class BaseAutoGenRoundtable(ABC):
             "不要虚构外部行情。\n"
             "  后续轮为自由讨论: 只针对前序发言的实质分歧进行反驳或补充; 无新观点就简短附"
             "和, 不重复他人已说内容。\n"
-            "语言要求: 单次发言 ≤ 200 字, 清晰明了, 直接给结论再给依据, 不要寒暄。\n"
+            "语言要求: 单次发言 ≤ 120 字, 结论先行, 只给关键依据, 不要寒暄。\n"
             "在发言末尾追加一个 JSON 块，例如：\n"
             "```json\n"
             '{"agent": "<YourName>", "stance": "<support|caution|block>", "reasons": ["<r1>", "<r2>"]}\n'
@@ -314,9 +314,11 @@ class BaseAutoGenRoundtable(ABC):
 
         model_client = self._build_model_client()
         agents = self._build_agents(model_client, **kwargs)
-        # 发言模式: 第一轮轮流独立发言 (TEAM_SIZE 条) + 自由讨论至多
-        # ``max_discussion_messages`` 条; +1 是初始 task 消息.
-        max_total_messages = 1 + TEAM_SIZE + self.max_discussion_messages
+        # 发言模式: 第一轮轮流独立发言 (TEAM_SIZE 条) + 自由讨论。讨论预算
+        # 至少补满一整轮 (max(..., TEAM_SIZE)) 让收口席位 (Auditor/Moderator,
+        # 位于 roster 末尾) 在讨论之后拿到最后汇总发言; +1 是初始 task 消息.
+        discussion_budget = max(self.max_discussion_messages, TEAM_SIZE)
+        max_total_messages = 1 + TEAM_SIZE + discussion_budget
         team = RoundRobinGroupChat(
             agents,
             max_turns=self.max_turns,

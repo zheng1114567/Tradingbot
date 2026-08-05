@@ -428,5 +428,5 @@ def test_discussion_budget_and_phase_contract():
     assert rt.max_discussion_messages == 3
     contract = rt._build_participant_contract()
     assert "自由讨论" in contract
-    assert "200 字" in contract
+    assert "120 字" in contract
     assert "第 1 轮" in contract

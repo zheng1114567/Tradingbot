@@ -171,7 +171,7 @@ class LocalCache:
         date_col = _daily_date_column(df)
         if date_col:
             df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
-        return df
+        return _coerce_numeric_columns(df)
 
     def _fetch_daily_baostock(
         self, ticker: str, start_date: str, end_date: str
@@ -194,7 +194,7 @@ class LocalCache:
                 row["data_source"] = "baostock"
                 row["code"] = ticker
                 rows.append(row)
-        return pd.DataFrame(rows)
+        return _coerce_numeric_columns(pd.DataFrame(rows))
 
     def _merge_daily_frames(
         self, existing: pd.DataFrame, fetched: pd.DataFrame
@@ -474,36 +474,36 @@ class LocalCache:
                 except Exception:
                     continue
 
-            # Rank by average performance
-            rankings: list[dict[str, Any]] = []
-            for ind, changes in ind_performance.items():
-                if not changes:
-                    continue
-                avg_pct = sum(changes) / len(changes)
-                rankings.append(
-                    {
-                        "sector_name": ind,
-                        "change_pct": round(avg_pct, 2),
-                        "strength_score": round(avg_pct, 2),
-                        "data_source": "baostock_computed",
-                    }
-                )
+        # Rank by average performance (all industries collected above)
+        rankings: list[dict[str, Any]] = []
+        for ind, changes in ind_performance.items():
+            if not changes:
+                continue
+            avg_pct = sum(changes) / len(changes)
+            rankings.append(
+                {
+                    "sector_name": ind,
+                    "change_pct": round(avg_pct, 2),
+                    "strength_score": round(avg_pct, 2),
+                    "data_source": "baostock_computed",
+                }
+            )
 
-            rankings.sort(key=lambda x: x["change_pct"], reverse=True)
+        rankings.sort(key=lambda x: x["change_pct"], reverse=True)
 
-            # Build constituents
-            constituents: dict[str, list[dict[str, str]]] = {}
-            for ind, tickers in ind_stocks.items():
-                constituents[ind] = [
-                    {"code": t, "name": "", "sector": ind} for t in tickers[:30]
-                ]
+        # Build constituents
+        constituents: dict[str, list[dict[str, str]]] = {}
+        for ind, tickers in ind_stocks.items():
+            constituents[ind] = [
+                {"code": t, "name": "", "sector": ind} for t in tickers[:30]
+            ]
 
-            return {
-                "sectors": rankings,
-                "constituents": constituents,
-                "source": "baostock_computed",
-                "trade_date": trade_date,
-            }
+        return {
+            "sectors": rankings,
+            "constituents": constituents,
+            "source": "baostock_computed",
+            "trade_date": trade_date,
+        }
 
     def _cache_daily_batch(self, trade_date: str, industry_map: dict[str, str]) -> int:
         """Cache daily data for top stocks to local parquet."""
@@ -1218,6 +1218,38 @@ def _daily_date_column(df: pd.DataFrame) -> str | None:
         if candidate in df.columns:
             return candidate
     return None
+
+
+_DAILY_NUMERIC_COLUMNS = (
+    "open",
+    "high",
+    "low",
+    "close",
+    "preclose",
+    "pre_close",
+    "volume",
+    "amount",
+    "pct_chg",
+    "pctChg",
+    "turn",
+)
+
+
+def _coerce_numeric_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """把日线数值列转成数值类型。
+
+    baostock 返回的 open/close/amount 等都是字符串, 直接入 parquet 后
+    列类型变成 str。pandas 3 + pyarrow 下对字符串列做算术 (如
+    ``_scale_changed`` 里的 ``.abs()``) 会抛
+    ``ArrowNotImplementedError: Function 'abs_checked' has no kernel...``。
+    统一在读写时转成数值, 修复在线修复 / 除权重标度路径。
+    """
+    if df is None or df.empty:
+        return df
+    for col in _DAILY_NUMERIC_COLUMNS:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+    return df
 
 
 def _normalize_date(value: str) -> str:

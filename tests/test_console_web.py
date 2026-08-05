@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -23,6 +24,7 @@ from advanced_trading_agent.web.console import (
     preview_roundtable,
     run_roundtable,
 )
+from advanced_trading_agent.web.security import client_ip_from_headers, safe_error_message
 
 
 def test_roundtable_date_uses_picker_when_question_has_no_date():
@@ -55,6 +57,30 @@ def test_market_hotspot_intent_wins_over_incidental_ticker():
     assert "市场热点" in meta["reason"]
 
 
+def test_client_ip_from_headers_ignores_untrusted_x_forwarded_for():
+    """Regression: spoofed XFF must not bypass per-IP rate limiting by default."""
+
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.10"),
+        headers={"x-forwarded-for": "198.51.100.99"},
+    )
+
+    assert client_ip_from_headers(request) == "203.0.113.10"
+
+
+def test_client_ip_from_headers_honors_xff_only_for_trusted_proxy():
+    """Trusted proxy deployments may opt in to XFF with explicit CIDR allowlists."""
+
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="127.0.0.1"),
+        headers={"x-forwarded-for": "198.51.100.99, 127.0.0.1"},
+    )
+
+    assert client_ip_from_headers(request, trusted_proxies=["127.0.0.0/8"]) == (
+        "198.51.100.99"
+    )
+
+
 def test_dated_market_hotspot_question_still_stays_market_wide():
     meta = _classify_roundtable_intent(
         "分析 2026-07-15 市场热点为什么启动完整多智能体分析: 000001.SZ",
@@ -65,6 +91,82 @@ def test_dated_market_hotspot_question_still_stays_market_wide():
     assert meta["data_scope"] == "market_wide"
     assert meta["ticker"] == "000001.SZ"
     assert meta["route"] == "MarketScanner.scan_and_collect"
+
+
+def test_etf_code_from_intent():
+    etf_intent = _classify_roundtable_intent("512480.SH 现在能买吗", "2026-08-05")
+    assert console._etf_code_from_intent(etf_intent) == "512480.SH"
+    stock_intent = _classify_roundtable_intent("600519.SH 怎么样", "2026-08-05")
+    assert console._etf_code_from_intent(stock_intent) is None
+    open_intent = _classify_roundtable_intent("今天大盘怎么样", "2026-08-05")
+    assert console._etf_code_from_intent(open_intent) is None
+
+
+def test_etf_code_question_routes_to_etf_eval(monkeypatch):
+    seen = []
+
+    def fake_etf_eval(etf_code, question, trade_date, **kw):
+        seen.append(etf_code)
+        assert etf_code == "512480.SH"
+        yield {"type": "data_start", "data_scope": "etf_eval", "ticker": etf_code}
+        yield {"type": "verdict", "text": "ok", "metadata": {"mode": "etf_eval"}}
+
+    monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
+    monkeypatch.setattr(console, "_run_single_etf_evaluation", fake_etf_eval)
+    events = list(run_roundtable("512480.SH", trade_date="2026-08-05"))
+    assert seen == ["512480.SH"]
+    ds = [e for e in events if e["type"] == "data_start"]
+    assert ds and ds[0]["data_scope"] == "etf_eval"
+
+
+def test_open_question_falls_back_to_recommendation(monkeypatch):
+    monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
+    monkeypatch.setattr(console, "_reclassify_open_with_llm", lambda q, td, i, llm: i)
+    monkeypatch.setattr(console, "_scan_market_hotspots", lambda td: (None, {}))
+    monkeypatch.setattr(
+        console,
+        "_run_market_hotspot_roundtable",
+        lambda question, **kw: iter(
+            [
+                {"type": "data_start", "data_scope": "market_wide"},
+                {
+                    "type": "verdict",
+                    "text": "ok",
+                    "metadata": {"mode": "market_hotspot"},
+                },
+            ]
+        ),
+    )
+    events = list(run_roundtable("今天大盘怎么样", trade_date="2026-08-05"))
+    ds = [
+        e
+        for e in events
+        if e["type"] == "data_source" and e.get("data_scope") == "market_wide"
+    ]
+    assert ds
+    assert any(e["type"] == "verdict" for e in events)
+
+
+def test_agent_stance_event_propagates(monkeypatch):
+    monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
+    monkeypatch.setattr(console, "_scan_market_hotspots", lambda td: (None, {}))
+    monkeypatch.setattr(
+        console,
+        "_run_market_hotspot_roundtable",
+        lambda question, **kw: iter(
+            [
+                {
+                    "type": "agent_stance",
+                    "items": [{"agent": "Risk", "stance": "block", "summary": "x"}],
+                },
+                {"type": "verdict", "text": "ok", "metadata": {}},
+            ]
+        ),
+    )
+    events = list(run_roundtable("今天有哪些热点板块", trade_date="2026-08-05"))
+    stances = [e for e in events if e["type"] == "agent_stance"]
+    assert stances
+    assert stances[0]["items"][0]["stance"] == "block"
 
 
 def test_market_hotspot_query_stays_market_wide(monkeypatch):
@@ -841,6 +943,22 @@ def test_sector_etf_preview_does_not_require_stock_daily_cache(monkeypatch):
     assert "个股日线" not in joined
 
 
+def test_roundtable_preview_rejects_oversized_question():
+    q = "x" * (console._MAX_QUESTION_CHARS + 1)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    response = client.get(
+        "/api/v1/roundtable/preview",
+        params={"q": q, "trade_date": "2026-07-15"},
+    )
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["message"] == (
+        f"q must be at most {console._MAX_QUESTION_CHARS} characters."
+    )
+    assert error["details"]["error"] == "question_too_long"
+
+
 def test_sector_etf_live_events_keep_etf_data_scope(tmp_path, monkeypatch):
     from advanced_trading_agent.agents.memory_agent import MemoryStore
     from advanced_trading_agent.config import config
@@ -1042,6 +1160,33 @@ def test_data_audit_endpoint_streams_sse_text(monkeypatch):
     assert scan_calls == ["2026-07-15"]
 
 
+def test_data_audit_rejects_invalid_trade_date_before_scan(monkeypatch):
+    """Invalid audit dates must fail before live hotspot scanning starts."""
+
+    scan_calls = []
+
+    def fail_scan_market_hotspots(td):
+        scan_calls.append(td)
+        raise AssertionError("market hotspot scan should not run for invalid trade_date")
+
+    monkeypatch.setattr(console, "_scan_market_hotspots", fail_scan_market_hotspots)
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        for trade_date in ("not-a-date", "2026-99-99", "x" * 5000):
+            response = client.post(
+                "/api/v1/roundtable/audit",
+                json={"trade_date": trade_date, "live_confirmed": True},
+            )
+            assert response.status_code == 400
+            error = response.json()["error"]
+            assert error["message"] == "trade_date must be a valid YYYY-MM-DD date."
+            assert error["details"]["error"] == "invalid_trade_date"
+        assert scan_calls == []
+    finally:
+        console._RATE_LIMITER.reset()
+
+
 def test_ticker_roundtable_stream_keeps_only_agents_with_speech(monkeypatch):
     # 覆盖: 项目只 ETF/板块/热点（_classify_roundtable_intent 会把 6 位
     # 股票代码改成 open + 拒绝）。个股路径仍存在, 单独 mock classify
@@ -1232,6 +1377,465 @@ def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
             },
         )
     ]
+
+
+def test_live_roundtable_endpoint_rejects_oversized_question(monkeypatch):
+    def fail_run_roundtable(*args, **kwargs):
+        raise AssertionError("run_roundtable should not run for oversized q")
+
+    monkeypatch.setattr(console, "run_roundtable", fail_run_roundtable)
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        response = client.post(
+            "/api/v1/roundtable/run",
+            json={
+                "q": "x" * (console._MAX_QUESTION_CHARS + 1),
+                "trade_date": "2026-07-15",
+                "live_confirmed": True,
+            },
+        )
+    finally:
+        console._RATE_LIMITER.reset()
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["message"] == (
+        f"q must be at most {console._MAX_QUESTION_CHARS} characters."
+    )
+    assert error["details"]["error"] == "question_too_long"
+
+
+def test_run_roundtable_rejects_oversized_question_before_costly_work(monkeypatch):
+    monkeypatch.setattr(
+        console,
+        "_classify_roundtable_intent",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("intent classification should not run for oversized q")
+        ),
+    )
+
+    events = list(run_roundtable("x" * (console._MAX_QUESTION_CHARS + 1)))
+
+    assert events == [
+        {
+            "type": "error",
+            "message": f"q must be at most {console._MAX_QUESTION_CHARS} characters.",
+            "error": "question_too_long",
+        }
+    ]
+
+
+def test_v1_roundtable_run_uses_rt_rate_limit(monkeypatch):
+    """Regression: v1 roundtable endpoint must use the expensive rt limiter."""
+
+    monkeypatch.setattr(console, "run_roundtable", lambda *args, **kwargs: iter([]))
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        responses = [
+            client.post(
+                "/api/v1/roundtable/run",
+                json={"q": "分析市场热点", "live_confirmed": False},
+            )
+            for _ in range(7)
+        ]
+        assert all(r.status_code != 429 for r in responses[:6])
+        assert responses[6].status_code == 429
+        retry_after = int(responses[6].headers["Retry-After"])
+        assert 0 < retry_after <= 60
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_cache_refresh_uses_data_rate_limit(monkeypatch):
+    """Regression: data refresh must be limited like other expensive endpoints."""
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.build_cache.build",
+        lambda *args, **kwargs: "data/local_cache",
+    )
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        responses = [
+            client.post(
+                "/api/v1/data/cache/refresh",
+                json={"trade_date": "2026-07-15", "live_confirmed": True},
+            )
+            for _ in range(7)
+        ]
+        assert all(r.status_code != 429 for r in responses[:6])
+        assert responses[6].status_code == 429
+        assert "data" in responses[6].text
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_cache_refresh_rejects_non_integer_cache_days(monkeypatch):
+    """Invalid cache_days must fail before the expensive cache builder runs."""
+
+    def fail_build(*args, **kwargs):
+        raise AssertionError("build_cache.build should not run for invalid cache_days")
+
+    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        response = client.post(
+            "/api/v1/data/cache/refresh",
+            json={
+                "trade_date": "2026-07-15",
+                "live_confirmed": True,
+                "cache_days": "not-an-integer",
+            },
+        )
+    finally:
+        console._RATE_LIMITER.reset()
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["message"] == "cache_days must be an integer between 1 and 365."
+    assert error["details"]["error"] == "invalid_cache_days"
+
+
+def test_cache_refresh_rejects_out_of_range_cache_days(monkeypatch):
+    """cache_days must stay bounded to avoid accidental oversized refreshes."""
+
+    def fail_build(*args, **kwargs):
+        raise AssertionError("build_cache.build should not run for invalid cache_days")
+
+    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        for cache_days in (0, -1, 366):
+            response = client.post(
+                "/api/v1/data/cache/refresh",
+                json={
+                    "trade_date": "2026-07-15",
+                    "live_confirmed": True,
+                    "cache_days": cache_days,
+                },
+            )
+            assert response.status_code == 400
+            error = response.json()["error"]
+            assert error["message"] == "cache_days must be an integer between 1 and 365."
+            assert error["details"]["error"] == "invalid_cache_days"
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_cache_refresh_rejects_invalid_trade_date_before_cache_build(monkeypatch):
+    """Invalid cache refresh dates should fail before trading-calendar/cache work."""
+
+    def fail_build(*args, **kwargs):
+        raise AssertionError("build_cache.build should not run for invalid trade_date")
+
+    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        for trade_date in ("not-a-date", "2026-99-99", "x" * 5000):
+            response = client.post(
+                "/api/v1/data/cache/refresh",
+                json={"trade_date": trade_date, "live_confirmed": True},
+            )
+            assert response.status_code == 400
+            error = response.json()["error"]
+            assert error["message"] == "trade_date must be a valid YYYY-MM-DD date."
+            assert error["details"]["error"] == "invalid_trade_date"
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_legacy_cache_refresh_redirect_uses_data_rate_limit():
+    """Regression: legacy cache refresh entrypoint must share the data limiter."""
+
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        responses = [
+            client.post(
+                "/api/cache/refresh",
+                json={"trade_date": "2026-07-15", "live_confirmed": True},
+                follow_redirects=False,
+            )
+            for _ in range(7)
+        ]
+        assert all(r.status_code != 429 for r in responses[:6])
+        assert responses[6].status_code == 429
+        assert "data" in responses[6].text
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_counterfactual_uses_data_rate_limit(monkeypatch):
+    """Regression: simulator endpoint reads historical data and must be limited."""
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.simulator.counterfactual.run_counterfactual",
+        lambda *args, **kwargs: {"dates": [], "actual_curve": [], "qiandun_curve": []},
+    )
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    payload = {
+        "holdings": [{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.0}],
+        "start_date": "2026-07-01",
+        "end_date": "2026-07-05",
+    }
+    try:
+        responses = [
+            client.post("/api/v1/simulator/counterfactual", json=payload)
+            for _ in range(7)
+        ]
+        assert all(r.status_code != 429 for r in responses[:6])
+        assert responses[6].status_code == 429
+        assert "data" in responses[6].text
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_write_endpoints_use_write_rate_limit():
+    """Regression: destructive write endpoints must have app-level throttling."""
+
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        responses = [
+            client.post("/api/v1/portfolio/orders", json={}) for _ in range(31)
+        ]
+        assert all(r.status_code != 429 for r in responses[:30])
+        assert responses[30].status_code == 429
+        assert "write" in responses[30].text
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_raw_order_rejects_invalid_intent_before_cache_lookup(monkeypatch):
+    """Invalid raw orders should fail at HTTP boundary before data lookup."""
+
+    monkeypatch.setenv("ATA_ALLOW_RAW_ORDERS", "true")
+    cache_calls = []
+
+    def fail_get_cached_daily(*args, **kwargs):
+        cache_calls.append((args, kwargs))
+        raise AssertionError("get_cached_daily should not run for invalid order intent")
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
+        fail_get_cached_daily,
+    )
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    invalid_payloads = [
+        {
+            "code": "000001.SZ",
+            "side": "buy",
+            "decision_id": "decision-1",
+            "trade_date": "2026-07-15",
+            "shares": -1,
+        },
+        {
+            "code": "000001.SZ",
+            "side": "buy",
+            "decision_id": "decision-1",
+            "trade_date": "2026-07-15",
+            "shares": 100,
+            "notional": 1000,
+        },
+        {
+            "code": "000001.SZ",
+            "side": "buy",
+            "decision_id": "decision-1",
+            "trade_date": "2026-07-15",
+            "shares": 100,
+            "price_field": "bad",
+        },
+    ]
+    try:
+        for payload in invalid_payloads:
+            response = client.post("/api/v1/portfolio/orders", json=payload)
+            assert response.status_code == 400
+            error = response.json()["error"]
+            assert error["message"] == "invalid order intent"
+            assert error["details"]["error"] == "invalid_order_intent"
+        assert cache_calls == []
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_raw_order_rejects_invalid_trade_date_before_cache_lookup(monkeypatch):
+    """Invalid raw order dates should not reach LocalMarketCache."""
+
+    monkeypatch.setenv("ATA_ALLOW_RAW_ORDERS", "true")
+    cache_calls = []
+
+    def fail_get_cached_daily(*args, **kwargs):
+        cache_calls.append((args, kwargs))
+        raise AssertionError("get_cached_daily should not run for invalid trade_date")
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
+        fail_get_cached_daily,
+    )
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        response = client.post(
+            "/api/v1/portfolio/orders",
+            json={
+                "code": "000001.SZ",
+                "side": "buy",
+                "decision_id": "decision-1",
+                "trade_date": "not-a-date",
+                "shares": 100,
+            },
+        )
+        assert response.status_code == 400
+        error = response.json()["error"]
+        assert error["message"] == "trade_date must be a valid YYYY-MM-DD date."
+        assert error["details"]["error"] == "invalid_trade_date"
+        assert cache_calls == []
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_legacy_write_redirects_use_write_rate_limit():
+    """Legacy destructive redirects should not bypass the write limiter."""
+
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        order_responses = [
+            client.post("/api/orders", json={}, follow_redirects=False)
+            for _ in range(31)
+        ]
+        assert all(r.status_code != 429 for r in order_responses[:30])
+        assert order_responses[30].status_code == 429
+        assert "write" in order_responses[30].text
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_dynamic_conversation_delete_is_write_limited():
+    """Dynamic destructive routes should be classified without limiting GET."""
+
+    limiter = console._RATE_LIMITER
+    legacy_path = "/api/conversations/security-test-id"
+    v1_path = "/api/v1/roundtable/conversations/security-test-id"
+
+    assert limiter.is_limited_path(legacy_path, "DELETE")
+    assert limiter._family_for(legacy_path) == "write"
+    assert not limiter.is_limited_path(legacy_path, "GET")
+    assert limiter.is_limited_path(v1_path, "DELETE")
+    assert limiter._family_for(v1_path) == "write"
+    assert not limiter.is_limited_path(v1_path, "GET")
+
+
+def test_trusted_host_rejects_unknown_host():
+    """TrustedHostMiddleware must stay enabled for Host-header hardening."""
+
+    response = TestClient(app).get("/healthz", headers={"Host": "evil.example.com"})
+    assert response.status_code == 400
+
+
+def test_body_size_limit_rejects_oversized_content_length():
+    """Application-level body limit must reject oversized Content-Length."""
+
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    response = client.get(
+        "/api/v1/system/status",
+        headers={"Content-Length": str(1_048_577)},
+    )
+    assert response.status_code == 413
+
+
+def test_safe_error_message_redacts_common_secret_values():
+    fake_api_key = "sk-" + "test-secret-should-not-echo"
+    message = safe_error_message(
+        RuntimeError(
+            f"provider failed OPENAI_API_KEY={fake_api_key} "
+            "Authorization: Bearer abcdefghijklmnop"
+        )
+    )
+
+    assert fake_api_key not in message
+    assert "abcdefghijklmnop" not in message
+    assert "<redacted-secret>" in message
+
+
+def test_roundtable_stream_error_redacts_exception_secrets(monkeypatch):
+    """SSE error events must not echo secret-looking exception text."""
+
+    fake_api_key = "sk-" + "test-secret-should-not-echo"
+    fake_header_key = "sk-" + "request-header-should-not-echo"
+
+    def fail_roundtable(*args, **kwargs):
+        raise RuntimeError(f"boom {fake_api_key}")
+
+    monkeypatch.setattr(console, "run_roundtable", fail_roundtable)
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        response = client.post(
+            "/api/v1/roundtable/run",
+            json={"q": "分析市场热点", "live_confirmed": True},
+            headers={"X-LLM-API-Key": fake_header_key},
+        )
+    finally:
+        console._RATE_LIMITER.reset()
+
+    assert response.status_code == 200
+    assert fake_api_key not in response.text
+    assert fake_header_key not in response.text
+    assert "<redacted-secret>" in response.text
+
+
+def test_cache_refresh_error_redacts_exception_secrets(monkeypatch):
+    """JSON error payloads must also redact f-string exception text."""
+
+    fake_api_key = "sk-" + "test-secret-should-not-echo"
+
+    def fail_build(*args, **kwargs):
+        raise RuntimeError(f"cache failed {fake_api_key}")
+
+    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    response = client.post(
+        "/api/v1/data/cache/refresh",
+        json={"trade_date": "2026-07-15", "live_confirmed": True},
+    )
+
+    assert response.status_code == 500
+    assert fake_api_key not in response.text
+    assert "<redacted-secret>" in response.text
+
+
+def test_cache_refresh_error_logs_redact_exception_secrets(monkeypatch, caplog):
+    """Web handler logs must not leak secret-like exception text."""
+
+    fake_api_key = "sk-" + "web-console-secret-should-not-log"
+    fake_bearer = "Bearer " + "web-console-token-should-not-log"
+
+    def fail_build(*args, **kwargs):
+        raise RuntimeError(f"cache failed {fake_api_key}; Authorization: {fake_bearer}")
+
+    monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.build", fail_build)
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    with caplog.at_level(logging.ERROR, logger=console.logger.name):
+        response = client.post(
+            "/api/v1/data/cache/refresh",
+            json={"trade_date": "2026-07-15", "live_confirmed": True},
+        )
+
+    assert response.status_code == 500
+    assert fake_api_key not in response.text
+    assert fake_bearer not in response.text
+    assert fake_api_key not in caplog.text
+    assert fake_bearer not in caplog.text
+    assert "<redacted-secret>" in response.text
+    assert "<redacted-secret>" in caplog.text
 
 
 def test_live_roundtable_errors_no_api_key_before_data_collection(monkeypatch):
@@ -1540,6 +2144,13 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "phaseLabelShort" in template
     assert "function classToken" in template
     assert "classToken(item.status || 'ok')" in template
+    assert "const s = classToken(it.stance || 'caution')" in template
+    assert "const decCls = classToken(a.decision || 'unknown')" in template
+    assert "const actCls = classToken(a.action || 'unknown')" in template
+    assert "['local_cache', 'akshare', 'eastmoney', 'mootdx'].includes(vendorId)" in template
+    assert 'class="kpi is-${status}"' not in template
+    assert 'class="risk-row is-${status}"' not in template
+    assert 'class="data-source-row-v5 is-${status}"' not in template
     assert "正式发送后采集" in template
     assert "成本护栏" in template
     assert "默认只预检，正式分析需解锁" in template
@@ -1963,6 +2574,38 @@ def test_simulator_counterfactual_error_envelope_carries_detail(monkeypatch, tmp
     details = error.get("details") or {}
     assert details.get("ok") is False
     assert details.get("error") == "missing_params"
+
+
+def test_simulator_counterfactual_rejects_non_object_json_body():
+    """Regression: malformed JSON shapes should fail closed with a 400."""
+
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    response = client.post("/api/v1/simulator/counterfactual", json=[])
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["message"] == "Body must be a JSON object."
+    assert error["details"]["error"] == "invalid_body"
+
+
+def test_simulator_counterfactual_rejects_invalid_unit_shares():
+    """Regression: invalid unit_shares must not produce a public 500."""
+
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    response = client.post(
+        "/api/v1/simulator/counterfactual",
+        json={
+            "holdings": [{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.0}],
+            "start_date": "2026-07-01",
+            "end_date": "2026-07-05",
+            "unit_shares": "not-an-integer",
+        },
+    )
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["message"] == "unit_shares must be a positive integer."
+    assert error["details"]["error"] == "invalid_unit_shares"
 
 
 def test_simulator_counterfactual_success_envelope_wraps_result(monkeypatch):

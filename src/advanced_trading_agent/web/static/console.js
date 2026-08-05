@@ -126,7 +126,7 @@
   }
 
   function apiHeaders(base = {}) {
-    // 自动注入 LLM provider/model/api_key 三个 X-LLM-* header：
+    // 自动注入 LLM provider/model/api_key 三个 X-LLM-* header:
     //   * Provider 优先读 <select id="llmProvider"> 当前值, 兜底 localStorage.
     //   * Model 同上。
     //   * API Key 走"设置"抽屉里填的 key, 留空时后端会从 os.environ fallback
@@ -955,7 +955,7 @@
     const panel = $('liveStatusPanel');
     if (!panel) return;
     panel.classList.remove('is-active', 'is-done', 'is-warn', 'is-err');
-    if (status) panel.classList.add(`is-${status}`);
+    if (status) panel.classList.add(`is-${classToken(status)}`);
     $('liveStatusTitle').textContent = title || '执行中';
     $('liveStatusDetail').textContent = detail || '';
   }
@@ -971,7 +971,7 @@
     const step = document.querySelector(`[data-run-step="${id}"]`);
     if (!step) return;
     step.classList.remove('is-active', 'is-done', 'is-warn', 'is-err');
-    if (status) step.classList.add(`is-${status}`);
+    if (status) step.classList.add(`is-${classToken(status)}`);
     const fallback = runStepDefaults[id] || {};
     const titleEl = step.querySelector('strong');
     const detailEl = step.querySelector('small');
@@ -1504,12 +1504,36 @@
           appendSystemTurn('ETF 推荐', `${_emptyReason}; ${ev.disclaimer || ''}`, 'verdict', 'warn');
         }
         break;
+      case 'agent_stance':
+        renderStanceCards(ev.items || []);
+        break;
       case 'error':
         setActivePhaseFailed();
         showError(ev.message || '未知错误');
         appendSystemTurn('流程中断', ev.message || '未知错误', 'error', 'err');
         break;
     }
+  }
+
+  // 站队卡片: 每个圆桌 agent 的 support / caution / block 立场
+  function renderStanceCards(items) {
+    const host = $('stanceBoard');
+    if (!host) return;
+    const existing = host.querySelector('.stance-card');
+    if (existing) existing.remove();
+    if (!items || !items.length) return;
+    const labelMap = { support: '支持', caution: '谨慎', block: '否决' };
+    const rows = items.map(it => {
+      const s = classToken(it.stance || 'caution');
+      const lbl = labelMap[s] || '谨慎';
+      return `<div class="stance-row is-${s}">
+        <span class="stance-agent">${esc(it.agent || '')}</span>
+        <span class="stance-badge">${lbl}</span>
+        <span class="stance-summary">${esc(it.summary || '')}</span>
+      </div>`;
+    }).join('');
+    host.insertAdjacentHTML('afterbegin',
+      `<div class="stance-card"><header class="stance-head"><span class="eyebrow">圆桌站队</span><h3>各席位立场</h3></header>${rows}</div>`);
   }
 
   function renderSessionMeta(ev) {
@@ -1562,7 +1586,7 @@
   }
 
   function progressRow(id, label, title, detail, status = 'plan') {
-    return `<article class="progress-row ${esc(status)}" data-progress="${esc(id)}">
+    return `<article class="progress-row ${classToken(status)}" data-progress="${esc(id)}">
       <span>${esc(label)}</span>
       <strong>${esc(title || '-')}</strong>
       <small>${esc(detail || '')}</small>
@@ -1657,7 +1681,7 @@
         <div><span>缺失项</span><strong>${esc(missing || '-')}</strong></div>
       </div>
       ${remediation.length ? `<div class="quality-actions"><strong>修复建议</strong>${remediation.map(item => `
-        <div class="quality-action ${esc(item.level || 'ok')}">
+        <div class="quality-action ${classToken(item.level || 'ok')}">
           <span>${esc(item.title || '-')}</span>
           <small>${esc(item.detail || '')}</small>
         </div>`).join('')}</div>` : ''}`;
@@ -1809,7 +1833,7 @@
         </div>`).join('')}</div>` : ''}
       ${warnings.length ? `<div class="quality-warn"><strong>审计提示</strong><span>${esc(warnings.slice(0, 3).join(' / '))}</span></div>` : ''}
       ${remediation.length ? `<div class="quality-actions"><strong>修复建议</strong>${remediation.map(item => `
-        <div class="quality-action ${esc(item.level || 'ok')}">
+        <div class="quality-action ${classToken(item.level || 'ok')}">
           <span>${esc(item.title || '-')}</span>
           <small>${esc(item.detail || '')}</small>
         </div>`).join('')}</div>` : ''}`;
@@ -2125,7 +2149,12 @@
 
   function classToken(value) {
     const token = String(value || '').toLowerCase();
-    return ['active', 'done', 'err', 'error', 'failed', 'missing', 'ok', 'ready', 'warn'].includes(token)
+    return [
+      'active', 'block', 'buy', 'caution', 'completed', 'degraded', 'done',
+      'empty', 'err', 'error', 'fail', 'failed', 'missing', 'neutral', 'none',
+      'ok', 'pending', 'plan', 'ready', 'recommend', 'reject', 'retry', 'sell',
+      'speaking', 'support', 'unavailable', 'unknown', 'warn', 'watch',
+    ].includes(token)
       ? token
       : 'unknown';
   }
@@ -2411,11 +2440,13 @@
 
   /* v3: vendor 状态表 — status: 'ok'|'fail'|'retry'|'pending'|'empty' */
   function setDataGateVendor(vendor, status, meta) {
-    dataGateVendorStatus[vendor] = { state: status || 'empty', meta: meta || '—' };
-    const el = document.querySelector(`.data-gate-vendor[data-vendor="${vendor}"]`);
+    const vendorId = String(vendor || '');
+    if (!['local_cache', 'akshare', 'eastmoney', 'mootdx'].includes(vendorId)) return;
+    dataGateVendorStatus[vendorId] = { state: status || 'empty', meta: meta || '—' };
+    const el = document.querySelector(`.data-gate-vendor[data-vendor="${vendorId}"]`);
     if (!el) return;
     el.classList.remove('is-ok', 'is-fail', 'is-retry', 'is-pending', 'is-empty');
-    el.classList.add(`is-${status || 'empty'}`);
+    el.classList.add(`is-${classToken(status || 'empty')}`);
     const metaEl = el.querySelector('.vd-meta');
     if (metaEl) metaEl.textContent = meta || '—';
   }
@@ -3170,8 +3201,8 @@
       return;
     }
     const rows = actions.slice(0, 60).map(a => {
-      const decCls = (a.decision || '').toLowerCase();
-      const actCls = (a.action || '').toLowerCase();
+      const decCls = classToken(a.decision || 'unknown');
+      const actCls = classToken(a.action || 'unknown');
       return `<div class="cf-action-row">
         <span class="cf-date">${esc(a.date || '')}</span>
         <span class="cf-code">${esc(a.code || '')}</span>
@@ -3429,13 +3460,11 @@
   (function () {
     'use strict';
 
-    // 4-tab 极简 (v3.1): 圆桌 / 数据 / 风控 / 账户. 复盘 tab 已删, 走记忆抽屉.
-    const TABS = ['roundtable', 'account', 'risk', 'data'];
+    // 2 功能极简 (2026-08-05): 今日推荐 (板块+ETF) / ETF评估. account/risk/data 已下线.
+    const TABS = ['roundtable', 'etf_eval'];
     const TAB_PATHS = {
       roundtable: '/',
-      account: '/console/account',
-      risk: '/console/risk',
-      data: '/console/data',
+      etf_eval: '/console/etf',
     };
     const INPUT_BAR_TAB = 'roundtable';
     const FETCH_CACHE = Object.create(null);   // {endpoint: {ok, data, ts}}
@@ -3985,7 +4014,88 @@
       }
     });
 
-    /* ── 6. 初始化 ── */
+    /* ── 6. ETF 评估 (功能 2): 独立 SSE 消费, 渲染进 #etfEvalBody ── */
+
+    async function runEtfEval() {
+      const codeEl = $('etfEvalCode');
+      const body = $('etfEvalBody');
+      const code = ((codeEl && codeEl.value) || '').trim();
+      if (!code) {
+        if (body) body.innerHTML = '<div class="discussion-empty compact">请输入 ETF 代码。</div>';
+        return;
+      }
+      if (!isLiveRunArmed()) {
+        if (body) body.innerHTML = `<div class="discussion-empty compact">${esc(liveUnlockHint())}</div>`;
+        return;
+      }
+      if (body) {
+        body.innerHTML = `<div class="etf-eval-running">正在评估 <strong>${esc(code)}</strong> …</div>`;
+      }
+      const headers = apiHeaders({ 'Content-Type': 'application/json' });
+      const providerOverride = llmProvider ? llmProvider.value.trim() : '';
+      const modelOverride = llmModel ? llmModel.value.trim() : '';
+      const apiKeyOverride = llmApiKey ? normalizeApiKeyInput(llmApiKey.value) : '';
+      if (providerOverride) headers['X-LLM-Provider'] = providerOverride;
+      if (modelOverride) headers['X-LLM-Model'] = modelOverride;
+      if (apiKeyOverride) headers['X-LLM-API-Key'] = apiKeyOverride;
+      const payload = {
+        q: code,
+        trade_date: tradeDateValue(),
+        conversation_id: '',
+        live_confirmed: true,
+      };
+      try {
+        const res = await fetch('/api/v1/roundtable/run', {
+          method: 'POST', headers, body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        const render = ev => {
+          if (!body) return;
+          if (ev.type === 'agent_speak' || ev.type === 'verdict') {
+            body.innerHTML = '<div class="etf-eval-result">' + renderMd(ev.text || '') + '</div>';
+          } else if (ev.type === 'data_source') {
+            const items = (ev.items || []).map(i => `${esc(i.name)}: ${esc(i.status)}`).join(' · ');
+            body.innerHTML = `<div class="etf-eval-running">数据：${items}</div>`;
+          } else if (ev.type === 'error') {
+            body.innerHTML = `<div class="discussion-empty compact">${esc(ev.message || '评估失败')}</div>`;
+          }
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf('\n\n')) !== -1) {
+            const block = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            for (const line of block.split('\n')) {
+              if (!line.startsWith('data: ')) continue;
+              let ev;
+              try { ev = JSON.parse(line.slice(6)); } catch { continue; }
+              render(ev);
+            }
+          }
+        }
+      } catch (err) {
+        if (body) {
+          body.innerHTML = `<div class="discussion-empty compact">${esc(friendlyNetworkError(err, '评估失败'))}</div>`;
+        }
+      }
+    }
+
+    const etfEvalBtn = $('etfEvalBtn');
+    if (etfEvalBtn) etfEvalBtn.addEventListener('click', runEtfEval);
+    const etfEvalCode = $('etfEvalCode');
+    if (etfEvalCode) {
+      etfEvalCode.addEventListener('keydown', e => {
+        if (e.key === 'Enter') runEtfEval();
+      });
+    }
+
+    /* ── 7. 初始化 ── */
 
     activateTab(tabFromPath(), { firstLoad: true });
   })();
@@ -4018,7 +4128,7 @@
       const unit = k.unit || '';
       const meta = k.meta || (k.delta != null ? String(k.delta) : '');
       return `
-        <div class="kpi is-${status}">
+        <div class="kpi is-${classToken(status)}">
           <div class="kpi-label">
             <span class="kpi-icon">${esc(k.icon || '·')}</span>
             <span class="kpi-dot"></span>
@@ -4044,7 +4154,7 @@
     scoreEl.textContent = String(score);
     if (barEl) barEl.style.width = Math.min(100, score) + '%';
     if (statusEl) {
-      statusEl.className = 'risk-meter-status is-' + level;
+      statusEl.className = 'risk-meter-status is-' + classToken(level);
       statusEl.textContent = level === 'ok' ? '● 正常'
         : level === 'warn' ? '● 关注' : '● 警戒';
     }
@@ -4052,7 +4162,7 @@
     listEl.innerHTML = indicators.map(ind => {
       const status = ind.status || 'none';
       const valText = ind.value == null ? '--' : `${ind.value}${ind.unit || ''}`;
-      return `<div class="risk-row is-${status}">
+      return `<div class="risk-row is-${classToken(status)}">
         <span class="pulse-mini"></span>
         ${esc(ind.label || ind.id)} <strong>${esc(valText)}</strong>
       </div>`;
@@ -4077,7 +4187,7 @@
       const status = (p && p.status) || 'unknown';
       const latency = p && p.latency_ms != null ? `${p.latency_ms}ms` : '';
       const errNote = p && p.error ? ` — ${p.error}` : '';
-      return `<div class="data-source-row-v5 is-${status}">
+      return `<div class="data-source-row-v5 is-${classToken(status)}">
         <span class="pulse-mini"></span>
         <span class="ds-name">${esc(name)}</span>
         <span class="ds-latency">${esc(latency + errNote)}</span>

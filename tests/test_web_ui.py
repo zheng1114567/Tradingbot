@@ -24,10 +24,7 @@ Run with: pytest tests/test_web_ui.py -v
 
 """
 
-
-
 from __future__ import annotations
-
 
 
 import json
@@ -37,13 +34,9 @@ import re
 from pathlib import Path
 
 
-
 import pytest
 
 from fastapi.testclient import TestClient
-
-
-
 
 
 # ============================================================
@@ -53,13 +46,8 @@ from fastapi.testclient import TestClient
 # ============================================================
 
 
-
-
-
 WEB_DIR = (
-
     Path(__file__).resolve().parent.parent / "src" / "advanced_trading_agent" / "web"
-
 )
 
 TEMPLATES_DIR = WEB_DIR / "templates"
@@ -67,43 +55,20 @@ TEMPLATES_DIR = WEB_DIR / "templates"
 STATIC_DIR = WEB_DIR / "static"
 
 SCANNER_PATH = (
-
     Path(__file__).resolve().parent.parent
-
     / "src"
-
     / "advanced_trading_agent"
-
     / "data_agent"
-
     / "scanner.py"
-
 )
 
 
-
-
-
-
-
-
-
 @pytest.fixture
-
 def client() -> TestClient:
 
     from advanced_trading_agent.web.console import app  # noqa: WPS433
 
-
-
     return TestClient(app)
-
-
-
-
-
-
-
 
 
 # ============================================================
@@ -113,14 +78,7 @@ def client() -> TestClient:
 # ============================================================
 
 
-
-
-
-def test_v1_scan_stream_endpoint_exists(
-
-    client: TestClient
-
-) -> None:
+def test_v1_scan_stream_endpoint_exists(client: TestClient) -> None:
 
     r = client.get("/api/v1/scan/stream")
 
@@ -129,21 +87,12 @@ def test_v1_scan_stream_endpoint_exists(
     assert r.headers["content-type"].startswith("text/event-stream")
 
 
-
-
-
-def test_v1_scan_stream_sse_format(
-
-    client: TestClient
-
-) -> None:
-
+def test_v1_scan_stream_sse_format(client: TestClient) -> None:
     """The body is a valid SSE byte stream: each line starts with `data: ` and
 
     the chunk ends with a double newline."""
 
     with client.stream("GET", "/api/v1/scan/stream") as r:
-
         assert r.status_code == 200
 
         assert r.headers["content-type"].startswith("text/event-stream")
@@ -153,11 +102,9 @@ def test_v1_scan_stream_sse_format(
         chunks: list[str] = []
 
         for chunk in r.iter_text():
-
             chunks.append(chunk)
 
             if len(chunks) >= 2:
-
                 break
 
         body = "".join(chunks)
@@ -177,33 +124,20 @@ def test_v1_scan_stream_sse_format(
         assert first.get("event") in {"start", "error", "stream_close"}, first
 
 
-
-
-
-def test_v1_scan_stream_emits_lifecycle_events(
-
-    client: TestClient
-
-) -> None:
-
+def test_v1_scan_stream_emits_lifecycle_events(client: TestClient) -> None:
     """The stream yields at least a `start` and an `end` event."""
 
     events: list[dict] = []
 
     with client.stream("GET", "/api/v1/scan/stream") as r:
-
         assert r.status_code == 200
 
         for chunk in r.iter_text():
-
             for m in re.finditer(r"data:\s*(\{.*?\})\n\n", chunk, re.DOTALL):
-
                 try:
-
                     events.append(json.loads(m.group(1)))
 
                 except json.JSONDecodeError:
-
                     continue
 
             # Once we have `end` and `stream_close`, stop
@@ -211,14 +145,10 @@ def test_v1_scan_stream_emits_lifecycle_events(
             kinds = {e.get("event") for e in events}
 
             if "end" in kinds and "stream_close" in kinds:
-
                 break
 
             if len(events) >= 200:
-
                 break
-
-
 
     kinds = [e.get("event") for e in events]
 
@@ -231,15 +161,7 @@ def test_v1_scan_stream_emits_lifecycle_events(
     assert "stream_close" in kinds, f"missing `stream_close` sentinel, got: {kinds}"
 
 
-
-
-
-def test_v1_scan_stream_respects_top_n(
-
-    client: TestClient
-
-) -> None:
-
+def test_v1_scan_stream_respects_top_n(client: TestClient) -> None:
     """top_n query param is accepted (validation 1..200)."""
 
     r = client.get("/api/v1/scan/stream?top_n=5")
@@ -247,15 +169,7 @@ def test_v1_scan_stream_respects_top_n(
     assert r.status_code == 200
 
 
-
-
-
-def test_v1_scan_stream_rejects_out_of_range_top_n(
-
-    client: TestClient
-
-) -> None:
-
+def test_v1_scan_stream_rejects_out_of_range_top_n(client: TestClient) -> None:
     """top_n=0 violates ge=1 → 422."""
 
     r = client.get("/api/v1/scan/stream?top_n=0")
@@ -263,12 +177,7 @@ def test_v1_scan_stream_rejects_out_of_range_top_n(
     assert r.status_code == 422
 
 
-
-
-
 # v7: test_v1_scan_stream_requires_auth 已删除 (ATA_WEB_AUTH_TOKEN 取消后)
-
-
 
 
 # ============================================================
@@ -278,21 +187,13 @@ def test_v1_scan_stream_rejects_out_of_range_top_n(
 # ============================================================
 
 
-
-
-
 def test_scanner_scan_streaming_yields_documented_events() -> None:
-
     """Even with no real cache, the generator yields the lifecycle frames."""
 
     from advanced_trading_agent.data_agent.scanner import MarketScanner
 
-
-
     scanner = MarketScanner(
-
         top_sectors=5, top_n=2, cache_only=True, auto_refresh_cache=False
-
     )
 
     events = list(scanner.scan_streaming(trade_date=None, top_n=2))
@@ -306,27 +207,18 @@ def test_scanner_scan_streaming_yields_documented_events() -> None:
     assert "end" in kinds, f"missing end event in: {kinds}"
 
 
-
-
-
 def test_scanner_scan_streaming_handles_zero_results() -> None:
-
     """If the scan returns nothing, we still emit `start` + `end` (no crash)."""
 
     from advanced_trading_agent.data_agent.scanner import MarketScanner
 
     from unittest.mock import patch
 
-
-
     scanner = MarketScanner(
-
         top_sectors=5, top_n=2, cache_only=True, auto_refresh_cache=False
-
     )
 
     with patch.object(scanner, "scan", return_value=[]):
-
         events = list(scanner.scan_streaming(trade_date="2099-01-01"))
 
     kinds = [e.get("event") for e in events]
@@ -342,48 +234,30 @@ def test_scanner_scan_streaming_handles_zero_results() -> None:
     assert end_event.get("results") == 0
 
 
-
-
-
 def test_scanner_scan_streaming_emits_ticker_events() -> None:
-
     """When scan returns candidates, the generator emits ticker_start/end."""
 
     from advanced_trading_agent.data_agent.scanner import MarketScanner, ScanResult
 
     from unittest.mock import patch
 
-
-
     scanner = MarketScanner(
-
         top_sectors=5, top_n=2, cache_only=True, auto_refresh_cache=False
-
     )
 
     fake_results = [
-
         ScanResult("000001.SZ", "平安银行", "hot_sector", "银行", 7.5, "test"),
-
         ScanResult("600000.SH", "浦发银行", "northbound", "银行", 6.0, "test"),
-
     ]
 
     fake_ticker_data = {"daily": [{"close": 10}], "capital_flow": [], "news": []}
 
     with (
-
         patch.object(scanner, "scan", return_value=fake_results),
-
         patch.object(scanner, "collect_shared_data", return_value={}),
-
         patch.object(scanner, "collect_ticker_data", return_value=fake_ticker_data),
-
     ):
-
         events = list(scanner.scan_streaming(trade_date="2026-07-15", top_n=5))
-
-
 
     kinds = [e.get("event") for e in events]
 
@@ -412,58 +286,35 @@ def test_scanner_scan_streaming_emits_ticker_events() -> None:
     assert all("daily" in (e.get("data_keys") or []) for e in ticker_ends)
 
 
-
-
-
 def test_scanner_scan_streaming_continues_after_ticker_error() -> None:
-
     """A ticker failure must not abort the whole stream."""
 
     from advanced_trading_agent.data_agent.scanner import MarketScanner, ScanResult
 
     from unittest.mock import patch
 
-
-
     scanner = MarketScanner(
-
         top_sectors=5, top_n=2, cache_only=True, auto_refresh_cache=False
-
     )
 
     fake_results = [
-
         ScanResult("000001.SZ", "A", "hot_sector", "X", 1.0, "t"),
-
         ScanResult("000002.SZ", "B", "hot_sector", "Y", 2.0, "t"),
-
     ]
-
-
 
     def fake_collect(ticker, *_a, **_k):
 
         if ticker == "000001.SZ":
-
             raise RuntimeError("simulated failure")
 
         return {"daily": [], "news": []}
 
-
-
     with (
-
         patch.object(scanner, "scan", return_value=fake_results),
-
         patch.object(scanner, "collect_shared_data", return_value={}),
-
         patch.object(scanner, "collect_ticker_data", side_effect=fake_collect),
-
     ):
-
         events = list(scanner.scan_streaming(trade_date="2026-07-15", top_n=5))
-
-
 
     ticker_ends = [e for e in events if e.get("event") == "ticker_end"]
 
@@ -482,9 +333,6 @@ def test_scanner_scan_streaming_continues_after_ticker_error() -> None:
     assert any(e.get("event") == "end" for e in events)
 
 
-
-
-
 # ============================================================
 
 # 3. OpenAPI registration
@@ -492,14 +340,7 @@ def test_scanner_scan_streaming_continues_after_ticker_error() -> None:
 # ============================================================
 
 
-
-
-
-def test_v1_paths_includes_scan_stream(
-
-    client: TestClient
-
-) -> None:
+def test_v1_paths_includes_scan_stream(client: TestClient) -> None:
 
     r = client.get("/openapi.json")
 
@@ -508,13 +349,8 @@ def test_v1_paths_includes_scan_stream(
     spec = r.json()
 
     assert "/api/v1/scan/stream" in spec.get("paths", {}), (
-
         f"scan/stream not in OpenAPI paths: {list(spec.get('paths', {}).keys())}"
-
     )
-
-
-
 
 
 # ============================================================
@@ -524,61 +360,49 @@ def test_v1_paths_includes_scan_stream(
 # ============================================================
 
 
-
-
-
 def _read_base_html() -> str:
 
     return (TEMPLATES_DIR / "base.html").read_text(encoding="utf-8")
 
 
-
-
-
-def test_base_html_has_five_tab_nav_links() -> None:
+def test_base_html_has_two_tab_nav_links() -> None:
 
     html = _read_base_html()
 
-    for tab in ("roundtable", "account", "risk", "data"):
-
+    for tab in ("roundtable", "etf_eval"):
         assert f'data-tab-link="{tab}"' in html, f"missing tab nav for {tab}"
 
+    # account/risk/data views 已下线 (2 功能极简)
+    for gone in ("account", "risk", "data"):
+        assert f'data-tab-link="{gone}"' not in html, f"stale tab nav: {gone}"
 
 
-
-
-def test_base_html_has_five_tab_panels() -> None:
+def test_base_html_has_two_tab_panels() -> None:
 
     html = _read_base_html()
 
-    for tab in ("roundtable", "account", "risk", "data"):
-
+    for tab in ("roundtable", "etf_eval"):
         assert f'data-tab-panel="{tab}"' in html, f"missing tab panel for {tab}"
 
+    for gone in ("account", "risk", "data"):
+        assert f'data-tab-panel="{gone}"' not in html, f"stale tab panel: {gone}"
 
 
-
-
-def test_base_html_has_scan_stream_card() -> None:
+def test_base_html_has_etf_eval_panel_and_stance_board() -> None:
 
     html = _read_base_html()
 
-    assert "scanStreamStartBtn" in html
+    assert "etfEvalCode" in html
 
-    assert "scanEventLog" in html
+    assert "etfEvalBtn" in html
 
-    assert "scan-progress" in html
+    assert "etfEvalBody" in html
 
-    assert "实时扫描" in html
+    assert "stanceBoard" in html
 
-    # 5 scan steps
+    assert "今日推荐" in html
 
-    for step in ("start", "scan", "collect_shared", "collect_tickers", "end"):
-
-        assert f'data-scan-step="{step}"' in html, f"missing scan step: {step}"
-
-
-
+    assert "ETF评估" in html
 
 
 def test_base_html_has_error_boundary() -> None:
@@ -596,9 +420,6 @@ def test_base_html_has_error_boundary() -> None:
     assert "errorBoundaryAction" in html
 
 
-
-
-
 def test_base_html_has_keyboard_hint() -> None:
 
     html = _read_base_html()
@@ -614,9 +435,6 @@ def test_base_html_has_keyboard_hint() -> None:
     assert "<kbd>Esc</kbd>" in html
 
 
-
-
-
 # ============================================================
 
 # 5. app.css — skeleton, mobile, scan card styles
@@ -624,15 +442,9 @@ def test_base_html_has_keyboard_hint() -> None:
 # ============================================================
 
 
-
-
-
 def _read_app_css() -> str:
 
     return (STATIC_DIR / "app.css").read_text(encoding="utf-8")
-
-
-
 
 
 def test_app_css_has_skeleton_shimmer_animation() -> None:
@@ -646,9 +458,6 @@ def test_app_css_has_skeleton_shimmer_animation() -> None:
     assert ".skeleton-row" in css
 
 
-
-
-
 def test_app_css_has_responsive_breakpoints() -> None:
 
     css = _read_app_css()
@@ -660,9 +469,6 @@ def test_app_css_has_responsive_breakpoints() -> None:
     # 480 is the small mobile breakpoint (carried over)
 
     assert "max-width: 480px" in css
-
-
-
 
 
 def test_app_css_has_scan_card_styles() -> None:
@@ -680,11 +486,7 @@ def test_app_css_has_scan_card_styles() -> None:
     assert ".scan-event-kind-end" in css
 
 
-
-
-
 def test_app_css_styles_all_button_classes_used_by_html() -> None:
-
     """Primary buttons in the template must not fall back to unstyled <button>."""
 
     css = _read_app_css()
@@ -692,7 +494,6 @@ def test_app_css_styles_all_button_classes_used_by_html() -> None:
     html = _read_base_html()
 
     for class_name in ("primary-btn", "ghost-btn", "icon-btn", "chip"):
-
         assert f'class="{class_name}' in html, f"{class_name} is not used by html"
 
         assert f".{class_name}" in css, f"{class_name} has no CSS rule"
@@ -700,9 +501,6 @@ def test_app_css_styles_all_button_classes_used_by_html() -> None:
     assert "touch-action: manipulation" in css
 
     assert "min-height: 36px" in css
-
-
-
 
 
 def test_app_css_hides_complex_panels_on_mobile() -> None:
@@ -716,9 +514,6 @@ def test_app_css_hides_complex_panels_on_mobile() -> None:
     assert "speaker-grid" in css
 
 
-
-
-
 # ============================================================
 
 # 6. console.js — ErrorBoundary, shortcuts, scan SSE client
@@ -726,27 +521,16 @@ def test_app_css_hides_complex_panels_on_mobile() -> None:
 # ============================================================
 
 
-
-
-
 def _read_console_js() -> str:
 
     return (STATIC_DIR / "console.js").read_text(encoding="utf-8")
 
 
-
-
-
 def _read_requirements_lock() -> str:
 
     return (Path(__file__).resolve().parent.parent / "requirements.lock").read_text(
-
         encoding="utf-8"
-
     )
-
-
-
 
 
 def test_console_js_has_global_error_boundary() -> None:
@@ -758,11 +542,8 @@ def test_console_js_has_global_error_boundary() -> None:
     assert "addEventListener('error'" in js or 'addEventListener("error"' in js
 
     assert (
-
         "addEventListener('unhandledrejection'" in js
-
         or 'addEventListener("unhandledrejection"' in js
-
     )
 
     # Renders the banner
@@ -770,9 +551,6 @@ def test_console_js_has_global_error_boundary() -> None:
     assert "errorBoundaryBanner" in js
 
     assert "showErrorBoundary" in js
-
-
-
 
 
 def test_console_js_has_keyboard_shortcuts() -> None:
@@ -794,9 +572,6 @@ def test_console_js_has_keyboard_shortcuts() -> None:
     assert "closeAllDrawers" in js or "is-open" in js
 
 
-
-
-
 def test_console_js_has_sse_client_for_scan() -> None:
 
     js = _read_console_js()
@@ -808,11 +583,7 @@ def test_console_js_has_sse_client_for_scan() -> None:
     # Lifecycle event handling
 
     for ev in ("start", "phase_start", "ticker_start", "ticker_end", "end"):
-
         assert f"'{ev}'" in js or f'"{ev}"' in js
-
-
-
 
 
 def test_console_js_has_tab_router() -> None:
@@ -825,13 +596,9 @@ def test_console_js_has_tab_router() -> None:
 
     assert "history.pushState" in js
 
-    # The 4 tabs are listed (v3.1: review tab dropped, see 0010-ui-design-brief.md §14)
-    for tab in ("roundtable", "account", "risk", "data"):
-
+    # The 2 features are listed (2026-08-05: 今日推荐 / ETF评估)
+    for tab in ("roundtable", "etf_eval"):
         assert f"'{tab}'" in js or f'"{tab}"' in js
-
-
-
 
 
 def test_console_js_wires_core_buttons_to_actions() -> None:
@@ -839,71 +606,38 @@ def test_console_js_wires_core_buttons_to_actions() -> None:
     js = _read_console_js()
 
     for snippet in (
-
         "$('newConversationBtn').addEventListener('click', newConversation)",
-
         "$('fetchDataBtn').addEventListener('click', runAudit)",
-
         "previewBtn.addEventListener('click', previewRoute)",
-
         "sendBtn.addEventListener('click', send)",
-
         "scanStartBtn.addEventListener('click', startScanStream)",
-
         "dataHealthRefresh.addEventListener('click'",
-
         "btn.addEventListener('click', () =>",
-
     ):
-
         assert snippet in js
-
-
-
 
 
 def test_console_js_uses_v1_endpoints_for_interactive_buttons() -> None:
 
     js = _read_console_js()
 
-
-
     for endpoint in (
-
         "/api/v1/system/status",
-
         "/api/v1/roundtable/conversations",
-
         "/api/v1/roundtable/preview",
-
         "/api/v1/roundtable/run",
-
         "/api/v1/roundtable/audit",
-
     ):
-
         assert endpoint in js
 
-
-
     for legacy_endpoint in (
-
         "'/api/status'",
-
         "'/api/conversations'",
-
         "'/api/rt/preview'",
-
         "'/api/rt'",
-
         "'/api/rt/audit'",
-
     ):
-
         assert legacy_endpoint not in js
-
-
-
 
 
 def test_requirements_lock_has_no_mcp_runtime_dependency() -> None:
@@ -915,16 +649,11 @@ def test_requirements_lock_has_no_mcp_runtime_dependency() -> None:
     assert "langchain-mcp-adapters" not in lock
 
 
-
-
-
 def test_theme_toggle_has_real_dark_theme_tokens() -> None:
 
     js = _read_console_js()
 
     css = _read_app_css()
-
-
 
     assert "themeToggleBtn" in js
 
@@ -939,9 +668,6 @@ def test_theme_toggle_has_real_dark_theme_tokens() -> None:
     assert "--brand:" in css
 
 
-
-
-
 # ============================================================
 
 # 7. Home page still serves + includes the new structure
@@ -949,10 +675,7 @@ def test_theme_toggle_has_real_dark_theme_tokens() -> None:
 # ============================================================
 
 
-
-
-
-def test_home_page_includes_tab_nav_and_scan_card(client: TestClient) -> None:
+def test_home_page_includes_tab_nav_and_etf_eval(client: TestClient) -> None:
 
     r = client.get("/")
 
@@ -966,9 +689,13 @@ def test_home_page_includes_tab_nav_and_scan_card(client: TestClient) -> None:
 
     assert 'data-tab-link="roundtable"' in body
 
-    # Scan card
+    assert 'data-tab-link="etf_eval"' in body
 
-    assert "scanStreamStartBtn" in body
+    # ETF 评估 panel + 站队
+
+    assert "etfEvalCode" in body
+
+    assert "stanceBoard" in body
 
     # ErrorBoundary
 
@@ -978,3 +705,9 @@ def test_home_page_includes_tab_nav_and_scan_card(client: TestClient) -> None:
 
     assert r.headers.get("x-content-type-options") == "nosniff"
 
+    csp = r.headers.get("content-security-policy", "")
+    assert "script-src 'self'" in csp
+    assert "fonts.googleapis.com" not in body
+    assert "fonts.gstatic.com" not in body
+    assert "fonts.googleapis.com" not in csp
+    assert "fonts.gstatic.com" not in csp

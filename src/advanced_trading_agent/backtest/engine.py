@@ -95,6 +95,13 @@ class BacktestEngine:
         self.stamp_tax_bps = bc.get("stamp_tax_bps", 10)
         self.commission_bps = bc.get("commission_bps", 3)
         self.min_sample_size = bc.get("min_sample_size", 30)
+        # ETF 成交额门槛：优先 etf_execution_thresholds.min_avg_daily_turnover_cny，
+        # 可被 backtest_config.etf_min_amount_cny 覆盖。
+        etf_th = deepcopy(config.get("etf_execution_thresholds", {}))
+        self.etf_min_amount = bc.get(
+            "etf_min_amount_cny",
+            etf_th.get("min_avg_daily_turnover_cny", 50_000_000),
+        )
 
     # ============================================================
     # 成本计算
@@ -111,18 +118,26 @@ class BacktestEngine:
     # 可成交性检查
     # ============================================================
 
-    def is_tradable(self, row: pd.Series, direction: str = "buy") -> tuple[bool, str]:
-        """检查某日是否可成交"""
-        if row.get("is_limit_up", False) and direction == "buy":
-            return False, "涨停不可买"
-        if row.get("is_limit_down", False) and direction == "sell":
-            return False, "跌停不可卖"
-        if row.get("is_limit_down", False) and direction == "buy":
-            return False, "跌停不可买"
+    def is_tradable(
+        self, row: pd.Series, direction: str = "buy", *, is_etf: bool = False
+    ) -> tuple[bool, str]:
+        """检查某日是否可成交.
+
+        ETF 不设涨跌停 (T+0、无 10% 板)，且成交额门槛用
+        ``etf_execution_thresholds.min_avg_daily_turnover_cny`` 而非股票默认 1000 万。
+        """
+        if not is_etf:
+            if row.get("is_limit_up", False) and direction == "buy":
+                return False, "涨停不可买"
+            if row.get("is_limit_down", False) and direction == "sell":
+                return False, "跌停不可卖"
+            if row.get("is_limit_down", False) and direction == "buy":
+                return False, "跌停不可买"
         if row.get("volume", 0) == 0:
             return False, "无成交量"
-        if row.get("amount", 0) < 10_000_000:  # 日成交额 >= 1000万
-            return False, "成交额过低"
+        min_amount = self.etf_min_amount if is_etf else 10_000_000
+        if row.get("amount", 0) < min_amount:
+            return False, "成交额过低" if not is_etf else "ETF成交额过低"
         return True, ""
 
     def _empty_returns(self) -> tuple[dict[int, None], dict[int, None]]:
@@ -143,6 +158,7 @@ class BacktestEngine:
         code: str,
         decision: str = "推荐",
         alpha_source: list[str] | None = None,
+        is_etf: bool = False,
     ) -> BacktestResult:
         """对单条推荐运行回测
 
@@ -152,6 +168,7 @@ class BacktestEngine:
             code: 股票代码
             decision: 决策类型
             alpha_source: Alpha 来源
+            is_etf: 是否为 ETF — 跳过涨跌停检查, 成交额门槛用 ETF 阈值
         """
         if alpha_source is None:
             alpha_source = []
@@ -221,7 +238,7 @@ class BacktestEngine:
 
         # 检查可成交性
         entry_row = price_df.loc[entry_idx]
-        tradable, reason = self.is_tradable(entry_row, "buy")
+        tradable, reason = self.is_tradable(entry_row, "buy", is_etf=is_etf)
         if not tradable:
             returns, excess_returns = self._empty_returns()
             return BacktestResult(
@@ -263,7 +280,7 @@ class BacktestEngine:
             exit_price = exit_row.get("open", exit_row["close"])
 
             # 检查卖出是否可成交
-            sell_tradable, _ = self.is_tradable(exit_row, "sell")
+            sell_tradable, _ = self.is_tradable(exit_row, "sell", is_etf=is_etf)
             if not sell_tradable:
                 # 顺延到下一个可成交日
                 found_exit = False
@@ -271,7 +288,7 @@ class BacktestEngine:
                     if exit_idx + lookahead >= len(price_df):
                         break
                     next_row = price_df.loc[exit_idx + lookahead]
-                    if self.is_tradable(next_row, "sell")[0]:
+                    if self.is_tradable(next_row, "sell", is_etf=is_etf)[0]:
                         exit_price = next_row.get("open", next_row["close"])
                         exit_idx = exit_idx + lookahead
                         found_exit = True

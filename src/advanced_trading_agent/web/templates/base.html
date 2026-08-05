@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>钱盾 · 圆桌</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Serif+SC:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body data-state="idle" data-active-tab="roundtable" data-active-page="meeting">
@@ -76,37 +73,24 @@
       </div>
     </header>
 
-    <!-- ═══════════════════ Tab 导航 ═══════════════════ -->
+    <!-- ═══════════════════ Tab 导航 (2 功能极简) ═══════════════════ -->
     <nav class="tab-nav" aria-label="主导航">
       <a class="tab-link is-active" data-tab-link="roundtable" href="/">
         <span class="tab-icon" aria-hidden="true">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         </span>
-        <span class="tab-label">圆桌</span>
-        <span class="tab-num" id="roundtableCount"></span>
+        <span class="tab-label">今日推荐</span>
         <span class="tab-shortcut" aria-hidden="true">r</span>
       </a>
-      <a class="tab-link" data-tab-link="account" href="/console/account">
-        <span class="tab-icon" aria-hidden="true">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
-        </span>
-        <span class="tab-label">账户</span>
-        <span class="tab-num" id="accountCount"></span>
-      </a>
-      <a class="tab-link" data-tab-link="risk" href="/console/risk">
+      <a class="tab-link" data-tab-link="etf_eval" href="/console/etf">
         <span class="tab-icon" aria-hidden="true">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </span>
-        <span class="tab-label">风控</span>
+        <span class="tab-label">ETF评估</span>
       </a>
-      <a class="tab-link" data-tab-link="data" href="/console/data">
-        <span class="tab-icon" aria-hidden="true">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-        </span>
-        <span class="tab-label">数据</span>
-      </a>
-      <!-- 4-tab 极简路线: 圆桌 / 数据 / 风控 / 账户。复盘 tab 已删 (v3.1 决策),
-           决策历史走记忆抽屉, 后端路由 /console/review 保留不破坏契约。 -->
+      <!-- 2 功能极简 (2026-08-05): 今日推荐 = 板块+ETF 组合推荐;
+           单 ETF 评估 = 输入代码判断是否合适。account/risk/data 视图已下线,
+           对应后端端点保留。 -->
     </nav>
 
     <main class="workspace">
@@ -332,6 +316,9 @@
                 </div>
               </article>
 
+              <!-- 圆桌站队 (每个席位 support/caution/block) -->
+              <div class="stance-board" id="stanceBoard"></div>
+
               <!-- 裁定 -->
               <div class="rt-verdict" id="rtVerdict"></div>
 
@@ -442,242 +429,39 @@
         </section>
       </section>
 
-      <!-- ═══════════════════ Tab: 复盘 / 对照模拟器 (option B: 替换旧 paper account) ═══════════════════ -->
-      <section class="tab-panel" data-tab-panel="account" hidden>
-        <section class="route-bar">
-          <div class="route-summary">
-            <div class="route-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
-            </div>
-            <div class="route-info">
-              <span class="eyebrow">复盘 / 对照</span>
-              <strong>「当时跟着钱盾会怎样」</strong>
-              <small>填实际持仓 + 起始日, 跑历史钱盾 signal 回放, 对比"if 跟着钱盾" vs 实际持仓的 P&L。</small>
-            </div>
-          </div>
-        </section>
+      
+    </main>
 
-        <div class="cf-grid">
-          <!-- 左侧: 输入表单 -->
-          <article class="cf-form-card">
-            <header class="panel-head">
-              <span class="eyebrow">输入</span>
-              <h3>实际持仓 + 日期</h3>
-            </header>
-            <div class="cf-form-body">
-              <label class="cf-label">
-                <span>实际持仓 (JSON 数组, 每项: <code>code</code> / <code>shares</code> / <code>cost_basis</code>)</span>
-                <textarea id="cfHoldings" class="cf-textarea" rows="8" spellcheck="false" placeholder='[{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.5}, {"code": "600519.SH", "shares": 100, "cost_basis": 1800}]'>[{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.5}]</textarea>
-              </label>
-              <div class="cf-date-row">
-                <label class="cf-label">
-                  <span>起始日</span>
-                  <input type="date" id="cfStartDate" class="text-input" />
-                </label>
-                <label class="cf-label">
-                  <span>结束日</span>
-                  <input type="date" id="cfEndDate" class="text-input" />
-                </label>
-                <label class="cf-label">
-                  <span>每次买入 (股)</span>
-                  <input type="number" id="cfUnitShares" class="text-input" value="100" min="100" step="100" />
-                </label>
-              </div>
-              <div class="cf-actions">
-                <button class="data-gate-btn-primary" type="button" id="cfRunBtn">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                  跑对照
-                </button>
-                <button class="data-gate-btn-ghost" type="button" id="cfLoadSampleBtn">载入示例</button>
-              </div>
-              <p class="cf-form-hint">
-                钱盾 signal 规则: <b>RECOMMEND</b> → 持仓为 0 时买入 (默认 100 股); <b>REJECT</b> → 清仓; <b>WATCH</b> / <b>NEUTRAL</b> → 不动。
-                历史 signal 从 memory JSONL 读, 价格从 vendor (local_cache → akshare → ...) 拉日线。
-              </p>
-            </div>
-          </article>
-
-          <!-- 右侧: 结果展示 -->
-          <article class="cf-result-card">
-            <header class="panel-head">
-              <span class="eyebrow">结果</span>
-              <h3 id="cfResultTitle">未运行</h3>
-              <span class="cf-summary" id="cfSummary"></span>
-            </header>
-            <div class="cf-result-body">
-              <div class="cf-chart-wrap" id="cfChartWrap">
-                <div class="cf-empty" id="cfEmpty">点击「跑对照」开始</div>
-                <svg id="cfChart" class="cf-chart" viewBox="0 0 800 320" preserveAspectRatio="none" aria-hidden="true"></svg>
-              </div>
-              <div class="cf-actions-list-wrap">
-                <h4>钱盾调整动作</h4>
-                <div class="cf-actions-list" id="cfActionsList">
-                  <div class="cf-empty-sm">暂无动作</div>
-                </div>
-              </div>
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <!-- ═══════════════════ Tab: 风控 ═══════════════════ -->
-      <section class="tab-panel" data-tab-panel="risk" hidden>
+          <!-- ═══════════════════ Tab: ETF 评估 (功能 2) ═══════════════════ -->
+      <section class="tab-panel" data-tab-panel="etf_eval" hidden>
         <section class="route-bar">
           <div class="route-summary">
             <div class="route-icon">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </div>
             <div class="route-info">
-              <span class="eyebrow">风控</span>
-              <strong>硬风控 + 软风控</strong>
-              <small>硬风控为代码层单一事实源; LLM 不可覆写; 仅展示当前运行状态。</small>
+              <span class="eyebrow">单 ETF 评估</span>
+              <strong>输入一只 ETF 代码，判断是否合适</strong>
+              <small>采集日线 / 流动性 / 折溢价 → 历史回测 → LLM 综合给出合适 / 关注 / 不合适。</small>
             </div>
           </div>
         </section>
-        <section class="risk-grid">
-          <article class="risk-card">
-            <header class="panel-head">
-              <span class="eyebrow">当前风控</span>
-              <h3>实时风控状态</h3>
-            </header>
-            <div class="risk-card-body" id="riskCurrentBody" data-endpoint="/api/v1/risk/current">
-              <div class="skeleton skeleton-card">
-                <div class="skeleton-row skeleton-row-60"></div>
-                <div class="skeleton-row skeleton-row-80"></div>
-                <div class="skeleton-row skeleton-row-40"></div>
-              </div>
-            </div>
-          </article>
-          <article class="risk-card">
-            <header class="panel-head">
-              <span class="eyebrow">数据源健康</span>
-              <h3>供应商覆盖评分</h3>
-            </header>
-            <div class="risk-card-body" id="riskDataHealthBody" data-endpoint="/api/v1/data/health">
-              <div class="skeleton skeleton-card">
-                <div class="skeleton-row skeleton-row-50"></div>
-                <div class="skeleton-row skeleton-row-70"></div>
-                <div class="skeleton-row skeleton-row-30"></div>
-              </div>
-            </div>
-          </article>
-          <article class="risk-card risk-card-note">
-            <header class="panel-head">
-              <span class="eyebrow">不可覆盖</span>
-              <h3>硬风控规约</h3>
-            </header>
-            <div class="risk-card-body">
-              <p>硬风控 (<code>risk/hard_risk.py</code>) 是单一事实源，LLM 不得覆写。改硬风控逻辑必须写 ADR。</p>
-              <p>三层硬风控：</p>
-              <ol>
-                <li>持仓 / 委托级单票上限</li>
-                <li>组合级行业 / 板块集中度</li>
-                <li>账户级回撤熔断</li>
-              </ol>
-            </div>
-          </article>
-        </section>
+
+        <div class="etf-eval-card">
+          <div class="etf-eval-form">
+            <label class="cf-label">
+              <span>ETF 代码（6 位 + 交易所后缀，如 512480.SH / 159995.SZ）</span>
+              <input type="text" id="etfEvalCode" class="text-input" placeholder="512480.SH" autocomplete="off" />
+            </label>
+            <button class="data-gate-btn-primary" type="button" id="etfEvalBtn">开始评估</button>
+          </div>
+          <div class="etf-eval-body" id="etfEvalBody">
+            <div class="discussion-empty compact" id="etfEvalEmpty">输入 ETF 代码后点击「开始评估」。</div>
+          </div>
+        </div>
       </section>
 
-      <!-- ═══════════════════ Tab: 数据 (实时扫描) ═══════════════════ -->
-      <section class="tab-panel" data-tab-panel="data" hidden>
-        <section class="route-bar">
-          <div class="route-summary">
-            <div class="route-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-            </div>
-            <div class="route-info">
-              <span class="eyebrow">数据</span>
-              <strong>实时扫描 + 缓存健康</strong>
-              <small>SSE 实时进度, 5 步扫描 (start → scan → shared → per-ticker → end)。</small>
-            </div>
-          </div>
-        </section>
-
-        <article class="scan-card" id="scanCard" aria-label="实时扫描">
-          <header class="scan-card-head">
-            <div>
-              <span class="eyebrow">实时扫描</span>
-              <h3>Scan Stream <span class="badge" id="scanStreamStatus">空闲</span></h3>
-            </div>
-            <div class="scan-card-actions">
-              <input type="date" id="scanStreamDate" class="text-input scan-date-input" aria-label="扫描交易日" />
-              <input type="number" id="scanStreamTopN" class="text-input scan-topn-input" value="10" min="1" max="50" aria-label="Top N 候选" />
-              <button class="primary-btn" type="button" id="scanStreamStartBtn">开始扫描</button>
-              <button class="ghost-btn" type="button" id="scanStreamStopBtn" disabled>停止</button>
-            </div>
-          </header>
-
-          <div class="scan-progress">
-            <div class="scan-step" data-scan-step="start">
-              <span class="scan-step-num">01</span>
-              <strong>启动</strong>
-              <small>解析交易日</small>
-            </div>
-            <div class="scan-step" data-scan-step="scan">
-              <span class="scan-step-num">02</span>
-              <strong>扫描</strong>
-              <small>5 通道</small>
-            </div>
-            <div class="scan-step" data-scan-step="collect_shared">
-              <span class="scan-step-num">03</span>
-              <strong>共享数据</strong>
-              <small>行情/板块/资金</small>
-            </div>
-            <div class="scan-step" data-scan-step="collect_tickers">
-              <span class="scan-step-num">04</span>
-              <strong>逐票采集</strong>
-              <small><span id="scanTickerProgress">0/0</span></small>
-            </div>
-            <div class="scan-step" data-scan-step="end">
-              <span class="scan-step-num">05</span>
-              <strong>完成</strong>
-              <small><span id="scanElapsed">--</span></small>
-            </div>
-          </div>
-
-          <div class="scan-status-row">
-            <span class="scan-status-channel" id="scanCurrentChannel">等待启动</span>
-            <span class="scan-status-counter">
-              已扫 <strong id="scanCollectedCount">0</strong> / <span id="scanTotalCount">--</span>
-            </span>
-            <span class="scan-status-elapsed">耗时 <strong id="scanElapsedLive">0.0</strong>s</span>
-          </div>
-
-          <div class="scan-event-log" id="scanEventLog" aria-live="polite">
-            <div class="scan-event-empty">点击"开始扫描"启动 SSE 实时进度, 事件流会按时间顺序显示在下方。</div>
-          </div>
-
-          <div class="scan-result-table-wrap" id="scanResultTableWrap" hidden>
-            <header class="panel-head">
-              <span class="eyebrow">扫描候选</span>
-              <h3>Top <span id="scanResultCount">0</span> 只</h3>
-            </header>
-            <div class="scan-result-table" id="scanResultTable"></div>
-          </div>
-        </article>
-
-        <article class="risk-card">
-          <header class="panel-head">
-            <span class="eyebrow">缓存健康</span>
-            <h3>供应商覆盖评分</h3>
-            <button class="ghost-btn" type="button" id="dataHealthRefreshBtn">刷新</button>
-          </header>
-          <div class="risk-card-body" id="dataHealthBody" data-endpoint="/api/v1/data/health">
-            <div class="skeleton skeleton-card">
-              <div class="skeleton-row skeleton-row-50"></div>
-              <div class="skeleton-row skeleton-row-70"></div>
-              <div class="skeleton-row skeleton-row-30"></div>
-            </div>
-          </div>
-        </article>
-      </section>
-
-      <!-- 4-tab 极简: 复盘 panel 已删 (决策历史走记忆抽屉) -->
-
-    </main>
-
-    <!-- ═══════════════════ 输入栏 (fixed bottom) ═══════════════════ -->
+<!-- ═══════════════════ 输入栏 (fixed bottom) ═══════════════════ -->
     <footer class="input-bar" id="inputBar" data-tab-only="roundtable">
       <div class="input-bar-inner">
         <!-- v6: gate 拦截 send 时显示 (gate 未就绪 / 采集中失败等) -->

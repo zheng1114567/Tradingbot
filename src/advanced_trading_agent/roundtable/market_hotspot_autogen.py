@@ -7,7 +7,7 @@ This is a real AutoGen 5-agent + Auditor GroupChat (NOT a string-template fake):
   综合 + 收口的职责)。2026-07-31 起新增 Event_Agent 显式吃新闻/事件上下文。
 * 数据上下文: top sectors 列表 + 涨幅榜 + ETF 候选 (每板块 1-2 只) + 新闻
   (板块新闻 + 个股新闻, 从 local_cache/news/{date} 读)。
-* 真实 ``RoundRobinGroupChat`` 跑 1-2 轮 (默认 max_turns=8)。
+* 真实 ``RoundRobinGroupChat`` 跑 1-2 轮 (默认 max_turns=10)。
 * Auditor 在最后一轮必须输出结构化 JSON 块 (etf_recommendations 数组, 每项
   含 code/name/reason); 解析失败回退到全 ETF 候选。
 * 输出 SSE 友好的 ``MarketHotspotRoundtableResult``, 包含
@@ -108,6 +108,9 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
     etf_recommendations: list[ETFRecommendation] = field(default_factory=list)
     verdict: str = ""
     disclaimer: str = DISCLAIMER
+    # 2026-08-05 (H6): moderator JSON 缺失/无效 → 走 fallback 路径时为 True,
+    # 上层同时把 status 降级为 RoundtableStatus.DETERMINISTIC_FALLBACK.
+    is_fallback_recommendation: bool = False
 
     def to_summary_dict(self) -> dict[str, Any]:
         base = super().to_summary_dict()
@@ -122,6 +125,7 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
                 ],
                 "verdict": self.verdict,
                 "disclaimer": self.disclaimer,
+                "is_fallback_recommendation": self.is_fallback_recommendation,
             }
         )
         return base
@@ -311,7 +315,7 @@ def _build_etf_pool_context(
         sector = str(item.get("sector") or "")
         score = item.get("score")
         sector_part = f" [{sector}]" if sector else ""
-        score_part = f" 评分 {score:.1f}" if isinstance(score, (int, float)) else ""
+        score_part = f" 评分 {score:.1f}" if isinstance(score, (int, float)) else " 评分 -"
 
         # ── 真实数据注入 (从 etf_spot_<date>.json) ──
         spot = spot_map.get(code, {})
@@ -340,11 +344,17 @@ def _coerce_etf_recommendations(
     raw: list[Any],
     *,
     fallback_pool: list[dict[str, Any]],
-) -> list[ETFRecommendation]:
+) -> tuple[list[ETFRecommendation], bool]:
     """Coerce the auditor JSON into ETFRecommendation objects.
 
     Filters by the standard 5XXXXX.SH / 1XXXXX.SZ pattern and falls back to
     the first items in ``fallback_pool`` (so the SSE event is never empty).
+
+    Returns:
+        (recs, is_fallback): ``is_fallback=True`` 表明我们走的是 fallback 路径
+        (moderator JSON 缺失或池内全部无效), 上层应把 status 降级为
+        ``DETERMINISTIC_FALLBACK`` 并把 ``is_fallback_recommendation=True``
+        写进 result 供审计 (2026-08-05 H6).
     """
     out: list[ETFRecommendation] = []
     # 候选池 membership — LLM 可编造格式合法但不存在于池内的代码 (W5c)
@@ -377,7 +387,9 @@ def _coerce_etf_recommendations(
             break
 
     # Fallback: if moderator JSON missing or invalid, top-N from the pool
+    is_fallback = False
     if not out:
+        is_fallback = True
         for rank, item in enumerate(fallback_pool[:3], start=1):
             code = str(item.get("code") or "").upper()
             if not _is_valid_etf_code(code):
@@ -391,7 +403,7 @@ def _coerce_etf_recommendations(
                     rank=rank,
                 )
             )
-    return out
+    return out, is_fallback
 
 
 def _build_etf_kline_context(
@@ -461,11 +473,11 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        # Cap max_turns at 10 (= 2 rounds of 5 agents) so the LLM cost is
-        # bounded; the 5-agent roster still produces real AutoGen output even
-        # in a single round.
-        if not self.max_turns or self.max_turns > 8:
-            self.max_turns = 8
+        # Cap max_turns at 10 (= 2 full rounds of 5 agents) so the LLM cost is
+        # bounded AND the round completes with Auditor (roster tail) holding the
+        # final synthesis turn after the free-discussion turns.
+        if not self.max_turns or self.max_turns > 10:
+            self.max_turns = 10
         self._trade_date: str = ""
         self._top_sectors: list[dict[str, Any]] = []
         self._gainers: list[dict[str, Any]] = []
@@ -500,8 +512,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             f"## Top 板块 (按评分)\n{sectors_block}\n\n"
             f"## 涨幅榜 (按涨跌幅)\n{gainers_block}\n\n"
             f"## ETF 候选池 (优先从这里挑; 为空时用通用 A 股 ETF 知识补)\n{etf_block}\n\n"
-            "请按 Market → Analysis → Auditor → Risk 顺序发言 1-2 轮。"
-            "Auditor 在最后一轮必须严格输出一个 JSON 块 (不要 Markdown 包装), "
+            "发言顺序: 第 1 轮 Market → Analysis → Event → Risk → Auditor 依次独立发言; "
+            "第 2 轮为自由讨论, 只针对前序分歧反驳或补充 (无新观点就简短附和)。"
+            "Auditor 在最后必须输出一个 JSON 块 (不要 Markdown 包装), "
             "字段如下:\n"
             "{\n"
             '  "etf_recommendations": [\n'
@@ -658,7 +671,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             ),
         )
 
-        return [market, analysis, event, auditor, risk]
+        return [market, analysis, event, risk, auditor]
 
     # ----- parse output -----------------------------------------------
     def _parse_output(  # type: ignore[override]
@@ -1064,7 +1077,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 content = re.sub(r"```json[\s\S]*?```", "", content).strip()
                 content = content.replace("TERMINATE", "").strip()
                 if content:
-                    lines.append("\n## Auditor 总结\n" + content[:800])
+                    lines.append("\n## Auditor 总结\n" + content[:200])
                 break
 
         lines.append("\n" + DISCLAIMER)

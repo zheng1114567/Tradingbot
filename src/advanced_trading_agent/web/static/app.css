@@ -2978,3 +2978,45 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   padding-top: 116px; /* 60 topbar + 44 tab-nav + 12 呼吸 */
 }
 
+
+/* ═══════════════════ 2 功能极简 (2026-08-05): 站队卡片 + ETF 评估 ═══════════════════ */
+
+.stance-board { margin: 8px 0 4px; }
+.stance-card {
+  border: 1px solid var(--line, rgba(128,128,128,.25));
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--bg-soft, rgba(128,128,128,.06));
+}
+.stance-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.stance-head h3 { margin: 0; font-size: 13px; }
+.stance-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 0; border-top: 1px dashed rgba(128,128,128,.18);
+  font-size: 12.5px;
+}
+.stance-row:first-of-type { border-top: none; }
+.stance-agent { font-weight: 600; min-width: 64px; }
+.stance-badge {
+  border-radius: 999px; padding: 1px 8px; font-size: 11px; color: #faf6ed; white-space: nowrap;
+}
+.stance-row.is-support .stance-badge { background: var(--green); }
+.stance-row.is-caution .stance-badge { background: var(--amber); }
+.stance-row.is-block .stance-badge { background: var(--red); }
+.stance-summary { color: var(--muted, rgba(0,0,0,.62)); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.etf-eval-card {
+  border: 1px solid var(--line, rgba(128,128,128,.25));
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 4px 0 16px;
+  background: var(--bg-soft, rgba(128,128,128,.05));
+}
+.etf-eval-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.etf-eval-form .cf-label { flex: 1; min-width: 260px; margin-bottom: 0; }
+.etf-eval-form .cf-label > span { display: block; margin-bottom: 6px; font-size: 12px; color: var(--muted, rgba(0,0,0,.62)); }
+.etf-eval-form .text-input { width: 100%; }
+.etf-eval-body { margin-top: 12px; }
+.etf-eval-running { color: var(--muted, rgba(0,0,0,.62)); font-size: 13px; padding: 8px 0; }
+.etf-eval-result { font-size: 13.5px; line-height: 1.7; }
+.etf-eval-result h1, .etf-eval-result h2, .etf-eval-result h3 { font-size: 15px; }

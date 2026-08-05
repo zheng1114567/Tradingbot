@@ -174,8 +174,11 @@ async def _run_data_source_health_async(
     route_fn: Any | None = None,
 ) -> dict[str, Any]:
     from .vendor_router import route_to_vendor
+    from .trading_calendar import resolve_data_trade_date
 
-    td = resolve_market_trade_date(trade_date)
+    # 用"能拿到真实数据的交易日"而非请求日: 凌晨/盘前/周末请求今日时,
+    # 探测实时日线回落到真实可用的上一交易日, 避免当日 K 线未发布导致误报。
+    td = resolve_data_trade_date(trade_date)
     route = route_fn or route_to_vendor
     probes = [
         {
@@ -231,7 +234,7 @@ async def _run_data_source_health_async(
     # 探针被饿死"问题. to_thread 底层仍是线程 (Python 无强制 kill), 但 wait_for
     # 取消的是 await, 超时后不再等待; baostock socket 并发由 collector 的
     # _BAOSTOCK_QUERY_LOCK 串行化兜底.
-    PROBE_TIMEOUT_S = 8.0
+    PROBE_TIMEOUT_S = 15.0
     results: dict[str, Any] = {}
     completed: dict[str, dict[str, Any] | None] = {}
 

@@ -490,7 +490,6 @@ def get_daily_akshare(
     end = _fmt_yyyymmdd(end_date, date.today())
     digits = _digits(code)
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard(
             "akshare",
             lambda: ak.stock_zh_a_hist(
@@ -868,7 +867,6 @@ def get_news_akshare(
     trade_date = kwargs.get("trade_date")
     digits = _digits(code)
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard("akshare", lambda: ak.stock_news_em(symbol=digits))
     except Exception as exc:
         raise NoMarketDataError(
@@ -949,7 +947,6 @@ def get_news_eastmoney(
             "akshare not installed (pip install akshare)", vendor="eastmoney"
         )
 
-    _vendor_jitter()
     try:
         df = call_with_vendor_guard(
             "eastmoney", lambda: ak.stock_news_em(symbol=digits)
@@ -1027,7 +1024,6 @@ def get_news_eastmoney_global(
             "akshare not installed (pip install akshare)", vendor="eastmoney_global"
         )
 
-    _vendor_jitter()
     try:
         df = call_with_vendor_guard(
             "eastmoney_global", lambda: ak.stock_info_global_em()
@@ -1272,7 +1268,6 @@ def get_sector_akshare(top_n: int = 10, **kwargs: Any) -> list[dict[str, Any]]:
         if fn is None:
             continue
         try:
-            _vendor_jitter()
             df = call_with_vendor_guard("akshare", fn)
             records.extend(_normalize_akshare_sector_frame(df, sector_type, top_n))
         except Exception as exc:
@@ -1305,7 +1300,6 @@ def get_sector_constituents_akshare(
         if fn is None:
             continue
         try:
-            _vendor_jitter()
             df = call_with_vendor_guard("akshare", lambda fn=fn: fn(symbol=sector_name))
         except Exception as exc:
             last_error = exc
@@ -1432,7 +1426,6 @@ def get_limit_up_tiers_akshare(
     ak = _get_akshare()
     td = _fmt_yyyymmdd(trade_date, date.today())
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard("akshare", lambda: ak.stock_zt_pool_em(date=td))
     except TypeError:
         try:
@@ -2262,7 +2255,6 @@ def get_etf_spot_akshare(
     del kwargs
     ak = _get_akshare()
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard("akshare", ak.fund_etf_spot_em)
     except Exception as exc:
         raise NoMarketDataError(
@@ -2302,7 +2294,6 @@ def get_etf_daily_akshare(
     end = _fmt_yyyymmdd(end_date, date.today())
     digits = _digits(code)
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard(
             "akshare",
             lambda: ak.fund_etf_hist_em(
@@ -2350,7 +2341,6 @@ def get_etf_daily_eastmoney(
     start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
     end = _fmt_yyyymmdd(end_date, date.today())
     try:
-        _vendor_jitter()
         response = call_with_vendor_guard(
             "eastmoney",
             lambda: requests.get(
@@ -2411,7 +2401,6 @@ def get_etf_daily_sina(
     etf_code = _normalize_ticker_code(code)
     symbol = f"{_market_suffix(code)}{_digits(code)}"
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard(
             "sina", lambda: ak.fund_etf_hist_sina(symbol=symbol)
         )
@@ -2470,7 +2459,6 @@ def get_etf_info_akshare(code: str = "", **kwargs: Any) -> dict[str, Any]:
     ak = _get_akshare()
     digits = _digits(code)
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard(
             "akshare", lambda: ak.fund_etf_fund_info_em(fund=digits)
         )
@@ -2910,7 +2898,6 @@ def get_daily_tushare(
     start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
     end = _fmt_yyyymmdd(end_date, date.today())
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard(
             "tushare",
             lambda: pro.daily(ts_code=ts_code, start_date=start, end_date=end),
@@ -2954,7 +2941,6 @@ def get_etf_universe_tushare(
     del kwargs
     pro = _tushare_pro()
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard(
             "tushare", lambda: pro.fund_basic(market="E", status="L")
         )
@@ -3005,7 +2991,6 @@ def get_etf_daily_tushare(
     start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
     end = _fmt_yyyymmdd(end_date, date.today())
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard(
             "tushare",
             lambda: pro.fund_daily(ts_code=ts_code, start_date=start, end_date=end),
@@ -3052,7 +3037,6 @@ def get_financial_tushare(
     pro = _tushare_pro()
     ts_code = _tushare_ts_code(code)
     try:
-        _vendor_jitter()
         df = call_with_vendor_guard(
             "tushare", lambda: pro.fina_indicator(ts_code=ts_code, limit=8)
         )

@@ -32,7 +32,7 @@ _STATE: dict[str, _VendorState] = {}
 
 _DEFAULT_MIN_INTERVALS = {
     "akshare": 3.0,
-    "eastmoney": 3.0,
+    "eastmoney": 1.0,
     "eastmoney_global": 3.0,
     "efinance": 1.5,
     "sina": 1.5,

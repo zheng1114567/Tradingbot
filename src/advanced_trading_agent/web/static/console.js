@@ -253,6 +253,9 @@
     'qwen-max':                { input: 20.0, output: 60.0 },
     'deepseek-chat':           { input: 1.0,  output: 2.0  },
     'deepseek-reasoner':       { input: 4.0,  output: 16.0 },
+    'MiniMax-Text-01':         { input: 0.5,  output: 1.5  },
+    'MiniMax-M1':              { input: 1.0,  output: 3.0  },
+    'MiniMax-M2':              { input: 2.0,  output: 8.0  },
     'gpt-4o':                  { input: 15.0, output: 60.0 },
     'gpt-4o-mini':             { input: 1.0,  output: 4.0  },
     'moonshot-v1-8k':          { input: 12.0, output: 12.0 },
@@ -300,6 +303,7 @@
   const MODEL_DEFAULTS = {
     qwen: 'qwen-turbo',
     deepseek: 'deepseek-chat',
+    minimax: 'MiniMax-Text-01',
     openai: 'gpt-4o-mini',
     kimi: 'moonshot-v1-8k',
     glm: 'glm-4-flash',
@@ -630,6 +634,10 @@
   loadStatus();
   document.body.dataset.activePage = 'meeting';
   initPanelCollapseToggles();
+  /* v1.3 (issue 0002 S2): 代码块复制按钮 — 事件代理 (避免每次重渲 rebind) */
+  initMdCodeCopy();
+  /* v1.3 (issue 0002 S2): 圆桌 grid 自适应布局 (避免椭圆重叠) */
+  initRoundtableGrid();
   /* QW-5: 首次访问 5 步浮层 (localStorage 标记) */
   initOnboarding();
   /* v6: 数据准备 gate — 启动时检查缓存就绪状态 */
@@ -2249,29 +2257,86 @@
     }
   }
 
+  /* v1.3 (issue 0002 S2): 圆桌 grid 自适应布局
+     旧实现把 6+ 座位硬塞在椭圆上, 必然撞. 改成 grid 自动列数,
+     桌面 4 列 / 平板 3 列 / 手机 2 列, 永远不重叠. */
+  function initRoundtableGrid() {
+    const map = $('roundtableMap');
+    if (!map) return;
+    map.classList.add('rt-grid');
+    const apply = () => {
+      const seats = map.querySelectorAll('.round-seat').length;
+      if (!seats) return;
+      const vw = window.innerWidth;
+      let cols = 4;
+      if (vw <= 420) cols = 2;
+      else if (vw <= 720) cols = 3;
+      else if (vw <= 1024) cols = 3;
+      else cols = 4;
+      // 最后一个席位如果会让 row 只剩 1 个, 适当减少 cols 让布局更对称
+      const rows = Math.ceil(seats / cols);
+      const lastRowCount = seats - (rows - 1) * cols;
+      if (lastRowCount === 1 && rows > 1) cols = Math.max(2, Math.ceil(seats / (rows - 1)));
+      map.style.setProperty('--rt-cols', String(cols));
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    // 新席位加入时也要重算
+    const observer = new MutationObserver(apply);
+    observer.observe(map, { childList: true, subtree: false });
+  }
+
   function layoutRoundSeats() {
+    // v1.3 (issue 0002 S2): 旧椭圆布局已废弃, 改由 CSS grid 处理.
+    // 保留函数名以兼容旧调用点, 实际工作: 重排 + 复位 inline left/top
     const seats = Array.from(document.querySelectorAll('.round-seat'));
-    const count = seats.length;
-    if (!count) return;
-    const vw = window.innerWidth;
-    let radiusX, radiusY;
-    if (vw <= 420) {
-      return; /* static fallback in CSS */
-    } else if (vw <= 620) {
-      radiusX = 24;
-      radiusY = 20;
-    } else if (count <= 4) {
-      radiusX = 31;
-      radiusY = 28;
-    } else {
-      radiusX = 37;
-      radiusY = 34;
+    seats.forEach((s) => {
+      s.style.left = '';
+      s.style.top = '';
+    });
+    const map = $('roundtableMap');
+    if (map) {
+      const vw = window.innerWidth;
+      let cols = 4;
+      if (vw <= 420) cols = 2;
+      else if (vw <= 1024) cols = 3;
+      map.style.setProperty('--rt-cols', String(cols));
     }
-    seats.forEach((seat, index) => {
-      const angle = -90 + (360 / count) * index;
-      const rad = angle * Math.PI / 180;
-      seat.style.left = (50 + Math.cos(rad) * radiusX) + '%';
-      seat.style.top = (50 + Math.sin(rad) * radiusY) + '%';
+  }
+
+  /* v1.3 (issue 0002 S2): 代码块复制 — 事件代理在 flow / verdict / log 容器上 */
+  function initMdCodeCopy() {
+    const targets = ['rtFlow', 'runLog', 'verdictPanel', 'etfRecommendationPanel'];
+    const handler = (e) => {
+      const btn = e.target.closest && e.target.closest('.md-code-copy');
+      if (!btn) return;
+      const codeEl = btn.parentElement.nextElementSibling;
+      const text = codeEl ? codeEl.innerText : '';
+      if (!text) return;
+      const showTip = (label) => {
+        const old = btn.textContent;
+        btn.textContent = label;
+        btn.classList.add('is-done');
+        setTimeout(() => { btn.textContent = old; btn.classList.remove('is-done'); }, 1200);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(
+          () => showTip('已复制'),
+          () => showTip('复制失败')
+        );
+      } else {
+        // 退化方案
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); showTip('已复制'); }
+        catch { showTip('复制失败'); }
+        finally { document.body.removeChild(ta); }
+      }
+    };
+    targets.forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener('click', handler);
     });
   }
 
@@ -2502,13 +2567,107 @@
     return 'discussion';
   }
 
+  /* renderMd — 轻量 markdown 渲染 (无外部依赖, 覆盖 Agent 实际输出)
+     支持:
+       - # / ## / ### / ####  标题 (h1-h4)
+       - ```lang\n...\n```    代码块 (单行/多行, lang 显示在角标, JSON 自动展开)
+       - - / *  列表         (连续行合并成 <ul>)
+       - 1. 2.  有序列表
+       - > 引用               (合并连续行成 <blockquote>)
+       - **bold** / *italic*  (已支持)
+       - 行内 `code`         (``` `` ``` 包裹)
+       - ETF 代码高亮: 5XXXXX.SH / 1XXXXXX.SZ / 1XXXXXX.SH
+       - 立场词高亮: 整体block / 整体拒绝 / 整体veto / 建议买入 / 谨慎 / 观望 / NEUTRAL
+       - 折溢价数字高亮: +0.24% / -0.46% (绿/红) */
   function renderMd(md) {
     if (!md) return '';
-    return esc(md)
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\n- /g, '<br>- ')
-      .replace(/\n\n/g, '<br><br>')
-      .replace(/\n/g, '<br>');
+    // 第一步: 提取并保护代码块 (```...```), 避免内部被改写
+    const codeBlocks = [];
+    let s = String(md).replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (m, lang, body) => {
+      const idx = codeBlocks.length;
+      const langLabel = (lang || '').toLowerCase();
+      let inner = esc(body.replace(/\n$/, ''));
+      if (langLabel === 'json' || langLabel === 'js') {
+        // 极简 JSON 美化: 在 , 和 { } 前加换行, 折叠花括号
+        inner = inner
+          .replace(/([\{\[,])/g, '$1\n  ')
+          .replace(/\n\s*(\})/g, '\n$1')
+          .replace(/  \n  /g, '\n  ');
+      }
+      codeBlocks.push(
+        `<div class="md-code"><div class="md-code-head"><span class="md-code-lang">${esc(langLabel || 'text')}</span>` +
+        `<button type="button" class="md-code-copy" data-copy="${idx}">复制</button></div>` +
+        `<pre class="md-code-body"><code>${inner}</code></pre></div>`
+      );
+      return `\u0000CODEBLOCK_${idx}\u0000`;
+    });
+
+    // 转义剩余文本 (代码块占位符是控制字符, 不会出现在 esc 危险字符里)
+    s = esc(s);
+
+    // 标题: 必须在行首, 最多 4 级
+    s = s.replace(/^####\s+(.+)$/gm, '<h4 class="md-h4">$1</h4>')
+         .replace(/^###\s+(.+)$/gm, '<h3 class="md-h3">$1</h3>')
+         .replace(/^##\s+(.+)$/gm, '<h2 class="md-h2">$1</h2>')
+         .replace(/^#\s+(.+)$/gm, '<h1 class="md-h1">$1</h1>');
+
+    // 引用: 合并连续 > 行
+    s = s.replace(/(^|\n)(?:&gt;\s?.+\n?)+/g, (block) => {
+      const inner = block.replace(/&gt;\s?/g, '').replace(/\n/g, '<br>').trim();
+      return `\n<blockquote class="md-quote">${inner}</blockquote>\n`;
+    });
+
+    // 有序列表: 1. xxx 连续行合并
+    s = s.replace(/(^|\n)((?:\d+\.\s+.+\n?)+)/g, (m, pre, block) => {
+      const items = block.trim().split(/\n(?=\d+\.\s+)/)
+        .map(line => `<li>${line.replace(/^\d+\.\s+/, '')}</li>`).join('');
+      return `${pre}<ol class="md-ol">${items}</ol>`;
+    });
+    // 无序列表: - xxx / * xxx 连续行合并
+    s = s.replace(/(^|\n)((?:[-*]\s+.+\n?)+)/g, (m, pre, block) => {
+      const items = block.trim().split(/\n(?=[-*]\s+)/)
+        .map(line => `<li>${line.replace(/^[-*]\s+/, '')}</li>`).join('');
+      return `${pre}<ul class="md-ul">${items}</ul>`;
+    });
+
+    // 段落分隔 (空行 → </p><p>), 但要避开已被标签包裹的行
+    s = s.split(/\n{2,}/).map(part => {
+      if (/^\s*<(h\d|ul|ol|blockquote|pre|div)/i.test(part)) return part;
+      if (!part.trim()) return '';
+      return `<p class="md-p">${part.replace(/\n/g, '<br>')}</p>`;
+    }).join('');
+
+    // 行内格式: **bold** / *italic* / `code` (注意顺序: 先 code, 再 bold, 再 italic)
+    s = s.replace(/`([^`\n]+)`/g, '<code class="md-inline">$1</code>')
+         .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+         .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+
+    // 立场词高亮 (badge) — Agent 实际常用词
+    s = s
+      .replace(/(整体\s*block|整体\s*拒绝|整体\s*veto)/gi,
+        '<span class="md-badge md-badge-block">$1</span>')
+      .replace(/(建议\s*(买入|加仓)|(强烈\s*)?推荐\s*买入)/gi,
+        '<span class="md-badge md-badge-buy">$1</span>')
+      .replace(/(谨慎\s*参与|caution\s*级|观望|谨慎)/gi,
+        '<span class="md-badge md-badge-caution">$1</span>')
+      .replace(/\b(NEUTRAL|neutral|中性)\b/g,
+        '<span class="md-badge md-badge-neutral">$1</span>')
+      .replace(/(需人工审批|需复核|人工审|需补充数据)/g,
+        '<span class="md-badge md-badge-review">$1</span>');
+
+    // ETF 代码高亮 (5XXXXX.SH / 1XXXXXX.SZ / 1XXXXXX.SH)
+    s = s.replace(/\b(\d{6}\.(?:SH|SZ))\b/g, '<span class="md-etf">$1</span>');
+
+    // 折溢价数字高亮: 形如 +0.24% / -0.46% / +1.23
+    s = s.replace(/([+\-]\d+\.\d+\s*%?)/g, (m) => {
+      const isPos = m.trim().startsWith('+');
+      return `<span class="md-num ${isPos ? 'md-num-up' : 'md-num-down'}">${m}</span>`;
+    });
+
+    // 还原代码块占位符
+    s = s.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (m, idx) => codeBlocks[Number(idx)] || '');
+
+    return s;
   }
 
   function esc(t) {

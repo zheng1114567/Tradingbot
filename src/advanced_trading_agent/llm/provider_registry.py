@@ -3,6 +3,7 @@
 The rest of the project should not need to know provider-specific key names or
 OpenAI-compatible endpoint URLs.  Keep those details behind this small seam.
 """
+
 from __future__ import annotations
 
 import os
@@ -59,6 +60,14 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
         base_url="https://open.bigmodel.cn/api/paas/v4",
         base_url_envs=("GLM_BASE_URL", "ZHIPU_BASE_URL"),
         default_model="glm-4-flash",
+    ),
+    "minimax": ProviderSpec(
+        provider="minimax",
+        api_key_envs=("MINIMAX_API_KEY",),
+        base_url="https://api.minimax.chat/v1",
+        base_url_envs=("MINIMAX_BASE_URL",),
+        default_model="MiniMax-Text-01",
+        pricing_hint="MiniMax: MiniMax-Text-01 标准文本模型; M1 为推理模型.",
     ),
     "anthropic": ProviderSpec(
         provider="anthropic",

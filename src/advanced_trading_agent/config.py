@@ -48,7 +48,9 @@ _ENV_OVERRIDES = {
 
 _BOOL_TRUE = ("true", "1", "yes", "on")
 _BOOL_FALSE = ("false", "0", "no", "off")
-_VALID_PROVIDERS = frozenset({"qwen", "deepseek", "openai", "kimi", "glm", "anthropic"})
+_VALID_PROVIDERS = frozenset(
+    {"qwen", "deepseek", "openai", "kimi", "glm", "minimax", "anthropic"}
+)
 
 # Config keys whose values are file-system paths — auto-expand ~ on env-var overrides
 _PATH_KEYS = frozenset(

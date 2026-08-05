@@ -350,7 +350,12 @@ def test_coerce_etf_recommendations_marks_fallback_when_no_valid_recs():
     )
 
     pool = [
-        {"code": "512480.SH", "name": "国联安半导体ETF", "sector": "半导体", "score": 8.5},
+        {
+            "code": "512480.SH",
+            "name": "国联安半导体ETF",
+            "sector": "半导体",
+            "score": 8.5,
+        },
         {"code": "159915.SZ", "name": "易方达创业板ETF", "sector": "AI", "score": 8.2},
     ]
     recs, is_fallback = _coerce_etf_recommendations(
@@ -394,8 +399,18 @@ def test_fallback_path_writes_deterministic_fallback_status():
             top_sectors=[{"sector": "半导体", "score": 8.5}],
             gainers=[],
             etf_pool=[
-                {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5},
-                {"code": "159915.SZ", "name": "创业板ETF", "sector": "AI", "score": 8.2},
+                {
+                    "code": "512480.SH",
+                    "name": "半导体ETF",
+                    "sector": "半导体",
+                    "score": 8.5,
+                },
+                {
+                    "code": "159915.SZ",
+                    "name": "创业板ETF",
+                    "sector": "AI",
+                    "score": 8.2,
+                },
             ],
         )
 
@@ -407,8 +422,18 @@ def test_fallback_path_writes_deterministic_fallback_status():
             top_sectors=[{"sector": "半导体", "score": 8.5}],
             gainers=[],
             etf_pool=[
-                {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5},
-                {"code": "159915.SZ", "name": "创业板ETF", "sector": "AI", "score": 8.2},
+                {
+                    "code": "512480.SH",
+                    "name": "半导体ETF",
+                    "sector": "半导体",
+                    "score": 8.5,
+                },
+                {
+                    "code": "159915.SZ",
+                    "name": "创业板ETF",
+                    "sector": "AI",
+                    "score": 8.2,
+                },
             ],
         )
 
@@ -452,7 +477,12 @@ def test_normal_path_has_is_fallback_false():
             top_sectors=[],
             gainers=[],
             etf_pool=[
-                {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5}
+                {
+                    "code": "512480.SH",
+                    "name": "半导体ETF",
+                    "sector": "半导体",
+                    "score": 8.5,
+                }
             ],
         )
 
@@ -464,7 +494,12 @@ def test_normal_path_has_is_fallback_false():
             top_sectors=[],
             gainers=[],
             etf_pool=[
-                {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体", "score": 8.5}
+                {
+                    "code": "512480.SH",
+                    "name": "半导体ETF",
+                    "sector": "半导体",
+                    "score": 8.5,
+                }
             ],
         )
 

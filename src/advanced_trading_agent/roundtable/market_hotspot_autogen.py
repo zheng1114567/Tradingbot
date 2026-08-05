@@ -315,7 +315,9 @@ def _build_etf_pool_context(
         sector = str(item.get("sector") or "")
         score = item.get("score")
         sector_part = f" [{sector}]" if sector else ""
-        score_part = f" 评分 {score:.1f}" if isinstance(score, (int, float)) else " 评分 -"
+        score_part = (
+            f" 评分 {score:.1f}" if isinstance(score, (int, float)) else " 评分 -"
+        )
 
         # ── 真实数据注入 (从 etf_spot_<date>.json) ──
         spot = spot_map.get(code, {})

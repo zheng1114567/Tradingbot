@@ -26,6 +26,15 @@ from advanced_trading_agent.web.console import (
 )
 from advanced_trading_agent.web.security import client_ip_from_headers
 
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    """每个测试前后重置 per-IP 限流器, 避免全量运行时 rt/data 桶被前序测试占满
+    造成 429 flake."""
+    console._RATE_LIMITER.reset()
+    yield
+    console._RATE_LIMITER.reset()
+
 # 2026-08-05: safe_error_message 在 25cf71e 被从 web/security.py 移除
 # (并发 reset 后的清理), 但 test_safe_error_message_redacts_common_secret_values
 # 还在引用. 模块级 try-import 让 test 集合能 collect, 失败测试单独 skip.

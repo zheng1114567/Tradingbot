@@ -177,6 +177,21 @@ def create_market_agent(llm: LLMClient, tools: MarketTools | None = None):
         if sentiment_level in ("冰点", "高潮"):
             warnings.append(f"市场温度极端: {sentiment_level}")
 
+        # ADR-0011 §规则 18: 核心市场结构数据缺失 → data_status 驱动 NEUTRAL
+        has_limit_up = bool(limit_up)
+        has_sector_rotation = bool(sector_rotation)
+        if not has_limit_up and not has_sector_rotation:
+            data_status = "insufficient"
+            degraded_dim = ["limit_up_pool", "sector_rotation"]
+        elif not has_limit_up or not has_sector_rotation:
+            data_status = "partial"
+            degraded_dim = (
+                ["limit_up_pool"] if not has_limit_up else ["sector_rotation"]
+            )
+        else:
+            data_status = "ok"
+            degraded_dim = []
+
         return build_agent_update(
             state,
             sender="Market Agent",
@@ -194,6 +209,8 @@ def create_market_agent(llm: LLMClient, tools: MarketTools | None = None):
                 warnings=warnings,
                 confidence=getattr(report, "position_cap", None),
             ),
+            data_status=data_status,
+            data_dimensions_degraded=degraded_dim,
         )
 
     return market_node

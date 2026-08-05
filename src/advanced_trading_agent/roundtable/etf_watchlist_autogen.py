@@ -702,16 +702,23 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
 
     @staticmethod
     def _infer_stance(content: str) -> str:
+        """Infer a canonical stance from free-text content.
+
+        Returns one of the ``RoundtableAgentOutput.stance`` literals
+        (``support`` / ``caution`` / ``block``); the Chinese keywords are
+        the LLM's natural output and must be translated before the value
+        hits the Pydantic model.
+        """
         lowered = content.lower()
         pos_words = ["保留", "推荐", "看好", "positive", "保留/推荐", "建议保留"]
         neg_words = ["排除", "不推荐", "不看好", "negative", "排除/不推荐", "建议排除"]
         pos_score = sum(1 for w in pos_words if w in lowered)
         neg_score = sum(1 for w in neg_words if w in lowered)
         if pos_score > neg_score:
-            return "保留"
+            return "support"
         if neg_score > pos_score:
-            return "排除"
-        return "中性"
+            return "block"
+        return "caution"
 
     @staticmethod
     def _extract_objections(content: str) -> list[str]:
@@ -786,9 +793,10 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
                 continue
             records.append(
                 RoundtableDialogueTurn(
-                    turn=idx,
-                    agent=_AGENT_SPEAKERS.get(source, source),
-                    content=content[:500],
+                    round=idx,
+                    sector="",
+                    speaker=_AGENT_SPEAKERS.get(source, source),
+                    message=content[:500],
                 )
             )
         return records

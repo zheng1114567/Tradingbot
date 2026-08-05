@@ -212,6 +212,25 @@ class TestMarketAgent:
         obj = result["market_report_obj"]
         assert obj.position_cap == 0.3
 
+    def test_market_insufficient_data_sets_data_status(self, mock_llm, base_state):
+        """ADR-0011 §规则 18: 涨停池 + 板块轮动全缺 → market_data_status=insufficient.
+
+        回归: pre_roundtable_evidence 已扩到 6 source, 但上游 agent 从不写
+        ``market_data_status`` 会永远读到 "ok", NEUTRAL 触发面在生产空转.
+        """
+
+        class EmptyTools:
+            def get_limit_up_tiers(self, trade_date):
+                return {}
+
+            def get_sector_rotation(self, top_n=5):
+                return []
+
+        node = create_market_agent(mock_llm, tools=EmptyTools())
+        result = node(base_state)
+        assert result["market_report_data_status"] == "insufficient"
+        assert "limit_up_pool" in result["market_report_data_dimensions_degraded"]
+
     def test_too_high_capped_by_rules(self, mock_llm, base_state):
         llm = MockLLM(
             return_value=MarketReport(

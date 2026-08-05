@@ -2631,7 +2631,7 @@
     wrap.hidden = false;
     pills.innerHTML = dataGateFailedTickers
       .slice(0, 12)  // 最多显示 12 个
-      .map(t => `<span class="data-gate-failed-pill">${escapeHtml(String(t))}</span>`)
+      .map(t => `<span class="data-gate-failed-pill">${esc(String(t))}</span>`)
       .join('');
     const more = dataGateFailedTickers.length - 12;
     if (more > 0) pills.insertAdjacentHTML('beforeend', `<span class="data-gate-failed-pill">+${more}</span>`);

@@ -701,20 +701,52 @@ def get_cached_daily(
         return []
 
 
+def _parse_cache_date(value: str) -> date | None:
+    """Parse an ISO (``YYYY-MM-DD``) or compact (``YYYYMMDD``) cache date."""
+    raw = str(value or "").strip()
+    if len(raw) == 8 and raw.isdigit():
+        raw = f"{raw[:4]}-{raw[4:6]}-{raw[6:]}"
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
 def _nearest_cache_file(pattern: str, trade_date: str | None = None) -> Path | None:
-    """Find cached file matching *pattern* for *trade_date*, falling back to the most recent available."""
+    """Find cached file matching *pattern* for *trade_date*, falling back to the
+    most recent dated file that is *not newer than* *trade_date*.
+
+    Point-in-time guarantee: a missing file for a historical date must never
+    fall back to a *future* file (that would leak tomorrow's limit-up pool /
+    dragon-tiger / risk list into a backtest). Non-date files that happen to
+    match the glob (e.g. ``risk_blacklist.json`` matching ``risk_*.json``) are
+    also excluded.
+    """
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
     exact = cache.cache_dir / pattern.replace("*", td)
     if exact.exists():
         return exact
-    # Fall back to most recent matching file
-    matches = sorted(cache.cache_dir.glob(pattern.replace("*", "*")), reverse=True)
+
+    td_date = _parse_cache_date(td)
+    prefix, suffix = pattern.split("*", 1)
+    matches: list[tuple[str, Path]] = []
+    for path in cache.cache_dir.glob(pattern):
+        name = path.name
+        if not name.startswith(prefix) or not name.endswith(suffix):
+            continue
+        embedded = name[len(prefix) : len(name) - len(suffix)]
+        file_date = _parse_cache_date(embedded)
+        if file_date is None:
+            continue  # not a dated cache file (e.g. risk_blacklist.json)
+        if td_date is not None and file_date > td_date:
+            continue  # future file would leak data forward in time
+        matches.append((name, path))
     if matches:
-        logger.debug(
-            "Cache miss for %s, falling back to %s", exact.name, matches[0].name
-        )
-        return matches[0]
+        matches.sort(key=lambda item: item[0], reverse=True)
+        best = matches[0][1]
+        logger.debug("Cache miss for %s, falling back to %s", exact.name, best.name)
+        return best
     return None
 
 

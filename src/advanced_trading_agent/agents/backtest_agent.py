@@ -65,8 +65,12 @@ def _backtest_from_price_data(
     valid_excess = [v for v in result.excess_returns.values() if v is not None]
     return {
         "sample_size": len(valid_returns),
-        "win_rate": sum(1 for v in valid_returns if v > 0) / len(valid_returns) if valid_returns else 0,
-        "avg_excess_return": sum(valid_excess) / len(valid_excess) if valid_excess else 0,
+        "win_rate": sum(1 for v in valid_returns if v > 0) / len(valid_returns)
+        if valid_returns
+        else 0,
+        "avg_excess_return": sum(valid_excess) / len(valid_excess)
+        if valid_excess
+        else 0,
         "best_holding_period": result.holding_days or None,
         "tradable": result.tradable,
         "returns": result.returns,
@@ -108,7 +112,7 @@ def create_backtest_agent(llm: LLMClient, tools: BacktestTools | None = None):
                 "tool": "backtest_from_tier2_price_data",
                 "args": {"ticker": ticker, "trade_date": trade_date},
                 "records": 1 if local_bt_result else 0,
-            }
+            },
         ]
 
         # 从 Tier 2 回测样本获取统计
@@ -262,6 +266,11 @@ def create_backtest_agent(llm: LLMClient, tools: BacktestTools | None = None):
                 passed_rules=["sample_size_confidence_cap_enforced"],
                 warnings=warnings,
                 confidence=report.confidence.value,
+            ),
+            # ADR-0011 §规则 18: 回测样本全缺 → data_status 驱动 NEUTRAL
+            data_status=("insufficient" if not backtest_samples else "ok"),
+            data_dimensions_degraded=(
+                ["backtest_samples"] if not backtest_samples else []
             ),
         )
 

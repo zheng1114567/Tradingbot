@@ -177,6 +177,17 @@ def create_event_agent(llm: LLMClient, tools: EventTools | None = None):
         if report.pricing_status == "过度定价":
             warnings.append("事件可能已过度定价")
 
+        # ADR-0011 §规则 18: 新闻/结构化事件全部缺失 → data_status 驱动 NEUTRAL
+        if not news_items and not events_raw:
+            data_status = "insufficient"
+            degraded_dim = ["news", "structured_events"]
+        elif not news_items or not events_raw:
+            data_status = "partial"
+            degraded_dim = ["news"] if not news_items else ["structured_events"]
+        else:
+            data_status = "ok"
+            degraded_dim = []
+
         return build_agent_update(
             state,
             sender="Event Agent",
@@ -194,6 +205,8 @@ def create_event_agent(llm: LLMClient, tools: EventTools | None = None):
                 warnings=warnings,
                 confidence=report.confidence,
             ),
+            data_status=data_status,
+            data_dimensions_degraded=degraded_dim,
         )
 
     return event_node

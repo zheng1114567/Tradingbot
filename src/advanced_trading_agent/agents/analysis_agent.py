@@ -178,6 +178,9 @@ def create_analysis_agent(llm: LLMClient, tools: AnalysisTools | None = None):
                 warnings=warnings,
                 confidence=report.sector_score,
             ),
+            # ADR-0011 §规则 18: 因子样本全缺 → data_status 驱动 NEUTRAL
+            data_status=("insufficient" if not factors else "ok"),
+            data_dimensions_degraded=(["factors"] if not factors else []),
         )
 
     return analysis_node

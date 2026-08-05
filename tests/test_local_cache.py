@@ -303,3 +303,42 @@ def test_ensure_daily_data_rebuilds_cache_on_scale_change(tmp_path, monkeypatch)
     assert calls[1][0] == "2026-07-09"  # 重建从最早缓存日期
     close_09 = [r["close"] for r in rows if str(r["date"])[:10] == "2026-07-09"]
     assert close_09 == [10.8]  # 新 scale 覆盖旧缓存值
+
+
+def test_nearest_cache_file_never_falls_forward_to_future_date(tmp_path, monkeypatch):
+    """回归: 历史日期缺精确缓存时, 回退绝不能选未来日期的文件(look-ahead)."""
+    import advanced_trading_agent.data_agent.local_cache as lc
+
+    cache_dir = tmp_path / "local_cache"
+    cache_dir.mkdir()
+    (cache_dir / "dragon_tiger_2026-07-01.json").write_text(
+        '[{"date": "2026-07-01"}]', "utf-8"
+    )
+    (cache_dir / "dragon_tiger_2026-08-05.json").write_text(
+        '[{"date": "2026-08-05"}]', "utf-8"
+    )
+    monkeypatch.setattr(lc, "_CACHE_DIR", cache_dir)
+
+    # 请求历史日期 07-15(无精确文件) -> 必须回退到 07-01, 不能吞 08-05 的未来数据
+    path = lc._nearest_cache_file("dragon_tiger_*.json", "2026-07-15")
+    assert path is not None
+    assert path.name == "dragon_tiger_2026-07-01.json"
+
+    # 精确文件存在 -> 用精确文件
+    exact = lc._nearest_cache_file("dragon_tiger_*.json", "2026-08-05")
+    assert exact.name == "dragon_tiger_2026-08-05.json"
+
+
+def test_nearest_cache_file_skips_non_date_files(tmp_path, monkeypatch):
+    """回归: risk_*.json glob 不能命中 risk_blacklist.json 这类非日期文件."""
+    import advanced_trading_agent.data_agent.local_cache as lc
+
+    cache_dir = tmp_path / "local_cache"
+    cache_dir.mkdir()
+    (cache_dir / "risk_blacklist.json").write_text("[]", "utf-8")
+    (cache_dir / "risk_2026-07-01.json").write_text("{}", "utf-8")
+    monkeypatch.setattr(lc, "_CACHE_DIR", cache_dir)
+
+    path = lc._nearest_cache_file("risk_*.json", "2026-07-31")
+    assert path is not None
+    assert path.name == "risk_2026-07-01.json"

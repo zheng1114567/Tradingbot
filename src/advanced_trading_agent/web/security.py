@@ -50,6 +50,8 @@ _DATA_PATHS = frozenset(
         "/api/v1/data/cache/refresh",
         "/api/cache/refresh",
         "/api/v1/simulator/counterfactual",
+        "/api/v1/scan/stream",
+        "/api/v1/data/health",
     }
 )
 # 会话资源路径: 写 (DELETE/POST) 限流, 读 (GET) 放行

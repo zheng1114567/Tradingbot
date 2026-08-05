@@ -1668,6 +1668,58 @@ def test_counterfactual_uses_data_rate_limit(monkeypatch):
         console._RATE_LIMITER.reset()
 
 
+def test_scan_stream_uses_data_rate_limit(monkeypatch):
+    """Regression: scan stream triggers live scans/vendor calls and must be limited."""
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.trading_calendar.session_state",
+        lambda trade_date: {
+            "date": "2026-07-15",
+            "is_session": False,
+            "reason": "weekend",
+            "previous_session": "2026-07-11",
+            "next_session": "2026-07-16",
+        },
+    )
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        responses = [client.get("/api/v1/scan/stream") for _ in range(7)]
+        assert all(r.status_code != 429 for r in responses[:6])
+        assert responses[6].status_code == 429
+        assert "data" in responses[6].text
+    finally:
+        console._RATE_LIMITER.reset()
+
+
+def test_data_health_uses_data_rate_limit(monkeypatch):
+    """Regression: data health probes upstream vendors and must be limited."""
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.data_health._run_data_source_health_async",
+        lambda trade_date=None: {"overall_status": "ok", "coverage": {}},
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.trading_calendar.session_state",
+        lambda trade_date: {
+            "date": "2026-07-15",
+            "is_session": True,
+            "reason": "",
+            "previous_session": "2026-07-14",
+            "next_session": "2026-07-16",
+        },
+    )
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        responses = [client.get("/api/v1/data/health") for _ in range(7)]
+        assert all(r.status_code != 429 for r in responses[:6])
+        assert responses[6].status_code == 429
+        assert "data" in responses[6].text
+    finally:
+        console._RATE_LIMITER.reset()
+
+
 def test_write_endpoints_use_write_rate_limit():
     """Regression: destructive write endpoints must have app-level throttling."""
 

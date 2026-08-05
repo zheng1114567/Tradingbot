@@ -1959,7 +1959,7 @@ def run_roundtable(
                 data_items = list(snapshot.get("items", []) or [])
             except Exception as exc:
                 logger.warning("market hotspot scan failed: %s", exc)
-                safe_message = exc
+                safe_message = safe_error_message(exc)
                 snapshot = {
                     "coverage_score": 0,
                     "route_attempt_count": 0,
@@ -2404,7 +2404,7 @@ def _run_market_hotspot_roundtable(
             _result_holder[0] = _payload
 
     if _exc_holder[0] is not None:
-        safe_message = _exc_holder[0]
+        safe_message = safe_error_message(_exc_holder[0])
         logger.error("market-hotspot AutoGen roundtable crashed: %s", safe_message)
         yield {
             "type": "error",
@@ -2460,7 +2460,7 @@ def _run_market_hotspot_roundtable(
         )
         yield {
             "type": "error",
-            "message": f"market_hotspot_roundtable: {getattr(result, 'error', 'failed')}",
+            "message": f"market_hotspot_roundtable: {safe_error_message(getattr(result, 'error', 'failed'))}",
         }
         fallback = etf_pool[:3]
         etf_payload = [
@@ -3001,7 +3001,7 @@ def preview_roundtable(
 
             readiness = cache_readiness.build_local_cache_readiness(td)
         except Exception as exc:
-            safe_message = exc
+            safe_message = safe_error_message(exc)
             readiness = {
                 "status": "unknown",
                 "score": 0,
@@ -3338,7 +3338,7 @@ async def api_roundtable_audit(payload: dict[str, Any]):
             yield f"data: {json.dumps({'type': 'audit_complete', 'status': 'ok', 'msg': '数据源审计完成'}, ensure_ascii=False)}\n\n"
         except Exception as exc:
             logger.error("data audit failed: %s", exc)
-            yield f"data: {json.dumps({'type': 'error', 'message': exc}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': safe_error_message(exc)}, ensure_ascii=False)}\n\n"
         finally:
             _LIVE_RUN_LOCK.release()
 
@@ -3965,7 +3965,7 @@ async def api_data_health(trade_date: str | None = Query(None)):
         payload["probe_timed_out"] = True
         payload["probe_timeout_s"] = HEALTH_PROBE_TIMEOUT_S
     if probe_error:
-        payload["probe_error"] = probe_error
+        payload["probe_error"] = safe_error_message(probe_error)
     return JSONResponse(
         content=jsonable_encoder(
             payload, custom_encoder={datetime: lambda v: v.isoformat()}
@@ -4264,7 +4264,7 @@ async def api_simulator_counterfactual(request: Request):
             holdings, start_date, end_date, unit_shares=unit_shares
         )
     except Exception as exc:
-        safe_message = exc
+        safe_message = safe_error_message(exc)
         logger.error("counterfactual failed: %s", safe_message)
         return JSONResponse(
             status_code=500,
@@ -4360,7 +4360,7 @@ def _safe_check(probe: str, fn):
         # Include a redacted, truncated error so the operator can tell
         # *why* the probe died from the 503 body without having to
         # scrape pod logs.
-        msg = exc
+        msg = safe_error_message(exc)
         return {
             "ok": False,
             "detail": f"{probe} check raised {exc.__class__.__name__}: {msg}",

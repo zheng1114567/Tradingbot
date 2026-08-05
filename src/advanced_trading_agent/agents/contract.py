@@ -84,9 +84,16 @@ def build_agent_update(
     evidence: list[str] | None = None,
     tool_calls: list[dict[str, Any]] | None = None,
     self_check: dict[str, Any] | None = None,
+    data_status: str | None = None,
+    data_dimensions_degraded: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Return an incremental LangGraph state update for an agent node."""
-    return {
+    """Return an incremental LangGraph state update for an agent node.
+
+    When *data_status* is provided it is stored under ``{report_key}_data_status``
+    so pre-roundtable evidence collection (ADR-0011 §规则 18) can trigger a
+    NEUTRAL override when a Round 1 agent reports insufficient data.
+    """
+    update: dict[str, Any] = {
         "sender": sender,
         report_key: report,
         report_obj_key: report_obj,
@@ -94,6 +101,13 @@ def build_agent_update(
         "agent_tool_calls": {sender: tool_calls or []},
         "agent_self_checks": {sender: self_check or {}},
     }
+    if data_status is not None:
+        update[f"{report_key}_data_status"] = data_status
+    if data_dimensions_degraded:
+        update[f"{report_key}_data_dimensions_degraded"] = list(
+            data_dimensions_degraded
+        )
+    return update
 
 
 def build_node_audit_update(

@@ -769,6 +769,12 @@ def create_system_agent(llm: LLMClient):
         memory_recall = state.get("memory_recall")
 
         detector = ContradictionDetector()
+        # NOTE (2026-08-05, audit): Round 2 已在 graph/conditional.py 简化为
+        # 单轮 check, 不再有多轮 H/P/U/R AutoGen 圆桌, 因此这里没有可传的
+        # ``roundtable_stances`` / ``tier2_data`` —— 生产只走 P5 (基于
+        # market_rpt.capital_confirmation + event_rpt.direction 的 report 桥)。
+        # 不要把 P5 的 event_rpt 兼容桥删掉只留 tier2 路径, 否则该调用点将
+        # 检测不到任何矛盾, Round 2 门空转 (needs_round2 恒 False)。
         records = detector.detect(
             market_rpt=market_rpt,
             event_rpt=event_rpt,

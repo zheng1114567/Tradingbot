@@ -661,6 +661,28 @@
   $('dataGateRetryBtn')?.addEventListener('click', () => {
     startDataGateFetch();
   });
+  // Phase 0.7: 5 步进度 (启动/扫描/共享/逐票/完成) 现在可以点击 — 触发整体重跑.
+  // 后端 5 步是连贯链路, 不能只跑单步, 所以所有 step 都指向同一个 startDataGateFetch().
+  // 视觉/可访问性: 加 role/tabindex 让屏幕阅读器和键盘 Tab 都能触发.
+  document.querySelectorAll('.data-gate-step').forEach((el) => {
+    if (!el.hasAttribute('role')) el.setAttribute('role', 'button');
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+    if (!el.getAttribute('aria-label')) {
+      const step = el.dataset.step || '';
+      const label = el.querySelector('strong')?.textContent || step;
+      el.setAttribute('aria-label', `重跑数据采集 — ${label}`);
+    }
+    el.addEventListener('click', () => {
+      startDataGateFetch();
+    });
+    el.addEventListener('keydown', (e) => {
+      // Enter / Space — button 语义
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        startDataGateFetch();
+      }
+    });
+  });
   $('gateBlockerAction')?.addEventListener('click', () => {
     scrollToDataGate();
     const gate = $('dataGate');

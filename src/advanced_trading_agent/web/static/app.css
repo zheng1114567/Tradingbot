@@ -958,6 +958,30 @@ a { color: inherit; text-decoration: none; }
   color: var(--ink-3);
   position: relative; z-index: 1;
   transition: all 0.2s;
+  /* Phase 0.7: 5 步进度可点击 — 点击任一阶段触发完整数据采集重跑
+     (audit 端点整体重跑, 因为后端 5 步连贯, 不能只跑单步).
+     视觉保留 timeline 风格, 但 cursor + hover 让用户明确知道能点. */
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+}
+.data-gate-step:hover {
+  transform: translateY(-1px);
+}
+.data-gate-step:hover > span,
+.data-gate-step:hover > .data-gate-step-bullet {
+  box-shadow: 0 0 0 4px var(--blue-soft);
+  filter: brightness(1.05);
+}
+.data-gate-step:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.data-gate-step:active {
+  transform: translateY(0);
 }
 .data-gate-step-bullet,
 .data-gate-step > span {

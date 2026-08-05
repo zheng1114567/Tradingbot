@@ -5,7 +5,63 @@
 
 ## [Unreleased]
 
+### Added
+- **refactor(web): 圆桌主页三栏布局 (v6.2)**（用户反馈 P0: UI 丑/数据准备展示不全/数据健康看不懂/圆桌被噪声淹没）
+  - **左栏（数据）**: 数据准备 + 数据健康检查（粘性 320px）
+    - 数据准备压缩: hero 区从三行 36px 缩到单行 28px icon + 12.5px 状态文字，4 stat 1×4 grid，5 步进度 + 4 vendor 名 2×2 grid，actions 紧凑
+    - 数据健康可视化: vendor 名 `a_share_daily` / `sector_ranking` / `limit_up_pool` / `ticker_news` / `sector_news` / `etf_spot` 映射中文 `A股日线` / `板块涨跌` / `涨停池` / `个股新闻` / `板块新闻` / `ETF 实时`，加类别 chip + 延迟色阶 (<800ms 绿 / 800-2500ms 琥珀 / >2500ms 红) + 状态色条
+  - **中栏（圆桌）**: 路线判定 + 5 步进度 + 日期选择 (1 行) → 圆桌席位发言 (加大) → 对话记录 (完整 markdown 渲染)
+    - 路线判定区集成交易日选择器（替换旧的 intent-panel）
+    - 圆桌席位发言区加大，grid 自适应 (桌面 4 列 / 平板 3 列 / 手机 2 列)
+  - **右栏（会话）**: 当前会话 + 新建对话按钮 + 历史对话列表 (右栏 historyList 镜像同步 + 点击跳记忆抽屉) + 当前上下文记忆摘要（粘性 300px）
+  - **删除冗余**: ETF 评估 tab 整体下线（单功能收敛，后端端点保留）；`live-status-panel` / `intent-panel` / `run-progress` 三个旧占位卡删除
+  - **顶栏精简**: 审计/日志/新对话三个 icon-btn 删除（入口已迁到三栏），保留 消息/设置/暗色
+  - **删除 hint-only 抽屉**: `audit` / `logs` 两个 drawer（仅显示 hint）下线
+  - **元数据卡不再展示**: `renderMetadata()` 永远返回空字符串（保留函数以便将来启用；元数据是机器可读审计字段，对话流/裁定卡已有结论）
+  - **响应式**: ≥1280px 三栏 / 960-1280px 左栏折到顶部 / <960px 单栏堆叠
+  - **新增 CSS 变量语义色** (沿用项目已有 `--green` / `--amber` / `--red` / `--blue` 体系)
+  - **守约**: 不动 `hard_risk.py`，不引入新依赖
+
+- **feat(roundtable): agent 发言协议收紧 + UI 噪音治理 (v6.3)**（用户反馈: 圆桌"没意义的内容太多"）
+  - **prompt 约束**（`base_autogen_roundtable.py` + `market_hotspot_autogen.py`）:
+    - 全文 text ≤ 200 中文字符（之前 120 字，对分析类偏紧，放宽到 200 给 summary 留空间）
+    - summary 字段 ≤ 50 中文字符（给圆桌席位卡片用，必填）
+    - 输出固定三段式：结论 → 1-2 条关键理由 → 风险/条件
+    - stance 必须从 `support` / `caution` / `block` / `neutral` 中选；数据不足用 `neutral`
+    - 协调规则: 不复述他人已说过的证据；不寒暄；第一句就是结论
+    - Moderator (Auditor) 必填 `summary` (≤60 字) + `verdict` (必含「不构成交易建议」) + 1-3 只 ETF；Risk block + Market/Analysis support 时 summary 必须说"人工复核"
+  - **圆桌席位只显示总结** (`syncRoundSeat` + `summarizeForSeat`):
+    - 圆桌席位卡片只显示 ≤50 字 summary + 立场 chip（推荐=绿 / 观望=琥珀 / 拒绝=红 / 中性=灰）；全文在下方"对话记录"滚动可见
+    - 前端 fallback: 如果后端没传 `ev.summary`，从 `ev.text` 抽首段作为 summary
+  - **system prompt 泄漏过滤** (`isSystemPromptLeak`): 检测 `etf_recommendations` / "Auditor 在最后必须输出" / "不要 Markdown 包装" / `5\d{5}\.SH`+硬性约束 任意命中，跳过 addAgentCard
+  - **其他 agent 的纯 JSON 块剥离** (`stripAgentJson`): 剥掉末尾 ` ```json ... ``` `，圆桌席位 chip 已表达 stance
+  - **1.2.3.4 轮次分段** (`addRoundHeader` + `agentSpeakCount` 计数器): 每 5 个 agent_speak 插一个 "📍 1 / 第 1 轮 · 各席位独立发言" / "📍 2 / 第 2 轮 · 自由讨论" 圆形分段头
+  - **对话记录** 标签从「圆桌发言」改为「对话记录」(定位更准: 这是全文流，圆桌席位卡片才是发言总结)
+  - **API 契约向后兼容**: `ev.summary` 是 optional 字段，前端有 fallback；不改 SSE 事件 schema
+
+- **feat(render): 单行连续有序列表自动展开分段 (v6.4)**（用户反馈: agent 写 "1. xxx 2. xxx 3. xxx" 不分段）
+  - 新增 `expandInlineList()`: 段内出现 ≥ 2 个连续 `N. xxx` 模式自动在第二个起插入 `\n`，让后续 `<ol><li>` parser 正确切
+  - **安全网**: regex `/\d+\.\s+/` 只在段内 (按 `\n` split) 切，匹配后才展开；普通正文里的 "12.5 美元" / "3.14" 不被破坏
+  - CSS 增强: `.md-ol` 用 brand 橙色方块序号 (counter + ::before 22×22px)，`.md-ul` 用 brand 橙色圆点，缩进 30px 让序号更显眼
+
+### Tests
+- **test(roundtable): participant_contract 同步 v6.3 prompt 变更**
+  - `test_discussion_budget_and_phase_contract` 旧断言 `assert "120 字" in contract` → 新断言 `assert "200" in contract and "≤ 200" in contract` + `assert "summary" in contract and "50" in contract`
+  - 12 个 base_autogen_roundtable 测试全过；15 个 market_hotspot_autogen 测试全过；14 个 pre_roundtable_evidence 测试全过
+- **test(render): 单行列表展开单元测试 (新增)**
+  - `tests/manual/test_inline_list.js` — 6 个 case: 单行三连 / 已经是多行 / 单条不展开 / 数字+点非列表 (`12.5 美元`) / 段开头文本+列表混合 / 空字符串
+  - 6/6 通过；`tests/manual/` 子目录不进 pytest collection（避免被默认集误收集）
+
+### Notes
+- 后端 prompt 变化的事实写在 `base_autogen_roundtable.py:262` 和 `market_hotspot_autogen.py:538` 的 docstring 里；version 字段不动（属于行为约束调整，不属于 AgentSkillSpec 接口变更）
+- 圆桌运行 metadata (`圆桌引擎 / AutoGen请求 / 最终决策应用 / 回测参与 / 耗时`) 在 audit 抽屉/JSONL audit log 里仍然保留（机器可读）；UI 不再展示
+- 数据健康检查的中文化映射表在 `console.js` 的 `VENDOR_ZH` 字典里，新增 vendor 名时同步补
+- 单行连续列表的「段内展开」规则触发条件是 ≥ 2 个连续 `N. xxx`；单个 "1. xxx" 不展开（避免误切 "项目 1. 完成" 这类）
+- 后端 prompt 改了 `120 → 200` 字上限 + 新增 `summary` 必填字段，下一轮可在测试环境跑一次真圆桌验证 LLM 是否听话（用 `data_ms / roundtable_ms` 判断总耗时是否在 30s 内）
+
 ### Fixed
+- **fix(market_hotspot): 移除未使用的 `timedelta` import**（a35286b 引入，本次捎带清理）
+  - ruff check F401 0 errors（之前一直存在，本次顺手修）
 - **fix(web): market_hotspot 冷启动 build_cache 期间 SSE 静默 3-6 分钟**（2026-08-05 启动复盘）
   - 现象: 用户启动 web 后第一次问"今天有哪些热点板块", 前端 6 分钟无响应, 看着像卡死; 根因 `ensure_scan_cache` → `build()` 同步 9 步 (board_index 89 stocks + sector_ranking 60 efinance calls + baostock + akshare) 在 SSE 流内阻塞
   - 修复: console.py 加 `_BuildCacheLogCollector` 拦截 build_cache logger, 后台 daemon thread 跑 ensure, 主线程 poll 进度推 SSE 事件

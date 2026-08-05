@@ -64,3 +64,7 @@ tests/_tmp_*.json
 
 # Backup patches directory (rebuilt from git history if needed)
 .git_patches/
+
+# v6.2: 临时 UI 调试截图 (chrome headless 抓的预览图, 跑一次就过期, 不入库)
+preview-*.png
+*.shot.png

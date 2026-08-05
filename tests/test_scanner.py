@@ -355,6 +355,32 @@ class TestMarketScanner:
         assert isinstance(data["capital_flow"], list)
         assert isinstance(data["news"], list)
 
+    def test_collect_ticker_data_records_get_news_cache_hit_in_trace(self, monkeypatch):
+        """回归: 新闻命中缓存时 get_news 不路由, 但 trace 要记录 cache 覆盖,
+        否则健康缓存场景下审计误报"热点链路方法未完全覆盖 / 缺失 get_news"."""
+        from advanced_trading_agent.data_agent.scanner import MarketScanner
+
+        monkeypatch.setattr(
+            "advanced_trading_agent.data_agent.local_cache.get_cached_news",
+            lambda ticker, trade_date=None: [{"title": "缓存新闻", "url": "u1"}],
+        )
+        scanner = MarketScanner(cache_only=True, auto_refresh_cache=False)
+        trace: list[dict] = []
+        data = scanner.collect_ticker_data(
+            "000001.SZ",
+            "2026-07-10",
+            route_trace=trace,
+            prefer_cached_news=True,
+            allow_live_news=False,
+        )
+
+        assert data["news"]
+        news_rows = [r for r in trace if r.get("method") == "get_news"]
+        assert news_rows, "cache-hit get_news 必须出现在 route_trace"
+        assert news_rows[0]["status"] == "success"
+        assert news_rows[0]["stage"] == "ticker"
+        assert news_rows[0]["vendor"] == "local_cache"
+
     def test_collect_ticker_data_enriches_cached_news_full_text(self, monkeypatch):
         class FakeResponse:
             status_code = 200

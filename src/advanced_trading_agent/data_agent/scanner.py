@@ -1130,6 +1130,18 @@ class MarketScanner:
         if include_news:
             if prefer_cached_news:
                 news = get_cached_news(ticker, trade_date=trade_date)
+                if news:
+                    # 新闻命中缓存 → 不路由 get_news, 但审计要能看到该方法已覆盖
+                    # (否则健康缓存场景下 ticker 阶段会误报"缺失 get_news").
+                    trace.append(
+                        {
+                            "method": "get_news",
+                            "vendor": "local_cache",
+                            "status": "success",
+                            "stage": "ticker",
+                            "record_count": len(news),
+                        }
+                    )
             if not news and (
                 self._live_news_fallback if allow_live_news is None else allow_live_news
             ):
@@ -1157,6 +1169,16 @@ class MarketScanner:
                     news = []
             if not news and not prefer_cached_news:
                 news = get_cached_news(ticker, trade_date=trade_date)
+                if news:
+                    trace.append(
+                        {
+                            "method": "get_news",
+                            "vendor": "local_cache",
+                            "status": "success",
+                            "stage": "ticker",
+                            "record_count": len(news),
+                        }
+                    )
             # v3.1: 兜底 — ticker 新闻空时, 从 sector_news 抓最近条目
             if not news:
                 news = self._fallback_to_sector_news(ticker, trade_date, sector_keyword)

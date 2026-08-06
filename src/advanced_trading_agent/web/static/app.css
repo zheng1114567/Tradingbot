@@ -50,8 +50,10 @@
   --radius-lg: 14px;
   --radius-xl: 20px;
 
-  /* v6.5: 三栏列宽 (左右栏可折叠) */
-  --left-w: 280px;
+  /* v6.5.4: 三栏列宽 (左右栏可折叠). 注意: 这是 .v6-shell grid-template-columns
+     的实际生效源 (line 4197 规则用 var(--left-w) 覆盖了早期的 360/420 硬编码);
+     改这里会同时更新 1280 media query 的回退值 */
+  --left-w: 420px;
   --right-w: 300px;
 
   --font-sans: 'Outfit', "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -315,6 +317,14 @@ a { color: inherit; text-decoration: none; }
   display: flex; align-items: center; justify-content: space-between;
   gap: 20px;
   flex-wrap: wrap;
+}
+/* v6.5.4: 极简 route-bar, 只保留 5 阶段条, 居中显示 */
+.route-bar-mini {
+  justify-content: center;
+  padding: 10px 22px;
+}
+.phase-track-standalone {
+  padding: 0;
 }
 .route-summary { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
 .route-icon {
@@ -842,7 +852,7 @@ a { color: inherit; text-decoration: none; }
 .v6-col-left .data-gate-icon { width: 28px; height: 28px; }
 .v6-col-left .data-gate-icon svg { width: 16px; height: 16px; }
 .v6-col-left .data-gate-hero-text strong { font-size: 12.5px; }
-.v6-col-left .data-gate-hero-text span { font-size: 10.5px; line-height: 1.4; }
+.v6-col-left .data-gate-hero-text span { font-size: 9.5px; line-height: 1.45; }
 .v6-col-left .data-gate-hero-stat strong { font-size: 14px; }
 .v6-col-left .data-gate-hero-stat small { font-size: 9px; }
 .v6-col-left .data-gate-vendors {
@@ -3528,7 +3538,8 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
    ≤ 960  → 单栏堆叠. */
 .v6-shell {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr) 300px;
+  /* v6.5.4: 左列加宽到 420, 让 data-gate 完整显示 (无今日本地缓存 · 日线 1 天 · 新闻 2/2 · 可直接发起圆桌) 不换行 */
+  grid-template-columns: 420px minmax(0, 1fr) 300px;
   gap: 16px;
   align-items: start;
   padding: 16px 20px 24px;
@@ -3546,9 +3557,11 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   overflow-y: auto;
   scrollbar-width: thin;
   padding-right: 4px;
+  grid-column: 1;  /* v6.5.7: 显式锁定列, 折叠时 display:none 不会让中/右栏 auto-place 串列 */
 }
 .v6-col-center {
   /* 圆桌 + 讨论流, 内容多, 不粘性 */
+  grid-column: 2;
 }
 .v6-col-right {
   position: sticky;
@@ -3557,6 +3570,7 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   overflow-y: auto;
   scrollbar-width: thin;
   padding-right: 4px;
+  grid-column: 3;
 }
 .v6-row {
   display: grid;
@@ -3566,17 +3580,18 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 @media (max-width: 1280px) {
-  /* v6.5 fix: 保持 3 列布局, 避免 auto-flow 把 v6-col-right 推到下一行 */
-  .v6-shell { grid-template-columns: 280px minmax(0, 1fr) 220px !important; }
+  /* v6.5.4: 加宽左列到 420, 让 data-gate/data-health 完整显示 (避免 "无今日本地缓存 · 日线 1 天" 折行)
+     注意: 不加 !important, 让 960 media query 在更窄屏上覆盖为单栏 */
+  .v6-shell { grid-template-columns: 420px minmax(0, 1fr) 220px; }
   .v6-col-left {
     position: static;
     max-height: none;
     overflow: visible;
     flex-direction: column;
     flex-wrap: nowrap;
-    width: 280px;
-    min-width: 280px;
-    max-width: 280px;
+    width: 420px;
+    min-width: 420px;
+    max-width: 420px;
     box-sizing: border-box;
   }
   .v6-col-left > article { flex: 0 0 auto; min-width: 0; max-width: 100%; box-sizing: border-box; }
@@ -3586,8 +3601,9 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   .v6-col-right { min-width: 0; width: 220px; }
 }
 @media (max-width: 960px) {
-  .v6-shell { grid-template-columns: 1fr; }
-  .v6-col-left, .v6-col-right { position: static; max-height: none; }
+  /* v6.5.5: 单栏堆叠, 让 chat-welcome 在窄屏不被挤掉 */
+  .v6-shell { grid-template-columns: 1fr; gap: 12px; }
+  .v6-col-left, .v6-col-right { position: static; max-height: none; width: 100%; min-width: 0; max-width: 100%; }
   .v6-row-2 { grid-template-columns: 1fr; }
 }
 
@@ -4095,6 +4111,12 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   border-radius: var(--radius);
   margin: 0 0 12px;
 }
+/* v6.5.4: route-bar 极简版 (只 phase-track, 居中) */
+.v6-col-center .route-bar-mini {
+  justify-content: center;
+  padding: 8px 16px;
+  margin: 0 0 8px;
+}
 .v6-col-center .route-bar .route-summary { flex: 1; min-width: 0; }
 .v6-col-center .route-bar .route-info strong { font-size: 14px; }
 .v6-col-center .route-bar .route-info small {
@@ -4139,7 +4161,11 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
 .v6-shell {
   position: relative;
 }
-.v6-col-left, .v6-col-right { position: relative; }
+/* 保持 position: relative 让 .col-collapse-btn 的 absolute 定位能找到 column 作为
+   positioned ancestor; 同时显式重置 top: auto, 否则 .v6-col-left/right 的
+   `position: sticky; top: 116px;` 会让两栏被向下推 116px, 与中栏 (v6-col-center) 对不齐。
+   症状: 顶部 116px 空白, 左/右栏看起来像被粘在某个偏移位置上。 */
+.v6-col-left, .v6-col-right { position: relative; top: auto; }
 .col-collapse-btn {
   position: absolute;
   top: 14px; z-index: 5;
@@ -4192,8 +4218,34 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
 .chat-welcome {
   text-align: center;
   padding: 60px 24px 40px;
+  width: 100%;
   max-width: 700px;
   margin: 0 auto;
+  box-sizing: border-box;
+  overflow: hidden;  /* v6.5.6: 避免 composer / sub 子元素溢出 chat-welcome */
+}
+/* v6.5.4: 交易日 + greeting 一行紧凑横排, 替代原顶部的独立 welcome-greeting */
+.welcome-meta {
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  margin: 0 0 18px;
+  flex-wrap: wrap;
+}
+.welcome-date {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--ink-2);
+  background: var(--bg-3);
+  border: 1px solid var(--line);
+  padding: 4px 10px; border-radius: 999px;
+}
+.welcome-date span { color: var(--ink-3); }
+.welcome-date-input {
+  font-family: var(--font-mono); font-size: 12px;
+  background: transparent; border: none; outline: none;
+  color: var(--ink-0); padding: 0;
+}
+.welcome-greeting-inline {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--ink-3);
 }
 .welcome-greeting {
   display: inline-flex; align-items: center; gap: 6px;

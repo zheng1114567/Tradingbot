@@ -1247,7 +1247,6 @@
     setActivePage('meeting');
     refreshActionButtons();
     clearRun();
-    $('sessionSummary').textContent = '正在进行低成本路线预检...';
     setLiveStatus('正在预检路线', '只判断分析路径、交易日、缓存就绪度和数据计划，不调用供应商/LLM。', 'active');
     updateRunStep('context', 'active', '读取上下文', '交易日和当前对话记忆');
     updateRunStep('source', 'active', '判断数据路径', '识别市场热点 / 板块问答 / 单票分析');
@@ -1294,7 +1293,6 @@
       updateRunStep('factor', '', '待正式计算', '正式分析拿到日线、资金和短线信号后计算');
       updateRunStep('audit', data.cache_readiness?.status === 'ready' ? 'done' : 'warn', '缓存就绪预检', readinessStatusLabel(data.cache_readiness?.status));
       setLiveStatus('预检完成', `${data.intent?.label || '未知路线'}；正式发送后采集行情、新闻并计算因子。`, 'done');
-      $('sessionSummary').textContent = `预检完成：${data.intent?.label || '未知路线'} · 正式发送后才会采集数据`;
     } catch (err) {
       setActivePhaseFailed();
       const message = friendlyNetworkError(err, '预检失败');
@@ -1340,7 +1338,6 @@
       const liveArmed = isLiveRunArmed ? isLiveRunArmed() : false;
       appendUserBubble(q, (liveArmed ? '正式分析 · ' : '预检模式 · ') + formatClock());
     }
-    $('sessionSummary').textContent = options.summary || '正在建立数据上下文...';
     setLiveStatus('正式分析启动', options.summary || '正在建立数据上下文...', 'active');
     updateRunStep('context', 'active', '建立上下文', '读取交易日、当前对话记忆和问题意图');
     updateRunStep('source', 'active', '准备数据路径', '缓存优先；不会隐藏触发在线新闻刷新');
@@ -1436,7 +1433,6 @@
     refreshActionButtons();
     clearRun();
     setActivePage('data');
-    $('sessionSummary').textContent = '正在采集数据并审计数据源...';
     setLiveStatus('正在审计数据源', '按交易日检查行情、板块、资金、新闻、逐票覆盖和供应商缺口。', 'active');
     updateRunStep('context', 'active', '确认交易日', tradeDateValue('使用交易日历默认值') || '使用交易日历默认值');
     updateRunStep('source', 'active', '读取供应商链', '缓存优先，缺口再尝试在线源');
@@ -1530,7 +1526,6 @@
               appendSystemTurn('数据源审计', ev.msg || '覆盖评分已生成。', 'data', ev.status || 'ok');
             } else if (ev.type === 'audit_complete') {
               setPhase('verdict', 'done');
-              $('sessionSummary').textContent = ev.msg || '数据源审计完成。';
               updateRunStep('audit', 'done', '审计完成', '可继续输入问题发起圆桌分析');
               setLiveStatus('审计完成', ev.msg || '数据源审计完成，可继续提问。', 'done');
               appendSystemTurn('审计完成', '可继续输入问题提问。', 'verdict', 'ok');
@@ -1852,10 +1847,8 @@
         appendChatSummary(_summaryHtml);
         $('rtVerdict').innerHTML = `${renderMetadata(ev.metadata || {})}<div class="verdict-card">${_verdictMd}</div>${verdictFooter}`;
         if (ev.metadata && ev.metadata.risk_veto) {
-          $('sessionSummary').textContent = 'Risk Agent 否决了所有候选；本次不输出 ETF 推荐。';
           setLiveStatus('Risk 否决', 'Risk Agent 对所有候选 ETF 显式 block；裁定被风控覆盖。', 'warn');
         } else {
-          $('sessionSummary').textContent = '圆桌完成，已生成最终裁定。';
           setLiveStatus('圆桌完成', '最终裁定已生成；数据源、新闻、因子和风控状态已记录。', 'done');
         }
         updateRunStep('audit', (ev.metadata && ev.metadata.risk_veto) ? 'warn' : 'done',
@@ -1938,7 +1931,6 @@
     /* v6 (issue 0002 S3): 右栏会话 ID 同步 */
     const rightSession = $('session-id-display');
     if (rightSession) rightSession.textContent = short;
-    $('sessionSummary').textContent = `已连接 · 交易日 ${ev.trade_date || '-'} · 点击"市场热点"或下方输入问题开始分析`;
   }
 
   function renderSourcePlan(dataSources) {
@@ -2023,7 +2015,6 @@
     bindTradeDateInput(selectedTradeDate);
     const core = document.querySelector('.table-core strong');
     if (core) core.textContent = ev.label || ev.intent || '圆桌进行中';
-    $('sessionSummary').textContent = `${ev.label || '路线判定'} · ${ev.reason || ''}`;
   }
 
   function renderPreviewDataPlan(intent, note, readiness = {}) {
@@ -2773,14 +2764,12 @@
     const display = friendlyError(message);
     const brief = display.length > 80 ? display.slice(0, 77) + '…' : display;
     $('rtVerdict').innerHTML = `<div class="verdict-err">${esc(display)}<button class="err-dismiss" data-dismiss-error title="清除错误">&times;</button></div>`;
-    $('sessionSummary').textContent = '运行失败，查看裁定区了解详情。';
     setLiveStatus('运行异常', '错误：查看下方裁定区', 'err');
     updateRunStep('audit', 'err', '流程中断', brief);
   }
 
   function dismissError() {
     $('rtVerdict').innerHTML = '';
-    $('sessionSummary').textContent = '错误已清除，可重新开始分析。';
     setLiveStatus('等待任务', '选择快捷任务或在底部输入问题后开始。', '');
     resetRunSteps();
   }
@@ -4266,7 +4255,6 @@ function renderMetadata(metadata = {}) {
     if (running && abortCtrl) abortCtrl.abort();
     running = false;
     clearRun();
-    $('sessionSummary').textContent = '点击快捷按钮或输入问题后按 Enter 开始分析。';
     refreshActionButtons();
   }
 

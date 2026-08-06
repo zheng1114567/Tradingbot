@@ -2223,8 +2223,8 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     """v6.5: chat-first rewrite — 圆桌过程折叠到「深度思考」里, 总结由 SystemAgent 给."""
     template = TEMPLATES.get_template("base.html").render()
     assert 'rel="icon"' in template
-    # v6.5.1: cache buster ?v=6.5.1 强制 reload, 避免浏览器缓存旧版本
-    assert 'src="/static/console.js?v=6.5.1" defer' in template
+    # v6.5.8: cache buster ?v=6.5.8 强制 reload, 避免浏览器缓存旧版本
+    assert 'src="/static/console.js?v=6.5.8" defer' in template
     assert "\n  <script>\n" not in template
     template += "\n" + (console.static_dir / "console.js").read_text(encoding="utf-8")
 

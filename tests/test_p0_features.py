@@ -73,7 +73,6 @@ def test_p0_1_verdict_footer_disclaimer_text():
 def test_p0_2_topbar_daily_cost_pill():
     """v6.5 修订: 顶栏常驻 '今日消耗 ¥X.XX' 已删 (用户反馈不需要),
     改为 verdict footer 一次性展示. CSS 必须 hide .daily-cost-pill."""
-    template = TEMPLATES.get_template("base.html").render()
     css = (console_module.static_dir / "app.css").read_text(encoding="utf-8")
     # 1. CSS 强制隐藏 .daily-cost-pill
     assert ".daily-cost-pill" in css, "CSS 缺失 .daily-cost-pill 隐藏规则"

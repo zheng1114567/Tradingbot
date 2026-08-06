@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>钱盾 · 圆桌</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/app.css?v=6.5.1">
+  <link rel="stylesheet" href="/static/app.css?v=6.5.8">
 </head>
 <body data-state="idle" data-active-tab="roundtable" data-active-page="meeting" data-flow-empty="true">
   <!-- P0-1: ErrorBoundary banner -->
@@ -84,13 +84,17 @@
       <section class="tab-panel" data-tab-panel="roundtable">
         <div class="v6-shell" id="v6Shell" data-left="open" data-right="open">
 
+          <!-- v6.5.7: 唤回按钮必须直接挂在 .v6-shell 下, 不能放在 .v6-col-left/right 里
+               否则 column 被折叠 (display:none) 时, 唤回按钮也一起被隐藏, 用户无法恢复。
+               折叠按钮仍放在 column 内部 (仅在 column 打开时可见)。 -->
+          <button class="col-recall-btn col-recall-left" type="button" id="recallLeftBtn" aria-label="展开左栏" title="展开左栏 ([)" hidden>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+
           <!-- ─────────── 左栏: 数据准备 + 数据健康 (v6.5 可折叠) ─────────── -->
           <aside class="v6-col v6-col-left" id="v6ColLeft">
             <button class="col-collapse-btn col-collapse-left" type="button" id="collapseLeftBtn" aria-label="折叠左栏" title="折叠左栏 ([)">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
-            </button>
-            <button class="col-recall-btn col-recall-left" type="button" id="recallLeftBtn" aria-label="展开左栏" title="展开左栏 ([)" hidden>
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
             <!-- 数据准备 (原 .data-gate 整段内嵌) -->
             <article class="data-gate" id="dataGate" data-state="checking" aria-label="数据准备">
@@ -198,30 +202,14 @@
           <!-- ─────────── 中间: 对话流 (v6.5 极简) ─────────── -->
           <main class="v6-col v6-col-center chat-col" id="v6ColCenter">
 
-            <!-- 路线判定 + 日期 (v6.5: 紧凑) -->
-            <section class="route-bar">
-              <div class="route-summary">
-                <div class="route-icon">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                </div>
-                <div class="route-info">
-                  <span class="eyebrow">路线</span>
-                  <strong id="stageTitle">等待问题</strong>
-                  <small id="sessionSummary">点击下方快捷按钮或在底部输入问题，按 Enter 启动圆桌</small>
-                </div>
-              </div>
-              <div class="route-controls">
-                <label class="route-date">
-                  <span>交易日</span>
-                  <input type="date" id="tradeDate" class="text-input route-date-input" aria-label="交易日" />
-                </label>
-                <div class="phase-track phase-track-mini" aria-hidden="true">
-                  <span class="phase-step-mini" data-phase="context" title="上下文"></span>
-                  <span class="phase-step-mini" data-phase="data" title="数据"></span>
-                  <span class="phase-step-mini" data-phase="discussion" title="圆桌"></span>
-                  <span class="phase-step-mini" data-phase="risk" title="风控"></span>
-                  <span class="phase-step-mini" data-phase="verdict" title="裁定"></span>
-                </div>
+            <!-- v6.5.4: 路线判定标题 + 等待问题整段删掉, 只保留 5 阶段条 -->
+            <section class="route-bar route-bar-mini">
+              <div class="phase-track phase-track-mini phase-track-standalone" aria-hidden="true">
+                <span class="phase-step-mini" data-phase="context" title="上下文"></span>
+                <span class="phase-step-mini" data-phase="data" title="数据"></span>
+                <span class="phase-step-mini" data-phase="discussion" title="圆桌"></span>
+                <span class="phase-step-mini" data-phase="risk" title="风控"></span>
+                <span class="phase-step-mini" data-phase="verdict" title="裁定"></span>
               </div>
             </section>
 
@@ -229,12 +217,19 @@
             <div class="rt-flow" id="rtFlow">
               <!-- 空状态: 居中对话框 -->
               <div class="chat-welcome" id="chatWelcome">
-                <div class="welcome-greeting">
-                  <span class="welcome-pulse"></span>
-                  <span id="welcomeGreetingText">SSE 已连接 · 等待第一个问题</span>
-                </div>
                 <h1>问点什么？<em>圆桌会在后台跑</em></h1>
                 <p class="welcome-sub">所有 Agent 的发言会折叠到「深度思考」里，最后给一份总结报告。</p>
+
+                <div class="welcome-meta">
+                  <label class="welcome-date" for="tradeDate">
+                    <span>交易日</span>
+                    <input type="date" id="tradeDate" class="welcome-date-input" aria-label="交易日" />
+                  </label>
+                  <span class="welcome-greeting-inline">
+                    <span class="welcome-pulse"></span>
+                    <span id="welcomeGreetingText">SSE 已连接</span>
+                  </span>
+                </div>
 
                 <div class="welcome-composer" id="welcomeComposer">
                   <textarea id="welcomeInput" rows="2" placeholder="例: 今天 ETF 板块最热的是哪些？半导体还能追吗？"></textarea>
@@ -479,9 +474,8 @@
             <button class="col-collapse-btn col-collapse-right" type="button" id="collapseRightBtn" aria-label="折叠右栏" title="折叠右栏 (])">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
             </button>
-            <button class="col-recall-btn col-recall-right" type="button" id="recallRightBtn" aria-label="展开右栏" title="展开右栏 (])" hidden>
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
-            </button>
+
+          <!-- v6.5.7: 右栏唤回按钮也直接挂在 .v6-shell 下 (同上注释) -->
             <!-- 新对话入口卡 -->
             <article class="new-chat-card">
               <div class="new-chat-head">
@@ -534,6 +528,12 @@
               <p class="memory-context" id="memoryContext">记忆仅用于延续对话表达，不参与路线判定、候选排序或交易裁定。</p>
             </article>
           </aside>
+
+          <!-- v6.5.7: 右栏唤回按钮必须直接挂在 .v6-shell 下, 不能放在 .v6-col-right 内
+               (放里面的话, 右栏被折叠 display:none 时唤回按钮也跟着被隐藏, 无法唤回)。 -->
+          <button class="col-recall-btn col-recall-right" type="button" id="recallRightBtn" aria-label="展开右栏" title="展开右栏 (])" hidden>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
 
         </div>
       </section>
@@ -736,5 +736,5 @@
     </div>
   </div>
 </body>
-<script src="/static/console.js?v=6.5.1" defer></script>
+<script src="/static/console.js?v=6.5.8" defer></script>
 </html>

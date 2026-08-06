@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import config
+from .cache_manifest import manifest_lock
 from .trading_calendar import resolve_market_trade_date
 
 
@@ -110,8 +111,11 @@ def _daily_manifest_check(cache_dir: Path, trade_date: str, *, min_daily_files: 
     if not manifest_path.exists():
         return CacheCheck("daily_manifest", "候选逐票日线", "missing", True, path=str(manifest_path), detail="cache_manifest.json 不存在")
     try:
-        payload = json.loads(manifest_path.read_text("utf-8"))
-    except json.JSONDecodeError:
+        with manifest_lock:
+            payload = json.loads(manifest_path.read_text("utf-8"))
+    except (json.JSONDecodeError, OSError):
+        # OSError: 读取与并发 os.replace 竞争时可能短暂 PermissionError,
+        # 按"无法解析"处理 (与 CacheManifest._load 一致), 不扩散异常。
         return CacheCheck("daily_manifest", "候选逐票日线", "missing", True, path=str(manifest_path), detail="cache_manifest.json 无法解析")
 
     entries = payload.get("entries", {}) if isinstance(payload, dict) else {}

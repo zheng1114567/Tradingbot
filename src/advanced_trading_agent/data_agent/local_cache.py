@@ -97,16 +97,17 @@ class LocalCache:
 
         existing = store.read_range(ticker)
         if self._covers_range(existing, start, end):
-            self._update_daily_manifest(
-                manifest, ticker, cache_path, existing, status="cache_hit"
-            )
+            # 纯缓存命中是读路径: 不重写 manifest (避免读路径的写放大 +
+            # 并发 os.replace 竞争; manifest 只反映数据落地状态)。
             return self._records_with_cache_status(
                 self._filter_daily_frame(existing, start, end),
                 "cache_hit",
             )
 
         try:
-            fetched = _canonicalize_daily_df(self._fetch_daily_baostock(ticker, start, end))
+            fetched = _canonicalize_daily_df(
+                self._fetch_daily_baostock(ticker, start, end)
+            )
         except Exception as exc:
             logger.warning("Daily cache repair failed for %s: %s", ticker, exc)
             if not existing.empty:

@@ -35,6 +35,12 @@
   - **守约**: 不动 hard_risk.py, 不改 SSE 事件 schema (additive), prompt 不动
 
 ### Fixed
+- **fix(data): cache_manifest.json 并发写竞争 → WinError 5，本地缓存被跳过降级到网络链**
+  - **根因**: 每次 get_daily 无论缓存命中/写入都会重写 cache_manifest.json（`os.replace`）；web handler / 圆桌 tool call / 写穿缓存 / 自动刷新多线程并发写同一文件，Windows 上抛 `[WinError 5] 拒绝访问` → local_cache 供应商整体失败 → 降级到全挂的网络供应商链（mootdx 未安装 / tushare 未配置 / akshare 被断连），表现为"数据源总是有问题"
+  - **修复** (`cache_manifest.py`): 新增进程级 `manifest_lock` (RLock)；`update_daily` 在锁内重新 load→modify→save（消除丢条目 + 并发 os.replace 竞争）；`_load`/`save` 同锁；读取容忍 OSError
+  - **修复** (`local_cache.py`): 纯缓存命中是读路径，不再重写 manifest（消除读路径写放大）
+  - **修复** (`cache_readiness.py`): manifest 读取同锁 + 容忍 OSError（读方不再与写方竞争）
+  - **测试**: 新增 `tests/test_cache_manifest.py` 2 例（24 线程并发更新不抛错不丢条目 / 缓存命中不重写 manifest）；修复前在 Windows 稳定复现 PermissionError，修复后全绿
 - **fix(web): 用户消息发送两次 bug + 裁定块视觉提升 (v6.5.10)**（用户反馈: 消息会发送两次; 界面太丑了; market热点没有两轮讨论）
   - **Bug: 用户气泡发送两次** (`console.js`)
     - 原因: chip click handler 在 line 81 调 `appendUserBubble`, 然后 `triggerMainSend → send() → streamRoundtable()` 又调一次

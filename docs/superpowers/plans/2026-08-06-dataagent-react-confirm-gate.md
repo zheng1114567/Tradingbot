@@ -422,7 +422,7 @@ git commit -m "feat(tool_nodes): DataPrep 工具白名单 (check/collect/coverag
 - Modify: `src/advanced_trading_agent/agents/specs.py`
 - Test: `tests/test_data_prep_agent.py`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `tests/test_data_prep_agent.py`:
 
@@ -480,12 +480,12 @@ def test_prepare_runs_agent_and_returns_report(monkeypatch):
     assert trace[0]["tool"] == "check_cache_readiness"
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_data_prep_agent.py -q`
 Expected: FAIL（模块不存在）
 
-- [ ] **Step 3: 实现 data_prep_agent.py**
+- [x] **Step 3: 实现 data_prep_agent.py**
 
 `src/advanced_trading_agent/agents/data_prep_agent.py`:
 
@@ -590,12 +590,12 @@ _DATA_PREP_SYSTEM_PROMPT = """\
 # ── spec 注册 (Task 3 Step 5 在 specs.py 补 AgentSkillSpec, 见下) ──
 ```
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_data_prep_agent.py -q`
 Expected: PASS
 
-- [ ] **Step 5: specs.py 注册 data_prep spec（6 段 v1.0.0）**
+- [x] **Step 5: specs.py 注册 data_prep spec（6 段 v1.0.0）**
 
 在 `specs.py` 的 `_SKILLS`（或等价的 spec 字典）追加 `"data_prep"` 条目（复制现有 agent 的注册格式，参考 `"system"` 条目写法）：
 
@@ -660,7 +660,7 @@ Expected: PASS
     实现: specs.py 内联 prompt 字符串 (不 import agents 模块, 避免循环依赖);
     与 data_prep_agent.py 的 _DATA_PREP_SYSTEM_PROMPT 两处同源, 保持一致。
 
-- [ ] **Step 6: 更新 specs 计数注释 + 跑测试 + ruff**
+- [x] **Step 6: 更新 specs 计数注释 + 跑测试 + ruff**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_data_prep_agent.py tests/test_specs_v2.py -q`
 Expected: PASS（若 test_specs_v2 断言 spec 数量/keys，同步更新数字，参照 base 时 10 keys 的写法）
@@ -668,7 +668,7 @@ Expected: PASS（若 test_specs_v2 断言 spec 数量/keys，同步更新数字�
 Run: `.venv\Scripts\ruff.exe check src/advanced_trading_agent/agents/data_prep_agent.py src/advanced_trading_agent/agents/specs.py tests/test_data_prep_agent.py`
 Expected: All checks passed!
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/advanced_trading_agent/agents/data_prep_agent.py src/advanced_trading_agent/agents/specs.py tests/test_data_prep_agent.py

@@ -39,6 +39,7 @@ from ..llm.client import (
     require_llm_api_key,
     resolve_openai_compatible_settings,
 )
+from .skills import RoundtableSkill
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +257,82 @@ class BaseAutoGenRoundtable(ABC):
     @abstractmethod
     def _build_moderator_contract(self) -> str:
         """Plain-text contract describing the JSON Moderator must emit."""
+
+    # ------------------------------------------------------------------
+    # ADR-0018 PR-2a: skill-driven system_message
+    # ------------------------------------------------------------------
+    def _compose_system_message(
+        self,
+        skill: RoundtableSkill,
+        *,
+        system_context: str = "",
+        extra_contract: str = "",
+        extra_after: tuple[str, ...] = (),
+    ) -> str:
+        """把 RoundtableSkill 字段拼成 AssistantAgent 的 system_message.
+
+        拼接顺序:
+          1. 角色定位 + role_contract
+          2. 6 段契约 (input / output / boundary / failure / reject)
+          3. thinking_template (角色专属思考模板, D 选项核心)
+          4. report_template + respond_template (双轮)
+          5. moderator_question_style (回应 Moderator 提问)
+          6. extra_contract (子类特有的业务规则, 如 Risk 否决条件)
+          7. system_context (运行时 context: 板块列表 / ETF 池等)
+          8. extra_after (子类后置 section, 如 Moderator JSON 契约)
+
+        子类 _build_agents 应该:
+          skill = get_skill("market")
+          msg = self._compose_system_message(
+              skill,
+              system_context=sector_context,
+              extra_contract=participant_contract,
+          )
+          agent = AssistantAgent(name="Market_Agent", system_message=msg, ...)
+        """
+        parts: list[str] = [
+            f"你是 {skill.display_name}。",
+            "",
+            "## 角色契约",
+            skill.role_contract,
+            "",
+            "## 你要看",
+            skill.input_contract,
+            "",
+            "## 你要输出",
+            skill.output_contract,
+            "",
+            "## 硬边界（违反必拒答）",
+            *[f"- {r}" for r in skill.boundary_rules],
+            "",
+            "## 失败兜底",
+            *[f"- {m}" for m in skill.failure_modes],
+            "",
+            "## 禁止说",
+            "/ ".join(skill.reject_phrases),
+            "",
+            "## 示例",
+            *[f"- {s}" for s in skill.few_shot_examples],
+            "",
+            "## 思考模板 (角色专属, 必走)",
+            skill.thinking_template,
+            "",
+            "## 第一轮: 按思考模板输出报告",
+            skill.report_template,
+            "",
+            "## 第二轮: 回应 Moderator 提问",
+            skill.respond_template,
+            "",
+            "## Moderator 提问时怎么回应",
+            skill.moderator_question_style,
+        ]
+        if extra_contract:
+            parts.extend(["", "## 子类附加契约", extra_contract])
+        if system_context:
+            parts.extend(["", "## 当前 context (运行时)", system_context])
+        for section in extra_after:
+            parts.extend(["", section])
+        return "\n".join(parts)
 
     def _build_participant_contract(self) -> str:
         """Common participant rules — overridable but rarely needed.

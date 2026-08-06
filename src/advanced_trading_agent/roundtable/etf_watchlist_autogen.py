@@ -22,6 +22,7 @@ from ..llm.client import (
     resolve_openai_compatible_settings,
 )
 from .base_autogen_roundtable import BaseAutoGenRoundtable
+from .skills import get_skill
 
 logger = logging.getLogger(__name__)
 
@@ -252,55 +253,50 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         market_agent = AssistantAgent(
             name="Market_Agent",
             model_client=model_client,
-            system_message=(
-                "你是 Market Agent，负责从市场情绪和资金面角度评估板块。\n"
-                f"{system_context}\n"
-                "评估标准：板块热度、资金流入强度、市场情绪阶段。\n"
-                "输出建议保留/排除的板块及理由。"
+            system_message=self._compose_system_message(
+                get_skill("market"),
+                system_context=system_context,
             ),
         )
 
         event_agent = AssistantAgent(
             name="Event_Agent",
             model_client=model_client,
-            system_message=(
-                "你是 Event Agent，负责从事件驱动角度评估板块。\n"
-                f"{system_context}\n"
-                "评估标准：近期政策催化、行业事件、新闻情绪。\n"
-                "输出建议保留/排除的板块及理由。"
+            system_message=self._compose_system_message(
+                get_skill("event"),
+                system_context=system_context,
             ),
         )
 
         analysis_agent = AssistantAgent(
             name="Analysis_Agent",
             model_client=model_client,
-            system_message=(
-                "你是 Analysis Agent，负责从因子和技术面角度评估板块。\n"
-                f"{system_context}\n"
-                "评估标准：动量因子、拥挤度、估值分位、技术形态。\n"
-                "输出建议保留/排除的板块及理由。"
+            system_message=self._compose_system_message(
+                get_skill("analysis"),
+                system_context=system_context,
             ),
         )
 
         risk_agent = AssistantAgent(
             name="Risk_Agent",
             model_client=model_client,
-            system_message=(
-                "你是 Risk Agent，负责从风控角度评估板块。\n"
-                f"{system_context}\n"
-                "评估标准：ETF流动性、溢折价、停牌风险、板块集中度。\n"
-                "你有否决权：如果某板块的ETF不可交易或风险过高，应排除。"
+            system_message=self._compose_system_message(
+                get_skill("risk"),
+                system_context=system_context,
+                extra_contract=(
+                    "你有否决权: 如果某板块的 ETF 不可交易或风险过高, "
+                    "应排除该板块. 重点关注 ETF 流动性、溢折价、停牌风险、板块集中度."
+                ),
             ),
         )
 
         moderator = AssistantAgent(
             name="System_Moderator",
             model_client=model_client,
-            system_message=(
-                "你是 Moderator，负责综合 Market、Event、Analysis、Risk 四方的意见，"
-                "做出最终决策。\n"
-                f"{system_context}\n"
-                "输出最终决策时请按优先级列出选中的板块及每个板块对应的首选ETF。"
+            system_message=self._compose_system_message(
+                get_skill("moderator"),
+                system_context=system_context,
+                extra_after=(self._build_moderator_contract(),),
             ),
         )
 

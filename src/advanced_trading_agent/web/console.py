@@ -1720,6 +1720,46 @@ def _persist_conversation_history(
         logger.warning("conversation history persist failed", exc_info=True)
 
 
+def _run_market_hotspot_roundtable_with_events(
+    q: str,
+    td: str,
+    data_context: str,
+    data_items: list[dict[str, Any]],
+    conversation_id: str | None,
+    provider: str | None,
+    model: str | None,
+    api_key: str | None,
+) -> Generator[dict, None, None]:
+    """跑 market_hotspot 圆桌并产出 SSE 事件 (verdict 落库 + 异常转 error)."""
+    try:
+        persisted_verdict = False
+        for ev in _run_market_hotspot_roundtable(
+            q,
+            trade_date=td,
+            data_context=data_context,
+            data_items=data_items,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+        ):
+            if ev.get("type") == "verdict" and not persisted_verdict:
+                _persist_conversation_history(
+                    q,
+                    str(ev.get("text") or ""),
+                    td,
+                    {"intent": "market_hotspot"},
+                    conversation_id,
+                )
+                persisted_verdict = True
+            yield ev
+    except Exception as exc:
+        logger.error("market hotspot roundtable failed: %s", exc)
+        yield {
+            "type": "error",
+            "message": f"market_hotspot failed: {safe_error_message(exc)}",
+        }
+
+
 def run_roundtable(
     question: str,
     *,
@@ -1728,6 +1768,7 @@ def run_roundtable(
     provider: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
+    session_token: str | None = None,
 ) -> Generator[dict, None, None]:
     """Stream a real multi-agent roundtable.
 
@@ -1951,6 +1992,38 @@ def run_roundtable(
         # The generic _collect_data() path treats any ticker as a single-stock
         # analysis request, which is slower and can trigger live vendor work.
         if intent.get("intent") == "market_hotspot":
+            if session_token:
+                # ── 续流段: 用户已确认, 校验后直接跑圆桌 ──
+                if not _is_data_ready(session_token):
+                    yield {
+                        "type": "error",
+                        "message": "数据准备未确认或会话已过期 — 请重新提问",
+                    }
+                    return
+                session = _DATA_PREP_SESSIONS.get(session_token)
+                yield {
+                    "type": "confirmation_accepted",
+                    "session_token": session_token,
+                }
+                data_context = str(
+                    (session or {}).get("coverage", {}).get("data_context") or ""
+                )
+                data_items = list(
+                    (session or {}).get("coverage", {}).get("data_items") or []
+                )
+                yield from _run_market_hotspot_roundtable_with_events(
+                    q,
+                    td,
+                    data_context,
+                    data_items,
+                    conversation_id,
+                    provider,
+                    model,
+                    api_key,
+                )
+                return
+
+            # ── 准备段: 数据准备 + LLM 报告 + 等待确认 ──
             # Phase 0.7 (F2 hot-path latency fix): stream build_cache progress
             # events while the cold-start scan cache is being built. Without
             # this the SSE stream is silent for 3-6 min on a fresh deploy
@@ -1999,33 +2072,40 @@ def run_roundtable(
                 "type": "evidence_kpi",
                 "items": _evidence_kpi_from_data_items(data_items),
             }
+            # LLM 准备就绪报告 (ADR-0019: 失败直接报错)
             try:
-                persisted_verdict = False
-                for ev in _run_market_hotspot_roundtable(
-                    q,
-                    trade_date=td,
-                    data_context=data_context,
-                    data_items=data_items,
-                    provider=provider,
-                    model=model,
-                    api_key=api_key,
-                ):
-                    if ev.get("type") == "verdict" and not persisted_verdict:
-                        _persist_conversation_history(
-                            q,
-                            str(ev.get("text") or ""),
-                            td,
-                            intent,
-                            conversation_id,
-                        )
-                        persisted_verdict = True
-                    yield ev
+                from ..agents.data_prep_agent import DataPrepReactAgent
+
+                report, trace = DataPrepReactAgent().prepare(q, trade_date=td)
             except Exception as exc:
-                logger.error("market hotspot roundtable failed: %s", exc)
+                logger.error("data prep agent failed: %s", exc)
                 yield {
                     "type": "error",
-                    "message": f"market_hotspot failed: {safe_error_message(exc)}",
+                    "message": f"数据准备失败: {safe_error_message(exc)}",
                 }
+                return
+            coverage = {
+                "coverage_score": report.coverage_score,
+                "status": report.status,
+                "gaps": report.gaps,
+                "degraded": report.degraded,
+                "summary": report.summary,
+                "data_context": data_context,
+                "data_items": data_items,
+            }
+            token = _create_data_prep_session(td)
+            if report.status != "insufficient":
+                _mark_data_ready(token, coverage)
+            yield {
+                "type": "data_report",
+                "report": report.model_dump(),
+                "tool_calls": trace,
+            }
+            yield {
+                "type": "confirmation_requested",
+                "session_token": token,
+                "coverage": coverage,
+            }
             return
 
         try:
@@ -3351,6 +3431,55 @@ def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
 
 _LIVE_RUN_LOCK = threading.Lock()
 
+# ── 数据准备确认 gate (spec 2026-08-06 §4/§5) ────────────────
+# 内存态会话: session_token → {trade_date, data_ready, coverage}
+# 首版不持久化 (YAGNI): 刷新/重启后需重新提问。
+_DATA_PREP_SESSIONS: dict[str, dict[str, Any]] = {}
+_DATA_PREP_LOCK = threading.Lock()
+_DATA_PREP_TOKEN_TTL_SECONDS = 3600
+
+
+def _create_data_prep_session(trade_date: str) -> str:
+    token = uuid.uuid4().hex
+    with _DATA_PREP_LOCK:
+        _DATA_PREP_SESSIONS[token] = {
+            "trade_date": trade_date,
+            "data_ready": False,
+            "coverage": {},
+            "created_at": time.time(),
+        }
+    return token
+
+
+def _is_data_ready(token: str) -> bool:
+    with _DATA_PREP_LOCK:
+        session = _DATA_PREP_SESSIONS.get(token)
+        if not session:
+            return False
+        if time.time() - session.get("created_at", 0) > _DATA_PREP_TOKEN_TTL_SECONDS:
+            return False
+        return bool(session.get("data_ready"))
+
+
+def _mark_data_ready(token: str, coverage: dict[str, Any]) -> None:
+    with _DATA_PREP_LOCK:
+        if token in _DATA_PREP_SESSIONS:
+            _DATA_PREP_SESSIONS[token]["data_ready"] = True
+            _DATA_PREP_SESSIONS[token]["coverage"] = coverage
+
+
+def confirm_data_prep(token: str) -> bool:
+    """用户点确认: 校验会话存在 + 数据已就绪 (幂等)."""
+    with _DATA_PREP_LOCK:
+        session = _DATA_PREP_SESSIONS.get(token)
+        if not session:
+            return False
+        if time.time() - session.get("created_at", 0) > _DATA_PREP_TOKEN_TTL_SECONDS:
+            return False
+        if not session.get("data_ready"):
+            return False
+        return True
+
 
 @app.get("/api/v1/system/status")
 async def api_status():
@@ -3400,6 +3529,29 @@ async def api_delete_conversation(conversation_id: str):
 
         raise HTTPException(status_code=404, detail="conversation not found")
     return Response(status_code=204)
+
+
+@app.post("/api/v1/roundtable/confirm")
+async def api_roundtable_confirm(payload: dict[str, Any]):
+    """确认数据就绪 → 解锁续流 (幂等). 失败返回 404/409 语义."""
+    token = str(payload.get("session_token") or "").strip()
+    if not token:
+        return JSONResponse(
+            content={"type": "error", "message": "missing session_token"},
+            status_code=400,
+        )
+    if not confirm_data_prep(token):
+        return JSONResponse(
+            content={
+                "type": "locked",
+                "message": "数据准备未就绪或会话已过期 — 请重新提问",
+            },
+            status_code=200,
+        )
+    return JSONResponse(
+        content={"type": "confirmed", "ok": True, "session_token": token},
+        status_code=200,
+    )
 
 
 @app.post("/api/v1/roundtable/audit")
@@ -3478,6 +3630,7 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
         )
     trade_date = payload.get("trade_date")
     conversation_id = payload.get("conversation_id")
+    session_token = str(payload.get("session_token") or "").strip() or None
     if trade_date is not None and str(trade_date).strip() != "":
         if _normalize_iso_trade_date(trade_date) is None:
             return _invalid_trade_date_response()
@@ -3516,6 +3669,7 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
                     provider=provider,
                     model=model,
                     api_key=api_key,
+                    session_token=session_token,
                 ):
                     if cancel_event.is_set():
                         # 客户端已断开 — 不再消耗生成器, 停止后续 LLM 调用

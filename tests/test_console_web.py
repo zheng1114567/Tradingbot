@@ -36,6 +36,56 @@ def _reset_rate_limiter():
     console._RATE_LIMITER.reset()
 
 
+# ── 确认 gate (ADR-0019) 两段式 helper ─────────────────────
+# run_roundtable 的 market_hotspot 分支已拆分: 准备段产出
+# confirmation_requested 后停止, 续流段带 session_token 才跑圆桌。
+# 旧测试大多只关心“最终事件流”, 用 _run_market_hotspot_two_phase
+# 先拿 token 再续流, 合并两段事件返回。
+
+
+class _FakeDataPrepAgent:
+    """DataPrepReactAgent 替身: 直接返回 ready 报告, 不碰 LLM."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def prepare(self, question, trade_date=None, **kwargs):
+        from advanced_trading_agent.agents.data_prep_agent import DataPrepReport
+
+        return (
+            DataPrepReport(
+                status="ready",
+                coverage_score=90,
+                domains_covered=["行情"],
+                gaps=[],
+                degraded=[],
+                summary="数据就绪",
+            ),
+            [],
+        )
+
+
+@pytest.fixture
+def mock_data_prep_agent(monkeypatch):
+    """mock 掉 DataPrepReactAgent, 让准备段快速产出 ready 报告 (不调 LLM)."""
+    monkeypatch.setattr(
+        "advanced_trading_agent.agents.data_prep_agent.DataPrepReactAgent",
+        lambda *a, **k: _FakeDataPrepAgent(),
+    )
+
+
+def _run_market_hotspot_two_phase(q: str, trade_date: str, **kwargs):
+    """确认 gate 两段式: 先准备段拿 token, 再续流跑圆桌, 返回合并事件."""
+    prep_events = list(console.run_roundtable(q, trade_date=trade_date, **kwargs))
+    confirm = [e for e in prep_events if e.get("type") == "confirmation_requested"]
+    assert confirm, "准备段应产出 confirmation_requested"
+    token = confirm[-1]["session_token"]
+    events = prep_events + list(
+        console.run_roundtable(q, trade_date=trade_date, session_token=token, **kwargs)
+    )
+    return events
+
+
 def _family_max_requests(family: str) -> int:
     """Return the configured max_requests for ``family`` (rt/data/write/default).
 
@@ -165,7 +215,7 @@ def test_etf_code_question_routes_to_etf_eval(monkeypatch):
     assert ds and ds[0]["data_scope"] == "etf_eval"
 
 
-def test_open_question_falls_back_to_recommendation(monkeypatch):
+def test_open_question_falls_back_to_recommendation(monkeypatch, mock_data_prep_agent):
     monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
     monkeypatch.setattr(console, "_reclassify_open_with_llm", lambda q, td, i, llm: i)
     monkeypatch.setattr(console, "_scan_market_hotspots", lambda td: (None, {}))
@@ -183,7 +233,7 @@ def test_open_question_falls_back_to_recommendation(monkeypatch):
             ]
         ),
     )
-    events = list(run_roundtable("今天大盘怎么样", trade_date="2026-08-05"))
+    events = _run_market_hotspot_two_phase("今天大盘怎么样", "2026-08-05")
     ds = [
         e
         for e in events
@@ -193,7 +243,7 @@ def test_open_question_falls_back_to_recommendation(monkeypatch):
     assert any(e["type"] == "verdict" for e in events)
 
 
-def test_agent_stance_event_propagates(monkeypatch):
+def test_agent_stance_event_propagates(monkeypatch, mock_data_prep_agent):
     monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
     monkeypatch.setattr(console, "_scan_market_hotspots", lambda td: (None, {}))
     monkeypatch.setattr(
@@ -209,13 +259,13 @@ def test_agent_stance_event_propagates(monkeypatch):
             ]
         ),
     )
-    events = list(run_roundtable("今天有哪些热点板块", trade_date="2026-08-05"))
+    events = _run_market_hotspot_two_phase("今天有哪些热点板块", "2026-08-05")
     stances = [e for e in events if e["type"] == "agent_stance"]
     assert stances
     assert stances[0]["items"][0]["stance"] == "block"
 
 
-def test_market_hotspot_query_stays_market_wide(monkeypatch):
+def test_market_hotspot_query_stays_market_wide(monkeypatch, mock_data_prep_agent):
     cache_ensures = []
 
     class FakeScanner:
@@ -469,10 +519,8 @@ def test_market_hotspot_query_stays_market_wide(monkeypatch):
         ),
     )
 
-    events = list(
-        run_roundtable(
-            "分析市场热点为什么启动完整多智能体分析: 000001.SZ", trade_date="2026-07-15"
-        )
+    events = _run_market_hotspot_two_phase(
+        "分析市场热点为什么启动完整多智能体分析: 000001.SZ", "2026-07-15"
     )
     joined = "\n".join(json.dumps(event, ensure_ascii=False) for event in events)
 
@@ -1099,7 +1147,7 @@ def test_sector_etf_live_events_keep_etf_data_scope(tmp_path, monkeypatch):
     assert entries[0]["answer"] == "fake report"
 
 
-def test_market_hotspot_verdict_persists_to_conversation_history(tmp_path, monkeypatch):
+def test_market_hotspot_verdict_persists_to_conversation_history(tmp_path, monkeypatch, mock_data_prep_agent):
     from advanced_trading_agent.agents.memory_agent import MemoryStore
     from advanced_trading_agent.config import config
 
@@ -1123,12 +1171,8 @@ def test_market_hotspot_verdict_persists_to_conversation_history(tmp_path, monke
     )
 
     try:
-        events = list(
-            run_roundtable(
-                "今天市场热点",
-                trade_date="2026-07-15",
-                conversation_id="conv-ui-history",
-            )
+        events = _run_market_hotspot_two_phase(
+            "今天市场热点", "2026-07-15", conversation_id="conv-ui-history"
         )
         entries = MemoryStore().get_conversation("conv-ui-history")
     finally:
@@ -1489,6 +1533,7 @@ def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
                 "provider": None,
                 "model": None,
                 "api_key": None,
+                "session_token": None,
             },
         )
     ]

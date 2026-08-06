@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>封面 v3 回归 · 钱盾 · 圆桌 · 纸拼贴</title>
+<style>
+  :root{
+    --paper-cream:#f4eedd; --paper-cream-deep:#e8dfc6;
+    --paper-white:#faf6ed;
+    --paper-shadow:rgba(74,58,42,0.18);
+    --paper-shadow-soft:rgba(74,58,42,0.08);
+    --c-orange:#c75f3c; --c-orange-dim:#9a4828; --c-orange-bright:#d97b5a;
+    --c-green:#4f7558; --c-violet:#5d4a6b; --c-red:#a85046; --c-yellow:#b48142;
+    --ink-0:#1f1812; --ink-1:#3d3225; --ink-2:#6b5d4d; --ink-3:#9c8e7c;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;color:var(--ink-0);
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  body{width:100vw;height:100vh;overflow:hidden;background:var(--paper-cream);
+    display:flex;align-items:center;justify-content:center;position:relative}
+  body::before{content:"";position:absolute;inset:0;pointer-events:none;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(74,58,42,0.06) 0.5px, transparent 0.5px),
+      radial-gradient(circle at 3px 5px, rgba(74,58,42,0.04) 0.5px, transparent 0.5px),
+      radial-gradient(circle at 7px 2px, rgba(74,58,42,0.05) 0.5px, transparent 0.5px);
+    background-size:14px 14px, 22px 22px, 31px 31px;opacity:0.7;}
+  body::after{content:"";position:absolute;inset:0;pointer-events:none;
+    background:
+      linear-gradient(135deg, transparent 0%, transparent 35%, var(--paper-cream-deep) 35.1%, var(--paper-cream-deep) 65%, transparent 65.1%),
+      linear-gradient(225deg, transparent 0%, transparent 70%, var(--paper-cream-deep) 70.1%, var(--paper-cream-deep) 88%, transparent 88.1%);
+    opacity:0.4;}
+
+  .cover{width:1600px;height:900px;position:relative;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;padding:80px;z-index:2;}
+
+  /* === 顶部 chips === */
+  .top-chips{position:absolute;top:42px;left:50%;transform:translateX(-50%);
+    display:flex;gap:10px;align-items:center;z-index:3;}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;
+    background:var(--paper-white);border:1.5px solid var(--paper-white);border-radius:2px;
+    font-size:11px;color:var(--ink-1);font-weight:600;
+    box-shadow:0 2px 0 var(--paper-shadow-soft),0 4px 12px var(--paper-shadow-soft);
+    clip-path:polygon(0% 8%, 3% 0%, 8% 4%, 15% 1%, 22% 6%, 30% 2%, 38% 5%, 45% 1%, 52% 6%, 60% 2%, 68% 5%, 75% 1%, 82% 6%, 90% 2%, 96% 5%, 100% 8%, 100% 92%, 96% 98%, 90% 95%, 82% 99%, 75% 94%, 68% 98%, 60% 95%, 52% 99%, 45% 94%, 38% 98%, 30% 95%, 22% 99%, 15% 94%, 8% 98%, 3% 95%, 0% 100%);}
+  .chip.brand{background:var(--c-orange);color:var(--paper-white);border-color:var(--c-orange)}
+  .chip .dot{width:6px;height:6px;background:var(--ink-0);border-radius:50%}
+  .chip.brand .dot{background:var(--paper-white)}
+
+  /* === 圆桌 hero === */
+  .roundtable-hero{position:relative;width:540px;height:540px;margin-bottom:36px;}
+
+  /* 中心圆桌 - 3D 俯视透视 (从 v4 借用, 保留 "圆" 字) */
+  .hero-orb{
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-90deg);
+    width:280px;height:280px;border-radius:50%;
+    z-index:5;
+    opacity:0;transform:translate(-50%,-50%) rotate(-90deg) scale(0.3);
+    animation:tableEntry 1.2s cubic-bezier(0.34,1.56,0.64,1) 1.3s forwards,
+               tableWobble 6s ease-in-out 2.5s infinite;
+  }
+  @keyframes tableEntry{
+    0%{opacity:0;transform:translate(-50%,-50%) rotate(-90deg) scale(0.3)}
+    60%{opacity:1;transform:translate(-50%,-50%) rotate(-90deg) scale(1.08)}
+    100%{opacity:1;transform:translate(-50%,-50%) rotate(0deg) scale(1)}
+  }
+  @keyframes tableWobble{
+    0%,100%{transform:translate(-50%,-50%) rotate(0deg) scale(1)}
+    50%{transform:translate(-50%,-50%) rotate(0.5deg) scale(1.005)}
+  }
+
+  /* 桌面 (顶层 - 浅色实木圆形, 木纹纹理 + 顶部高光) */
+  .hero-orb::before{
+    content:"";position:absolute;inset:40px;
+    border-radius:50%;
+    background:
+      /* 顶部边缘高光 - 仿打磨边 */
+      radial-gradient(ellipse 80% 30% at 50% 8%, rgba(255,240,210,0.55) 0%, transparent 70%),
+      /* 中心点高光 */
+      radial-gradient(circle at 40% 32%, #f0d4a0 0%, transparent 40%),
+      /* 主体木色 - 浅樱桃/橡木 */
+      radial-gradient(circle at 35% 30%, #d8a574 0%, #b8805a 50%, #94632e 100%);
+    box-shadow:
+      inset 0 6px 0 rgba(255,230,200,0.45),    /* 顶部亮边 */
+      inset 0 -6px 0 rgba(74,40,15,0.30),     /* 底部暗边 */
+      inset 0 0 20px rgba(74,40,15,0.20),     /* 内部阴影 */
+      0 6px 18px rgba(74,40,15,0.40);         /* 外部阴影 */
+  }
+  /* 木纹纹理 - 极淡的同心圆环 */
+  .hero-orb::after{
+    content:"";position:absolute;inset:40px;border-radius:50%;
+    background:
+      repeating-radial-gradient(
+        circle at 50% 50%,
+        transparent 0px,
+        transparent 4px,
+        rgba(74,40,15,0.04) 4px,
+        rgba(74,40,15,0.04) 5px,
+        transparent 5px,
+        transparent 14px,
+        rgba(74,40,15,0.06) 14px,
+        rgba(74,40,15,0.06) 15px,
+        transparent 15px,
+        transparent 28px
+      );
+    box-shadow:
+      inset 0 0 0 1px rgba(255,230,200,0.30),
+      0 8px 20px rgba(74,40,15,0.45);
+    animation:rimAppear 0.4s ease-out 1.8s backwards;
+  }
+  /* 需覆盖原本的 ::after 边框样式 - 重新设置边框为深桌沿 */
+  .hero-orb::after{
+    border:8px solid #94632e;
+    background:
+      repeating-radial-gradient(
+        circle at 50% 50%,
+        transparent 0px, transparent 4px,
+        rgba(74,40,15,0.05) 4px, rgba(74,40,15,0.05) 5px,
+        transparent 5px, transparent 12px,
+        rgba(74,40,15,0.07) 12px, rgba(74,40,15,0.07) 13px,
+        transparent 13px, transparent 22px,
+        rgba(74,40,15,0.09) 22px, rgba(74,40,15,0.09) 23px
+      );
+    box-shadow:
+      inset 0 0 0 1px rgba(255,230,200,0.35),
+      0 12px 28px rgba(74,40,15,0.50);
+    animation:rimAppear 0.4s ease-out 1.8s backwards;
+  }
+  @keyframes rimAppear{from{opacity:0;transform:scale(0.9)}to{opacity:1;transform:scale(1)}}
+
+  /* 5 把小椅子 */
+  .chair{
+    position:absolute;width:14px;height:14px;
+    border-radius:50%;background:var(--paper-white);
+    box-shadow:0 2px 4px rgba(74,58,42,0.25),inset 0 -2px 0 rgba(74,58,42,0.15);
+    z-index:4;
+  }
+  .chair::before{content:"";position:absolute;top:3px;left:3px;right:3px;bottom:3px;
+    border-radius:50%;background:var(--paper-cream-deep);}
+  .chair.c1{top:14%;left:50%;transform:translateX(-50%)}
+  .chair.c2{top:38%;right:8%}
+  .chair.c3{bottom:30%;right:18%}
+  .chair.c4{bottom:30%;left:18%}
+  .chair.c5{top:38%;left:8%}
+
+  /* 5 道扇区分割线 (圆形) */
+  .hero-dividers{position:absolute;inset:40px;
+    border-radius:50%;z-index:3;
+    background:conic-gradient(
+      from 0deg,
+      transparent 0deg 71deg,
+      rgba(20,5,0,0.50) 71deg 73deg,
+      transparent 73deg 143deg,
+      rgba(20,5,0,0.50) 143deg 145deg,
+      transparent 145deg 215deg,
+      rgba(20,5,0,0.50) 215deg 217deg,
+      transparent 217deg 287deg,
+      rgba(20,5,0,0.50) 287deg 289deg,
+      transparent 289deg 360deg
+    );
+    animation:dividersAppear 0.6s ease-out 2.0s backwards;
+  }
+  @keyframes dividersAppear{
+    0%{opacity:0;transform:scale(0.5)}
+    100%{opacity:1;transform:scale(1)}
+  }
+
+  /* 中央议题区 - 白纸圈 + "圆" 字 */
+  .hero-center-mark{
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:62px;height:62px;border-radius:50%;
+    background:var(--paper-white);
+    box-shadow:
+      inset 0 -3px 6px rgba(74,58,42,0.15),
+      inset 0 3px 0 rgba(255,255,255,0.9),
+      0 2px 4px rgba(74,58,42,0.10);
+    z-index:4;
+    display:flex;align-items:center;justify-content:center;
+    animation:centerPulse 2s ease-in-out 2.3s infinite;
+  }
+  .hero-center-mark .char{
+    font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:30px;font-weight:700;color:var(--c-orange-dim);
+    line-height:1;letter-spacing:-1px;
+    text-shadow:0 1px 0 rgba(255,255,255,0.6);
+  }
+  @keyframes centerPulse{
+    0%,100%{transform:translate(-50%,-50%) scale(1)}
+    50%{transform:translate(-50%,-50%) scale(1.05)}
+  }
+
+  /* === 5 条轨道连线 === */
+  .orbital-line{
+    position:absolute;top:50%;left:50%;width:3px;height:200px;
+    background:repeating-linear-gradient(180deg, var(--c-orange) 0px, var(--c-orange) 14px, transparent 14px, transparent 22px);
+    transform-origin:50% 0;z-index:1;opacity:0.55;
+  }
+  .orbital-line:nth-child(1){transform:translate(-50%,0) rotate(60deg)}
+  .orbital-line:nth-child(2){transform:translate(-50%,0) rotate(120deg)}
+  .orbital-line:nth-child(3){transform:translate(-50%,0) rotate(180deg)}
+  .orbital-line:nth-child(4){transform:translate(-50%,0) rotate(240deg)}
+  .orbital-line:nth-child(5){transform:translate(-50%,0) rotate(300deg)}
+  .orbital-line::before{content:"";position:absolute;top:-4px;left:50%;
+    transform:translateX(-50%);width:7px;height:7px;border-radius:50%;
+    background:var(--c-orange);box-shadow:0 0 6px rgba(199,95,60,0.5);}
+  .orbital-line{transform-origin:50% 0;opacity:0;animation:lineDraw 0.5s ease-out forwards;}
+  .orbital-line:nth-child(1){animation:lineDraw1 0.5s ease-out 1.8s forwards}
+  .orbital-line:nth-child(2){animation:lineDraw2 0.5s ease-out 1.9s forwards}
+  .orbital-line:nth-child(3){animation:lineDraw3 0.5s ease-out 2.0s forwards}
+  .orbital-line:nth-child(4){animation:lineDraw4 0.5s ease-out 2.1s forwards}
+  .orbital-line:nth-child(5){animation:lineDraw5 0.5s ease-out 2.2s forwards}
+  @keyframes lineDraw1{to{transform:translate(-50%,0) rotate(60deg) scaleY(1);opacity:0.55}}
+  @keyframes lineDraw2{to{transform:translate(-50%,0) rotate(120deg) scaleY(1);opacity:0.55}}
+  @keyframes lineDraw3{to{transform:translate(-50%,0) rotate(180deg) scaleY(1);opacity:0.55}}
+  @keyframes lineDraw4{to{transform:translate(-50%,0) rotate(240deg) scaleY(1);opacity:0.55}}
+  @keyframes lineDraw5{to{transform:translate(-50%,0) rotate(300deg) scaleY(1);opacity:0.55}}
+
+  /* 半调背景剪影 */
+  .halftone-silhouette{
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:380px;height:380px;border-radius:50%;
+    background-image:radial-gradient(circle at 1px 1px, rgba(74,58,42,0.10) 1.5px, transparent 1.5px);
+    background-size:8px 8px;opacity:0.5;z-index:0;
+    animation:spin 60s linear infinite;
+  }
+  @keyframes spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+
+  /* === 5 个角色节点 (v3 emoji 版) === */
+  .role-node{
+    position:absolute;width:96px;height:96px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    z-index:6;
+    opacity:0;transform:scale(0.4) rotate(-25deg);
+    animation:nodeEntry 0.5s cubic-bezier(0.34,1.56,0.64,1) forwards,
+               nodeWobble 5s ease-in-out infinite;
+  }
+  .role-node .card-paper{
+    position:absolute;inset:0;
+    box-shadow:0 2px 0 rgba(0,0,0,0.10),0 6px 12px rgba(0,0,0,0.15),0 12px 24px rgba(0,0,0,0.08);
+    outline:1.5px solid var(--paper-white);outline-offset:-2px;
+  }
+  .role-node .ico{
+    font-size:36px;line-height:1;position:relative;z-index:2;
+    filter:drop-shadow(0 2px 3px rgba(0,0,0,0.25));
+  }
+  .role-node .name{
+    font-size:10.5px;font-weight:800;letter-spacing:0.5px;
+    text-transform:uppercase;position:relative;z-index:2;
+  }
+
+  /* 节点颜色 + 撕边 + 半调 */
+  .role-node.market .card-paper{background:var(--c-green);
+    clip-path:polygon(0% 4%, 4% 0%, 10% 3%, 18% 1%, 25% 4%, 35% 1%, 45% 4%, 55% 1%, 65% 4%, 75% 1%, 85% 4%, 92% 1%, 97% 4%, 100% 8%, 99% 18%, 100% 30%, 99% 42%, 100% 55%, 99% 68%, 100% 80%, 99% 92%, 96% 100%, 88% 99%, 78% 100%, 65% 99%, 52% 100%, 40% 99%, 28% 100%, 18% 99%, 10% 100%, 4% 97%, 0% 92%, 1% 80%, 0% 65%, 1% 50%, 0% 35%, 1% 20%, 0% 10%);}
+  .role-node.market .name{color:var(--paper-white)}
+  .role-node.market .card-paper::after{content:"";position:absolute;inset:0;
+    background-image:radial-gradient(circle at 1px 1px, rgba(255,255,255,0.10) 1px, transparent 1px);
+    background-size:6px 6px;clip-path:polygon(0% 4%, 4% 0%, 10% 3%, 18% 1%, 25% 4%, 35% 1%, 45% 4%, 55% 1%, 65% 4%, 75% 1%, 85% 4%, 92% 1%, 97% 4%, 100% 8%, 99% 18%, 100% 30%, 99% 42%, 100% 55%, 99% 68%, 100% 80%, 99% 92%, 96% 100%, 88% 99%, 78% 100%, 65% 99%, 52% 100%, 40% 99%, 28% 100%, 18% 99%, 10% 100%, 4% 97%, 0% 92%, 1% 80%, 0% 65%, 1% 50%, 0% 35%, 1% 20%, 0% 10%);}
+
+  .role-node.event .card-paper{background:var(--c-violet);
+    clip-path:polygon(2% 6%, 8% 1%, 15% 5%, 25% 1%, 35% 5%, 45% 1%, 55% 5%, 65% 1%, 75% 5%, 85% 1%, 92% 5%, 98% 2%, 100% 10%, 99% 22%, 100% 38%, 99% 52%, 100% 65%, 99% 78%, 100% 90%, 96% 100%, 88% 99%, 78% 100%, 65% 99%, 52% 100%, 38% 99%, 25% 100%, 15% 99%, 8% 100%, 2% 96%, 0% 88%, 1% 75%, 0% 60%, 1% 45%, 0% 30%, 1% 15%);}
+  .role-node.event .name{color:var(--paper-white)}
+  .role-node.event .card-paper::after{content:"";position:absolute;inset:0;
+    background-image:radial-gradient(circle at 1px 1px, rgba(255,255,255,0.10) 1px, transparent 1px);
+    background-size:5px 5px;clip-path:polygon(2% 6%, 8% 1%, 15% 5%, 25% 1%, 35% 5%, 45% 1%, 55% 5%, 65% 1%, 75% 5%, 85% 1%, 92% 5%, 98% 2%, 100% 10%, 99% 22%, 100% 38%, 99% 52%, 100% 65%, 99% 78%, 100% 90%, 96% 100%, 88% 99%, 78% 100%, 65% 99%, 52% 100%, 38% 99%, 25% 100%, 15% 99%, 8% 100%, 2% 96%, 0% 88%, 1% 75%, 0% 60%, 1% 45%, 0% 30%, 1% 15%);}
+
+  .role-node.analysis .card-paper{background:var(--c-green);
+    clip-path:polygon(0% 8%, 5% 2%, 12% 6%, 22% 1%, 32% 5%, 42% 1%, 52% 5%, 62% 1%, 72% 5%, 82% 1%, 90% 5%, 96% 2%, 100% 12%, 99% 25%, 100% 42%, 99% 58%, 100% 72%, 99% 85%, 96% 100%, 88% 99%, 75% 100%, 60% 99%, 45% 100%, 30% 99%, 18% 100%, 8% 96%, 2% 90%, 0% 78%, 1% 62%, 0% 45%, 1% 28%);}
+  .role-node.analysis .name{color:var(--paper-white)}
+  .role-node.analysis .card-paper::after{content:"";position:absolute;inset:0;
+    background-image:radial-gradient(circle at 1px 1px, rgba(255,255,255,0.12) 1px, transparent 1px);
+    background-size:7px 7px;clip-path:polygon(0% 8%, 5% 2%, 12% 6%, 22% 1%, 32% 5%, 42% 1%, 52% 5%, 62% 1%, 72% 5%, 82% 1%, 90% 5%, 96% 2%, 100% 12%, 99% 25%, 100% 42%, 99% 58%, 100% 72%, 99% 85%, 96% 100%, 88% 99%, 75% 100%, 60% 99%, 45% 100%, 30% 99%, 18% 100%, 8% 96%, 2% 90%, 0% 78%, 1% 62%, 0% 45%, 1% 28%);}
+
+  .role-node.risk .card-paper{background:var(--c-red);
+    clip-path:polygon(0% 6%, 5% 1%, 12% 4%, 22% 1%, 32% 4%, 42% 1%, 52% 4%, 62% 1%, 72% 4%, 82% 1%, 90% 4%, 96% 1%, 100% 10%, 99% 22%, 100% 38%, 99% 52%, 100% 68%, 99% 82%, 100% 92%, 96% 100%, 88% 99%, 78% 100%, 65% 99%, 52% 100%, 38% 99%, 25% 100%, 15% 99%, 8% 100%, 2% 96%, 0% 88%, 1% 75%, 0% 60%, 1% 45%, 0% 30%, 1% 15%);}
+  .role-node.risk .name{color:var(--paper-white)}
+  .role-node.risk .card-paper::after{content:"";position:absolute;inset:0;
+    background-image:radial-gradient(circle at 1px 1px, rgba(255,255,255,0.10) 1px, transparent 1px);
+    background-size:6px 6px;clip-path:polygon(0% 6%, 5% 1%, 12% 4%, 22% 1%, 32% 4%, 42% 1%, 52% 4%, 62% 1%, 72% 4%, 82% 1%, 90% 4%, 96% 1%, 100% 10%, 99% 22%, 100% 38%, 99% 52%, 100% 68%, 99% 82%, 100% 92%, 96% 100%, 88% 99%, 78% 100%, 65% 99%, 52% 100%, 38% 99%, 25% 100%, 15% 99%, 8% 100%, 2% 96%, 0% 88%, 1% 75%, 0% 60%, 1% 45%, 0% 30%, 1% 15%);}
+
+  .role-node.moderator .card-paper{background:var(--c-yellow);
+    clip-path:polygon(0% 10%, 5% 4%, 12% 8%, 22% 3%, 32% 7%, 42% 2%, 52% 7%, 62% 2%, 72% 7%, 82% 2%, 90% 7%, 96% 3%, 100% 14%, 99% 28%, 100% 45%, 99% 60%, 100% 75%, 99% 88%, 96% 100%, 88% 99%, 75% 100%, 60% 99%, 45% 100%, 30% 99%, 18% 100%, 8% 96%, 2% 90%, 0% 78%, 1% 62%, 0% 45%, 1% 28%);}
+  .role-node.moderator .name{color:var(--c-orange-dim)}
+  .role-node.moderator .card-paper::after{content:"";position:absolute;inset:0;
+    background-image:radial-gradient(circle at 1px 1px, rgba(0,0,0,0.08) 1px, transparent 1px);
+    background-size:6px 6px;clip-path:polygon(0% 10%, 5% 4%, 12% 8%, 22% 3%, 32% 7%, 42% 2%, 52% 7%, 62% 2%, 72% 7%, 82% 2%, 90% 7%, 96% 3%, 100% 14%, 99% 28%, 100% 45%, 99% 60%, 100% 75%, 99% 88%, 96% 100%, 88% 99%, 75% 100%, 60% 99%, 45% 100%, 30% 99%, 18% 100%, 8% 96%, 2% 90%, 0% 78%, 1% 62%, 0% 45%, 1% 28%);}
+
+  /* 节点定位 - 正五边形 R=215 */
+  .role-node.market{top:7px;left:50%;margin-left:-48px}
+  .role-node.moderator{top:156px;left:18px}
+  .role-node.risk{bottom:50px;left:96px}
+  .role-node.analysis{bottom:50px;right:96px}
+  .role-node.event{top:156px;right:18px}
+  .role-node.market{animation-delay:2.5s,3.2s}
+  .role-node.event{animation-delay:2.7s,3.5s}
+  .role-node.analysis{animation-delay:2.9s,3.8s}
+  .role-node.risk{animation-delay:3.1s,4.1s}
+  .role-node.moderator{animation-delay:3.3s,4.4s}
+  @keyframes nodeEntry{
+    0%{opacity:0;transform:scale(0.4) rotate(-25deg)}
+    70%{opacity:1;transform:scale(1.1) rotate(2deg)}
+    100%{opacity:1;transform:scale(1) rotate(0)}
+  }
+  @keyframes nodeWobble{
+    0%,100%{transform:scale(1) rotate(0) translateY(0)}
+    50%{transform:scale(1) rotate(0.4deg) translateY(-3px)}
+  }
+
+  /* === 标题 === */
+  .hero-title{text-align:center;margin-bottom:18px;position:relative;z-index:2;
+    opacity:0;animation:fadeIn 0.6s ease-out 0.8s forwards}
+  .hero-title .name{display:flex;align-items:baseline;justify-content:center;gap:30px;position:relative}
+  .hero-title .name::before{content:"";position:absolute;top:-12px;left:-30px;right:-30px;bottom:-12px;
+    background:var(--paper-white);transform:rotate(-0.5deg);
+    box-shadow:0 4px 0 var(--paper-shadow-soft),0 8px 24px var(--paper-shadow-soft);
+    clip-path:polygon(0% 4%, 4% 1%, 8% 5%, 14% 2%, 20% 6%, 26% 2%, 32% 5%, 38% 1%, 44% 5%, 50% 2%, 56% 5%, 62% 1%, 68% 5%, 74% 2%, 80% 5%, 86% 1%, 92% 5%, 96% 2%, 100% 6%, 99% 50%, 100% 96%, 96% 99%, 92% 96%, 86% 100%, 80% 97%, 74% 100%, 68% 96%, 62% 100%, 56% 96%, 50% 99%, 44% 95%, 38% 100%, 32% 97%, 26% 100%, 20% 96%, 14% 99%, 8% 95%, 4% 100%, 0% 96%, 1% 50%);
+    z-index:-1;}
+  .hero-title h1{font-size:96px;font-weight:800;letter-spacing:-2px;line-height:0.95;
+    color:var(--ink-0);padding:0 12px;}
+  .hero-title h1 .cn-main{color:var(--c-orange-dim);position:relative}
+  .hero-title .dot-sep{display:inline-block;width:12px;height:12px;
+    background:var(--c-orange);transform:rotate(45deg);
+    box-shadow:0 2px 0 var(--c-orange-dim);}
+  .hero-title h1 .cn-sub{font-size:64px;color:var(--c-orange);font-weight:700;
+    letter-spacing:-2px;padding:0 12px;position:relative;}
+  .hero-title .pinyin{font-size:13px;font-family:ui-monospace,"SF Mono",monospace;
+    color:var(--ink-3);letter-spacing:8px;margin-top:14px;font-weight:700;
+    text-transform:uppercase;}
+
+  /* === 副标题 === */
+  .hero-tagline{text-align:center;font-size:20px;color:var(--ink-1);
+    margin-bottom:40px;line-height:1.6;max-width:980px;font-weight:400;font-style:italic;
+    font-family:'Noto Serif SC','Songti SC','Source Han Serif SC',serif;letter-spacing:0.3px;
+    opacity:0;animation:fadeIn 0.5s ease-out 3.5s forwards}
+  .hero-tagline .highlight{color:var(--c-orange);font-weight:600;font-style:normal;
+    padding:1px 7px;background:rgba(199,95,60,0.10);
+    box-shadow:inset 0 0 0 1.5px var(--c-orange);}
+  .hero-tagline .sep{display:inline-block;margin:0 10px;color:var(--ink-3);font-weight:400;font-style:normal}
+
+  /* === 底部 feature 卡 === */
+  .features{display:flex;gap:14px;margin-top:6px;position:relative;z-index:3}
+  .feature{display:flex;align-items:center;gap:12px;padding:12px 18px;
+    background:var(--paper-white);border-radius:0;
+    box-shadow:0 3px 0 var(--paper-shadow-soft),0 6px 16px var(--paper-shadow-soft);
+    position:relative;
+    clip-path:polygon(0% 6%, 3% 1%, 8% 4%, 15% 1%, 22% 5%, 30% 1%, 38% 5%, 45% 1%, 52% 4%, 60% 1%, 68% 5%, 75% 1%, 82% 4%, 90% 1%, 96% 5%, 100% 8%, 99% 30%, 100% 60%, 99% 88%, 96% 100%, 88% 99%, 75% 100%, 60% 99%, 45% 100%, 30% 99%, 15% 100%, 8% 99%, 3% 97%, 0% 92%, 1% 70%, 0% 40%);}
+  .feature .ico-wrap{
+    width:36px;height:36px;
+    display:inline-flex;align-items:center;justify-content:center;
+    background:var(--c-orange);color:var(--paper-white);font-size:16px;flex-shrink:0;
+    clip-path:polygon(0% 8%, 8% 0%, 16% 6%, 25% 0%, 33% 5%, 42% 0%, 50% 6%, 58% 0%, 67% 5%, 75% 0%, 83% 6%, 92% 0%, 100% 8%, 96% 25%, 100% 42%, 96% 58%, 100% 75%, 96% 92%, 92% 100%, 75% 96%, 58% 100%, 42% 96%, 25% 100%, 8% 96%, 0% 92%);
+  }
+  .feature .ico-wrap svg{width:20px;height:20px}
+  .feature[data-f="risk"] .ico-wrap{background:var(--c-red)}
+  .feature[data-f="pool"] .ico-wrap{background:var(--c-green)}
+  .feature[data-f="lab"] .ico-wrap{background:var(--c-yellow);color:var(--c-orange-dim)}
+  .feature .text{display:flex;flex-direction:column;gap:2px;text-align:left}
+  .feature .t1{font-size:13px;font-weight:800;color:var(--ink-0);line-height:1.2;letter-spacing:-0.2px}
+  .feature .t2{font-size:11px;color:var(--ink-3);line-height:1.2}
+  .feature{opacity:0;transform:translateY(20px);animation:slideUp 0.5s ease-out forwards}
+  .feature:nth-child(1){animation-delay:4.0s}
+  .feature:nth-child(2){animation-delay:4.15s}
+  .feature:nth-child(3){animation-delay:4.3s}
+  .feature:nth-child(4){animation-delay:4.45s}
+
+  /* === 角标 === */
+  .stamp{position:absolute;left:60px;bottom:54px;
+    display:flex;align-items:center;gap:12px;
+    color:var(--ink-2);font-size:12px;z-index:3;
+    opacity:0;animation:fadeIn 0.5s ease-out 4.5s forwards}
+  .stamp .mark{width:52px;height:52px;
+    background:var(--c-orange);color:var(--paper-white);
+    display:inline-flex;align-items:center;justify-content:center;
+    font-size:24px;font-weight:800;
+    box-shadow:0 4px 0 var(--c-orange-dim),0 8px 20px var(--paper-shadow);
+    clip-path:polygon(0% 8%, 8% 0%, 16% 6%, 25% 0%, 33% 5%, 42% 0%, 50% 6%, 58% 0%, 67% 5%, 75% 0%, 83% 6%, 92% 0%, 100% 8%, 96% 25%, 100% 42%, 96% 58%, 100% 75%, 96% 92%, 92% 100%, 75% 96%, 58% 100%, 42% 96%, 25% 100%, 8% 96%, 0% 92%);}
+  .stamp .text-stack{display:flex;flex-direction:column;gap:2px}
+  .stamp .l1{font-size:14px;font-weight:800;color:var(--ink-0)}
+  .stamp .l2{font-size:11px;color:var(--ink-3);font-family:ui-monospace,monospace;letter-spacing:0.5px}
+
+  .meta{position:absolute;right:60px;bottom:54px;
+    display:flex;flex-direction:column;align-items:flex-end;gap:6px;
+    color:var(--ink-3);font-size:12px;z-index:3;
+    opacity:0;animation:fadeIn 0.5s ease-out 4.5s forwards}
+  .meta .ver{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;
+    background:var(--paper-white);color:var(--ink-1);
+    font-family:ui-monospace,monospace;font-size:11.5px;font-weight:700;
+    box-shadow:0 3px 0 var(--paper-shadow-soft),0 6px 16px var(--paper-shadow-soft);
+    clip-path:polygon(0% 8%, 6% 2%, 12% 6%, 20% 2%, 28% 6%, 36% 2%, 44% 6%, 52% 2%, 60% 6%, 68% 2%, 76% 6%, 84% 2%, 92% 6%, 100% 8%, 96% 30%, 100% 50%, 96% 70%, 100% 92%, 92% 100%, 76% 96%, 60% 100%, 44% 96%, 28% 100%, 12% 96%, 0% 92%, 4% 70%, 0% 50%, 4% 30%);}
+  .meta .ver .dot{width:6px;height:6px;background:var(--c-green);border-radius:50%}
+  .meta .url{font-family:ui-monospace,monospace;color:var(--ink-3);font-size:11px;letter-spacing:0.3px}
+
+  /* === 装饰纸屑 === */
+  .paper-scrap{position:absolute;pointer-events:none;z-index:1;opacity:0}
+  .ps-1{top:14%;left:6%;width:50px;height:50px;background:var(--c-yellow);transform:rotate(-12deg);
+    clip-path:polygon(0% 10%, 8% 0%, 18% 6%, 30% 0%, 42% 8%, 55% 2%, 68% 7%, 80% 0%, 92% 6%, 100% 12%, 96% 30%, 100% 50%, 96% 70%, 100% 88%, 92% 100%, 80% 96%, 68% 100%, 55% 95%, 42% 100%, 30% 96%, 18% 100%, 8% 95%, 0% 90%);
+    box-shadow:0 4px 8px var(--paper-shadow);
+    animation:scrapIn1 0.6s ease-out 5.0s forwards}
+  .ps-2{top:8%;right:8%;width:60px;height:30px;background:var(--c-violet);transform:rotate(8deg);
+    clip-path:polygon(0% 6%, 10% 0%, 20% 5%, 30% 0%, 40% 6%, 50% 0%, 60% 5%, 70% 0%, 80% 6%, 90% 0%, 100% 8%, 95% 35%, 100% 65%, 95% 92%, 90% 100%, 80% 96%, 70% 100%, 60% 95%, 50% 100%, 40% 95%, 30% 100%, 20% 96%, 10% 100%, 0% 95%);
+    box-shadow:0 4px 10px var(--paper-shadow);
+    animation:scrapIn2 0.6s ease-out 5.15s forwards}
+  .ps-3{bottom:18%;left:4%;width:40px;height:60px;background:var(--c-green);transform:rotate(15deg);
+    clip-path:polygon(0% 6%, 12% 0%, 25% 8%, 38% 0%, 50% 6%, 62% 0%, 75% 8%, 88% 0%, 100% 10%, 95% 30%, 100% 50%, 95% 70%, 100% 92%, 88% 100%, 75% 95%, 62% 100%, 50% 95%, 38% 100%, 25% 95%, 12% 100%, 0% 92%, 5% 70%, 0% 50%, 5% 30%);
+    box-shadow:0 4px 10px var(--paper-shadow);
+    animation:scrapIn3 0.6s ease-out 5.3s forwards}
+  .ps-4{bottom:10%;right:6%;width:55px;height:55px;background:var(--c-orange-bright);transform:rotate(-8deg);
+    clip-path:polygon(0% 12%, 10% 4%, 22% 10%, 35% 4%, 48% 10%, 60% 4%, 72% 10%, 85% 4%, 95% 10%, 100% 22%, 95% 40%, 100% 60%, 95% 80%, 100% 92%, 85% 100%, 72% 96%, 60% 100%, 48% 95%, 35% 100%, 22% 96%, 10% 100%, 0% 95%);
+    box-shadow:0 4px 12px var(--paper-shadow);
+    animation:scrapIn4 0.6s ease-out 5.45s forwards}
+
+  /* === 撕纸条 === */
+  .strip{position:absolute;pointer-events:none;z-index:1;height:6px;background:var(--c-orange);opacity:0.4;}
+  .strip.s1{top:22%;left:12%;width:180px;transform:rotate(-8deg);
+    clip-path:polygon(0% 20%, 50% 0%, 100% 20%, 100% 80%, 50% 100%, 0% 80%);}
+  .strip.s2{bottom:28%;right:8%;width:140px;transform:rotate(5deg);
+    clip-path:polygon(0% 20%, 50% 0%, 100% 20%, 100% 80%, 50% 100%, 0% 80%);
+    background:var(--c-green);}
+  .strip.s3{top:50%;left:0;width:90px;transform:rotate(90deg);transform-origin:left center;
+    clip-path:polygon(0% 20%, 50% 0%, 100% 20%, 100% 80%, 50% 100%, 0% 80%);
+    background:var(--c-violet);}
+
+  @keyframes fadeIn{to{opacity:1}}
+  @keyframes slideUp{to{opacity:1;transform:translateY(0)}}
+  @keyframes scrapIn1{to{opacity:0.85;transform:rotate(-12deg)}}
+  @keyframes scrapIn2{to{opacity:0.7;transform:rotate(8deg)}}
+  @keyframes scrapIn3{to{opacity:0.75;transform:rotate(15deg)}}
+  @keyframes scrapIn4{to{opacity:0.6;transform:rotate(-8deg)}}
+</style>
+</head>
+<body>
+<div class="paper-scrap ps-1"></div><div class="paper-scrap ps-2"></div>
+<div class="paper-scrap ps-3"></div><div class="paper-scrap ps-4"></div>
+<div class="strip s1"></div><div class="strip s2"></div><div class="strip s3"></div>
+
+<div class="cover">
+  <div class="top-chips">
+    <span class="chip brand">v6.6 · 单租户</span>
+    <span class="chip"><span class="dot"></span> LangGraph 1.x + LangChain 1.x</span>
+    <span class="chip"><span class="dot"></span> FastAPI</span>
+    <span class="chip"><span class="dot"></span> A 股特化</span>
+  </div>
+
+  <div class="roundtable-hero">
+    <div class="halftone-silhouette"></div>
+    <div class="orbital-line"></div><div class="orbital-line"></div>
+    <div class="orbital-line"></div><div class="orbital-line"></div>
+    <div class="orbital-line"></div>
+    <div class="hero-orb">
+      <div class="hero-dividers"></div>
+      <div class="hero-center-mark"></div>
+      <div class="chair c1"></div>
+      <div class="chair c2"></div>
+      <div class="chair c3"></div>
+      <div class="chair c4"></div>
+      <div class="chair c5"></div>
+    </div>
+
+    <div class="role-node market">
+      <div class="card-paper"></div>
+      <span class="ico">📊</span>
+      <span class="name">Market</span>
+    </div>
+    <div class="role-node event">
+      <div class="card-paper"></div>
+      <span class="ico">📰</span>
+      <span class="name">Event</span>
+    </div>
+    <div class="role-node analysis">
+      <div class="card-paper"></div>
+      <span class="ico">📈</span>
+      <span class="name">Analysis</span>
+    </div>
+    <div class="role-node risk">
+      <div class="card-paper"></div>
+      <span class="ico">🛡</span>
+      <span class="name">Risk</span>
+    </div>
+    <div class="role-node moderator">
+      <div class="card-paper"></div>
+      <span class="ico">✦</span>
+      <span class="name">Moderator</span>
+    </div>
+  </div>
+
+  <div class="hero-title">
+    <div class="name">
+      <h1><span class="cn-main">钱盾</span></h1>
+      <span class="dot-sep"></span>
+      <h1><span class="cn-sub">圆桌</span></h1>
+    </div>
+    <div class="pinyin">Q I A N · D U N  ·  R O U N D · T A B L E</div>
+  </div>
+
+  <div class="hero-tagline">
+    <span class="highlight">多智能体</span> ETF 分析助手
+    <span class="sep">·</span>
+    <span class="highlight">三层硬风控</span>不可覆盖
+    <span class="sep">·</span>
+    盘后生成观察池
+  </div>
+
+  <div class="features">
+    <div class="feature" data-f="rt">
+      <span class="ico-wrap">🎯</span>
+      <span class="text"><span class="t1">多 Agent 圆桌</span><span class="t2">Plan-then-Execute 双轮</span></span>
+    </div>
+    <div class="feature" data-f="risk">
+      <span class="ico-wrap">🛡</span>
+      <span class="text"><span class="t1">三层硬风控</span><span class="t2">仓位 / 集中度 / 波动率</span></span>
+    </div>
+    <div class="feature" data-f="pool">
+      <span class="ico-wrap">📊</span>
+      <span class="text"><span class="t1">盘后观察池</span><span class="t2">可复现的因子流水线</span></span>
+    </div>
+    <div class="feature" data-f="lab">
+      <span class="ico-wrap">🔬</span>
+      <span class="text"><span class="t1">研究辅助</span><span class="t2">不接实盘 · 单租户</span></span>
+    </div>
+  </div>
+
+  <div class="stamp">
+    <span class="mark">钱</span>
+    <div class="text-stack">
+      <span class="l1">钱盾 · 圆桌</span>
+      <span class="l2">QIAN DUN · EST. 2026</span>
+    </div>
+  </div>
+
+  <div class="meta">
+    <span class="ver"><span class="dot"></span>v6.6 · 2026-08-06</span>
+    <span class="url">advanced_trading_agent · Mavis / author</span>
+  </div>
+</div>
+</body>
+</html>

@@ -103,16 +103,29 @@ function replacePlaceholder(id, html) {
 
 function loadDrawerContent() {
   // Fetch LLM config
+  // Backend response shape: { data: { active_provider, api_key_masked, base_url, model, providers: [{id, name, default_model}] } }
   fetch('/api/v1/system/llm-config')
     .then(r => r.ok ? r.json() : { data: null })
     .then(json => {
       const cfg = json && json.data ? json.data : {};
-      const providers = [
-        { id: 'minimax',   name: 'MiniMax',   meta: 'Text-01', active: cfg.active_provider === 'minimax' },
-        { id: 'openai',    name: 'OpenAI',    meta: 'GPT-4o',  active: cfg.active_provider === 'openai' },
-        { id: 'anthropic', name: 'Anthropic', meta: 'Claude',  active: cfg.active_provider === 'anthropic' },
-        { id: 'deepseek',  name: 'DeepSeek',  meta: 'R1',      active: cfg.active_provider === 'deepseek' },
+      // Use backend's provider list if present, else fallback to hardcoded
+      const fallback = [
+        { id: 'minimax',   name: 'MiniMax' },
+        { id: 'openai',    name: 'OpenAI' },
+        { id: 'anthropic', name: 'Anthropic' },
+        { id: 'deepseek',  name: 'DeepSeek' },
       ];
+      const backendProviders = cfg.providers || fallback;
+      const byId = Object.fromEntries(backendProviders.map(p => [p.id, p]));
+      const providers = fallback.map(fb => {
+        const bp = byId[fb.id] || {};
+        return {
+          id: fb.id,
+          name: bp.name || fb.name,
+          meta: bp.default_model || '',
+          active: cfg.active_provider === fb.id,
+        };
+      });
       const llmPane = document.getElementById('llmPane');
       if (llmPane) {
         llmPane.innerHTML = renderApiKeySection({
@@ -127,18 +140,19 @@ function loadDrawerContent() {
     });
 
   // Fetch data collection status
+  // Backend response shape: { data: { trade_date, overall_status, coverage, probes, ... } }
   fetch('/api/v1/data/health')
     .then(r => r.ok ? r.json() : { data: null })
     .then(json => {
-      const data = json && json.data ? json.data : { state: 'unknown' };
+      const data = json && json.data ? json.data : { overall_status: 'unknown' };
       const dataPane = document.getElementById('dataPane');
       if (dataPane) {
         dataPane.innerHTML = renderPopover({
-          date: data.date,
-          topN: data.top_n,
+          date: data.trade_date,
+          topN: data.top_n || 10,
           steps: data.steps || [],
           failures: data.failures || [],
-          state: data.state || 'unknown',
+          state: data.overall_status || 'unknown',
         });
       }
     }).catch(() => {

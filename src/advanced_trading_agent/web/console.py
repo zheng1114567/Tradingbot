@@ -3533,6 +3533,33 @@ async def api_status():
     }
 
 
+# v6.6 (chat-first): LLM 配置端点 — 主 JS (drawer LLM Key tab) 调用
+# 返回 masked api key + 当前 active provider + 可用 provider 列表
+# (注意: 返回纯数据字典, 由全局响应包装器统一加 {ok, data, meta} 框架)
+@app.get("/api/v1/system/llm-config")
+async def api_llm_config():
+    from ..config import config
+    import os
+
+    raw_key = config.get("llm_api_key", "") or os.environ.get("ATA_LLM_API_KEY", "") or ""
+    # Mask all but last 4 chars
+    masked = ("*" * max(0, len(raw_key) - 4)) + raw_key[-4:] if raw_key else ""
+    active = config.get("llm_provider", "minimax")
+
+    return {
+        "active_provider": active,
+        "api_key_masked": masked,
+        "base_url": config.get("llm_base_url", ""),
+        "model": config.get("llm_model", ""),
+        "providers": [
+            {"id": "minimax",   "name": "MiniMax",   "default_model": "MiniMax-Text-01"},
+            {"id": "openai",    "name": "OpenAI",    "default_model": "gpt-4o"},
+            {"id": "anthropic", "name": "Anthropic", "default_model": "claude-3-5-sonnet"},
+            {"id": "deepseek",  "name": "DeepSeek",  "default_model": "deepseek-r1"},
+        ],
+    }
+
+
 # /api/health removed 2026-07-31 (Layer 1-E): duplicate of /healthz.
 # Replaced by /healthz (K8s liveness) and /readyz (K8s readiness).
 

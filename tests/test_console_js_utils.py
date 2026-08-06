@@ -1,5 +1,4 @@
 """Smoke tests for web/static/utils.js — uses dynamic import()."""
-import json
 import subprocess
 from pathlib import Path
 

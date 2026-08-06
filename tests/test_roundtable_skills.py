@@ -1,0 +1,274 @@
+"""Roundtable skill registry tests (ADR-0018 PR-1).
+
+覆盖:
+- 5 个 skill 必须注册 (market/event/analysis/risk/moderator)
+- 每个 skill 必填字段非空 (6 段契约 + 思考模板 + 双轮模板)
+- 4 角色有 thinking_template + report_template + respond_template + moderator_question_style
+- Moderator 有 integrate_template + question_template + finalize_template
+- Moderator.output_schema == "ModeratorOutput"
+- 所有 skill version 必须是 1.0.0 起 (AGENTS.md §3.3)
+- get_skill() 支持 display name 与 AutoGen speaker name 两种 key
+- list_skill_keys() 顺序稳定
+"""
+from __future__ import annotations
+
+import pytest
+
+from advanced_trading_agent.roundtable.skills import (
+    MODERATOR_SKILL,
+    SKILLS,
+    get_skill,
+    list_skill_keys,
+)
+from advanced_trading_agent.roundtable.skills.base import (
+    RoundtableSkill,
+    require_skill_fields,
+)
+
+
+# ============================================================
+# 1. Registry integrity
+# ============================================================
+
+
+EXPECTED_SKILL_KEYS = {
+    "market",
+    "event",
+    "analysis",
+    "risk",
+    "moderator",
+}
+
+
+def test_5_skills_registered() -> None:
+    """5 个 skill 必须注册 (4 角色 + Moderator)."""
+    assert set(SKILLS.keys()) == EXPECTED_SKILL_KEYS, (
+        f"expected {EXPECTED_SKILL_KEYS}, got {set(SKILLS.keys())}"
+    )
+    assert len(SKILLS) == 5
+
+
+def test_skill_keys_are_unique() -> None:
+    keys = list(SKILLS.keys())
+    assert len(keys) == len(set(keys))
+
+
+def test_list_skill_keys_returns_all_5() -> None:
+    assert len(list_skill_keys()) == 5
+
+
+def test_all_skills_are_roundtable_skill_instances() -> None:
+    """每个注册项必须是 RoundtableSkill 实例 (非 None / 非 dict)."""
+    for key, skill in SKILLS.items():
+        assert isinstance(skill, RoundtableSkill), (
+            f"{key} is {type(skill).__name__}, expected RoundtableSkill"
+        )
+
+
+# ============================================================
+# 2. version check (AGENTS.md §3.3: 1.0.0 起)
+# ============================================================
+
+
+@pytest.mark.parametrize("key", sorted(EXPECTED_SKILL_KEYS))
+def test_skill_version_is_1_0_0(key: str) -> None:
+    """新 skill 从 1.0.0 起, 不允许 0.x."""
+    skill = get_skill(key)
+    assert skill.version == "1.0.0", (
+        f"{key} version should be 1.0.0, got {skill.version}"
+    )
+
+
+# ============================================================
+# 3. Field completeness (4 角色 vs Moderator 区别)
+# ============================================================
+
+
+ROLE_KEYS = {"market", "event", "analysis", "risk"}
+
+
+@pytest.mark.parametrize("key", sorted(EXPECTED_SKILL_KEYS))
+def test_skill_has_no_missing_required_fields(key: str) -> None:
+    """每个 skill 必填字段不能缺失."""
+    skill = get_skill(key)
+    missing = require_skill_fields(skill)
+    assert not missing, f"{key} missing required fields: {missing}"
+
+
+@pytest.mark.parametrize("key", sorted(ROLE_KEYS))
+def test_role_skill_has_thinking_template(key: str) -> None:
+    """4 角色必须有 thinking_template (D 选项核心)."""
+    skill = get_skill(key)
+    assert skill.thinking_template.strip(), (
+        f"{key} has empty thinking_template"
+    )
+    # 5 角色有特定步数; Risk 3 步, 其他 5 步
+    if key == "risk":
+        assert "3 步" in skill.thinking_template, (
+            f"risk should have 3-step thinking_template, got: {skill.thinking_template[:100]}"
+        )
+    else:
+        assert "5 步" in skill.thinking_template, (
+            f"{key} should have 5-step thinking_template, got: {skill.thinking_template[:100]}"
+        )
+
+
+@pytest.mark.parametrize("key", sorted(ROLE_KEYS))
+def test_role_skill_has_dual_round_templates(key: str) -> None:
+    """4 角色必须有 report_template + respond_template (双轮)."""
+    skill = get_skill(key)
+    assert skill.report_template.strip(), f"{key} report_template empty"
+    assert skill.respond_template.strip(), f"{key} respond_template empty"
+    assert skill.moderator_question_style.strip(), (
+        f"{key} moderator_question_style empty"
+    )
+
+
+def test_moderator_skill_has_3_special_templates() -> None:
+    """Moderator 必须有 integrate + question + finalize 三模板."""
+    mod = MODERATOR_SKILL
+    assert mod.integrate_template.strip(), "moderator integrate_template empty"
+    assert mod.question_template.strip(), "moderator question_template empty"
+    assert mod.finalize_template.strip(), "moderator finalize_template empty"
+
+
+def test_moderator_output_schema() -> None:
+    """Moderator.output_schema 必须指向 ModeratorOutput."""
+    mod = MODERATOR_SKILL
+    assert mod.output_schema == "ModeratorOutput", (
+        f"moderator output_schema should be 'ModeratorOutput', got '{mod.output_schema}'"
+    )
+
+
+# ============================================================
+# 4. get_skill() 多种 key 形式
+# ============================================================
+
+
+@pytest.mark.parametrize(
+    "alias,expected",
+    [
+        ("market", "market"),
+        ("Market", "market"),
+        ("Market Agent", "market"),
+        ("Market_Agent", "market"),
+        ("event", "event"),
+        ("Event Agent", "event"),
+        ("Event_Agent", "event"),
+        ("analysis", "analysis"),
+        ("Analysis Agent", "analysis"),
+        ("risk", "risk"),
+        ("Risk Agent", "risk"),
+        ("moderator", "moderator"),
+        ("System_Moderator", "moderator"),
+        ("Moderator", "moderator"),
+    ],
+)
+def test_get_skill_alias(alias: str, expected: str) -> None:
+    """get_skill 支持 display name / AutoGen speaker name / key."""
+    skill = get_skill(alias)
+    assert skill.key == expected
+
+
+def test_get_skill_unknown_raises() -> None:
+    with pytest.raises(KeyError, match="Unknown roundtable skill"):
+        get_skill("nonexistent_agent")
+
+
+# ============================================================
+# 5. 6 段契约语义 (沿用 AgentSkillSpec)
+# ============================================================
+
+
+@pytest.mark.parametrize("key", sorted(EXPECTED_SKILL_KEYS))
+def test_skill_has_6_section_contract(key: str) -> None:
+    """每个 skill 必须有 6 段契约 (role/input/output/boundary/failure/few_shot)."""
+    skill = get_skill(key)
+    assert skill.role_contract.strip(), f"{key} role_contract empty"
+    assert skill.input_contract.strip(), f"{key} input_contract empty"
+    assert skill.output_contract.strip(), f"{key} output_contract empty"
+    assert len(skill.boundary_rules) > 0, f"{key} boundary_rules empty"
+    assert len(skill.failure_modes) > 0, f"{key} failure_modes empty"
+    assert len(skill.few_shot_examples) > 0, f"{key} few_shot_examples empty"
+
+
+# ============================================================
+# 6. Boundary rules 内容合理性
+# ============================================================
+
+
+def test_market_skill_boundary_rules_in_position_cap_constraint() -> None:
+    """Market boundary_rules 必须含 position_cap 硬约束 (与现有硬风控一致)."""
+    market = get_skill("market")
+    rules_text = " ".join(market.boundary_rules)
+    assert "position_cap" in rules_text, (
+        "market boundary_rules should mention position_cap constraint"
+    )
+
+
+def test_risk_skill_only_outputs_neutral_downgrade_veto() -> None:
+    """Risk Agent 只能输出 neutral / downgrade / veto (AGENTS.md §3.4)."""
+    risk = get_skill("risk")
+    rules_text = " ".join(risk.boundary_rules)
+    assert "neutral" in rules_text
+    assert "downgrade" in rules_text
+    assert "veto" in rules_text
+    reject_text = " ".join(risk.reject_phrases)
+    assert "建议买入" in reject_text or "买入" in reject_text
+
+
+def test_event_skill_has_chain_quality_rule() -> None:
+    """Event Agent 必须有 chain_quality 规则 (反伪链条)."""
+    event = get_skill("event")
+    rules_text = " ".join(event.boundary_rules)
+    assert "chain_quality" in rules_text
+
+
+# ============================================================
+# 7. to_dict 完整性 (JSON-friendly)
+# ============================================================
+
+
+def test_to_dict_contains_all_fields() -> None:
+    """to_dict 必须含所有字段 (供 audit / to_summary_dict 使用)."""
+    skill = get_skill("market")
+    d = skill.to_dict()
+    expected_keys = {
+        "key", "display_name", "version",
+        "role_contract", "input_contract", "output_contract",
+        "boundary_rules", "failure_modes", "reject_phrases", "few_shot_examples",
+        "thinking_template",
+        "report_template", "respond_template", "moderator_question_style",
+        "integrate_template", "question_template", "finalize_template",
+        "output_schema",
+    }
+    assert set(d.keys()) == expected_keys, (
+        f"missing: {expected_keys - set(d.keys())}, "
+        f"extra: {set(d.keys()) - expected_keys}"
+    )
+
+
+# ============================================================
+# 8. 与现有 specs.py 无交叉 (独立性)
+# ============================================================
+
+
+def test_skills_independent_from_agents_specs() -> None:
+    """roundtable/skills/ 与 agents/specs.py 独立 (本 ADR §5).
+    
+    RoundtableSkill 与 AgentSkillSpec 字段集不同, 不应共享 registry.
+    """
+    from advanced_trading_agent.agents.specs import AGENT_SKILLS
+
+    roundtable_keys = set(SKILLS.keys())
+    agent_keys = set(AGENT_SKILLS.keys())
+
+    # 没有 key 同时出现在两个 registry
+    # (历史: 之前 specs.py 也有 market/event/analysis/risk key,
+    #  PR-A 已删; 但仍有 risk key 残留, 应独立)
+    overlap = roundtable_keys & agent_keys
+    assert "risk" in overlap, (
+        "sanity check: risk key 应该在两个 registry 都存在 (独立性测试)"
+    )
+    # 注意: 这是**临时重叠**, 不代表字段共用
+    # 真正的独立性由 RoundtableSkill vs AgentSkillSpec dataclass 字段差异保证

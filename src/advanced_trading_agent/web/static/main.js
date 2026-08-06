@@ -1,0 +1,154 @@
+// src/advanced_trading_agent/web/static/main.js
+// Entry point — orchestrates chat / timeline / popover / drawer modules.
+
+import { connectSSE } from './sse.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom } from './chat.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply } from './timeline.js';
+import { renderPopover, initPopover } from './popover.js';
+import { renderApiKeySection, initDrawer } from './drawer.js';
+
+const CONV_ENDPOINT = '/api/v1/roundtable/run';
+const SSE_ENDPOINT = '/api/v1/roundtable/stream';
+
+let currentConvId = null;
+let sseHandle = null;
+
+async function sendMessage(text) {
+  appendUserMessage(text);
+  const placeholderId = `conv-${Date.now()}`;
+  appendAssistantPlaceholder(placeholderId);
+  currentConvId = placeholderId;
+
+  try {
+    const resp = await fetch(CONV_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, conversation_id: currentConvId }),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const json = await resp.json();
+    currentConvId = json.conversation_id || currentConvId;
+    if (sseHandle) sseHandle.close();
+    sseHandle = subscribeToSSE();
+  } catch (e) {
+    replacePlaceholder(currentConvId, `<div class="bubble">错误：${e.message}</div>`);
+  }
+}
+
+function subscribeToSSE() {
+  return connectSSE(`${SSE_ENDPOINT}?conversation_id=${currentConvId}`, onSSEEvent);
+}
+
+function onSSEEvent(ev) {
+  const container = document.querySelector(`[data-conversation-id="${currentConvId}"]`);
+  if (!container) return;
+
+  switch (ev.type) {
+    case 'conversation_started':
+      container.insertAdjacentHTML('beforeend', renderThinkHeader(ev));
+      break;
+    case 'agent_evidence':
+      container.insertAdjacentHTML('beforeend', renderRoleNode(ev));
+      scrollToBottom();
+      break;
+    case 'moderator_question':
+      container.insertAdjacentHTML('beforeend', renderModeratorQuestion(ev.text, ev.timestamp));
+      scrollToBottom();
+      break;
+    case 'round_divider':
+      container.insertAdjacentHTML('beforeend', renderRoundDivider(ev.round));
+      scrollToBottom();
+      break;
+    case 'verdict':
+      container.insertAdjacentHTML('beforeend', renderVerdictCard(ev));
+      scrollToBottom();
+      break;
+    case 'final_reply':
+      container.insertAdjacentHTML('beforeend', renderFinalReply(ev));
+      scrollToBottom();
+      removePlaceholder();
+      break;
+    case 'error':
+      container.insertAdjacentHTML('beforeend', `<div class="callout warn">⚠ ${ev.message || 'Unknown error'}</div>`);
+      scrollToBottom();
+      removePlaceholder();
+      break;
+  }
+}
+
+function renderThinkHeader(ev) {
+  return `
+    <article class="think-card">
+      <header class="think-head">
+        <span class="brain"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="12" cy="18" r="1.5"/><path d="M12 7.5v3M10.5 13.5l1.5 3M13.5 13.5l-1.5 3"/></svg></span>
+        <h3>深度思考 · 圆桌会议</h3>
+        <span class="status">进行中</span>
+      </header>
+      <div class="vote-bar">${(ev.agents || []).map(renderVoteChip).join('')}</div>
+    </article>`;
+}
+
+function renderVoteChip({ role, stance }) {
+  return `<span class="vote-chip" data-role="${role}"><span class="role-dot">${role[0].toUpperCase()}</span>${role}<span class="stance-mark ${(stance || 'neutral').toLowerCase()}">●</span></span>`;
+}
+
+function removePlaceholder() {
+  document.querySelectorAll('.bubble.placeholder').forEach(el => el.remove());
+}
+
+function replacePlaceholder(id, html) {
+  const el = document.querySelector(`[data-conversation-id="${id}"] .bubble.placeholder`);
+  if (el) el.outerHTML = html;
+}
+
+function loadDrawerContent() {
+  // Fetch LLM config
+  fetch('/api/v1/system/llm-config')
+    .then(r => r.ok ? r.json() : { data: null })
+    .then(json => {
+      const cfg = json && json.data ? json.data : {};
+      const providers = [
+        { id: 'minimax',   name: 'MiniMax',   meta: 'Text-01', active: cfg.active_provider === 'minimax' },
+        { id: 'openai',    name: 'OpenAI',    meta: 'GPT-4o',  active: cfg.active_provider === 'openai' },
+        { id: 'anthropic', name: 'Anthropic', meta: 'Claude',  active: cfg.active_provider === 'anthropic' },
+        { id: 'deepseek',  name: 'DeepSeek',  meta: 'R1',      active: cfg.active_provider === 'deepseek' },
+      ];
+      const llmPane = document.getElementById('llmPane');
+      if (llmPane) {
+        llmPane.innerHTML = renderApiKeySection({
+          providers,
+          apiKey: cfg.api_key_masked || '',
+          baseUrl: cfg.base_url || '',
+        });
+      }
+    }).catch(() => {
+      const llmPane = document.getElementById('llmPane');
+      if (llmPane) llmPane.innerHTML = '<div class="card">无法加载 LLM 配置</div>';
+    });
+
+  // Fetch data collection status
+  fetch('/api/v1/data/health')
+    .then(r => r.ok ? r.json() : { data: null })
+    .then(json => {
+      const data = json && json.data ? json.data : { state: 'unknown' };
+      const dataPane = document.getElementById('dataPane');
+      if (dataPane) {
+        dataPane.innerHTML = renderPopover({
+          date: data.date,
+          topN: data.top_n,
+          steps: data.steps || [],
+          failures: data.failures || [],
+          state: data.state || 'unknown',
+        });
+      }
+    }).catch(() => {
+      const dataPane = document.getElementById('dataPane');
+      if (dataPane) dataPane.innerHTML = '<div class="card">无法加载数据状态</div>';
+    });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initComposer(sendMessage);
+  initDrawer(loadDrawerContent);
+  initPopover();
+});

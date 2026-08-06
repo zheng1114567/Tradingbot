@@ -1,7 +1,6 @@
 """DataCoordinator 单元测试 — 全部 mock 刷新原语, 禁真网络。"""
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time

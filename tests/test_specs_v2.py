@@ -49,17 +49,19 @@ EXPECTED_AGENT_KEYS = {
     # Round 1 evidence 2 (PR-D 删)
     "industry_quality",
     "etf_microstructure",
+    # ADR-0019: 数据准备 ReAct agent (Task 3)
+    "data_prep",
 }
 
 
-def test_10_agents_registered_after_pr_a() -> None:
+def test_11_agents_registered_after_pr_a() -> None:
     """After PR-A (4 ReAct agents removed per ADR-0017), 10 keys remain.
-    Further reductions in PR-B ~ PR-E.
+    ADR-0019 Task 3 adds data_prep → 11. Further reductions in PR-B ~ PR-E.
     """
     assert set(AGENT_SKILLS.keys()) == EXPECTED_AGENT_KEYS, (
         f"expected {EXPECTED_AGENT_KEYS}, got {set(AGENT_SKILLS.keys())}"
     )
-    assert len(AGENT_SKILLS) == 10
+    assert len(AGENT_SKILLS) == 11
 
 
 def test_agent_keys_are_unique() -> None:
@@ -67,8 +69,8 @@ def test_agent_keys_are_unique() -> None:
     assert len(keys) == len(set(keys))
 
 
-def test_list_agent_keys_returns_all_10() -> None:
-    assert len(list_agent_keys()) == 10
+def test_list_agent_keys_returns_all_11() -> None:
+    assert len(list_agent_keys()) == 11
 
 
 # ============================================================
@@ -78,6 +80,7 @@ def test_list_agent_keys_returns_all_10() -> None:
 
 # ADR-0017 PR-A: 4 ReAct agent keys removed. 8 LLM keys remain
 # (risk/hot_money/policy/unlock/system/memory + 2 evidence).
+# ADR-0019 Task 3: +data_prep (LLM agent, 6 段 v1.0.0) → 9.
 # NOTE: AutoGen 圆桌 的 Market/Event/Analysis/Risk 4 角色 prompt 是
 # 硬编码在 etf_watchlist_autogen.py, 与本 registry 无关.
 LLM_AGENT_KEYS = {
@@ -92,12 +95,18 @@ LLM_AGENT_KEYS = {
     # 评审 Q1 拍板 version=1.0.0)
     "industry_quality",
     "etf_microstructure",
+    # ADR-0019: 新 agent 从 1.0.0 起 (同 industry_quality), 不进 VERSION_2_PLUS_KEYS
+    "data_prep",
 }
 
 # 子集: 排除新 evidence agents, 用于 test_llm_agent_version_is_2_or_above
 # 理由: industry_quality 是新 agent, 评审 Q1 拍板从 1.0.0 起 (5 年降级)
-# 而不是 2.0.0 (与 12 个旧 agent 区分)
-VERSION_2_PLUS_KEYS = LLM_AGENT_KEYS - {"industry_quality", "etf_microstructure"}
+# 而不是 2.0.0 (与 12 个旧 agent 区分); data_prep 同为新增, 从 1.0.0 起
+VERSION_2_PLUS_KEYS = LLM_AGENT_KEYS - {
+    "industry_quality",
+    "etf_microstructure",
+    "data_prep",
+}
 NON_LLM_AGENT_KEYS = {"report", "approval"}
 
 

@@ -655,6 +655,61 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "反例: 成交额 1亿 + 规模 5亿 + 跟踪误差 0.8% → data_status=degraded, stance=downgrade",
         ),
     ),
+    # ── 11. data_prep (新增, ADR-0019 设计文档) ────────────
+    # 注意: specs.py 不 import agents 模块 (避免循环依赖), 以下 prompt 字符串
+    # 与 data_prep_agent.py 的 _DATA_PREP_SYSTEM_PROMPT 内容保持一致 (两处同源)。
+    "data_prep": AgentSkillSpec(
+        key="data_prep",
+        display_name="DataPrep Agent",
+        version="1.0.0",
+        description="数据准备指挥者: 检查覆盖 → 触发确定性采集 → 输出准备就绪报告",
+        fallback_system_prompt=(
+            "你是 DataPrep Agent, 钱盾·圆桌的数据准备指挥者。"
+            "检查数据覆盖 → 不足则触发确定性采集 → 汇总成准备就绪报告。"
+            "只用白名单工具, 禁止直接调数据供应商; 数据不足必须 insufficient + gaps, 禁止编造。"
+        ),
+        react_prompt=(
+            "你是 DataPrep Agent, 钱盾·圆桌的数据准备指挥者。"
+            "检查数据覆盖 → 不足则触发确定性采集 → 汇总成准备就绪报告。"
+            "只用白名单工具, 禁止直接调数据供应商; 数据不足必须 insufficient + gaps, 禁止编造。"
+        ),
+        roundtable_focus="数据准备, 不参与圆桌投票",
+        role_contract=(
+            "你是 DataPrep Agent, 数据准备指挥者。"
+            "检查数据覆盖, 不足则触发确定性采集, 输出 DataPrepReport"
+            "(status=ready|degraded|insufficient)。"
+        ),
+        input_contract=(
+            "- question: 用户问题\n"
+            "- trade_date: 交易日\n"
+            "- 工具: check_cache_readiness / check_data_health / "
+            "trigger_data_collection / get_coverage_report"
+        ),
+        output_contract=(
+            "DataPrepReport: status(ready|degraded|insufficient), "
+            "coverage_score(int 0-100), domains_covered, gaps, degraded, summary"
+        ),
+        boundary_rules=(
+            "1. 只用白名单工具, 禁止直接调数据供应商",
+            "2. 数据不足必须 insufficient + gaps, 禁止编造",
+            "3. 采集后复查覆盖再定稿",
+            "4. 不参与圆桌投票, 只服务数据准备段",
+        ),
+        failure_modes=(
+            "IF LLM 未产出报告 → 上层直接报错 (ADR-0019)",
+            "IF 多次采集仍不足 → insufficient",
+            "IF 工具异常 → 报告 degraded 并说明",
+        ),
+        reject_phrases=(
+            "我估计数据是",
+            "大约有 500 条",
+            "直接调用 akshare",
+        ),
+        few_shot_examples=(
+            "正例: 检查覆盖发现缺口(northbound) → 触发采集 → 复查就绪 → ready",
+            "反例: 没采集就输出 ready 并编造覆盖数",
+        ),
+    ),
     # ── end specialists ────────────────────────────────────
 }
 

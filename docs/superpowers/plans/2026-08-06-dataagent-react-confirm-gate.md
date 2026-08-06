@@ -44,7 +44,7 @@
 - Modify: `tests/test_roundtable_fallback.py`
 - Modify: `harness/AGENT_CONTEXT.md`（§7.4 fallback 描述一行）
 
-- [ ] **Step 1: 写 ADR-0019（文档先行，改动前先记录决策）**
+- [x] **Step 1: 写 ADR-0019（文档先行，改动前先记录决策）**
 
 参照 `docs/ADR/0000-template.md` 结构写 `docs/ADR/0019-roundtable-fail-fast.md`：
 - 状态：已接受；日期：2026-08-06；决策者：pi + 用户
@@ -52,7 +52,7 @@
 - 决策：`_run_autogen_roundtable` 内 4 个 fallback 返回点改为抛 `RoundtableRunError`；调用方（console SSE 流）捕获后 yield `error` 事件。修订 ADR-0018 §2.6。
 - 影响：`test_roundtable_fallback.py` 6 例改写；`DETERMINISTIC_FALLBACK` 枚举/`_build_fallback_result` 保留但不再被主路径调用。
 
-- [ ] **Step 2: 写失败测试（先验证现有 fallback 行为被取代）**
+- [x] **Step 2: 写失败测试（先验证现有 fallback 行为被取代）**
 
 在 `tests/test_roundtable_fallback.py` 末尾追加：
 
@@ -100,12 +100,12 @@ def test_moderator_no_final_json_raises():
             asyncio.run(stub.run())
 ```
 
-- [ ] **Step 3: 运行测试确认失败**
+- [x] **Step 3: 运行测试确认失败**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_roundtable_fallback.py -q`
 Expected: 新 3 例 FAIL（`RoundtableRunError` 不存在 / 旧行为返回 fallback 不抛错）；旧用例 6 例仍 PASS
 
-- [ ] **Step 4: 实现 — base_autogen_roundtable.py 改 fallback 为 raise**
+- [x] **Step 4: 实现 — base_autogen_roundtable.py 改 fallback 为 raise**
 
 修改 `_run_autogen_roundtable` 内 4 个 fallback 返回点（`base_autogen_roundtable.py:584-660`）。先加异常类（放在 `RoundtableStatus` 枚举附近）：
 
@@ -170,11 +170,11 @@ class RoundtableRunError(RuntimeError):
 
 同时把模块 docstring / `_run_autogen_roundtable` docstring 里"绝不抛异常 / fallback result"的描述改为 ADR-0019 语义。`_build_fallback_result` 方法保留（`DETERMINISTIC_FALLBACK` 枚举保留），但加注释"ADR-0019: 主路径不再调用"。
 
-- [ ] **Step 5: 更新旧测试断言（fallback → raise）**
+- [x] **Step 5: 更新旧测试断言（fallback → raise）**
 
 改写 `tests/test_roundtable_fallback.py` 原有 6 例：`assert result.status == RoundtableStatus.FAILED` 等断言改为 `pytest.raises(RoundtableRunError)`。检查该文件里是否有直接断言 `_build_fallback_result` 的用例，一并改为断言 raise。
 
-- [ ] **Step 6: 跑测试 + 查调用方**
+- [x] **Step 6: 跑测试 + 查调用方**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_roundtable_fallback.py -q`
 Expected: 全部 PASS
@@ -185,7 +185,7 @@ Expected: 无新增失败（已知 2 个 flaky：`test_freshness_read_only` / `t
 Run: `grep -rn "_build_fallback_result\|DETERMINISTIC_FALLBACK" src/ | grep -v pyc`
 Expected: 确认主路径不再调用 fallback（如有其他调用方，逐一评估是否同样改 raise）
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add docs/ADR/0019-roundtable-fail-fast.md src/advanced_trading_agent/roundtable/base_autogen_roundtable.py tests/test_roundtable_fallback.py harness/AGENT_CONTEXT.md
@@ -201,7 +201,7 @@ git commit -m "feat(roundtable): ADR-0019 圆桌失败直接报错, 删 fallback
 - Modify: `src/advanced_trading_agent/tool_nodes/registry.py`
 - Test: `tests/test_data_prep_tools.py`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `tests/test_data_prep_tools.py`:
 
@@ -264,12 +264,12 @@ def test_check_cache_readiness_returns_snapshot(tmp_path):
 
 注意：`tmp_path`/`monkeypatch` fixture 由 pytest 提供；上面 `monkeypatch_fake` 只是占位，实际测试直接声明 `monkeypatch` fixture 并用 `monkeypatch.setattr(cache_readiness, "build_local_cache_readiness", fake_build)`，然后调用 `dpt.check_cache_readiness("2026-08-06")`（实现里 `from ..data_agent import cache_readiness` 在函数内 import，保证可 patch）。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_data_prep_tools.py -q`
 Expected: FAIL（模块不存在 / registry 无 data_prep key）
 
-- [ ] **Step 3: 实现 data_prep_tools.py**
+- [x] **Step 3: 实现 data_prep_tools.py**
 
 `src/advanced_trading_agent/tool_nodes/data_prep_tools.py`:
 
@@ -367,7 +367,7 @@ def _today_iso() -> str:
     return date.today().isoformat()
 ```
 
-- [ ] **Step 4: registry.py 注册 data_prep 白名单**
+- [x] **Step 4: registry.py 注册 data_prep 白名单**
 
 在 `registry.py` 的 `AGENT_TOOL_NAMES` 加一组：
 
@@ -398,7 +398,7 @@ from .data_prep_tools import (
     "get_coverage_report": get_coverage_report,
 ```
 
-- [ ] **Step 5: 跑测试 + ruff**
+- [x] **Step 5: 跑测试 + ruff**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_data_prep_tools.py -q`
 Expected: PASS
@@ -406,7 +406,7 @@ Expected: PASS
 Run: `.venv\Scripts\ruff.exe check src/advanced_trading_agent/tool_nodes/data_prep_tools.py src/advanced_trading_agent/tool_nodes/registry.py tests/test_data_prep_tools.py`
 Expected: All checks passed!
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/advanced_trading_agent/tool_nodes/data_prep_tools.py src/advanced_trading_agent/tool_nodes/registry.py tests/test_data_prep_tools.py

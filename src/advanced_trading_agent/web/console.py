@@ -694,6 +694,44 @@ def _make_intent(
     }
 
 
+# ── 意图/关键词 → 数据域依赖表 (spec 2026-08-06 §4) ──────────
+# 用于: 1) 决定数据准备段要检查哪些域 2) 后续提问时判断是否需要补数据。
+_DATA_DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "northbound": ("北向", "北水", "外资", "northbound"),
+    "limit_up": ("涨停", "跌停", "连板", "梯队"),
+    "dragon_tiger": ("龙虎榜", "游资", "dragon"),
+    "capital_flow": ("资金流", "主力", "净流入", "大单"),
+    "news": ("新闻", "消息", "公告", "事件", "政策"),
+    "etf": ("etf", "ETF", "场内"),
+    "sector": ("板块", "行业", "赛道", "题材"),
+}
+
+
+def _data_scope_domains(intent: dict[str, Any], question: str) -> set[str]:
+    """返回该意图+问题需要的数据域集合 (确定性, 零 LLM 成本)."""
+    q = (question or "").strip()
+    intent_name = str(intent.get("intent") or "")
+    domains: set[str] = set()
+    if intent_name == "market_hotspot":
+        domains |= {
+            "board_index",
+            "sector_ranking",
+            "limit_up",
+            "dragon_tiger",
+            "northbound",
+            "news",
+            "short_term_signals",
+        }
+    elif intent_name == "sector":
+        domains |= {"sector_ranking", "etf", "news"}
+    elif intent.get("ticker"):
+        domains |= {"daily", "etf"}
+    for domain, keywords in _DATA_DOMAIN_KEYWORDS.items():
+        if any(kw in q for kw in keywords):
+            domains.add(domain)
+    return domains
+
+
 def _classify_roundtable_intent(
     question: str, trade_date: str | None
 ) -> dict[str, Any]:
@@ -2076,7 +2114,10 @@ def run_roundtable(
             try:
                 from ..agents.data_prep_agent import DataPrepReactAgent
 
-                report, trace = DataPrepReactAgent().prepare(q, trade_date=td)
+                domains = _data_scope_domains(intent, q)
+                report, trace = DataPrepReactAgent().prepare(
+                    q, trade_date=td, domains=domains
+                )
             except Exception as exc:
                 logger.error("data prep agent failed: %s", exc)
                 yield {

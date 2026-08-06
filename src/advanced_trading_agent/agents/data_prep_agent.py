@@ -60,7 +60,10 @@ class DataPrepReactAgent:
         return self._agent
 
     def prepare(
-        self, question: str, trade_date: str | None = None
+        self,
+        question: str,
+        trade_date: str | None = None,
+        domains: set[str] | None = None,
     ) -> tuple[DataPrepReport | None, list[dict[str, Any]]]:
         """跑一轮数据准备: LLM 指挥工具 → 返回 (报告, 工具调用轨迹).
 
@@ -69,9 +72,13 @@ class DataPrepReactAgent:
         agent = self.build()
         if agent is None:
             raise RuntimeError("DataPrep React agent 构建失败 (LLM 不可用)")
+        domain_note = (
+            f"本次重点检查的数据域: {', '.join(sorted(domains))}" if domains else ""
+        )
         task = (
             f"交易日: {trade_date or '今天'}\n"
             f"用户问题: {question}\n"
+            f"{domain_note}\n"
             "请检查数据覆盖 (check_cache_readiness / get_coverage_report), "
             "不足则触发采集 (trigger_data_collection), 再复查覆盖, "
             "最后输出 DataPrepReport。数据不足时 status 必须为 insufficient, "

@@ -70,7 +70,7 @@ def _patch_roundtable_env(monkeypatch):
 
 
 class _FakePrep:
-    def prepare(self, question, trade_date=None):
+    def prepare(self, question, trade_date=None, domains=None):
         from advanced_trading_agent.agents.data_prep_agent import DataPrepReport
 
         return (
@@ -113,7 +113,7 @@ def test_run_roundtable_prep_insufficient_not_marked_ready(monkeypatch):
     _patch_roundtable_env(monkeypatch)
 
     class _FakePrepInsufficient:
-        def prepare(self, question, trade_date=None):
+        def prepare(self, question, trade_date=None, domains=None):
             from advanced_trading_agent.agents.data_prep_agent import DataPrepReport
 
             return (

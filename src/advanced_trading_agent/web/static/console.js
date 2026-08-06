@@ -1,4 +1,23 @@
-﻿  /* v6.5: 对话式 UI 入口 — 必须在顶层 (Layer 2-F IIFE 之外) 定义,
+﻿  /* v6.5.11: 左栏 tab 化 — 数据准备 / 数据健康 切换 (顶层, 与 initColCollapse 同级). */
+  function initDataPanelTabs() {
+    const bar = document.querySelector('.v6-col-tabbar');
+    if (!bar) return;
+    bar.querySelectorAll('.v6-col-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.leftTab;
+        bar.querySelectorAll('.v6-col-tab').forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        document.querySelectorAll('.v6-col-panel').forEach((p) => {
+          p.classList.toggle('is-active', p.dataset.leftPanel === target);
+        });
+      });
+    });
+  }
+
+  /* v6.5: 对话式 UI 入口 — 必须在顶层 (Layer 2-F IIFE 之外) 定义,
      否则 L683 等顶层调用会报 "is not defined". */
   function initColCollapse() {
     const shell = $('v6Shell');
@@ -788,6 +807,8 @@
   initMdCodeCopy();
   /* v1.3 (issue 0002 S2): 圆桌 grid 自适应布局 (避免椭圆重叠) */
   initRoundtableGrid();
+  /* v6.5.11: 左栏数据准备/数据健康 tab */
+  initDataPanelTabs();
   /* v6.5: 左/右栏折叠 + 唤回按钮 + 键盘快捷键 ([ / ]) */
   initColCollapse();
   /* v6.5: welcome 对话框事件 (发送按钮 / live arm toggle / 快捷任务) */

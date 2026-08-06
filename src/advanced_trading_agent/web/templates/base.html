@@ -96,6 +96,13 @@
             <button class="col-collapse-btn col-collapse-left" type="button" id="collapseLeftBtn" aria-label="折叠左栏" title="折叠左栏 ([)">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
             </button>
+            <!-- v6.5.11: 左栏 tab 化 — 数据准备 / 数据健康 -->
+            <div class="v6-col-tabbar" role="tablist" aria-label="左栏面板">
+              <button class="v6-col-tab is-active" type="button" role="tab" aria-selected="true" data-left-tab="dataGate">数据准备</button>
+              <button class="v6-col-tab" type="button" role="tab" aria-selected="false" data-left-tab="dataHealthPanel">数据健康</button>
+            </div>
+            <div class="v6-col-panels">
+              <div class="v6-col-panel is-active" data-left-panel="dataGate">
             <!-- 数据准备 (原 .data-gate 整段内嵌) -->
             <article class="data-gate" id="dataGate" data-state="checking" aria-label="数据准备">
               <header class="data-gate-head">
@@ -184,6 +191,7 @@
             </article>
 
             <!-- 数据健康 (合并 supplier status / 覆盖率 / 数据源) -->
+              <div class="v6-col-panel" data-left-panel="dataHealthPanel">
             <article class="data-health-panel" id="dataHealthPanel">
               <header class="panel-head">
                 <div>
@@ -197,6 +205,8 @@
               </div>
               <div class="quality-panel is-empty" id="qualityPanel">等待数据源覆盖评分。</div>
             </article>
+              </div>
+            </div>
           </aside>
 
           <!-- ─────────── 中间: 对话流 (v6.5 极简) ─────────── -->

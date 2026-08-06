@@ -4943,3 +4943,29 @@ body[data-flow-empty="true"] .welcome-composer { max-width: 100%; }
 .confirm-btn { padding: 8px 16px; border: none; border-radius: 6px; background: #2e7d32; color: #fff; cursor: pointer; font-size: 14px; }
 .confirm-btn:hover { background: #1b5e20; }
 .prep-progress-details summary { cursor: pointer; font-size: 13px; color: #555; }
+
+/* ═══════════════════════════════════════════════════════════════
+   v6.5.11: 左栏 tab 化 — 数据准备 / 数据健康 页签切换
+   ═══════════════════════════════════════════════════════════════ */
+.v6-col-tabbar { display: flex; gap: 4px; padding: 10px 10px 0; }
+.v6-col-tab {
+  flex: 1;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--ink-1, #555);
+  font-size: 13px;
+  cursor: pointer;
+}
+.v6-col-tab:hover { background: var(--bg-soft, #f5f5f5); }
+.v6-col-tab.is-active {
+  background: var(--bg-2);
+  color: var(--ink-0, #222);
+  font-weight: 600;
+  border-color: var(--line);
+}
+.v6-col-panels { padding: 0 10px 10px; }
+.v6-col-panel { display: none; }
+.v6-col-panel.is-active { display: block; }

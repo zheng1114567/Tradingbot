@@ -3567,23 +3567,23 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
 }
 @media (max-width: 1280px) {
   /* v6.5 fix: 保持 3 列布局, 避免 auto-flow 把 v6-col-right 推到下一行 */
-  .v6-shell { grid-template-columns: 240px minmax(0, 1fr) 240px !important; }
+  .v6-shell { grid-template-columns: 280px minmax(0, 1fr) 220px !important; }
   .v6-col-left {
     position: static;
     max-height: none;
-    overflow: hidden;
+    overflow: visible;
     flex-direction: column;
     flex-wrap: nowrap;
-    width: 240px;
-    min-width: 240px;
-    max-width: 240px;
+    width: 280px;
+    min-width: 280px;
+    max-width: 280px;
     box-sizing: border-box;
   }
   .v6-col-left > article { flex: 0 0 auto; min-width: 0; max-width: 100%; box-sizing: border-box; }
   .v6-col-left .data-gate,
-  .v6-col-left .data-health-panel { width: 100%; max-width: 100%; box-sizing: border-box; }
+  .v6-col-left .data-health-panel { width: 100%; max-width: 100%; box-sizing: border-box; min-width: 0; }
   .v6-col-center { min-width: 0; }
-  .v6-col-right { min-width: 0; }
+  .v6-col-right { min-width: 0; width: 220px; }
 }
 @media (max-width: 960px) {
   .v6-shell { grid-template-columns: 1fr; }

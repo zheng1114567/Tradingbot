@@ -55,6 +55,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 | 想改什么 | 必读 |
 |---------|------|
 | Agent prompt / spec | `src/advanced_trading_agent/agents/specs.py`（v2 6 段结构） + `agents/contract.py`（ReAct 构造） + `agents/schemas.py`（Pydantic 输出）|
+| 数据准备 | `src/advanced_trading_agent/agents/data_prep_agent.py`（ReAct 指挥者）+ `tool_nodes/data_prep_tools.py`（4 个白名单确定性工具，无 vendor 层）|
 | 圆桌 | `src/advanced_trading_agent/roundtable/base_autogen_roundtable.py`（基类 + `_build_graph_flow` 双轮拓扑） + `etf_watchlist_autogen.py` / `market_hotspot_autogen.py` + `skills/`（5 个角色 skill） |
 | 风控 | `src/advanced_trading_agent/risk/hard_risk.py`（**单一事实源，不可改不改**）+ `soft_risk.py` |
 | 数据采集 | `src/advanced_trading_agent/data_agent/scanner.py`（扫描）+ `collector.py`（供应商适配）+ `vendor_router.py`（回退链）+ `local_cache.py`（缓存）|
@@ -90,6 +91,17 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 ---
 
 ## 6. 当前状态（最近 3 次重要改动）
+
+### 2026-08-06 · 数据准备 ReAct Agent + 手动确认 Gate (ADR-0019)
+- **DataPrep React agent（方案 A）**：LLM 只调 4 个白名单确定性工具（check_cache_readiness /
+  check_data_health / trigger_data_collection / get_coverage_report），输出 DataPrepReport
+  （ready/degraded/insufficient）准备就绪报告；绝不直接调 vendor 层
+- **确认 gate**：market_hotspot 分支拆两段——准备段（数据事件 → LLM 报告 →
+  `confirmation_requested` 停住）→ 用户点确认（`POST /api/v1/roundtable/confirm` 幂等）→
+  `session_token` 续流跑 GraphFlow 圆桌
+- **System Agent 路由**：意图→数据域依赖表（`_data_scope_domains`）驱动数据准备检查范围
+- **ADR-0019**：LLM/圆桌失败一律直接报错（不再返回 fallback result）
+- **specs.py 10 → 11**：新增 data_prep v1.0.0（6 段全填）
 
 ### 2026-07-31 · lint + 烟测收尾
 - **ruff 0 errors**：原 45 个错（`ruff check . --fix` 自动修 38，手补 6 个 F841）→ 当前 `ruff check .` 干净

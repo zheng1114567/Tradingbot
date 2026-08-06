@@ -1191,12 +1191,12 @@ git commit -m "feat(web): System Agent 路由 — 意图→数据域依赖表驱
 - Modify: `src/advanced_trading_agent/web/static/console.js`
 - Modify: `src/advanced_trading_agent/web/static/app.css`
 
-- [ ] **Step 1: 确认现有钩子**
+- [x] **Step 1: 确认现有钩子**
 
 Run: `grep -n "case 'data_quality'\|appendSystemTurn\|function streamRoundtable\|renderBuildCacheProgress" src/advanced_trading_agent/web/static/console.js`
 Expected: 输出 4 处位置（SSE 事件分发、系统消息、流入口、进度渲染）——改前端前先读这几处代码，确保事件 handler 结构和现有 `case 'data_start'` 一致。
 
-- [ ] **Step 2: SSE 事件处理 — data_report / confirmation_requested / confirmation_accepted**
+- [x] **Step 2: SSE 事件处理 — data_report / confirmation_requested / confirmation_accepted**
 
 在 `console.js` 的事件分发（`case 'data_quality'` 附近）追加 3 个 case：
 
@@ -1215,7 +1215,7 @@ Expected: 输出 4 处位置（SSE 事件分发、系统消息、流入口、进
         break;
 ```
 
-- [ ] **Step 3: 新增 renderPrepReport / renderConfirmationGate / 续流**
+- [x] **Step 3: 新增 renderPrepReport / renderConfirmationGate / 续流**
 
 在 `console.js` 加 3 个函数（放在 `renderBuildCacheProgress` 附近）：
 
@@ -1274,7 +1274,7 @@ Expected: 输出 4 处位置（SSE 事件分发、系统消息、流入口、进
   }
 ```
 
-- [ ] **Step 4: streamRoundtable 支持 sessionToken + 可折叠进度条**
+- [x] **Step 4: streamRoundtable 支持 sessionToken + 可折叠进度条**
 
 `streamRoundtable(endpoint, q, options)` 的 POST body 加 `session_token`（从 options 读）；数据准备阶段把现有进度卡包成可折叠容器（header 常显 + `<details>` 展开详情，复用现有 `progress-list`）：
 
@@ -1286,7 +1286,7 @@ Expected: 输出 4 处位置（SSE 事件分发、系统消息、流入口、进
 
 进度条折叠（在 `renderBuildCacheProgress` 渲染处，把进度内容包进 `<details class="prep-progress-details"><summary>数据准备中…</summary>...`，header 用 `setLiveStatus` 常显阶段文字）。
 
-- [ ] **Step 5: app.css 加样式**
+- [x] **Step 5: app.css 加样式**
 
 `src/advanced_trading_agent/web/static/app.css` 追加：
 
@@ -1304,7 +1304,7 @@ Expected: 输出 4 处位置（SSE 事件分发、系统消息、流入口、进
 .prep-progress-details summary { cursor: pointer; font-size: 13px; color: #555; }
 ```
 
-- [ ] **Step 6: 手工烟测（起 web console 验证 SSE 流程）**
+- [x] **Step 6: 手工烟测（起 web console 验证 SSE 流程）**
 
 Run（后台）: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke.ps1` 或手工：
 ```bash
@@ -1313,7 +1313,7 @@ python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766 *>&1 |
 ```
 然后浏览器开 `http://127.0.0.1:8766`，输入"分析今天半导体板块热点"，验证：进度条可折叠 → data_report 气泡 → 确认按钮 → 点击后自动续流圆桌 → verdict。截图保存到 `docs/research/` 备用。
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/advanced_trading_agent/web/static/console.js src/advanced_trading_agent/web/static/app.css
@@ -1329,7 +1329,7 @@ git commit -m "feat(web): 数据准备报告气泡 + 确认 gate + 续流 + 可�
 - Modify: `harness/AGENT_CONTEXT.md`
 - Modify: `README.md`（如提及数据准备流程）
 
-- [ ] **Step 1: CHANGELOG 追加**
+- [x] **Step 1: CHANGELOG 追加**
 
 在 `CHANGELOG.md` 的 `## [Unreleased]` → `### Added` 追加：
 
@@ -1347,14 +1347,14 @@ git commit -m "feat(web): 数据准备报告气泡 + 确认 gate + 续流 + 可�
 
 `### Fixed` 不动（本计划不改 bug）。
 
-- [ ] **Step 2: AGENT_CONTEXT.md 同步**
+- [x] **Step 2: AGENT_CONTEXT.md 同步**
 
 更新 `harness/AGENT_CONTEXT.md`：
 - §4 关键文件表加 `agents/data_prep_agent.py` + `tool_nodes/data_prep_tools.py`
 - §7.4 圆桌段落：fallback 描述改为"失败 → 直接报错 (ADR-0019)"
 - §6 当前状态加一条 2026-08-06 数据准备 ReAct + 确认 gate
 
-- [ ] **Step 3: 全量回归**
+- [x] **Step 3: 全量回归**
 
 Run: `.venv\Scripts\python.exe -m pytest -m "not live and not network and not e2e and not slow" -q --tb=line 2>&1 | tail -6`
 Expected: 无新增失败（已知 base 上 2 个 flaky：`test_freshness_read_only` / `test_resolve_starts_background_once`）
@@ -1362,7 +1362,7 @@ Expected: 无新增失败（已知 base 上 2 个 flaky：`test_freshness_read_o
 Run: `.venv\Scripts\ruff.exe check .`
 Expected: All checks passed!（若 pre-existing 残留错误，只保证本次改动文件干净）
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add CHANGELOG.md harness/AGENT_CONTEXT.md README.md

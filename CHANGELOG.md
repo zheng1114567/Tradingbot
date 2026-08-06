@@ -6,6 +6,15 @@
 ## [Unreleased]
 
 ### Added
+- **feat(data+web): 数据准备 ReAct Agent + 手动确认 Gate (spec 2026-08-06)**
+  - DataPrep React agent (方案 A): LLM 只调白名单确定性工具 (check_cache_readiness /
+    check_data_health / trigger_data_collection / get_coverage_report), 输出
+    DataPrepReport (ready/degraded/insufficient) 准备就绪报告
+  - 确认 gate: `confirmation_requested` SSE 事件 → 前端内联确认按钮 →
+    `POST /api/v1/roundtable/confirm` (幂等) → session_token 续流跑 GraphFlow 圆桌
+  - System Agent 路由: 意图→数据域依赖表驱动数据准备检查范围
+  - 可折叠实时进度条 + 报告气泡 + 错误卡片
+  - **ADR-0019**: LLM/圆桌失败一律直接报错 (修订 ADR-0018 fallback 约定)
 - **feat(roundtable): ADR-0018 PR-2b — 圆桌升级 Plan-then-Execute GraphFlow 双轮 (删 RoundRobin 单轮)**
   - **GraphFlow 双轮拓扑** (`base_autogen_roundtable.py` 新增 `_build_graph_flow()`):
     - Market → Event → Analysis → Risk 第一轮独立报告 → Moderator 针对性提问 → 回流第二轮回应 → 最终裁定 JSON (含 final_decision + pressure) → System_End 哨兵自然终止

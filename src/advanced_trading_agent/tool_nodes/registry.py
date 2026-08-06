@@ -6,6 +6,12 @@ from typing import Any
 
 from .analysis_tools import check_crowding, get_factors, rank_stocks
 from .backtest_tools import find_similar, run_backtest
+from .data_prep_tools import (
+    check_cache_readiness,
+    check_data_health,
+    get_coverage_report,
+    trigger_data_collection,
+)
 from .event_tools import get_announcements, get_calendar, search_news
 from .market_tools import (
     get_capital_flow,
@@ -32,6 +38,10 @@ _TOOLS_BY_NAME: dict[str, Any] = {
     "run_backtest": run_backtest,
     "find_similar": find_similar,
     "pre_roundtable_evidence": collect_pre_roundtable_evidence,
+    "check_cache_readiness": check_cache_readiness,
+    "check_data_health": check_data_health,
+    "trigger_data_collection": trigger_data_collection,
+    "get_coverage_report": get_coverage_report,
 }
 
 
@@ -51,6 +61,12 @@ AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
     "unlock": ("get_announcements", "get_calendar"),
     "risk": (),
     "system": ("pre_roundtable_evidence",),
+    "data_prep": (
+        "check_cache_readiness",
+        "check_data_health",
+        "trigger_data_collection",
+        "get_coverage_report",
+    ),
 }
 
 

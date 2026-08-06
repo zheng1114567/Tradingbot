@@ -6,6 +6,26 @@
 ## [Unreleased]
 
 ### Added
+- **feat(web): UI 重构 · chat-first 单视图 (spec 2026-08-06)**
+  - **单视图架构**: 删 5 tab 导航 → 1 chat 视图 + 右抽屉 2 tab (LLM Key + 数据采集)
+  - **console.js 拆 6 模块** (5671 → 6): chat / timeline / popover / drawer / sse / utils
+  - **重写 base.html** (750 → 123 lines): 顶栏玻璃磨砂 + 聊天区 + 输入区 + 抽屉 + popover
+  - **加 app.css** (+378 lines): 5 角色色 timeline / VERDICT climax 卡 / 3-callout 最终回复 / Provider chips
+  - **SSE 驱动**: send message → conversation_started → agent_evidence × N → verdict → final_reply
+  - **新增 endpoint**: `GET /api/v1/system/llm-config` (drawer LLM Key tab 数据源)
+  - **契约审计**: `scripts/audit_frontend_backend_contract.py` 扫描 JS fetch ↔ FastAPI 路由
+  - **契约测试**: `tests/test_frontend_backend_contract.py` 7 active + 2 xpass(legacy) tests
+  - **保留 5-tab UI**: `base.legacy.html` + `console.legacy.js` 入 git 历史供回滚参考
+  - **17 处 emoji → SVG** (Lucide/Tabler 风格线条 + currentColor) 已落地 mockup + 实际 web
+
+### Changed
+- 5 tab 路由 (`#roundtable` `#portfolio` `#risk` `#data` `#account`) 完全从生产 web 删除
+- API 路径 `/api/v1/*` 保持不变; `/api/v1/system/llm-config` 为新增
+- main.js 字段名对齐后端实际响应: `data.trade_date` / `data.overall_status` (原用 `data.date` / `data.state` 误读)
+- 双圆桌架构 (RoundRobin + GraphFlow) 简化为单 GraphFlow (无降级)
+- 旧 5-tab 端点 (`/api/v1/portfolio/*` `/api/v1/risk/*` 等) 标记为保留给脚本, 不再被 chat-first JS 调用
+
+
 - **feat(data+web): 数据准备 ReAct Agent + 手动确认 Gate (spec 2026-08-06)**
   - DataPrep React agent (方案 A): LLM 只调白名单确定性工具 (check_cache_readiness /
     check_data_health / trigger_data_collection / get_coverage_report), 输出

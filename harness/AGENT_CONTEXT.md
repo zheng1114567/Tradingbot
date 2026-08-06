@@ -92,6 +92,18 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 
 ## 6. 当前状态（最近 3 次重要改动）
 
+### 2026-08-06 · UI 重构 · chat-first 单视图 (spec 2026-08-06)
+- **单视图架构**：删 5 tab 导航 → 1 chat 视图 + 右抽屉 2 tab（LLM Key + 数据采集）
+- **console.js 拆 6 模块**（5671 → 6）：chat / timeline / popover / drawer / sse / utils
+- **重写 base.html**（750 → 123 lines）：顶栏玻璃磨砂 + 聊天区 + 输入区 + 抽屉 + popover
+- **加 app.css**（+378 lines）：5 角色色 timeline / VERDICT climax 卡 / 3-callout 最终回复 / Provider chips
+- **SSE 驱动**：send message → conversation_started → agent_evidence × N → verdict → final_reply
+- **新增 endpoint**：`GET /api/v1/system/llm-config`（drawer LLM Key tab 数据源）
+- **契约审计**：`scripts/audit_frontend_backend_contract.py` 扫描 JS fetch ↔ FastAPI 路由
+- **契约测试**：`tests/test_frontend_backend_contract.py` 7 active + 2 xpass(legacy) tests
+- **保留 5-tab UI**：`base.legacy.html` + `console.legacy.js` 入 git 历史供回滚参考
+- **17 处 emoji → SVG**（Lucide/Tabler 风格线条 + currentColor）已落地 mockup + 实际 web
+
 ### 2026-08-06 · 数据准备 ReAct Agent + 手动确认 Gate (ADR-0019)
 - **DataPrep React agent（方案 A）**：LLM 只调 4 个白名单确定性工具（check_cache_readiness /
   check_data_health / trigger_data_collection / get_coverage_report），输出 DataPrepReport

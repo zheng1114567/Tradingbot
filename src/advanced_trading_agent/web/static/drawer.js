@@ -52,15 +52,15 @@ export function renderApiKeySection({ providers = [], apiKey, baseUrl }) {
 export function openDrawer() {
   const d = document.getElementById('drawer');
   const scrim = document.getElementById('drawerScrim');
-  if (d) d.classList.add('is-open');
-  if (scrim) scrim.classList.add('is-open');
+  if (d) { d.removeAttribute('hidden'); d.classList.add('is-open'); d.setAttribute('aria-hidden', 'false'); }
+  if (scrim) { scrim.removeAttribute('hidden'); scrim.classList.add('is-open'); }
 }
 
 export function closeDrawer() {
   const d = document.getElementById('drawer');
   const scrim = document.getElementById('drawerScrim');
-  if (d) d.classList.remove('is-open');
-  if (scrim) scrim.classList.remove('is-open');
+  if (d) { d.classList.remove('is-open'); d.setAttribute('hidden', ''); d.setAttribute('aria-hidden', 'true'); }
+  if (scrim) { scrim.classList.remove('is-open'); scrim.setAttribute('hidden', ''); }
 }
 
 export function initDrawer(onTabSwitch) {

@@ -25,10 +25,10 @@
 ```text
 板块排名 / 新闻事件 / 热点成分股 / ETF 流动性
         ↓
-  SectorETFSelector  →  AutoGen 圆桌会议  →  观察池报告
+  SectorETFSelector  →  AutoGen 圆桌（GraphFlow 双轮）  →  观察池报告
         ↓
-  TradingSystem Workflow (LangGraph)
-   ├─ Market / Event / Analysis / Backtest Agent
+  LangGraph Workflow
+   ├─ System Agent 裁定（硬风控不可覆盖）
    ├─ 三层硬风控 + 软风控
    └─ 最终裁定
 ```
@@ -40,8 +40,8 @@
 | 模块 | 说明 |
 |------|------|
 | **板块轮动** | 多因子评分排序，自动映射可交易 ETF |
-| **AutoGen 圆桌** | 多智能体辩论决策，Market/Event/Analysis/Risk 四角色 + Moderator |
-| **LangGraph 工作流** | 7 个 LLM Agent 顺序执行 + 矛盾检测，最终 System Agent 裁定 |
+| **AutoGen 圆桌** | GraphFlow 双轮 Plan-then-Execute：Market/Event/Analysis/Risk 四角色第一轮报告 → Moderator 针对性提问 → 第二轮回应 → 终裁 JSON（ADR-0018） |
+| **LangGraph 工作流** | 系统 Agent 裁定 + 硬风控节点（ADR-0017 起不再用 ReAct 4 角色） |
 | **三层硬风控** | ST/停牌/退市 → 流动性/涨跌停 → 冲击成本/仓位，代码执行不可覆盖 |
 | **回测引擎** | A 股专属约束 (T+1、涨跌停、停牌、成本模型) |
 | **复盘记忆** | 延迟反思机制，历史命中率评估，策略校准 |
@@ -115,13 +115,16 @@ START
   → Risk Check 1      [代码]  ST/停牌/退市 → HARD_VETO → END
   → System Init        [代码]  数据质量检查
   → Memory Agent       [LLM]  历史记忆召回
-  → Market Agent       [LLM]  市场情绪/资金面
-    → 冰点 → 跳过深度分析
-    → 正常 → Event[LLM] → Analysis[LLM] → Backtest[LLM]
+  → Market Agent       [LLM]  市场情绪/资金面（ADR-0017 起为占位 stub）
+    → 冰点 → Skip Backtest
+    → 正常 → Event[LLM] → Analysis[LLM] → Backtest[LLM]（同上为 stub）
+  → Industry Quality    [代码]  Round 1 evidence (issue 0002 S1)
+  → ETF Microstructure  [代码]  微观结构 evidence
+  → Pre Roundtable Evidence [代码] 合并 data_status → NEUTRAL 优先路径
   → Risk Check 2       [代码]  流动性/涨跌停检查
-  → 矛盾检测           [模式+LLM]  检测 Agent 间分歧，结果供 System Agent 参考
+  → Round 2 Judge       [LLM]  综合矛盾检测裁定
   → Risk Check 3       [代码]  冲击成本/仓位 → HARD_VETO → END
-  → System Agent       [LLM]  综合裁定 (硬风控不可覆盖)
+  → System Final Decision [LLM]  最终裁定 (硬风控不可覆盖)
   → Approval → Report → END
 ```
 
@@ -163,20 +166,26 @@ src/advanced_trading_agent/
 │   └── risk_nodes.py          硬风控节点
 ├── agents/                    LLM Agent
 │   ├── schemas.py             结构化输出 Schema
+│   ├── specs.py               AgentSkillSpec 注册表（v2 6 段）
 │   ├── system_agent.py        组长 + 裁定
-│   ├── market_agent.py        市场温度分析
-│   ├── event_agent.py         事件驱动分析
-│   ├── analysis_agent.py      因子分析
-│   ├── backtest_agent.py      回测审查
+│   ├── contract.py            ReAct 构造（langchain）
 │   ├── memory_agent.py        经验库复盘
 │   ├── report_agent.py        报告生成
-│   └── approval_agent.py      审批记录
-├── roundtable/
-│   ├── etf_watchlist_autogen.py  AutoGen 圆桌
-│   ├── contradiction_detector.py  矛盾检测
-│   └── sector_qa.py               板块问答
+│   ├── approval_agent.py      审批记录
+│   ├── etf_execution.py       ETF 执行建议
+│   └── auto_review.py         自动复盘
+├── roundtable/                AutoGen 圆桌（ADR-0018 GraphFlow 双轮）
+│   ├── base_autogen_roundtable.py  基类 + _build_graph_flow 双轮拓扑 + 结构化终止
+│   ├── skills/                5 个角色 skill（market/event/analysis/risk/moderator）
+│   ├── market_hotspot_autogen.py   市场热点 + ETF 推荐圆桌
+│   ├── etf_watchlist_autogen.py    板块观察池圆桌
+│   ├── etf_watchlist_runner.py     观察池 runner
+│   ├── contradiction_detector.py   矛盾检测
+│   ├── vote_aggregator.py          加权投票
+│   ├── schemas.py             Debate 相关 Pydantic schema
+│   └── sector_qa.py               板块问答（deterministic）
 ├── risk/
-│   ├── hard_risk.py           硬风控 (代码执行)
+│   ├── hard_risk.py           硬风控 (代码执行，单一事实源)
 │   └── soft_risk.py           软风控 (规则+LLM)
 ├── backtest/
 │   ├── engine.py              回测引擎 (A股约束)
@@ -185,22 +194,28 @@ src/advanced_trading_agent/
 │   ├── scheduler.py           定时复盘
 │   └── sector_backtest.py     板块回测
 ├── data_agent/                数据采集/处理
-│   ├── data_agent.py          DataAgent 主入口
+│   ├── data_agent.py          DataAgent 主入口（6 阶段流水线）
 │   ├── scanner.py             扫描器
 │   ├── collector.py           供应商适配器
 │   ├── cleaner.py             数据清洗
 │   ├── factors.py             因子计算
 │   ├── sector_etf.py          板块ETF评分
 │   ├── etf_watchlist.py       观察池规则
-│   └── ...                    供应商路由/缓存/过滤
+│   ├── local_cache.py         本地缓存 (JSON/Parquet/SQLite)
+│   ├── vendor_router.py       供应商回退链
+│   └── ...                    契约/清洗/日历/新闻过滤/信号等
 ├── llm/
-│   ├── client.py              LLM 客户端
+│   ├── client.py              LLM 客户端（重试+熔断+多 provider）
 │   └── provider_registry.py   供应商注册
-└── tool_nodes/                工具节点
-    ├── analysis_tools.py
-    ├── market_tools.py
-    ├── event_tools.py
-    └── backtest_tools.py
+├── web/
+│   ├── console.py             FastAPI 唯一对外入口（SSE 流式）
+│   ├── security.py            鉴权 + 限流
+│   ├── metrics.py             Prometheus 指标
+│   └── static/                前端 SPA（base.html + console.js + app.css）
+├── account/                   纸面账户 / 执行匹配
+├── execution/                 matcher（涨跌停/停牌/冲击成本）
+├── simulator/                 counterfactual 模拟器
+└── tool_nodes/                工具节点（registry.py 白名单）
 ```
 
 ---
@@ -222,13 +237,12 @@ src/advanced_trading_agent/
 
 | 变量 | 说明 | 默认 |
 |------|------|------|
-| `ATA_LLM_PROVIDER` | LLM 供应商 | `qwen` |
-| `ATA_LLM_MODEL` | 模型名称 | `qwen-flash` |
-| `DASHSCOPE_API_KEY` | 通义千问 Key | — |
+| `ATA_LLM_PROVIDER` | LLM 供应商 | `minimax` |
+| `ATA_LLM_MODEL` | 模型名称 | `MiniMax-M2.7` |
+| `MINIMAX_API_KEY` | MiniMax Key | — |
 | `DEEPSEEK_API_KEY` | DeepSeek Key | — |
 | `ATA_DATA_CACHE_DIR` | 数据缓存目录 | `./data/cache` |
 | `ATA_RESULTS_DIR` | 结果输出目录 | `./data/results` |
-| `ATA_ACCOUNT_INITIAL_CASH` | 纸面账户初始现金（v7 计划删除） | `1000000` |
 
 ---
 
@@ -241,18 +255,18 @@ src/advanced_trading_agent/
 | `/api/v1/system/status` | GET | 运行时 provider / model | default |
 | `/healthz` | GET | 健康检查（K8s liveness） | — |
 | `/readyz` | GET | 依赖检查（K8s readiness） | — |
-| `/api/v1/roundtable/preview` | GET | 圆桌预演（不调 LLM） | rt (6/min) |
-| `/api/v1/roundtable/run` | POST | 真圆桌流式对话 | rt (6/min) |
-| `/api/v1/roundtable/audit` | POST | 数据源审计 | rt (6/min) |
+| `/api/v1/roundtable/preview` | GET | 圆桌预演（不调 LLM） | rt (15/min) |
+| `/api/v1/roundtable/run` | POST | 真圆桌流式对话 | rt (15/min) |
+| `/api/v1/roundtable/audit` | POST | 数据源审计 | rt (15/min) |
 | `/api/v1/roundtable/conversations` | GET/DELETE | 对话列表 / 删除 | default |
 | **`/api/v1/risk/current`** | GET | 实时账户级风险状态 | default |
 | **`/api/v1/data/health`** | GET | 数据源健康度探针 | default |
-| **`/api/v1/data/cache/refresh`** | POST | 刷新本地缓存（需 `live_confirmed=true`） | default |
-| **`/api/v1/data/scan/stream`** | GET (SSE) | 实时扫描进度 | — |
-| **`/api/v1/memory/decisions`** | GET | 历史决策记录 | default |
+| **`/api/v1/data/cache/refresh`** | POST | 刷新本地缓存（需 `live_confirmed=true`） | data (15/min) |
+| **`/api/v1/scan/stream`** | GET (SSE) | 实时扫描进度 | — |
 | **`/api/v1/system/metrics`** | GET | Prometheus exposition | — |
 
-> 速率限制：默认 60 次/分钟/IP（cheap 端点），`/api/v1/roundtable/*` 6 次/分钟/IP（贵端点）。
+> 速率限制：默认 60 次/分钟/IP（cheap 端点），`/api/v1/roundtable/*` 与 `/api/v1/data/cache/refresh`
+> 15 次/分钟/IP（贵端点，可用 `ATA_RT_RATE_LIMIT_PER_MIN` / `ATA_DATA_RATE_LIMIT_PER_MIN` 调）。
 > 实现见 `src/advanced_trading_agent/web/security.py`。
 
 ## 对照模拟器 (Counterfactual Simulator)
@@ -262,7 +276,7 @@ src/advanced_trading_agent/
 
 ```python
 # 简化示例: 读取历史 钱盾 信号 + 自己的持仓，跑 counterfactual
-from advanced_trading_agent.simulator import run_counterfactual
+from advanced_trading_agent.simulator.counterfactual import run_counterfactual
 result = run_counterfactual(
     holdings={"000001.SZ": 0.3, "600519.SH": 0.5, "000858.SZ": 0.2},
     start_date="2025-01-01",

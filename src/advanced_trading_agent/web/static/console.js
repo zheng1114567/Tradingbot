@@ -92,6 +92,8 @@
 
   let abortCtrl = null;
   let running = false;
+  /* Task 6 (spec 2026-08-06): 记住最后一次提问, 确认 gate 续流时复用. */
+  let lastQuestion = '';
   let turnCount = 0;
   let logCount = 0;
   /* v6.3 (issue 0002 S5): 圆桌发言轮次推算 (5 agent roster, 每 5 条算一轮; 自由讨论累加) */
@@ -344,20 +346,29 @@
 
   /* ── P0-2: 成本数据回流 — 前端价格表 + 当日累计 (localStorage) ── */
   const COST_PRICES = {
-    'qwen-turbo':              { input: 0.3,  output: 0.6  },
-    'qwen-plus':               { input: 0.8,  output: 2.0  },
-    'qwen-max':                { input: 20.0, output: 60.0 },
-    'deepseek-chat':           { input: 1.0,  output: 2.0  },
-    'deepseek-reasoner':       { input: 4.0,  output: 16.0 },
-    'MiniMax-Text-01':         { input: 0.5,  output: 1.5  },
-    'MiniMax-M1':              { input: 1.0,  output: 3.0  },
-    'MiniMax-M2':              { input: 2.0,  output: 8.0  },
-    'gpt-4o':                  { input: 15.0, output: 60.0 },
-    'gpt-4o-mini':             { input: 1.0,  output: 4.0  },
-    'moonshot-v1-8k':          { input: 12.0, output: 12.0 },
-    'glm-4-flash':             { input: 0.1,  output: 0.1  },
-    'claude-3-5-haiku-latest': { input: 5.0,  output: 25.0 },
+    'qwen-turbo':              { input: 0.3,  output: 0.6, label: 'qwen-turbo' },
+    'qwen-plus':               { input: 0.8,  output: 2.0, label: 'qwen-plus' },
+    'qwen-max':                { input: 20.0, output: 60.0, label: 'qwen-max' },
+    'deepseek-chat':           { input: 1.0,  output: 2.0, label: 'deepseek' },
+    'deepseek-reasoner':       { input: 4.0,  output: 16.0, label: 'deepseek-r' },
+    'MiniMax-Text-01':         { input: 0.5,  output: 1.5, label: 'minimax' },
+    'MiniMax-M1':              { input: 1.0,  output: 3.0, label: 'minimax-m1' },
+    'MiniMax-M2':              { input: 2.0,  output: 8.0, label: 'minimax-m2' },
+    'gpt-4o':                  { input: 15.0, output: 60.0, label: 'gpt-4o' },
+    'gpt-4o-mini':             { input: 1.0,  output: 4.0, label: 'gpt-4o-mini' },
+    'moonshot-v1-8k':          { input: 12.0, output: 12.0, label: 'kimi' },
+    'glm-4-flash':             { input: 0.1,  output: 0.1, label: 'glm-flash' },
+    'claude-3-5-haiku-latest': { input: 5.0,  output: 25.0, label: 'claude' },
   };
+  /* v6.5.11: 根据当前 model 更新 welcome 成本提示 */
+  function updateWelcomeCostHint() {
+    const hint = $('welcomeCostHint');
+    if (!hint) return;
+    const model = (llmModel && llmModel.value.trim()) || MODEL_DEFAULTS[llmProvider.value] || 'deepseek-chat';
+    const price = COST_PRICES[model] || COST_PRICES['deepseek-chat'];
+    const avgCost = ((price.input + price.output) / 2).toFixed(3);
+    hint.textContent = `默认只预检 · ¥${avgCost}/k 起`;
+  }
   const costCalculator = {
     /* input/output tokens → ¥ (按 model 价格, 缺省 deepseek-chat) */
     estimate(model, inputTokens, outputTokens) {
@@ -392,7 +403,13 @@
     llmModel.value = MODEL_DEFAULTS[llmProvider.value] || '';
     llmProvider.addEventListener('change', () => {
       llmModel.value = MODEL_DEFAULTS[llmProvider.value] || '';
+      updateWelcomeCostHint();
     });
+    llmModel.addEventListener('input', () => {
+      updateWelcomeCostHint();
+    });
+    // 初始化成本提示
+    updateWelcomeCostHint();
   }
   const flow = $('rtFlow');
   // B-13: 5 阶段常量 — 改阶段名只改这一处，避免散落硬编码
@@ -1327,6 +1344,7 @@
   async function streamRoundtable(endpoint, q, options = {}) {
     running = true;
     abortCtrl = new AbortController();
+    lastQuestion = q;
     setActivePage('meeting');
     if (options.clearInput) {
       input.value = '';
@@ -1355,6 +1373,10 @@
         provider: llmProvider ? llmProvider.value.trim() : null,
         model: llmModel ? llmModel.value.trim() : null,
       };
+      if (options.sessionToken) {
+        /* Task 6 (spec 2026-08-06): 确认 gate 续流 — 后端据此直接进圆桌段. */
+        payload.session_token = options.sessionToken;
+      }
       const headers = apiHeaders({ 'Content-Type': 'application/json' });
       const providerOverride = llmProvider ? llmProvider.value.trim() : '';
       const modelOverride = llmModel ? llmModel.value.trim() : '';
@@ -1579,9 +1601,81 @@
      The card uses an indeterminate bar during build; switches to a full
      green bar on complete, red on error. Fades 8s after complete so the
      user gets confirmation without cluttering the panel. */
+  /* Task 6 (spec 2026-08-06): 数据准备进度卡可折叠 — summary 常显,
+     详情 (进度条/阶段文字) 折叠在 <details> 里, 不占屏幕空间. */
+  function wrapBuildCacheCollapsible(card) {
+    if (card.dataset.prepCollapsed === '1') return;
+    card.dataset.prepCollapsed = '1';
+    const details = document.createElement('details');
+    details.className = 'prep-progress-details';
+    details.open = false;
+    const summary = document.createElement('summary');
+    summary.textContent = '数据准备中… 点击展开进度';
+    details.appendChild(summary);
+    while (card.firstChild) details.appendChild(card.firstChild);
+    card.appendChild(details);
+  }
+
+  /* Task 6: 数据准备 ReAct 报告气泡 (data_report 事件). */
+  function renderPrepReport(report, toolCalls) {
+    const el = document.createElement('div');
+    el.className = 'prep-report';
+    const badge = report.status === 'ready' ? '✅' : report.status === 'degraded' ? '⚠️' : '🛑';
+    el.innerHTML = `
+      <div class="prep-report-head">
+        <strong>${badge} 数据准备${report.status === 'ready' ? '就绪' : report.status === 'degraded' ? '部分降级' : '数据不足'}</strong>
+        <span class="prep-score">覆盖 ${report.coverage_score}/100</span>
+      </div>
+      <div class="prep-report-body">${esc(report.summary || '')}</div>
+      ${(report.gaps || []).length ? `<div class="prep-report-gaps">缺口: ${esc((report.gaps || []).join('、'))}</div>` : ''}
+      ${(toolCalls || []).length ? `<details class="prep-trace"><summary>工具调用轨迹</summary><pre>${esc(JSON.stringify(toolCalls, null, 2))}</pre></details>` : ''}
+    `;
+    $('rtData').appendChild(el);
+  }
+
+  /* Task 6: 确认 gate 卡片 (confirmation_requested 事件). */
+  function renderConfirmationGate(sessionToken, coverage) {
+    const el = document.createElement('div');
+    el.className = 'confirmation-gate';
+    const insufficient = coverage.status === 'insufficient';
+    el.innerHTML = `
+      <div class="confirmation-gate-body">
+        ${insufficient
+          ? '<strong>⚠️ 数据准备不完整</strong><p>可在输入框输入「重新采集」或「补 XX 数据」后重试。</p>'
+          : `<strong>✅ 数据已就绪</strong><p>${esc(coverage.summary || '')}</p>`}
+      </div>
+      ${insufficient ? '' : `<button class="confirm-btn" data-token="${esc(sessionToken)}">确认，开始圆桌分析</button>`}
+    `;
+    $('rtData').appendChild(el);
+    el.querySelector('.confirm-btn')?.addEventListener('click', () => {
+      onConfirmData(sessionToken);
+    });
+  }
+
+  /* Task 6: 用户点确认 → POST /api/v1/roundtable/confirm → 带 session_token 续流. */
+  async function onConfirmData(sessionToken) {
+    try {
+      const resp = await fetch('/api/v1/roundtable/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_token: sessionToken }),
+      });
+      const data = await resp.json();
+      if (data.type === 'confirmed') {
+        appendSystemTurn('确认成功', '正在续流圆桌分析…', 'context', 'ok');
+        streamRoundtable('/api/v1/roundtable/run', lastQuestion, { sessionToken });
+      } else {
+        appendSystemTurn('确认失败', data.message || '数据准备会话已过期，请重新提问。', 'context', 'err');
+      }
+    } catch (e) {
+      appendSystemTurn('确认失败', String(e), 'context', 'err');
+    }
+  }
+
   function renderBuildCacheProgress(ev) {
     const card = $('buildCacheProgress');
     if (!card) return;
+    wrapBuildCacheCollapsible(card);
     const elapsedEl = $('buildCacheElapsed');
     const stageEl = $('buildCacheStage');
     const elapsedS = Number(ev.elapsed_s) || 0;
@@ -1740,6 +1834,19 @@
         updateRunStep('audit', runStepStatus(ev.status || 'ok'), '覆盖审计完成', ev.msg || '数据源覆盖评分已生成。');
         setLiveStatus('数据覆盖审计完成', ev.msg || '数据源覆盖评分已生成。', runStepStatus(ev.status || 'ok'));
         appendSystemTurn('数据源审计', ev.msg || '数据源覆盖评分已生成。', 'data', ev.status || 'ok');
+        break;
+      /* Task 6 (spec 2026-08-06): 数据准备 ReAct 报告 + 确认 gate + 续流 */
+      case 'data_report':
+        setPhase('data', ev.report?.status === 'ready' ? 'done' : 'warn');
+        appendSystemTurn('数据准备报告', ev.report?.summary || '数据准备完成。', 'data', ev.report?.status === 'ready' ? 'ok' : 'warn');
+        renderPrepReport(ev.report || {}, ev.tool_calls || []);
+        break;
+      case 'confirmation_requested':
+        setPhase('data', 'done');
+        renderConfirmationGate(ev.session_token, ev.coverage || {});
+        break;
+      case 'confirmation_accepted':
+        appendSystemTurn('已确认', '数据就绪确认通过，开始圆桌分析。', 'context', 'ok');
         break;
       case 'agent_speaking':
         /* Phase 3: LLM is currently generating for this agent. Mark the
@@ -5056,13 +5163,27 @@ function renderMetadata(metadata = {}) {
     tushare:          { zh: 'Tushare',    cat: '外部', desc: 'Tushare Pro' },
     baostock:         { zh: 'Baostock',   cat: '外部', desc: 'Baostock' },
   };
-  function renderDataSourceList(health) {
+  // 数据健康面板上次刷新时间戳
+  let _dataHealthLastRefresh = null;
+  function renderDataSourceList(health, isLoading = false) {
     const listEl = $('dataSourceList');
     const statusEl = $('dataSourceStatus');
     if (!listEl) return;
+    // 采集中显示骨架屏
+    if (isLoading) {
+      listEl.innerHTML = `<div class="dsv-skeleton">
+        <div class="dsv-skeleton-row"><div class="dsv-skeleton-bar"></div><div class="dsv-skeleton-text"></div></div>
+        <div class="dsv-skeleton-row"><div class="dsv-skeleton-bar"></div><div class="dsv-skeleton-text"></div></div>
+        <div class="dsv-skeleton-row"><div class="dsv-skeleton-bar"></div><div class="dsv-skeleton-text"></div></div>
+      </div>`;
+      return;
+    }
     const data = (health && health.ok && health.data) ? health.data : health;
     const probes = (data && data.probes) || {};
     const overall = (data && data.overall_status) || 'unknown';
+    // 更新上次刷新时间戳
+    _dataHealthLastRefresh = new Date();
+    const refreshTime = _dataHealthLastRefresh.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
     if (statusEl) {
       statusEl.textContent = overall === 'ok' ? '● 全部正常'
         : overall === 'degraded' ? '● 部分降级' : '● 不可用';
@@ -5088,7 +5209,7 @@ function renderMetadata(metadata = {}) {
         ? `<span class="dsv-latency is-${tone}">${latency}ms</span>`
         : `<span class="dsv-latency is-${tone}">--</span>`;
       return `<div class="dsv-row is-${tone}">
-        <div class="dsv-bar"><span class="dsv-bar-fill" style="width:${fill}%"></span></div>
+        <div class="dsv-bar"><span class="dsv-bar-fill is-${tone}" style="width:${fill}%"></span></div>
         <div class="dsv-main">
           <div class="dsv-name-line">
             <span class="dsv-name">${esc(meta.zh)}</span>
@@ -5100,7 +5221,10 @@ function renderMetadata(metadata = {}) {
         </div>
       </div>`;
     }).join('');
-    listEl.innerHTML = rows || '<div class="discussion-empty compact">没有数据源</div>';
+    const footerNote = _dataHealthLastRefresh
+      ? `<div class="dsv-footer">上次刷新: ${refreshTime}</div>`
+      : '';
+    listEl.innerHTML = (rows ? rows + footerNote : '<div class="discussion-empty compact">没有数据源</div>');
   }
 
   /* v5: 加载风控仪表盘 */
@@ -5115,16 +5239,35 @@ function renderMetadata(metadata = {}) {
     } catch (_) { /* offline-friendly */ }
   }
 
-  /* v5: 加载数据源列表 */
-  async function loadDataSourceList() {
+  /* v6.5: 加载数据源列表 (带 loading 状态) */
+  async function loadDataSourceList(options = {}) {
+    const { silent = false } = options;
     try {
+      // 显示 loading 骨架屏
+      if (!silent) renderDataSourceList(null, true);
       const r = await fetch('/api/v1/data/health', {
         headers: apiHeaders({ Accept: 'application/json' }),
       });
-      if (!r.ok) return;
+      if (!r.ok) {
+        if (!silent) renderDataSourceList({ probes: {}, overall_status: 'unavailable' });
+        return;
+      }
       const data = await r.json();
-      renderDataSourceList(data);
-    } catch (_) { /* offline-friendly */ }
+      if (!silent) renderDataSourceList(data);
+    } catch (_) {
+      /* offline-friendly: 网络异常时显示上次缓存状态 */
+      if (!silent) {
+        const listEl = $('dataSourceList');
+        const statusEl = $('dataSourceStatus');
+        if (statusEl) {
+          statusEl.textContent = '● 网络异常';
+          statusEl.className = 'data-source-status is-err';
+        }
+        if (listEl) {
+          listEl.innerHTML = '<div class="discussion-empty compact">网络异常，请检查连接</div>';
+        }
+      }
+    }
   }
 
   /* v5: 监听 SSE 事件 - 通过 fetch + ReadableStream 不行,

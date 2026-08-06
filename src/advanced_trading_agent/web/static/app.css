@@ -53,8 +53,8 @@
   /* v6.5.4: 三栏列宽 (左右栏可折叠). 注意: 这是 .v6-shell grid-template-columns
      的实际生效源 (line 4197 规则用 var(--left-w) 覆盖了早期的 360/420 硬编码);
      改这里会同时更新 1280 media query 的回退值 */
-  --left-w: 420px;
-  --right-w: 300px;
+  --left-w: 300px;
+  --right-w: 260px;
 
   --font-sans: 'Outfit', "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-serif: 'DM Serif Display', 'Noto Serif SC', 'Songti SC', serif;
@@ -713,10 +713,10 @@ a { color: inherit; text-decoration: none; }
 
 /* ═════════ 数据准备 gate (v3: hero + vendor 表 + 重试) ═════════ */
 .data-gate {
-  margin: 16px 20px;
+  margin: 12px 14px;
   background: var(--bg-2);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   box-shadow: var(--shadow-sm);
   transition: border-color 0.25s, box-shadow 0.25s;
@@ -736,8 +736,8 @@ a { color: inherit; text-decoration: none; }
   border-color: color-mix(in srgb, var(--red) 30%, var(--line));
 }
 .data-gate-head {
-  padding: 12px 18px;
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
   border-bottom: 1px solid var(--line-soft);
   background: var(--bg-1);
 }
@@ -3723,25 +3723,25 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 @media (max-width: 1280px) {
-  /* v6.5.4: 加宽左列到 420, 让 data-gate/data-health 完整显示 (避免 "无今日本地缓存 · 日线 1 天" 折行)
+  /* v6.5.11: 左栏紧凑到 300px, 节省空间给中栏对话区
      注意: 不加 !important, 让 960 media query 在更窄屏上覆盖为单栏 */
-  .v6-shell { grid-template-columns: 420px minmax(0, 1fr) 220px; }
+  .v6-shell { grid-template-columns: 300px minmax(0, 1fr) 260px; }
   .v6-col-left {
     position: static;
     max-height: none;
     overflow: visible;
     flex-direction: column;
     flex-wrap: nowrap;
-    width: 420px;
-    min-width: 420px;
-    max-width: 420px;
+    width: 300px;
+    min-width: 300px;
+    max-width: 300px;
     box-sizing: border-box;
   }
   .v6-col-left > article { flex: 0 0 auto; min-width: 0; max-width: 100%; box-sizing: border-box; }
   .v6-col-left .data-gate,
   .v6-col-left .data-health-panel { width: 100%; max-width: 100%; box-sizing: border-box; min-width: 0; }
   .v6-col-center { min-width: 0; }
-  .v6-col-right { min-width: 0; width: 220px; }
+  .v6-col-right { min-width: 0; width: 260px; }
 }
 @media (max-width: 960px) {
   /* v6.5.5: 单栏堆叠, 让 chat-welcome 在窄屏不被挤掉 */
@@ -3950,24 +3950,39 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   box-shadow: var(--shadow-sm);
   padding-bottom: 4px;
 }
-.data-health-panel .panel-head { padding: 12px 14px 10px; }
-.data-health-panel .panel-head h3 { margin-top: 2px; font-size: 13.5px; }
+.data-health-panel .panel-head { padding: 10px 12px 8px; }
+.data-health-panel .panel-head h3 { margin-top: 2px; font-size: 13px; }
 .data-health-panel .data-source-list {
-  padding: 8px 14px 4px;
+  padding: 6px 12px 4px;
 }
 .data-health-panel .quality-panel {
-  margin: 0 14px 8px;
-  padding: 8px 10px;
+  margin: 0 12px 6px;
+  padding: 6px 8px;
   background: var(--bg-2);
   border: 1px dashed var(--line);
   border-radius: 8px;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-2);
 }
 .data-health-panel .quality-panel.is-empty::before {
   content: "⏳ ";
   color: var(--ink-3);
 }
+/* v6.5.11: 左栏紧凑模式下数据健康面板更小 */
+.v6-col-left .data-health-panel .panel-head { padding: 8px 10px 6px; }
+.v6-col-left .data-health-panel .panel-head .eyebrow { font-size: 9px; }
+.v6-col-left .data-health-panel .panel-head h3 { font-size: 12px; margin-top: 1px; }
+.v6-col-left .data-health-panel .data-source-list { padding: 4px 10px 2px; }
+.v6-col-left .data-health-panel .quality-panel { margin: 0 10px 6px; padding: 5px 7px; font-size: 10px; }
+/* v6.5.11: 左栏紧凑模式下数据源列表行更小 */
+.v6-col-left .dsv-row { padding: 4px 0; gap: 6px; }
+.v6-col-left .dsv-bar { width: 3px; }
+.v6-col-left .dsv-name-line { font-size: 11px; }
+.v6-col-left .dsv-name { font-size: 11px; }
+.v6-col-left .dsv-cat { font-size: 9px; padding: 0 4px; }
+.v6-col-left .dsv-latency { font-size: 10px; padding: 1px 4px; }
+.v6-col-left .dsv-desc { font-size: 9.5px; }
+.v6-col-left .dsv-footer { font-size: 9px; }
 
 /* v6.2 (issue 0002 S4): 数据健康可视化 — 彩色条 + 中文明 + 延迟色阶 */
 .dsv-row {
@@ -3997,6 +4012,11 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
 .dsv-row.is-warn .dsv-bar-fill { background: #d99e4a; }
 .dsv-row.is-err  .dsv-bar-fill { background: var(--red); }
 .dsv-row.is-unknown .dsv-bar-fill { background: var(--ink-3); opacity: 0.4; }
+/* 后备: 没有 dsv-row.* 类时直接用 fill 的 is-* 类 */
+.dsv-bar-fill.is-ok { background: var(--green); }
+.dsv-bar-fill.is-warn { background: #d99e4a; }
+.dsv-bar-fill.is-err { background: var(--red); }
+.dsv-bar-fill.is-unknown { background: var(--ink-3); opacity: 0.4; }
 .dsv-main {
   flex: 1 1 auto;
   min-width: 0;
@@ -4041,6 +4061,53 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   line-height: 1.4;
 }
+/* v6.5.11: 数据源列表骨架屏加载动画 */
+.dsv-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 0;
+}
+.dsv-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dsv-skeleton-bar {
+  width: 48px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--bg-3) 25%, var(--bg-4) 50%, var(--bg-3) 75%);
+  background-size: 200% 100%;
+  animation: dsv-skeleton-pulse 1.5s ease-in-out infinite;
+  flex-shrink: 0;
+}
+.dsv-skeleton-text {
+  flex: 1;
+  height: 14px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--bg-3) 25%, var(--bg-4) 50%, var(--bg-3) 75%);
+  background-size: 200% 100%;
+  animation: dsv-skeleton-pulse 1.5s ease-in-out infinite;
+}
+@keyframes dsv-skeleton-pulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+/* v6.5.11: 数据源列表底部刷新时间戳 */
+.dsv-footer {
+  font-size: 10px;
+  color: var(--ink-3);
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  margin-top: 4px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+/* v6.5.11: 延迟色阶条 fill 增强 */
+.dsv-bar-fill.is-ok { background: var(--green); }
+.dsv-bar-fill.is-warn { background: #d99e4a; }
+.dsv-bar-fill.is-err { background: var(--red); }
+.dsv-bar-fill.is-unknown { background: var(--ink-3); opacity: 0.4; }
 
 /* 新对话卡 (右栏) */
 .new-chat-card {
@@ -4861,3 +4928,18 @@ body[data-flow-empty="true"] .welcome-composer { max-width: 100%; }
 [data-theme="dark"] .deep-think { background: var(--bg-2); border-color: var(--line); }
 [data-theme="dark"] .summary-report { background: var(--bg-2); }
 
+
+/* ═══════════════════════════════════════════════════════════════
+   Task 6 (spec 2026-08-06): 数据准备 ReAct 报告 + 确认 gate + 续流
+   ═══════════════════════════════════════════════════════════════ */
+.prep-report { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line, #ddd); border-radius: 8px; background: var(--bg-soft, #fafafa); }
+.prep-report-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.prep-score { font-size: 12px; color: #666; }
+.prep-report-gaps { margin-top: 6px; font-size: 12px; color: #b4541e; }
+.prep-trace { margin-top: 6px; font-size: 12px; }
+.prep-trace pre { max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.confirmation-gate { margin: 10px 0; padding: 12px; border: 1px solid #2e7d32; border-radius: 8px; background: #f1f8e9; }
+.confirmation-gate-body { margin-bottom: 8px; }
+.confirm-btn { padding: 8px 16px; border: none; border-radius: 6px; background: #2e7d32; color: #fff; cursor: pointer; font-size: 14px; }
+.confirm-btn:hover { background: #1b5e20; }
+.prep-progress-details summary { cursor: pointer; font-size: 13px; color: #555; }

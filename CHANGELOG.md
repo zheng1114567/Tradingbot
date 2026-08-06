@@ -5,6 +5,47 @@
 
 ## [Unreleased]
 
+### Fixed
+- **fix(web+scanner): 数据准备卡压缩 + 用户气泡宽度调整 + scanner end 事件字段补齐 (v6.5.9)**（用户反馈: 数据采集框太大; 用户气泡三个字一行; 后端字段对齐）
+  - **CSS 改动** (`app.css`):
+    - 数据准备卡: 从 374px 压到 ~198px (接近记忆卡 130px), 但保留全部内容 (head + hero + 4 vendors + 4 stats + actions)
+      - head padding: 8/12 → 5/12
+      - hero padding: 8/10 → 4/8, icon 28→18, font 12.5→11
+      - vendors: 2x2 grid → 4x1 单行 (font 10.5→9.5)
+      - stats: 4×column-grid → 1×4 水平内联 (label+value 同行, font 9.5→10.5)
+      - 隐藏默认可见的 data-gate-progress (仅 fetching 时显示, HTML 加 hidden 属性)
+    - 用户消息气泡 (`.rt-flow .msg-user .bubble`):
+      - `max-width: 75%` → `min-width: 200px; max-width: 480px; width: fit-content`
+      - 10 字中文消息: 从 129px / 3 行 → 200px / 2 行 (起码 12-15 字一行)
+      - 30+ 字长消息: 在 480px 处 wrap (~25-30 字一行), 不超出半页
+  - **后端改动** (`scanner.py`):
+    - 新增 `_is_etf_ticker()` 和 `_end_summary()` helpers, 识别 A 股 ETF (51XXXX / 15XXXX / 16XXXX / 18XXXX.SH/SZ)
+    - 5 处 `event: end` 事件补 `top_sectors_count` + `etf_pool_size` 字段:
+      - 前端 fallback `top_sectors_count → results` (语义对)
+      - 前端 fallback `etf_pool_size → collected` (语义错! collected=逐票总数, 不是 ETF 池大小)
+    - 新字段是 additive, 不删旧字段, 保持向后兼容
+  - **前端端对齐** (`console.py`): 4210 行 non-trading-day end 事件也补 `top_sectors_count=0; etf_pool_size=0`
+  - **前端 fallback 链收紧** (`console.js`): 优先读 `etf_pool_size`, fallback `etf_pool`, 最后才 fallback `collected` (标 "N 逐票" 后缀, 让用户知道这不是 ETF 池)
+  - **测试改动** (`test_console_web.py`): cache buster 期望同步到 `?v=6.5.9`
+
+### Verified
+- **UI 验证: 圆桌主页三栏对齐 + 左/右栏折叠/唤回 (基于 v6.5.8)**（用户口头提醒 "左右边两tab拉上和打开之前有点问题，记得修复"）
+  - **已验证项**:
+    - 三栏顶部对齐 (y=152, delta=0) - headless Chrome @1600×1200 实际测得
+    - 点击 `#collapseLeftBtn` / `#collapseRightBtn` 可折叠左/右栏
+    - 点击 `#recallLeftBtn` / `#recallRightBtn` 可唤回
+    - 键盘 `[` / `]` 快捷键仍可用
+    - 双侧同时折叠 + 双侧同时唤回 - 截图验证
+    - 0 JS console errors
+    - ruff check + pytest test_console_web (75/75) + test_p0_features (18/18) 全过
+  - **实际修复合入点**: v6.5.8 (commit `86d3ee7`) 已是 HEAD; 本次是复核验证，未改代码
+    - `.v6-col-left/center/right` 加 `grid-column: 1/2/3` 显式锁定列位
+    - `recallLeftBtn` / `recallRightBtn` 已挪到 `.v6-shell` 直接子级
+    - 1280 media query 去掉 `!important`, 960 单栏堆叠可接管
+  - **本次产生的文件**:
+    - `TODO.md` (本仓库当前工作的回退点/检查清单; 未提交)
+    - `CHANGELOG.md` (本条 Verified 记录)
+
 ### Added
 - **refactor(web): 圆桌主页三栏布局 (v6.2)**（用户反馈 P0: UI 丑/数据准备展示不全/数据健康看不懂/圆桌被噪声淹没）
   - **左栏（数据）**: 数据准备 + 数据健康检查（粘性 320px）

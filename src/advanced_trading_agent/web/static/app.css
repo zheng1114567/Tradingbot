@@ -840,45 +840,90 @@ a { color: inherit; text-decoration: none; }
   transition: background 0.2s, border-color 0.2s;
 }
 /* v6.2: 在左栏中, 整体压缩 (页面控制在一页) */
+/* v6.5.9: 数据准备卡压缩 — 目标高度 ~150-170px, 接近新记忆卡 (130px) 但保留全部内容。
+   策略:
+     - head: 8/12 → 6/12 padding
+     - hero: icon 28→20, text 字号 微调, 内嵌 stats 取代外部 stats grid
+     - vendors: 2x2 → 4x1 单行 (小 chip, ~24px 高)
+     - stats: 隐藏独立 grid (4 个统计值合并到 hero stat 区)
+     - actions: 5/10 → 4/8 padding, 紧凑 flex 排 */
 .v6-col-left .data-gate { margin: 0; }
-.v6-col-left .data-gate-head { padding: 8px 12px; }
-.v6-col-left .data-gate-body { padding: 0 12px 10px; }
+.v6-col-left .data-gate-head { padding: 5px 12px; }
+.v6-col-left .data-gate-body { padding: 0 10px 6px; }
 .v6-col-left .data-gate-hero {
-  padding: 8px 10px;
-  margin-bottom: 8px;
-  grid-template-columns: 28px 1fr auto;
-  gap: 8px;
+  padding: 4px 8px;
+  margin-bottom: 4px;
+  grid-template-columns: 18px 1fr auto;
+  gap: 6px;
 }
-.v6-col-left .data-gate-icon { width: 28px; height: 28px; }
-.v6-col-left .data-gate-icon svg { width: 16px; height: 16px; }
-.v6-col-left .data-gate-hero-text strong { font-size: 12.5px; }
-.v6-col-left .data-gate-hero-text span { font-size: 9.5px; line-height: 1.45; }
-.v6-col-left .data-gate-hero-stat strong { font-size: 14px; }
-.v6-col-left .data-gate-hero-stat small { font-size: 9px; }
+.v6-col-left .data-gate-icon { width: 18px; height: 18px; }
+.v6-col-left .data-gate-icon svg { width: 12px; height: 12px; }
+.v6-col-left .data-gate-hero-text strong { font-size: 11px; line-height: 1.2; }
+.v6-col-left .data-gate-hero-text span { font-size: 8.5px; line-height: 1.35; }
+.v6-col-left .data-gate-hero-stat strong { font-size: 12px; line-height: 1.2; }
+.v6-col-left .data-gate-hero-stat small { font-size: 8px; }
 .v6-col-left .data-gate-vendors {
-  grid-template-columns: repeat(2, 1fr);
-  margin-bottom: 8px;
-}
-.v6-col-left .data-gate-vendor { padding: 4px 6px; font-size: 10.5px; }
-.v6-col-left .data-gate-progress {
-  margin-bottom: 8px;
+  grid-template-columns: repeat(4, 1fr);
   gap: 3px;
+  margin-bottom: 6px;
+}
+.v6-col-left .data-gate-vendor {
+  padding: 2px 4px;
+  font-size: 9.5px;
+  gap: 4px;
+  min-width: 0;
+}
+.v6-col-left .data-gate-vendor .vd-dot { width: 5px; height: 5px; }
+.v6-col-left .data-gate-vendor .vd-meta { font-size: 9px; }
+.v6-col-left .data-gate-progress {
+  margin-bottom: 6px;
+  gap: 2px;
 }
 .v6-col-left .data-gate-step {
-  padding: 4px 6px;
-  font-size: 10px;
+  padding: 3px 4px;
+  font-size: 9.5px;
+  gap: 4px;
 }
 .v6-col-left .data-gate-step span {
-  width: 16px; height: 16px;
-  font-size: 9px;
+  width: 14px; height: 14px;
+  font-size: 8.5px;
 }
-.v6-col-left .data-gate-stats { padding: 6px 0; font-size: 10.5px; gap: 4px; }
-.v6-col-left .data-gate-stats > div { padding: 4px 6px; }
-.v6-col-left .data-gate-actions { padding: 6px 0 0; gap: 6px; }
-.v6-col-left .data-gate-actions .data-gate-field input { padding: 3px 6px; font-size: 11px; }
+.v6-col-left .data-gate-step small { font-size: 8.5px; }
+/* v6.5.9: stats grid 变 1x4 水平压缩行, 每个占 ~25%, 高度 ~22px (label + value 内联) */
+.v6-col-left .data-gate-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 3px 0;
+  font-size: 9.5px;
+  gap: 2px;
+}
+.v6-col-left .data-gate-stats > div {
+  padding: 2px 5px;
+  display: flex; flex-direction: row; align-items: baseline; gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.v6-col-left .data-gate-stats > div small {
+  font-size: 8.5px;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.v6-col-left .data-gate-stats > div strong {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.v6-col-left .data-gate-actions { padding: 4px 0 0; gap: 4px; flex-wrap: nowrap; }
+.v6-col-left .data-gate-actions .data-gate-field input { padding: 2px 5px; font-size: 10.5px; }
 .v6-col-left .data-gate-btn-primary,
 .v6-col-left .data-gate-btn-ghost,
-.v6-col-left .data-gate-btn-retry { padding: 5px 10px; font-size: 11.5px; }
+.v6-col-left .data-gate-btn-retry { padding: 4px 8px; font-size: 11px; }
 .data-gate[data-state="ready"] .data-gate-hero {
   border-color: color-mix(in srgb, var(--green) 30%, transparent);
   background: var(--green-soft);
@@ -4677,7 +4722,12 @@ body[data-flow-empty="true"] .welcome-composer { max-width: 100%; }
 .rt-flow .discussion-empty h3 { font-size: 14px; color: var(--ink-1); margin: 0 0 4px; }
 .rt-flow .discussion-empty p { font-size: 12px; margin: 0; }
 
-/* 用户消息气泡 (在 rt-flow 中) */
+/* 用户消息气泡 (在 rt-flow 中)
+   v6.5.9: 原本 `max-width: 75%` 让窄消息出现"3 字一行"。
+   改为固定区间:
+     - min-width: 200px (防止超窄气泡, 起码 12-15 字一行)
+     - max-width: 480px (~半页 1600 viewport, 长消息控在 25-30 字一行)
+   width: fit-content 让内容自适配, 但不低于 min-width, 不超 max-width */
 .rt-flow .msg-user {
   display: flex; justify-content: flex-end;
   margin: 0 20px 12px;
@@ -4688,9 +4738,13 @@ body[data-flow-empty="true"] .welcome-composer { max-width: 100%; }
   color: #faf6ed;
   padding: 10px 16px;
   border-radius: 18px 18px 4px 18px;
-  max-width: 75%;
+  min-width: 200px;
+  max-width: 480px;
+  width: fit-content;
   font-size: 14px; line-height: 1.55;
   box-shadow: var(--shadow-sm);
+  word-break: break-word;
+  white-space: pre-wrap;
 }
 .rt-flow .msg-user .bubble-meta {
   font-size: 10.5px; color: var(--ink-3);

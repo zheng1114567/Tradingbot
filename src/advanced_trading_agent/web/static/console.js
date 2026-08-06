@@ -3857,9 +3857,13 @@ function renderMetadata(metadata = {}) {
         const elapsedEl = $('dataGateElapsed');
         if (elapsedEl) elapsedEl.textContent = `${elapsed.toFixed(1)}s`;
         const sectorsEl = $('dataGateSectors');
+        // v6.5.9: 后端 scanner.py 的 end 事件现在补了 top_sectors_count + etf_pool_size
+        // (scanner._end_summary). 之前 etf_pool_size fallback 到 collected 是语义错误
+        // (collected = 逐票总数, 不是 ETF 池大小). 现在后端给权威值, 前端只保留
+        // 老协议的 results / collected 作为过渡 fallback.
         if (sectorsEl) sectorsEl.textContent = (ev.top_sectors_count != null) ? ev.top_sectors_count : (ev.results != null ? ev.results : '-');
         const etfsEl = $('dataGateEtfs');
-        if (etfsEl) etfsEl.textContent = (ev.etf_pool_size != null) ? ev.etf_pool_size : (ev.collected != null ? ev.collected : '-');
+        if (etfsEl) etfsEl.textContent = (ev.etf_pool_size != null) ? ev.etf_pool_size : (ev.etf_pool != null ? ev.etf_pool : (ev.collected != null ? ` (${ev.collected} 逐票)` : '-'));
         // v3: end 事件可能带 failed_tickers / failed_count
         const failedTickers = Array.isArray(ev.failed_tickers) ? ev.failed_tickers : [];
         const failedCount = Number(ev.failed_count || failedTickers.length || 0);

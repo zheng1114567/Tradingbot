@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>钱盾 · 圆桌</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/app.css?v=6.5.8">
+  <link rel="stylesheet" href="/static/app.css?v=6.5.9">
 </head>
 <body data-state="idle" data-active-tab="roundtable" data-active-page="meeting" data-flow-empty="true">
   <!-- P0-1: ErrorBoundary banner -->
@@ -137,7 +137,7 @@
                   <div class="data-gate-vendor is-empty" data-vendor="mootdx"><span class="vd-dot"></span><span class="vd-name">mootdx</span><span class="vd-meta">—</span></div>
                 </div>
 
-                <div class="data-gate-progress" id="dataGateProgress">
+                <div class="data-gate-progress" id="dataGateProgress" hidden>
                   <div class="data-gate-step" data-step="start"><span>01</span><strong>启动</strong><small>解析交易日</small></div>
                   <div class="data-gate-step" data-step="scan"><span>02</span><strong>扫描</strong><small>5 通道</small></div>
                   <div class="data-gate-step" data-step="shared"><span>03</span><strong>共享</strong><small>行情/板块/资金</small></div>
@@ -736,5 +736,5 @@
     </div>
   </div>
 </body>
-<script src="/static/console.js?v=6.5.8" defer></script>
+<script src="/static/console.js?v=6.5.9" defer></script>
 </html>

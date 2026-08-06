@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,57 @@ def route_to_local_cache_only(method: str, **kwargs: Any) -> Any:
     if impl is None:
         raise RuntimeError(f"No local_cache implementation for {method}")
     return impl(**kwargs)
+
+
+# v6.5.9: A 股 ETF 代码识别 (上海 5XXXXX / 深圳 1XXXXX, 与 console._collect_market_hotspot_data 注释一致)
+# 用于 scanner streaming `end` 事件, 准确计算 etf_pool_size (而不是错用逐票总数 collected)
+_ETF_CODE_RE = re.compile(r"^(51[0-9]{4}|15[0-9]{4}|16[0-9]{4}|18[0-9]{4})\.(SH|SZ)$")
+
+
+def _is_etf_ticker(ticker: str | None) -> bool:
+    """Return True if ``ticker`` looks like an A-share ETF code.
+
+    Covers the major ETF families the scanner emits:
+      * Shanghai ETFs  — 51XXXX / 56XXXX / 58XXXX (.SH)
+      * Shenzhen ETFs  — 15XXXX / 16XXXX / 18XXXX (.SZ)
+
+    Anything outside these prefixes (普通 A 股 / 港股 / 美股 / 加密货币)
+    returns False so the data-gate "ETF 池" stat stays accurate.
+    """
+    if not ticker:
+        return False
+    return bool(_ETF_CODE_RE.match(ticker.upper()))
+
+
+def _end_summary(
+    results: list[Any],
+    collected: int,
+    ticker_data: dict[str, Any] | None = None,
+) -> dict[str, int]:
+    """Compute the summary fields the data-gate UI consumes.
+
+    Returns a dict with three keys, additive to whatever the caller already
+    has in its ``end`` payload:
+      * ``top_sectors_count`` — number of *distinct* sectors represented by
+        the scan results (used for the "Top 板块" stat).
+      * ``etf_pool_size``     — number of ETF tickers in the results
+        (used for the "ETF 池" stat). Falls back to counting ETFs in
+        ``ticker_data`` when ``results`` is empty.
+      * ``collected``         — echo of the raw collected-tickers count, kept
+        so existing frontend fallbacks keep working.
+
+    The function is pure and side-effect-free, so it's safe to call from
+    any of the early-return ``end`` paths in :meth:`MarketScanner.scan_streaming`.
+    """
+    sectors = {getattr(r, "sector", None) for r in results if getattr(r, "sector", None)}
+    etf_in_results = sum(1 for r in results if _is_etf_ticker(getattr(r, "ticker", None)))
+    if etf_in_results == 0 and ticker_data:
+        etf_in_results = sum(1 for code in ticker_data.keys() if _is_etf_ticker(code))
+    return {
+        "top_sectors_count": len(sectors),
+        "etf_pool_size": etf_in_results,
+        "collected": collected,
+    }
 
 
 @dataclass
@@ -1374,7 +1426,12 @@ class MarketScanner:
                 "phase": "resolve_date",
                 "message": f"resolve_market_trade_date failed: {exc}",
             }
-            yield {"event": "end", "trade_date": str(trade_date), "results": 0}
+            yield {
+                "event": "end",
+                "trade_date": str(trade_date),
+                "results": 0,
+                **_end_summary([], 0),
+            }
             return
 
         started = _time.perf_counter()
@@ -1407,6 +1464,7 @@ class MarketScanner:
                 "trade_date": td,
                 "results": 0,
                 "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+                **_end_summary([], 0),
             }
             return
 
@@ -1416,6 +1474,7 @@ class MarketScanner:
                 "trade_date": td,
                 "results": 0,
                 "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+                **_end_summary([], 0),
             }
             return
 
@@ -1448,6 +1507,7 @@ class MarketScanner:
                 "results": len(results),
                 "collected": 0,
                 "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+                **_end_summary(results, 0),
             }
             return
 
@@ -1503,6 +1563,7 @@ class MarketScanner:
             "collected": total,
             "route_attempts": len(ticker_trace),
             "elapsed_ms": round((_time.perf_counter() - started) * 1000, 2),
+            **_end_summary(results, total),
         }
 
     def scan_and_collect(

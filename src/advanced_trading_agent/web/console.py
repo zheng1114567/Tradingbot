@@ -4214,7 +4214,7 @@ async def api_scan_stream(
             )
             yield f"data: {json.dumps({'event': 'start', 'trade_date': session['date'], 'phase': 'precheck', 'non_trading_day': True, 'data_available': False, 'started_at': scan_started}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'event': 'error', 'phase': 'precheck', 'code': 'non_trading_day', 'message': err_msg, 'session': session}, ensure_ascii=False)}\n\n"
-            yield f"data: {json.dumps({'event': 'end', 'phase': 'precheck', 'trade_date': session['date'], 'results': 0, 'collected': 0, 'route_attempts': 0, 'non_trading_day': True, 'data_available': False}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'event': 'end', 'phase': 'precheck', 'trade_date': session['date'], 'results': 0, 'collected': 0, 'route_attempts': 0, 'top_sectors_count': 0, 'etf_pool_size': 0, 'non_trading_day': True, 'data_available': False}, ensure_ascii=False)}\n\n"
             yield 'data: {"event": "stream_close", "ok": true}\n\n'
             return
         scanner = MarketScanner(

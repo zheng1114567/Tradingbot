@@ -22,6 +22,7 @@ START
 from __future__ import annotations
 
 import logging
+import warnings
 from datetime import date
 from typing import Any
 
@@ -526,9 +527,23 @@ def create_workflow() -> StateGraph:
 
 
 class TradingSystem:
-    """交易系统主入口"""
+    """交易系统主入口.
+
+    DEPRECATED (refactor/remove-ticker-path, ADR-0017): 单票 ticker 分析路径
+    是死代码 — 项目域只 ETF / 板块 / 热点, web 路由已显式拒绝 ticker 输入
+    (见 web/console.py _classify_roundtable_intent)。本类将在 PR-2 ~ PR-6
+    逐步删除, 当前仅保留供灰度观察是否真有外部依赖。调用方会触发
+    DeprecationWarning, 上线监控 1 周后零调用即可安全删。
+    """
 
     def __init__(self, debug: bool = False, mode: str = "live"):
+        warnings.warn(
+            "TradingSystem is deprecated and will be removed (ADR-0017). "
+            "Use SectorETFTradingSystem (sector/ETF) or AutoGen GroupChat "
+            "(market hotspot) instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self.debug = debug
         self.mode = mode  # "live" or "backtest"
         self.workflow = create_workflow()

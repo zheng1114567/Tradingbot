@@ -661,7 +661,9 @@ _INTENT_DATA_PLANS = {
 _INTENT_ROUTES = {
     "market_hotspot": "MarketScanner.scan_and_collect",
     "sector": "SectorETFTradingSystem.analyze",
-    "ticker": "TradingSystem.analyze",
+    # DEPRECATED (ADR-0017): ticker 路径永远不会触发 (路由层拒绝),
+    # 保留仅为灰色观察. PR-6 删除.
+    "ticker": "TradingSystem.analyze (deprecated, see ADR-0017)",
     "open": "LLM-only",
 }
 _INTENT_SCOPES = {
@@ -2040,7 +2042,9 @@ def run_roundtable(
             "items": _evidence_kpi_from_data_items(data_items),
         }
 
-        # ── 2b. Run TradingSystem.analyze (F2) ──
+        # ── 2b. Run TradingSystem.analyze (F2, DEPRECATED ADR-0017) ──
+        # 注意: 实际上 _classify_roundtable_intent 已把 ticker 转成
+        # intent="open" + yield 错误, 永远不会走到这里; 这是双保险.
         from ..graph.workflow import TradingSystem
 
         # 不要静默 fallback 到 000001.SZ：意图是单股时必须由用户提供

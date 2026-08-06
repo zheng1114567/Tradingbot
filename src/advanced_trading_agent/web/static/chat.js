@@ -40,6 +40,68 @@ export function scrollToBottom() {
   if (c) c.scrollTop = c.scrollHeight;
 }
 
+export function isChatEmpty() {
+  const c = document.getElementById('chatScroll');
+  if (!c) return true;
+  return c.children.length === 0 || c.querySelector('.welcome-block') !== null;
+}
+
+export function renderWelcome() {
+  const prompts = [
+    { icon: 'chart',  text: '当前有哪些热门板块值得关注？',   sub: '基于今日资金流向 + 板块动量' },
+    { icon: 'bolt',   text: '新能源 ETF 现在还能上车吗？',     sub: '圆桌 5 Agent 同步分析' },
+    { icon: 'clock',  text: '复盘一下上周三的圆桌结论',         sub: '历史会话 + 实际市场走势对照' },
+    { icon: 'shield', text: '解释一下硬风控的 3 层规则',         sub: '仓位 / 集中度 / 波动率 阈值' },
+  ];
+  const iconSvg = (kind) => {
+    if (kind === 'chart')  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="13" width="3" height="7"/><rect x="11" y="9" width="3" height="11"/><rect x="16" y="5" width="3" height="15"/></svg>';
+    if (kind === 'bolt')   return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>';
+    if (kind === 'clock')  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
+  };
+  const promptHtml = prompts.map((p) => `
+    <button class="welcome-prompt" data-prompt="${p.text.replace(/"/g, '&quot;')}">
+      <span class="welcome-prompt-icon">${iconSvg(p.icon)}</span>
+      <span class="welcome-prompt-body">
+        <span class="welcome-prompt-text">${p.text}</span>
+        <span class="welcome-prompt-sub">${p.sub}</span>
+      </span>
+    </button>`).join('');
+
+  return `
+    <section class="welcome-block" data-welcome>
+      <div class="welcome-hero">
+        <div class="welcome-badge">v6.6 · 单租户 · 研究辅助</div>
+        <h1 class="welcome-title">你好，我是 <span class="welcome-accent">钱盾</span></h1>
+        <p class="welcome-tagline">A 股板块 ETF 多智能体分析助手 · 圆桌 5 角色 · 三层硬风控</p>
+      </div>
+      <div class="welcome-grid">${promptHtml}</div>
+    </section>`;
+}
+
+export function injectWelcome() {
+  const container = document.getElementById('chatScroll');
+  if (!container || !isChatEmpty()) return;
+  container.insertAdjacentHTML('beforeend', renderWelcome());
+  container.querySelectorAll('.welcome-prompt').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const text = btn.dataset.prompt;
+      if (!text) return;
+      const ta = document.getElementById('composerTextarea');
+      if (ta) {
+        ta.value = text;
+        ta.focus();
+        ta.dispatchEvent(new Event('input'));
+      }
+    });
+  });
+}
+
+export function removeWelcome() {
+  const w = document.querySelector('.welcome-block');
+  if (w) w.remove();
+}
+
 export function initComposer(onSend) {
   const textarea = document.getElementById('composerTextarea');
   const sendBtn = document.getElementById('composerSend');

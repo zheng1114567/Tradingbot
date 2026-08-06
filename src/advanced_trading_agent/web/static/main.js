@@ -2,7 +2,7 @@
 // Entry point — orchestrates chat / timeline / popover / drawer modules.
 
 import { connectSSE } from './sse.js';
-import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom } from './chat.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome } from './chat.js';
 import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer } from './drawer.js';
@@ -14,6 +14,7 @@ let currentConvId = null;
 let sseHandle = null;
 
 async function sendMessage(text) {
+  removeWelcome();
   appendUserMessage(text);
   const placeholderId = `conv-${Date.now()}`;
   appendAssistantPlaceholder(placeholderId);
@@ -101,6 +102,27 @@ function replacePlaceholder(id, html) {
   if (el) el.outerHTML = html;
 }
 
+function initTheme() {
+  // v6.6: theme toggle (light/dark) with localStorage persistence
+  const STORAGE_KEY = 'qiandun-theme';
+  const btn = document.getElementById('themeToggleBtn');
+  if (!btn) return;
+  const saved = (() => { try { return localStorage.getItem(STORAGE_KEY); } catch (e) { return null; } })();
+  const initial = saved || 'light';
+  const apply = (mode) => {
+    document.documentElement.setAttribute('data-theme', mode);
+    btn.setAttribute('aria-pressed', mode === 'dark' ? 'true' : 'false');
+    btn.setAttribute('aria-label', mode === 'dark' ? '浅色' : '暗色');
+    btn.setAttribute('title', mode === 'dark' ? '切换浅色' : '切换暗色');
+    try { localStorage.setItem(STORAGE_KEY, mode); } catch (e) { /* ignore */ }
+  };
+  apply(initial);
+  btn.addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme') || 'light';
+    apply(cur === 'dark' ? 'light' : 'dark');
+  });
+}
+
 function loadDrawerContent() {
   // Fetch LLM config
   // Backend response shape: { data: { active_provider, api_key_masked, base_url, model, providers: [{id, name, default_model}] } }
@@ -165,4 +187,6 @@ document.addEventListener('DOMContentLoaded', () => {
   initComposer(sendMessage);
   initDrawer(loadDrawerContent);
   initPopover();
+  injectWelcome();
+  initTheme();
 });

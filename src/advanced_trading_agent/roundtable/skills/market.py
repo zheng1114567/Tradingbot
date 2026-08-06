@@ -4,6 +4,7 @@
 思考模板: 资金面 5 步 (情绪→资金→轮动→涨跌停→评分)
 轮次: 双轮 (Plan-then-Execute)
 """
+
 from __future__ import annotations
 
 from .base import RoundtableSkill

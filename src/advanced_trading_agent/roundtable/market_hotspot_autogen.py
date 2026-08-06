@@ -7,7 +7,8 @@ This is a real AutoGen 5-agent + Auditor GroupChat (NOT a string-template fake):
   综合 + 收口的职责)。2026-07-31 起新增 Event_Agent 显式吃新闻/事件上下文。
 * 数据上下文: top sectors 列表 + 涨幅榜 + ETF 候选 (每板块 1-2 只) + 新闻
   (板块新闻 + 个股新闻, 从 local_cache/news/{date} 读)。
-* 真实 ``RoundRobinGroupChat`` 跑 1-2 轮 (默认 max_turns=10)。
+* 真实 ``GraphFlow`` 双轮跑 (ADR-0018 PR-2b: Plan-then-Execute, 用户决策
+  删 RoundRobin 单轮, GraphFlow 是唯一决策路径)。
 * Auditor 在最后一轮必须输出结构化 JSON 块 (etf_recommendations 数组, 每项
   含 code/name/reason); 解析失败回退到全 ETF 候选。
 * 输出 SSE 友好的 ``MarketHotspotRoundtableResult``, 包含
@@ -613,11 +614,18 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             f"## Top 板块 (按评分)\n{sectors_block}\n\n"
             f"## 涨幅榜 (按涨跌幅)\n{gainers_block}\n\n"
             f"## ETF 候选池 (优先从这里挑; 为空时用通用 A 股 ETF 知识补)\n{etf_block}\n\n"
-            "发言顺序: 第 1 轮 Market → Analysis → Event → Risk → Auditor 依次独立发言; "
-            "第 2 轮为自由讨论, 只针对前序分歧反驳或补充 (无新观点就简短附和)。"
-            "Auditor 在最后必须输出一个 JSON 块 (不要 Markdown 包装), "
+            "发言顺序 (Plan-then-Execute 双轮, ADR-0018):\n"
+            "  第 1 轮: Market → Analysis → Event → Risk 依次独立发言 (完整报告);\n"
+            "  Auditor (Moderator) 整合 4 份报告, 给每 agent 1 个针对性提问 (引用具体数字);\n"
+            "  第 2 轮: Market → Analysis → Event → Risk 依次回应提问 (修正/补充/澄清);\n"
+            "  Auditor 最后输出最终裁定 JSON 块 (不要 Markdown 包装), 必须含 "
+            "final_decision (RECOMMEND/WATCH/REJECT) + pressure (upgrade/neutral/downgrade), "
             "字段如下:\n"
             "{\n"
+            '  "summary": "≤60 字裁定总结",\n'
+            '  "verdict": "2-3 句裁定说明, 末尾必须含「不构成交易建议」",\n'
+            '  "final_decision": "RECOMMEND | WATCH | REJECT",\n'
+            '  "pressure": "upgrade | neutral | downgrade",\n'
             '  "etf_recommendations": [\n'
             '    {"code": "5XXXXX.SH 或 1XXXXX.SZ", "name": "...", '
             '"reason": "为什么选它"}\n'
@@ -634,12 +642,16 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
 
     def _build_moderator_contract(self) -> str:  # type: ignore[override]
         # v6.2 (issue 0002 S4): Auditor 兼任 Moderator: 强制 JSON + 免责声明 + summary 限长
+        # ADR-0018 PR-2b/PR-4: 顶层追加 final_decision + pressure (双格式输出),
+        # 供 _is_moderator_final_json 结构化终止 (GraphFlow 收敛判定).
         return (
             "【最终输出 (硬约束)】\n"
             "最后一轮只输出一个 JSON 对象 (不要 Markdown 包装):\n"
             "{\n"
             '  "summary": "≤60 字裁定总结, 给圆桌中心用",\n'
             '  "verdict": "2-3 句裁定说明, 末尾必须含「不构成交易建议」",\n'
+            '  "final_decision": "RECOMMEND | WATCH | REJECT",\n'
+            '  "pressure": "upgrade | neutral | downgrade",\n'
             '  "etf_recommendations": [\n'
             '    {"code": "5XXXXX.SH 或 1XXXXX.SZ", "name": "...", "reason": "≤30 字, 给 ETF 卡片用"}\n'
             "  ]\n"
@@ -647,6 +659,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             "\n"
             "【字段规则】\n"
             "  - 顶层必须有 etf_recommendations。\n"
+            "  - 顶层必须有 final_decision (RECOMMEND / WATCH / REJECT 三选一)。\n"
+            "  - 顶层必须有 pressure (upgrade / neutral / downgrade 三选一)。\n"
+            "  - final_decision 与 pressure 是机器读的终止信号 (GraphFlow 靠它收敛), 不许省略。\n"
             "  - code 必须严格匹配 ^5\\d{5}\\.SH$ 或 ^1\\d{5}\\.SZ$。\n"
             "  - 选 1-3 只 ETF, 不要 0 只 (除非所有候选都 block)。\n"
             "  - summary 是圆桌中心的总览卡片, 让人一眼看懂结论和关键依据。\n"
@@ -655,7 +670,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             "【协调要求】\n"
             "  - 综合 Market/Analysis/Event/Risk 四方意见, 冲突时说明取舍。\n"
             "  - 若 Risk Agent block, 但 Market+Analysis 都 support, 必须在 summary 里说明「人工复核」。\n"
-            "  - 数据不足时 verdict 必须明确说「数据不足, 不输出推荐」。"
+            "  - 数据不足时 verdict 必须明确说「数据不足, 不输出推荐」, final_decision=REJECT, pressure=neutral。"
         )
 
     def _build_agents(  # type: ignore[override]
@@ -835,7 +850,8 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             blocked_sectors = {
                 str(p.get("sector") or "")
                 for p in etf_pool
-                if str(p.get("code") or "").upper() in {c.upper() for c in risk_blocked_codes}
+                if str(p.get("code") or "").upper()
+                in {c.upper() for c in risk_blocked_codes}
             }
             risk_veto_alternatives = _pick_risk_veto_alternatives(
                 etf_pool,

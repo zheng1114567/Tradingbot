@@ -253,7 +253,7 @@ def test_run_stream_emits_speaking_markers_from_chunks():
     team = _make_fake_team([chunk, text])
 
     async def _consume():
-        with patch("autogen_agentchat.teams.RoundRobinGroupChat", return_value=team):
+        with patch.object(rt, "_build_graph_flow", return_value=team):
             return [
                 ev
                 async for ev in rt.run_stream(
@@ -293,7 +293,7 @@ def test_run_stream_restores_model_client_stream_flag():
     team = _make_fake_team([_Text("Market_Agent", "ok")])
 
     async def _consume():
-        with patch("autogen_agentchat.teams.RoundRobinGroupChat", return_value=team):
+        with patch.object(rt, "_build_graph_flow", return_value=team):
             [
                 ev
                 async for ev in rt.run_stream(
@@ -326,7 +326,7 @@ def test_run_stream_handles_text_message_without_chunks():
     team = _make_fake_team([_Text("Market_Agent", "ok")])
 
     async def _consume():
-        with patch("autogen_agentchat.teams.RoundRobinGroupChat", return_value=team):
+        with patch.object(rt, "_build_graph_flow", return_value=team):
             return [
                 ev
                 async for ev in rt.run_stream(
@@ -366,7 +366,7 @@ def test_run_stream_skips_terminate_and_empty_text():
     team = _make_fake_team([terminate, empty, real])
 
     async def _consume():
-        with patch("autogen_agentchat.teams.RoundRobinGroupChat", return_value=team):
+        with patch.object(rt, "_build_graph_flow", return_value=team):
             return [
                 ev
                 async for ev in rt.run_stream(
@@ -403,7 +403,7 @@ def test_run_stream_falls_back_on_timeout():
     team.run_stream = lambda task=None: _SlowStream()
 
     async def _consume():
-        with patch("autogen_agentchat.teams.RoundRobinGroupChat", return_value=team):
+        with patch.object(rt, "_build_graph_flow", return_value=team):
             return [
                 ev
                 async for ev in rt.run_stream(

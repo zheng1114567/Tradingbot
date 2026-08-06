@@ -19,6 +19,7 @@ ADR-0018: AutoGen 圆桌 agent 升级为 Plan-then-Execute + Moderator 介入.
 3. frozen=True 保证 skill 注册后不可变, 测试可缓存.
 4. version 字段从 1.0.0 起 (沿用 AGENTS.md §3.3 规约).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -138,6 +139,8 @@ def require_skill_fields(skill: RoundtableSkill) -> list[str]:
         if not skill.finalize_template:
             missing.append("finalize_template")
         if skill.output_schema != "ModeratorOutput":
-            missing.append(f"output_schema (expected 'ModeratorOutput', got '{skill.output_schema}')")
+            missing.append(
+                f"output_schema (expected 'ModeratorOutput', got '{skill.output_schema}')"
+            )
 
     return missing

@@ -4,6 +4,7 @@
 思考模板: 事件链 5 步 (实体映射→收入暴露→传导→已定价→证伪)
 轮次: 双轮 (Plan-then-Execute)
 """
+
 from __future__ import annotations
 
 from .base import RoundtableSkill
@@ -44,8 +45,7 @@ EVENT_SKILL = RoundtableSkill(
     failure_modes=(
         "IF tier2.events 为空 → 返回 chain_quality=weak, event_score=2, "
         "立场=WATCH (数据不足)",
-        "IF 工具全部失败 → 只读 tier2, evidence_level 强制 行业媒体, "
-        "confidence ≤ 0.4",
+        "IF 工具全部失败 → 只读 tier2, evidence_level 强制 行业媒体, confidence ≤ 0.4",
         "IF detect_entity 失败 → 退化为板块级映射, 标 chain_quality=indirect",
         "IF 收入暴露数据缺失 → 在 Step 2 明说, event_score 扣 2 分",
     ),

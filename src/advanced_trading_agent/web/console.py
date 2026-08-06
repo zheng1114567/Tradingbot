@@ -1369,9 +1369,7 @@ def _stream_build_cache_progress(
             # background=False: 不启动线程, 只拿判定+刷新计划;
             # 本 worker 线程同步执行, 以便 build_cache 的细粒度日志
             # 通过 _LOG_QUEUE_BY_THREAD 转成 SSE 进度。
-            res = coord.resolve(
-                market_hotspot_needs(), trade_date, background=False
-            )
+            res = coord.resolve(market_hotspot_needs(), trade_date, background=False)
             coord.run_plan(res.refresh_actions, trade_date, on_progress=_progress)
         except BaseException as exc:  # noqa: BLE001
             failure["exc"] = exc
@@ -2181,7 +2179,9 @@ def _ticker_change_pct(ticker: str, trade_date: str) -> float | None:
         logger.debug("ticker change %s failed: %s", ticker, exc)
         return None
     closes: list[float] = []
-    for r in sorted(rows, key=lambda x: str(x.get("date") or x.get("trade_date") or "")):
+    for r in sorted(
+        rows, key=lambda x: str(x.get("date") or x.get("trade_date") or "")
+    ):
         close = r.get("close")
         if isinstance(close, (int, float)) and not pd.isna(close):
             closes.append(float(close))
@@ -2639,6 +2639,10 @@ def _run_market_hotspot_roundtable(
             "final_decisions_applied": _final_decisions_applied,
             "roundtable_status": str(_result_status),
             "termination_reason": _result_termination,
+            # ADR-0018 PR-2b: 结构化终止 3 字段透出, 前端可显示"为什么终止"
+            "termination_kind": getattr(result, "termination_kind", "") or "",
+            "termination_detail": getattr(result, "termination_detail", "") or "",
+            "termination_source": getattr(result, "termination_source", "") or "",
             "risk_veto": _result_error_code == "all_candidates_risk_blocked",
             # v6.5.10: 与 etf_recommendation event 同字段, 便于前端统一读 metadata.risk_veto_alternatives
             "risk_veto_alternatives": list(
@@ -4242,7 +4246,10 @@ async def api_scan_stream(
             # daily parquet 的 scan_cache/daily_ticker, 避免与只读扫描竞态;
             # 不改变本流的事件结构。
             try:
-                from ..data_agent.data_coordinator import DataCoordinator, market_hotspot_needs
+                from ..data_agent.data_coordinator import (
+                    DataCoordinator,
+                    market_hotspot_needs,
+                )
 
                 DataCoordinator().resolve(
                     market_hotspot_needs(),

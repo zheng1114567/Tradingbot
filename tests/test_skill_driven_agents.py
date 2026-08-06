@@ -7,6 +7,7 @@
 - 子类 system_context 与 extra_contract 正确注入
 - skill 缺失字段时 _compose_system_message 仍可用 (降级)
 """
+
 from __future__ import annotations
 
 from unittest.mock import MagicMock
@@ -179,7 +180,8 @@ def test_market_hotspot_builds_5_agents() -> None:
     ],
 )
 def test_etf_watchlist_agent_includes_thinking_template(
-    agent_name: str, role_key: str,
+    agent_name: str,
+    role_key: str,
 ) -> None:
     """每个 agent 的 system_message 必须含 thinking_template (角色专属思考)."""
     from advanced_trading_agent.roundtable.etf_watchlist_autogen import (
@@ -196,18 +198,71 @@ def test_etf_watchlist_agent_includes_thinking_template(
     )
     # 验证 agent 名字存在
     agent_names = [a.name for a in agents]
-    assert agent_name in agent_names, (
-        f"{agent_name} not in {agent_names}"
-    )
+    assert agent_name in agent_names, f"{agent_name} not in {agent_names}"
     skill = get_skill(role_key)
     # 检查 _compose_system_message 的输出含 thinking_template
     expected_with_context = rt._compose_system_message(
         skill,
         system_context=(
-            "当前交易日: 2026-08-05\n"
-            "最大最终决策数: 3\n\n"
-            "## 候选板块一览\n"
+            "当前交易日: 2026-08-05\n最大最终决策数: 3\n\n## 候选板块一览\n"
         ),
     )
     assert skill.thinking_template in expected_with_context
     assert "思考模板" in expected_with_context
+
+
+# ============================================================
+# 3. ADR-0018 PR-2b: Moderator 专用模板拼接 (integrate/question/finalize)
+# ============================================================
+
+
+def test_compose_system_message_moderator_uses_special_templates() -> None:
+    """Moderator skill 用 integrate/question/finalize 三模板, 不是 report/respond.
+
+    PR-2a 遗留缺口: _compose_system_message 对一切 skill 都拼 report/respond/
+    moderator_question_style, 而 moderator skill 这些字段为空, 真正的内容在
+    integrate_template / question_template / finalize_template 里 → Moderator
+    的 system_message 缺核心指令 (双轮拓扑没法跑). 本测试锁定修复.
+    """
+    from advanced_trading_agent.roundtable.skills import get_skill
+
+    rt = _make_roundtable_subclass()
+    skill = get_skill("moderator")
+    msg = rt._compose_system_message(skill)
+
+    # Moderator 三专用模板必须出现
+    assert skill.integrate_template in msg, "moderator integrate_template 缺失"
+    assert skill.question_template in msg, "moderator question_template 缺失"
+    assert skill.finalize_template in msg, "moderator finalize_template 缺失"
+    assert "Moderator 整合" in msg
+    assert "Moderator 针对性提问" in msg
+    assert "Moderator 最终裁定" in msg
+    # JSON 契约 (final_decision + pressure) 必须在场, 支撑 _is_moderator_final_json 终止
+    assert "final_decision" in msg
+    assert "pressure" in msg
+
+
+def test_compose_system_message_moderator_skips_participant_dual_round() -> None:
+    """Moderator 不应收到 participant 的双轮模板 (report/respond) 段头."""
+    from advanced_trading_agent.roundtable.skills import get_skill
+
+    rt = _make_roundtable_subclass()
+    skill = get_skill("moderator")
+    msg = rt._compose_system_message(skill)
+
+    assert "## 第一轮: 按思考模板输出报告" not in msg
+    assert "## 第二轮: 回应 Moderator 提问" not in msg
+
+
+def test_compose_system_message_participant_still_uses_dual_round() -> None:
+    """participant (market/event/analysis/risk) 保持双轮模板不变."""
+    from advanced_trading_agent.roundtable.skills import get_skill
+
+    rt = _make_roundtable_subclass()
+    for key in ("market", "event", "analysis", "risk"):
+        skill = get_skill(key)
+        msg = rt._compose_system_message(skill)
+        assert skill.thinking_template in msg
+        assert skill.report_template in msg
+        assert skill.respond_template in msg
+        assert skill.moderator_question_style in msg

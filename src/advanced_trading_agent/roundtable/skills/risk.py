@@ -5,6 +5,7 @@
 轮次: 双轮 (Plan-then-Execute)
 约束: 只能输出 neutral / downgrade / veto, 不得 upgrade 或买入理由
 """
+
 from __future__ import annotations
 
 from .base import RoundtableSkill

@@ -7,6 +7,7 @@
 2. 识别跨 agent 矛盾 + 生成针对性提问 (每 agent 1 个)
 3. 收到第二轮回应后, 输出最终裁定 (Markdown + JSON 双格式)
 """
+
 from __future__ import annotations
 
 from .base import RoundtableSkill
@@ -51,10 +52,8 @@ MODERATOR_SKILL = RoundtableSkill(
     failure_modes=(
         "IF Round 1 全部缺失 → 输出 'Moderator 无法整合: 4 个 agent 均无输出', "
         "pressure=neutral (触发 NEUTRAL)",
-        "IF Round 2 部分缺失 → 在 Markdown 明说, 但 JSON 仍必须输出, "
-        "基于 Round 1 推断",
-        "IF JSON 格式错误 → 触发 fallback (RoundRobin 单轮), "
-        "termination_kind=fallback",
+        "IF Round 2 部分缺失 → 在 Markdown 明说, 但 JSON 仍必须输出, 基于 Round 1 推断",
+        "IF JSON 格式错误 → 触发 fallback (RoundRobin 单轮), termination_kind=fallback",
         "IF Moderator 超时 → 终止, termination_kind=max_turns, "
         "使用已收到的 Round 1 数据出 best-effort 裁定",
     ),

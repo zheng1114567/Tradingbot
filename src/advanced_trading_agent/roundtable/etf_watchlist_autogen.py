@@ -178,11 +178,12 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         candidates: list[SectorCandidatePayload],
         max_final_decisions: int = 3,
     ) -> ETFWatchlistAutoGenResult:
-        """Async core: create agents, run roundtable, parse output."""
+        """Async core: create agents, run GraphFlow, parse output.
+
+        ADR-0018 PR-2b: GraphFlow 是唯一决策路径 (用户决策删 RoundRobin).
+        """
         if not candidates:
             return ETFWatchlistAutoGenResult(summary="没有可进入圆桌的 ETF 板块候选。")
-
-        from autogen_agentchat.teams import RoundRobinGroupChat
 
         logging.getLogger("autogen_core").setLevel(logging.WARNING)
         logging.getLogger("autogen_core.events").setLevel(logging.WARNING)
@@ -195,16 +196,28 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
             candidates,
             max_final_decisions=max_final_decisions,
         )
-        team = RoundRobinGroupChat(agents, max_turns=self.max_turns)
+        task = self._build_task_prompt(
+            trade_date=trade_date,
+            candidates=candidates,
+            max_final_decisions=max_final_decisions,
+        )
+        try:
+            team = self._build_graph_flow(agents, task=task)
+        except Exception as exc:
+            logger.error("GraphFlow build failed: %s", exc)
+            return ETFWatchlistAutoGenResult(
+                summary=f"AutoGen GraphFlow failed: {exc}",
+                raw_messages=[],
+            )
 
         raw_messages: list[dict[str, Any]] = []
         try:
-            async for event in team.run_stream():
+            async for event in team.run_stream(task=task):
                 raw_messages.append(self._serialize_event(event))
         except Exception as exc:
-            logger.error("AutoGen roundtable stream failed: %s", exc)
+            logger.error("AutoGen GraphFlow stream failed: %s", exc)
             return ETFWatchlistAutoGenResult(
-                summary=f"AutoGen roundtable failed: {exc}",
+                summary=f"AutoGen GraphFlow failed: {exc}",
                 raw_messages=raw_messages,
             )
 
@@ -303,7 +316,7 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         return [market_agent, event_agent, analysis_agent, risk_agent, moderator]
 
     def _build_task_prompt(self, **kwargs: Any) -> str:
-        """Compose the initial user-style task for ``RoundRobinGroupChat``.
+        """Compose the initial user-style task for the GraphFlow team.
 
         Required kwargs (passed by ``run``):
             trade_date:        trading day under analysis
@@ -325,12 +338,24 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
         Kept short so the moderator's first reply parses reliably even
         with weaker models. The contract is JSON-only; the parent class
         handles the per-participant stance format.
+
+        ADR-0018 PR-2b/PR-4: 每个板块一个 JSON 行, 最后**追加一行终裁 JSON**
+        (final_decision + pressure), 供 _is_moderator_final_json 结构化终止
+        (GraphFlow 收敛判定). 终裁行不含 sector/action, 不会被板块正则误解析.
         """
         return (
-            "你是 ETF 板块圆桌的主持人。请在最后一行输出 1 个 JSON 对象 (不要 markdown):\n"
+            "你是 ETF 板块圆桌的主持人。请按以下两段输出 (不要 markdown):\n"
+            "\n"
+            "第 1 段: 每个板块单独成行 JSON (不要解释, 每个板块一行):\n"
             '{"sector": "<板块名>", "action": "保留|剔除", '
             '"reason": "<一句话理由>", "top_etf": "<首选 ETF 代码或空>"}\n'
-            "每个板块单独成行, 不要解释, 最后写 TERMINATE。"
+            "\n"
+            "第 2 段: 最后**单独一行**终裁 JSON (机器读, 供终止判定, 不许省略):\n"
+            '{"final_decision": "RECOMMEND|WATCH|REJECT", '
+            '"pressure": "upgrade|neutral|downgrade", '
+            '"summary": "≤60 字总裁定"}\n'
+            "\n"
+            "最后写 TERMINATE。"
         )
 
     def _parse_output(

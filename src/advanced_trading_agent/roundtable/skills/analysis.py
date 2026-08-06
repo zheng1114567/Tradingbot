@@ -4,6 +4,7 @@
 思考模板: 因子链 5 步 (动量→估值→拥挤→数据质量→综合)
 轮次: 双轮 (Plan-then-Execute)
 """
+
 from __future__ import annotations
 
 from .base import RoundtableSkill

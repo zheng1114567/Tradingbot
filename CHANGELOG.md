@@ -6,6 +6,17 @@
 ## [Unreleased]
 
 ### Added
+- **feat(roundtable): ADR-0018 PR-2b — 圆桌升级 Plan-then-Execute GraphFlow 双轮 (删 RoundRobin 单轮)**
+  - **GraphFlow 双轮拓扑** (`base_autogen_roundtable.py` 新增 `_build_graph_flow()`):
+    - Market → Event → Analysis → Risk 第一轮独立报告 → Moderator 针对性提问 → 回流第二轮回应 → 最终裁定 JSON (含 final_decision + pressure) → System_End 哨兵自然终止
+    - 环形边 + 条件边实现同一 agent 两轮复用 (Moderator → Market 回流); 双层兜底 MaxMessageTermination
+  - **用户决策: 删除 RoundRobin 圆桌** — GraphFlow 是唯一决策路径, 不再降级单轮:
+    - `_run_autogen_roundtable` / `run_stream` / `etf_watchlist` 全部切 GraphFlow
+    - 失败路径 (构建失败/超时/未收敛/解析失败) 一律返回带 error_code 的 fallback result, 不抛异常
+  - **Moderator 契约升级 (双格式输出前置)**: 顶层必须含 `final_decision` (RECOMMEND/WATCH/REJECT) + `pressure` (upgrade/neutral/downgrade), 供 `_is_moderator_final_json` 结构化终止
+  - **修复 PR-2a 缺口**: `_compose_system_message` 对 Moderator 拼接 integrate/question/finalize 三专用模板 (原拼接 report/respond 空串)
+  - **SSE** (`console.py`): verdict event metadata 透出 `termination_kind/detail/source` 3 字段
+  - **测试**: 新增 `test_graph_flow_topology.py` (11 个: 拓扑/双轮回流/单轮收敛) + `test_roundtable_fallback.py` (6 个: 全部失败路径); 全量 1000+ passed
 - **fix(roundtable+web): Risk 否决 → 低相关板块反方案 (v6.5.11)** (用户反馈: "热门被 Risk 否决 → 白等一场")
   - **后端** (`market_hotspot_autogen.py`):
     - 新增 `_pick_risk_veto_alternatives()` helper: 从 etf_pool 里跨板块挑 ≤3 只低相关性 ETF (排除被 Risk 否决的代码 + 板块, 按评分降序)

@@ -12,6 +12,7 @@
     market = get_skill("market")
     print(market.thinking_template)
 """
+
 from __future__ import annotations
 
 from .base import RoundtableSkill, require_skill_fields
@@ -58,12 +59,7 @@ def get_skill(agent_key: str) -> RoundtableSkill:
     Raises:
         KeyError: 未知 agent key
     """
-    normalized = (
-        agent_key.strip()
-        .lower()
-        .replace(" ", "_")
-        .replace("-", "_")
-    )
+    normalized = agent_key.strip().lower().replace(" ", "_").replace("-", "_")
     key = _AGNOSTIC_KEYS.get(normalized, normalized)
     if key not in SKILLS:
         raise KeyError(f"Unknown roundtable skill: {agent_key}")

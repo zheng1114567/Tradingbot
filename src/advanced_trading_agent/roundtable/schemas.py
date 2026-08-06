@@ -4,6 +4,7 @@ All models are designed to be used with LLMClient.chat(response_format=...)
 for structured output during debate turns and moderator rulings.
 They serialize to JSON via .model_dump(mode="json") for LangGraph state storage.
 """
+
 from __future__ import annotations
 
 from typing import Literal
@@ -16,7 +17,9 @@ class EvidenceItem(BaseModel):
 
     id: str = Field(description="证据唯一 ID, 如 ev_market_001")
     agent: str = Field(description="来源 Agent 名称, 如 Market/Event/Analysis/Backtest")
-    field_path: str = Field(description="DataAgent 字段路径, 如 tier1_data.capital.confirmation")
+    field_path: str = Field(
+        description="DataAgent 字段路径, 如 tier1_data.capital.confirmation"
+    )
     value: str = Field(description="证据值摘要")
     report_excerpt: str = Field(description="Agent 报告中引用该证据的片段", default="")
     contradiction_tag: str | None = Field(
@@ -30,9 +33,7 @@ class AgentStance(BaseModel):
     pressure: Literal["upgrade", "neutral", "downgrade"] = Field(
         description="对最终推荐的压力方向"
     )
-    confidence: float = Field(
-        description="置信度 0-1", ge=0.0, le=1.0
-    )
+    confidence: float = Field(description="置信度 0-1", ge=0.0, le=1.0)
     evidence_ids: list[str] = Field(
         description="引用证据的 ID 列表 [ev_xxxxx]", default_factory=list
     )
@@ -73,9 +74,7 @@ class ModeratorOutput(BaseModel):
     )
     converged: bool = Field(description="是否已达成收敛")
     reasoning: str = Field(description="裁定推理过程")
-    risk_focus: list[str] = Field(
-        description="风控应关注的领域", default_factory=list
-    )
+    risk_focus: list[str] = Field(description="风控应关注的领域", default_factory=list)
 
 
 class ContradictionRecord(BaseModel):
@@ -83,9 +82,7 @@ class ContradictionRecord(BaseModel):
 
     id: str = Field(description="矛盾唯一 ID, 如 ct_001")
     description: str = Field(description="人类可读的矛盾描述")
-    agents_involved: list[str] = Field(
-        description="涉及哪些 Agent, 如 [Market, Event]"
-    )
+    agents_involved: list[str] = Field(description="涉及哪些 Agent, 如 [Market, Event]")
     detection_method: Literal["pattern", "llm"] = Field(
         description="检测方式: 确定性模式匹配 / LLM 语义检测"
     )

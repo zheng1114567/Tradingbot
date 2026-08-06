@@ -14,6 +14,8 @@
       - vendors: 2x2 grid → 4x1 单行 (font 10.5→9.5)
       - stats: 4×column-grid → 1×4 水平内联 (label+value 同行, font 9.5→10.5)
       - 隐藏默认可见的 data-gate-progress (仅 fetching 时显示, HTML 加 hidden 属性)
+    - **v6.5.9.1 (追加)**: ready / degraded 状态下隐藏 hero block (状态信息已合并到 head 的 status pill), 进一步压缩到 ~147px
+      - not_ready 状态仍保留 hero (205px), 提供详细说明上下文
     - 用户消息气泡 (`.rt-flow .msg-user .bubble`):
       - `max-width: 75%` → `min-width: 200px; max-width: 480px; width: fit-content`
       - 10 字中文消息: 从 129px / 3 行 → 200px / 2 行 (起码 12-15 字一行)

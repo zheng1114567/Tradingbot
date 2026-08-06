@@ -919,6 +919,11 @@ a { color: inherit; text-decoration: none; }
   text-overflow: ellipsis;
   min-width: 0;
 }
+/* v6.5.9.1: ready 状态隐藏 hero (状态已合并到 head 的 status pill), 节省 ~50px */
+.v6-col-left .data-gate[data-state="ready"] .data-gate-hero,
+.v6-col-left .data-gate[data-state="degraded"] .data-gate-hero { display: none; }
+.v6-col-left .data-gate[data-state="ready"] .data-gate-body,
+.v6-col-left .data-gate[data-state="degraded"] .data-gate-body { padding: 0 10px 6px; }
 .v6-col-left .data-gate-actions { padding: 4px 0 0; gap: 4px; flex-wrap: nowrap; }
 .v6-col-left .data-gate-actions .data-gate-field input { padding: 2px 5px; font-size: 10.5px; }
 .v6-col-left .data-gate-btn-primary,

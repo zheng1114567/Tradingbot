@@ -29,11 +29,7 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 
 from ..agents import (
-    create_analysis_agent,
     create_approval_agent,
-    create_backtest_agent,
-    create_event_agent,
-    create_market_agent,
     create_memory_agent,
     create_report_agent,
 )
@@ -370,6 +366,23 @@ def pre_roundtable_evidence_node(state: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _stub_deprecated_agent(sender: str):
+    """PR-A (ADR-0017) 占位 stub. 4 个 ReAct agent (market/event/analysis/
+    backtest) 已删除, 但 LangGraph 连边仍指向这些节点, 故用 no-op 占位
+    让 workflow 仍可 build. PR-E 将彻底清理节点 + 连边.
+    """
+
+    def stub_node(state: dict[str, Any]) -> dict[str, Any]:
+        logger.warning(
+            "DEPRECATED node %s was reached — ticker path should be "
+            "filtered by web 路由 (see ADR-0017). State preserved.",
+            sender,
+        )
+        return {}
+
+    return stub_node
+
+
 def _create_skip_backtest_node():
     """Create an auditable placeholder when backtest is explicitly skipped."""
 
@@ -427,11 +440,14 @@ def create_workflow() -> StateGraph:
     # Memory 节点 (直接注入 System Agent)
     memory_node = create_memory_agent(llm)
 
-    # Agent 节点 (LLM + ToolNode)
-    market_node = create_market_agent(llm)
-    event_node = create_event_agent(llm)
-    analysis_node = create_analysis_agent(llm)
-    backtest_node = create_backtest_agent(llm)
+    # Agent 节点 (DEPRECATED ADR-0017: 4 ReAct agents 删, 占位 stub)
+    # PR-A 删 4 个 agent 文件 (market/event/analysis/backtest) 后,
+    # 连边保留待 PR-E 一起清理. 此处用 _stub_deprecated_agent 占位让
+    # LangGraph 仍能 build, 跑路径 A 时会触发 DegradationWarning.
+    market_node = _stub_deprecated_agent("Market Agent")
+    event_node = _stub_deprecated_agent("Event Agent")
+    analysis_node = _stub_deprecated_agent("Analysis Agent")
+    backtest_node = _stub_deprecated_agent("Backtest Agent")
     skip_backtest_node = _create_skip_backtest_node()
 
     # System Agent (三个内部节点: init + round2_judge + final)

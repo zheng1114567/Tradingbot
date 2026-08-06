@@ -31,35 +31,35 @@ from advanced_trading_agent.agents.specs import (
 # ============================================================
 
 
+# ADR-0017 refactor/remove-ticker-path: 4 ReAct agents (market/event/
+# analysis/backtest) removed in PR-A. Remaining 10 keys will be
+# further reduced in PR-B ~ PR-E. EXPECTED_AGENT_KEYS is the snapshot
+# after PR-A.
 EXPECTED_AGENT_KEYS = {
-    # v1 core 5
-    "market",
-    "event",
-    "analysis",
-    "backtest",
+    # scoring_rubric 4 (PR-C 删)
     "risk",
-    # v1 A-share specialists 3
     "hot_money",
     "policy",
     "unlock",
-    # v2 added 4
+    # system + 3 services (PR-B/PR-D 删)
     "system",
     "memory",
     "report",
     "approval",
-    # v2 round-2 revision (issue 0002 S1) — 5 年降级后入 registry
+    # Round 1 evidence 2 (PR-D 删)
     "industry_quality",
-    # v2 round-2 revision (issue 0003 S2)
     "etf_microstructure",
 }
 
 
-def test_14_agents_registered() -> None:
-    """14 agents must be registered after S1/S2 evidence agents."""
+def test_10_agents_registered_after_pr_a() -> None:
+    """After PR-A (4 ReAct agents removed per ADR-0017), 10 keys remain.
+    Further reductions in PR-B ~ PR-E.
+    """
     assert set(AGENT_SKILLS.keys()) == EXPECTED_AGENT_KEYS, (
         f"expected {EXPECTED_AGENT_KEYS}, got {set(AGENT_SKILLS.keys())}"
     )
-    assert len(AGENT_SKILLS) == 14
+    assert len(AGENT_SKILLS) == 10
 
 
 def test_agent_keys_are_unique() -> None:
@@ -67,8 +67,8 @@ def test_agent_keys_are_unique() -> None:
     assert len(keys) == len(set(keys))
 
 
-def test_list_agent_keys_returns_all_14() -> None:
-    assert len(list_agent_keys()) == 14
+def test_list_agent_keys_returns_all_10() -> None:
+    assert len(list_agent_keys()) == 10
 
 
 # ============================================================
@@ -76,11 +76,11 @@ def test_list_agent_keys_returns_all_14() -> None:
 # ============================================================
 
 
+# ADR-0017 PR-A: 4 ReAct agent keys removed. 8 LLM keys remain
+# (risk/hot_money/policy/unlock/system/memory + 2 evidence).
+# NOTE: AutoGen 圆桌 的 Market/Event/Analysis/Risk 4 角色 prompt 是
+# 硬编码在 etf_watchlist_autogen.py, 与本 registry 无关.
 LLM_AGENT_KEYS = {
-    "market",
-    "event",
-    "analysis",
-    "backtest",
     "risk",
     "hot_money",
     "policy",
@@ -245,10 +245,11 @@ def test_normalize_agent_key(alias: str, expected: str) -> None:
 
 
 def test_build_react_prompt_v2_includes_sections() -> None:
-    skill = get_agent_skill("market")
+    # ADR-0017 PR-A: market key removed. Use risk (still registered).
+    skill = get_agent_skill("risk")
     composed = build_react_prompt_v2(skill)
-    assert "## 你要看" in composed or "tier1" in composed
-    assert "## 你要输出" in composed or "MarketReport" in composed
+    assert "## 你要看" in composed or "硬风控" in composed or "tier1" in composed
+    assert "## 你要输出" in composed or "RiskVerdict" in composed
     assert "## 硬边界" in composed
     assert "## 失败兜底" in composed
     assert "## 禁止说" in composed

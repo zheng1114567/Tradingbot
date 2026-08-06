@@ -14,10 +14,6 @@ from typing import Any
 def __getattr__(name: str) -> Any:
     """Lazy factory resolution to break circular imports."""
     _LAZY: dict[str, str] = {
-        "create_market_agent": ".market_agent",
-        "create_event_agent": ".event_agent",
-        "create_analysis_agent": ".analysis_agent",
-        "create_backtest_agent": ".backtest_agent",
         "create_system_agent": ".system_agent",
         "create_memory_agent": ".memory_agent",
         "create_approval_agent": ".approval_agent",
@@ -33,8 +29,6 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
-    "create_market_agent", "create_event_agent",
-    "create_analysis_agent", "create_backtest_agent",
     "create_system_agent", "create_memory_agent",
     "create_approval_agent", "create_report_agent",
 ]

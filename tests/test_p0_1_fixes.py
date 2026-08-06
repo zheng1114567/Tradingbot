@@ -1,10 +1,9 @@
-"""P0-1 阻塞修复的回归测试 (3 项 F1/F2/F3 的验收证据)
+"""P0-1 阻塞修复的回归测试 (F2/F3 的验收证据, F1 已随 backtest_agent 删除).
 
-- F1: ``test_backtest_sample_size_aggregates_all_samples`` — backtest_samples
-  含多条时, sample_size 必须是求和, 而非 1 (旧 fake 占位)。
 - F2: ``test_web_path_uses_analyze_multi_agent`` — Web 路径必须调到
   ``TradingSystem.analyze(use_multi_agent=True)`` (== analyze_multi_agent),
   不能再调旧的 ``system.workflow.stream()``。
+  (DEPRECATED ADR-0017: TradingSystem 整个删除时此测试同步移除, 留给 PR-E.)
 - F3: ``test_api_key_does_not_leak_to_os_environ`` — web 端 per-request
   api_key 走 thread-local 隔离, 不会污染 os.environ, 也不会被其他
   工作线程读到。
@@ -17,12 +16,10 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
 import advanced_trading_agent.web.console as console
-from advanced_trading_agent.agents.backtest_agent import create_backtest_agent
 from advanced_trading_agent.agents.schemas import (
     BacktestReport,
     Confidence,
@@ -33,153 +30,6 @@ from advanced_trading_agent.llm import client as llm_client_module
 
 # ============================================================
 # F1 — Backtest sample_size 聚合
-# ============================================================
-
-
-class _ZeroTools:
-    """BacktestTools stub: 跑不出现实回测, 强制走 tier2_data 路径。"""
-
-    def run_backtest(self, ticker, trade_date):  # noqa: ARG002
-        # 即便返回 1 也不能让 backtest_agent 走这里: 下面的 test 用
-        # backtest_samples 喂数据, 分支顺序会优先 tier2。
-        return {"sample_size": 0, "error": "no real backtest in unit test"}
-
-
-def test_backtest_sample_size_aggregates_all_samples(base_state):
-    """F1: 多个 backtest sample 必须求和, 不能再返回 1 (旧 fake 占位)。
-
-    旧实现只取 ``backtest_samples[0]`` (5), 把它当最终 sample_size。
-    新实现把 5 + 20 + 10 = 35 求和, 并按加权算 win_rate / avg_excess。
-    """
-    base_state["tier2_data"] = {
-        "backtest_samples": [
-            {
-                "sample_size": 5,
-                "win_rate": 0.4,
-                "avg_excess_return": -0.01,
-                "best_holding_period": 3,
-            },
-            {
-                "sample_size": 20,
-                "win_rate": 0.6,
-                "avg_excess_return": 0.03,
-                "best_holding_period": 5,
-            },
-            {
-                "sample_size": 10,
-                "win_rate": 0.55,
-                "avg_excess_return": 0.02,
-                "best_holding_period": 5,
-            },
-        ],
-    }
-
-    captured: dict = {}
-
-    class CaptureLLM:
-        def chat(self, messages, response_format=None, **kwargs):
-            # LLM fallback path 也得验证 sample_size 已经是聚合值
-            captured["messages"] = messages
-            return BacktestReport(
-                sample_size=1,  # 故意写 1, 验证 LLM 给错也会被覆盖
-                win_rate=0.0,
-                avg_excess_return=0.0,
-                confidence=Confidence.HIGH,
-                reasoning="LLM 试图覆盖 sample_size",
-            )
-
-        def as_langchain_chat_model(self):
-            return MagicMock()
-
-    node = create_backtest_agent(CaptureLLM(), tools=_ZeroTools())
-    result = node(base_state)
-    obj = result["backtest_report_obj"]
-
-    # 关键: 聚合 5+20+10 = 35
-    assert obj.sample_size == 35, (
-        f"sample_size 应该是聚合值 35, 实际 {obj.sample_size} (=1 即旧 fake 占位 bug)"
-    )
-    # 35 >= MIN_SAMPLE_SIZE (30) → 不应标 data_backtest_insufficient
-    assert obj.failure_pattern != "data_backtest_insufficient", (
-        f"聚合后 35 >= 30, 不应再标 data_backtest_insufficient, "
-        f"实际 {obj.failure_pattern!r}"
-    )
-
-
-def test_backtest_insufficient_marks_failure_pattern(base_state):
-    """F1: 聚合后 sample_size < MIN_SAMPLE_SIZE 时, failure_pattern 必须
-    含 ``data_backtest_insufficient`` (不能静默 PASS)。"""
-    base_state["tier2_data"] = {
-        "backtest_samples": [
-            {"sample_size": 3, "win_rate": 0.5, "avg_excess_return": 0.01},
-            {"sample_size": 4, "win_rate": 0.6, "avg_excess_return": 0.02},
-        ],
-    }
-
-    class LLM:
-        def chat(self, messages, response_format=None, **kwargs):
-            # LLM 故意标 LOW confidence 和空 failure_pattern — 我们要确保
-            # backtest_agent 在聚合后样本不足时强制写入 data_backtest_insufficient
-            return BacktestReport(
-                sample_size=0,
-                win_rate=0.0,
-                avg_excess_return=0.0,
-                confidence=Confidence.LOW,
-                reasoning="",
-                failure_pattern=None,
-            )
-
-        def as_langchain_chat_model(self):
-            return MagicMock()
-
-    node = create_backtest_agent(LLM(), tools=_ZeroTools())
-    obj = node(base_state)["backtest_report_obj"]
-
-    assert obj.sample_size == 7
-    assert (
-        obj.failure_pattern and "data_backtest_insufficient" in obj.failure_pattern
-    ), f"聚合后 7 < 30, 必须标 data_backtest_insufficient, 实际 {obj.failure_pattern!r}"
-    # 样本不足, 不管 LLM 给什么, confidence 最多 MEDIUM
-    assert obj.confidence in {Confidence.LOW, Confidence.MEDIUM}
-
-
-def test_backtest_fake_default_no_longer_1(base_state):
-    """F1: ``bt_result.get('sample_size', 1)`` 旧 fake 占位 = 1 已经移除。
-    当 tier2 没有 backtest_samples 且工具也失败时, 样本必须是 0, 不是 1。
-    """
-    base_state["tier2_data"] = {"backtest_samples": []}
-
-    class ErrorTools:
-        def run_backtest(self, ticker, trade_date):  # noqa: ARG002
-            return {"sample_size": 0, "error": "no data"}
-
-    class LLM:
-        def chat(self, messages, response_format=None, **kwargs):
-            return BacktestReport(
-                sample_size=0,
-                win_rate=0.0,
-                avg_excess_return=0.0,
-                confidence=Confidence.LOW,
-                reasoning="",
-            )
-
-        def as_langchain_chat_model(self):
-            return MagicMock()
-
-    node = create_backtest_agent(LLM(), tools=ErrorTools())
-    obj = node(base_state)["backtest_report_obj"]
-
-    assert obj.sample_size == 0, (
-        f"无样本时 sample_size 必须是 0, 不应是旧 fake 默认 1, 实际 {obj.sample_size}"
-    )
-    assert obj.failure_pattern and "data_backtest_insufficient" in obj.failure_pattern
-
-
-# ============================================================
-# F2 — Web 路径调 analyze_multi_agent, 不调 workflow.stream
-# ============================================================
-
-
 def test_web_path_uses_analyze_multi_agent(monkeypatch):
     """F2: ``_run_roundtable_impl`` 必须调 ``TradingSystem.analyze`` (默认
     use_multi_agent=True 即 analyze_multi_agent), 不能再调

@@ -1829,6 +1829,31 @@
         const _verdictMd = (ev.metadata && ev.metadata.risk_veto)
           ? `<div class="verdict-banner risk-veto">⛔ Risk Agent 否决了所有候选 ETF；本次不输出买入建议。</div>` + renderMd(ev.text)
           : renderMd(ev.text);
+        // v6.5.10 (issue 2026-08-06-1648): Risk 否决时, 列出后端算出的低相关板块替代 ETF,
+        // 用户不至于「热门被否 → 白等一场」。仅在 metadata.risk_veto_alternatives 非空时渲染.
+        const _alts = (ev.metadata && Array.isArray(ev.metadata.risk_veto_alternatives))
+          ? ev.metadata.risk_veto_alternatives : [];
+        const _altsHtml = _alts.length
+          ? `<div class="verdict-alts">
+              <div class="verdict-alts-head">
+                <span class="verdict-alts-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </span>
+                <strong>Risk 否决 → 低相关反方案</strong>
+                <small>同交易日 · 不同板块 · 控制集中度</small>
+              </div>
+              <ul class="verdict-alts-list">
+                ${_alts.map((a) => `
+                  <li>
+                    <span class="alt-code">${esc(a.code || '-')}</span>
+                    <span class="alt-name">${esc(a.name || '')}</span>
+                    <span class="alt-sector">${esc(a.sector || '-')}</span>
+                    <span class="alt-score">评分 ${Number(a.score || 0).toFixed(1)}</span>
+                  </li>`).join('')}
+              </ul>
+              <p class="verdict-alts-foot">这些都是同交易日其他板块的 ETF, Risk 未明确否决, 仅作为「集中度对冲」思路; 实际配置请走你自己券商 App。</p>
+            </div>`
+          : '';
         const verdictFooter = `<div class="verdict-footer">
           <span class="footer-disclaimer">⚠ 本结论仅为研究输出，不构成交易建议；系统不下单、不接券商接口。</span>
           <span class="footer-cost">${esc(costSummary)}</span>
@@ -1844,10 +1869,10 @@
               <strong>SystemAgent · ${_riskVeto ? '裁定被风控覆盖' : '总结报告'}</strong>
               <small>${formatClock()}</small>
             </div>
-            <div class="summary-body">${_verdictMd}${verdictFooter}</div>
+            <div class="summary-body">${_verdictMd}${_altsHtml}${verdictFooter}</div>
           </div>`;
         appendChatSummary(_summaryHtml);
-        $('rtVerdict').innerHTML = `${renderMetadata(ev.metadata || {})}<div class="verdict-card">${_verdictMd}</div>${verdictFooter}`;
+        $('rtVerdict').innerHTML = `${renderMetadata(ev.metadata || {})}<div class="verdict-card">${_verdictMd}${_altsHtml}</div>${verdictFooter}`;
         if (ev.metadata && ev.metadata.risk_veto) {
           setLiveStatus('Risk 否决', 'Risk Agent 对所有候选 ETF 显式 block；裁定被风控覆盖。', 'warn');
         } else {

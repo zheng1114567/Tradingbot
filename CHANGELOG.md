@@ -5,6 +5,24 @@
 
 ## [Unreleased]
 
+### Added
+- **fix(roundtable+web): Risk 否决 → 低相关板块反方案 (v6.5.11)** (用户反馈: "热门被 Risk 否决 → 白等一场")
+  - **后端** (`market_hotspot_autogen.py`):
+    - 新增 `_pick_risk_veto_alternatives()` helper: 从 etf_pool 里跨板块挑 ≤3 只低相关性 ETF (排除被 Risk 否决的代码 + 板块, 按评分降序)
+    - `MarketHotspotRoundtableResult` 新增 `risk_veto_alternatives` 字段
+    - `_parse_output()` 在 `risk_blocked_codes` 非空时计算 alternatives (仅在 risk 实际 veto 时算, 避免无谓扫描)
+    - `to_summary_dict()` 暴露该字段供 SSE 序列化
+    - `run()` ↔ base 转换 (coerced) 也携带该字段
+  - **SSE** (`console.py`):
+    - `etf_recommendation` event 加 `risk_veto_alternatives` 字段
+    - `verdict` event `metadata` 加同名字段 (前端统一从 metadata 读)
+  - **前端** (`console.js` + `app.css`):
+    - verdict 块加 `.verdict-alts` 面板, amber 边色区分于主线 (表明「仅供参考, 不取消 Risk 否决」)
+    - 每项 grid 4 列布局: code / name / sector / score
+    - 下面有说明文字, 提示「仅供参考, 实际配置请走你自己券商 App」
+    - 同步到对话流里的 `summary-report` 块
+  - **守约**: 不动 hard_risk.py, 不改 SSE 事件 schema (additive), prompt 不动
+
 ### Fixed
 - **fix(web): 用户消息发送两次 bug + 裁定块视觉提升 (v6.5.10)**（用户反馈: 消息会发送两次; 界面太丑了; market热点没有两轮讨论）
   - **Bug: 用户气泡发送两次** (`console.js`)

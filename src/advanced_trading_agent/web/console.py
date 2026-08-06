@@ -2604,6 +2604,11 @@ def _run_market_hotspot_roundtable(
         "warnings": list(result.warnings or []),
         "roundtable_status": str(_result_status),
         "risk_veto": _result_error_code == "all_candidates_risk_blocked",
+        # v6.5.10 (issue 2026-08-06-1648): Risk 否决时拿低相关板块 ETF 作为反方案
+        # 前端 verdict 块会显示「Risk 否决了热门, 这些是同交易日控制集中度的替代」。
+        "risk_veto_alternatives": list(
+            getattr(result, "risk_veto_alternatives", []) or []
+        ),
     }
     yield _etf_recommendation_event
 
@@ -2635,6 +2640,10 @@ def _run_market_hotspot_roundtable(
             "roundtable_status": str(_result_status),
             "termination_reason": _result_termination,
             "risk_veto": _result_error_code == "all_candidates_risk_blocked",
+            # v6.5.10: 与 etf_recommendation event 同字段, 便于前端统一读 metadata.risk_veto_alternatives
+            "risk_veto_alternatives": list(
+                getattr(result, "risk_veto_alternatives", []) or []
+            ),
         },
     }
 

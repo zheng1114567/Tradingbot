@@ -111,6 +111,10 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
     # 2026-08-05 (H6): moderator JSON 缺失/无效 → 走 fallback 路径时为 True,
     # 上层同时把 status 降级为 RoundtableStatus.DETERMINISTIC_FALLBACK.
     is_fallback_recommendation: bool = False
+    # v6.5.10 (issue 2026-08-06-1648): Risk 否决时, 从与被否决 ETF *不同板块* 的 etf_pool
+    # 里捡3 只低相关性 ETF 作为「换句话说: Risk 否决了热门, 这些是同一交易日不那么热但能
+    # 控制板块集中度的 ETF」。前端 verdict 块会拿这个列表显示「反方案」, 用户不至于白等。
+    risk_veto_alternatives: list[dict[str, Any]] = field(default_factory=list)
 
     def to_summary_dict(self) -> dict[str, Any]:
         base = super().to_summary_dict()
@@ -126,6 +130,7 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
                 "verdict": self.verdict,
                 "disclaimer": self.disclaimer,
                 "is_fallback_recommendation": self.is_fallback_recommendation,
+                "risk_veto_alternatives": list(self.risk_veto_alternatives),
             }
         )
         return base
@@ -446,6 +451,61 @@ def _coerce_etf_recommendations(
     return out, is_fallback
 
 
+def _pick_risk_veto_alternatives(
+    etf_pool: list[dict[str, Any]],
+    blocked_codes: set[str],
+    blocked_sectors: set[str],
+    *,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """当 Risk 否决了某些 ETF 时, 从 etf_pool 里跳到**不同板块** 且**不重复**
+    的 ETF, 拿上限 limit (默认 3) 只作为「如果热门都被 risk 否决了, 这些是同交易日
+    控制集中度的替代方案」。
+
+    选择优先级:
+      1. 板块 != 被 Risk 否决的板块 (集中度低)
+      2. 评分高 (相对热度)
+      3. 跳过被 Risk 否决的 ETF
+
+    Args:
+        etf_pool: 候选池, 每项含 code/name/sector/score
+        blocked_codes: 被 Risk 否决的具体代码 (跳走)
+        blocked_sectors: 被 Risk 否决的板块 (跳走, 保证去相关性)
+
+    Returns:
+        去重后的 ETF dict 列表, 至多 limit 只. 每项仅含前端展示需要的字段.
+    """
+    seen_codes: set[str] = set()
+    out: list[dict[str, Any]] = []
+    # 按评分降序 — 优先选「同样交易日内不算弱」的板块
+    sorted_pool = sorted(
+        (p for p in etf_pool if isinstance(p, dict)),
+        key=lambda p: float(p.get("score") or 0),
+        reverse=True,
+    )
+    for item in sorted_pool:
+        code = str(item.get("code") or "").upper()
+        sector = str(item.get("sector") or "")
+        if not _is_valid_etf_code(code):
+            continue
+        if code in seen_codes or code in blocked_codes:
+            continue
+        if sector and sector in blocked_sectors:
+            continue
+        seen_codes.add(code)
+        out.append(
+            {
+                "code": code,
+                "name": str(item.get("name") or ""),
+                "sector": sector,
+                "score": float(item.get("score") or 0),
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _build_etf_kline_context(
     etf_pool: list[dict[str, Any]], trade_date: str | None
 ) -> str:
@@ -760,6 +820,23 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             warnings.append("risk_veto: " + ", ".join(risk_blocked_codes))
             etf_recs = [r for r in etf_recs if r.code not in risk_blocked_codes]
 
+        # v6.5.10 (issue 2026-08-06-1648): Risk 否决时, 从 etf_pool 里拿不同板块的替代 ETF
+        # 作为「反方案」, 避免用户「热门被否 → 白等一场」。仅在 risk_blocked_codes 非空时计算.
+        risk_veto_alternatives: list[dict[str, Any]] = []
+        if risk_blocked_codes:
+            # 收集被否决 ETF 所在板块, 从该集合外的板块捡 ETF
+            blocked_sectors = {
+                str(p.get("sector") or "")
+                for p in etf_pool
+                if str(p.get("code") or "").upper() in {c.upper() for c in risk_blocked_codes}
+            }
+            risk_veto_alternatives = _pick_risk_veto_alternatives(
+                etf_pool,
+                blocked_codes={c.upper() for c in risk_blocked_codes},
+                blocked_sectors=blocked_sectors,
+                limit=3,
+            )
+
         # Build round history / agent outputs
         dialogue_records = self._number_rounds_market_hotspot(raw_messages)
         round_history = self._round_history(dialogue_records)
@@ -801,6 +878,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             round_history=round_history,
             raw_messages=raw_messages,
             final_decisions=[rec.to_dict() for rec in etf_recs],
+            risk_veto_alternatives=risk_veto_alternatives,
             llm_provider=self.provider,
             model=self.model,
             warnings=warnings,
@@ -860,6 +938,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             coerced.dialogue_records = result.dialogue_records
             coerced.round_history = result.round_history
             coerced.final_decisions = result.final_decisions
+            coerced.risk_veto_alternatives = (
+                getattr(result, "risk_veto_alternatives", []) or []
+            )
             return coerced
         return MarketHotspotRoundtableResult(
             summary=str(result),

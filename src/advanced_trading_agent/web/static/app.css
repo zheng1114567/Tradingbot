@@ -1806,6 +1806,90 @@ a { color: inherit; text-decoration: none; }
   color: var(--red, #b91c1c);
   border: 1px solid rgba(220, 38, 38, 0.25);
 }
+
+/* v6.5.10 (issue 2026-08-06-1648): Risk 否决时, verdict 块下追加「低相关反方案」面板
+   解决「热门被否 → 白等一场」问题. amber 边色区分于主线, 表明「仅供参考, 不取消 Risk 否决」 */
+.verdict-alts {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--amber-soft, rgba(220, 165, 90, 0.08));
+  border: 1px solid color-mix(in srgb, var(--amber, #c89432) 30%, transparent);
+  color: var(--ink-1);
+  font-size: 12.5px;
+}
+.verdict-alts-head {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--amber, #c89432) 30%, transparent);
+}
+.verdict-alts-icon {
+  width: 22px; height: 22px;
+  border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--amber, #c89432) 20%, transparent);
+  color: var(--amber, #c89432);
+  flex-shrink: 0;
+}
+.verdict-alts-head strong {
+  font-size: 12.5px; font-weight: 600;
+  color: var(--amber, #c89432);
+}
+.verdict-alts-head small {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  letter-spacing: 0.02em;
+}
+.verdict-alts-list {
+  list-style: none; padding: 0; margin: 0;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.verdict-alts-list li {
+  display: grid;
+  grid-template-columns: 90px 1fr auto auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+}
+.verdict-alts-list .alt-code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--amber, #c89432);
+  letter-spacing: 0.02em;
+}
+.verdict-alts-list .alt-name {
+  font-size: 12.5px;
+  color: var(--ink-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.verdict-alts-list .alt-sector {
+  font-size: 10.5px;
+  color: var(--ink-2);
+  background: var(--bg-3);
+  padding: 1px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.verdict-alts-list .alt-score {
+  font-size: 10.5px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.verdict-alts-foot {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
 .verdict-head {
   display: flex; align-items: center; justify-content: space-between;
   margin-bottom: 10px;

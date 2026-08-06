@@ -4176,6 +4176,7 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
 .v6-shell {
   display: grid;
   grid-template-columns: var(--left-w, 280px) 1fr var(--right-w, 300px);
+  grid-template-rows: minmax(0, 1fr);  /* v6.5.3: 让 row 撑满容器, 中列 v6-col-center 可 stretch 到 viewport 高度 */
   transition: grid-template-columns 0.25s ease;
   height: 100%;
   min-height: calc(100vh - 140px);
@@ -4532,21 +4533,19 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
 .footer-disclaimer { color: var(--ink-3); }
 .footer-cost { font-family: var(--font-mono); }
 
-/* v6.5: 流空状态 — 隐藏 input-bar, 让 chat-welcome 居中显示在视口 */
+/* v6.5: 流空状态 — 隐藏 input-bar, chat-welcome 顶部 80px 处居中显示 */
 body[data-flow-empty="true"] .input-bar { display: none !important; }
 body[data-flow-empty="true"] .chat-col {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 140px);
+  height: 100%;
+  min-height: 0;
 }
 body[data-flow-empty="true"] .chat-col .rt-flow {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
+  display: block;
   flex: 1 1 auto;
   width: 100%;
-  padding: 24px 20px;
+  padding: 80px 0 32px;  /* 顶部留 80px 呼吸, 不贴 route-bar */
   overflow: visible;
 }
 body[data-flow-empty="true"] .chat-col .rt-flow > .chat-welcome {
@@ -4554,7 +4553,7 @@ body[data-flow-empty="true"] .chat-col .rt-flow > .chat-welcome {
   max-width: 700px;
   margin: 0 auto;
   flex: 0 0 auto;
-  padding: 0;
+  padding: 0 24px;
 }
 body[data-flow-empty="true"] .welcome-composer { max-width: 100%; }
 

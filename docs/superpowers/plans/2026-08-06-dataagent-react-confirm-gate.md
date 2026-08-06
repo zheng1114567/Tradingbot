@@ -683,7 +683,7 @@ git commit -m "feat(agents): DataPrep React Agent + AgentSkillSpec v1.0.0"
 - Modify: `src/advanced_trading_agent/web/console.py`
 - Test: `tests/test_confirm_gate.py`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `tests/test_confirm_gate.py`:
 
@@ -733,12 +733,12 @@ def test_confirm_requires_ready_state():
     assert c.confirm_data_prep(token) is False
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_confirm_gate.py -q`
 Expected: FAIL（`_DATA_PREP_SESSIONS` / `confirm_data_prep` 不存在）
 
-- [ ] **Step 3: 实现会话状态 + confirm endpoint**
+- [x] **Step 3: 实现会话状态 + confirm endpoint**
 
 在 `console.py` 顶部（模块级，放在 `_LIVE_RUN_LOCK` 附近）加：
 
@@ -817,12 +817,12 @@ async def api_roundtable_confirm(payload: dict[str, Any]):
     )
 ```
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_confirm_gate.py -q`
 Expected: PASS
 
-- [ ] **Step 5: SSE 拆分 — run_roundtable 加 session_token 分支**
+- [x] **Step 5: SSE 拆分 — run_roundtable 加 session_token 分支**
 
 `run_roundtable` 签名加参数：
 
@@ -953,7 +953,7 @@ def _run_market_hotspot_roundtable_with_events(
 
 注意：`data_items` 传给 `_run_market_hotspot_roundtable` 的字段名与现有调用保持一致（对照 `console.py:2004` 原调用）。
 
-- [ ] **Step 6: api_roundtable_post 透传 session_token**
+- [x] **Step 6: api_roundtable_post 透传 session_token**
 
 `api_roundtable_post`（`console.py:3450` 附近）读 payload：
 
@@ -963,7 +963,7 @@ def _run_market_hotspot_roundtable_with_events(
 
 把 `session_token=session_token` 传给 `run_roundtable(...)` 调用（`console.py:3505` 附近）。
 
-- [ ] **Step 7: 加续流 SSE 时序测试**
+- [x] **Step 7: 加续流 SSE 时序测试**
 
 在 `tests/test_confirm_gate.py` 追加：
 
@@ -1039,7 +1039,7 @@ def test_run_roundtable_prep_confirmation_with_mocks(monkeypatch):
     assert types[-1] == "confirmation_requested"
     assert "verdict" not in types
 
-- [ ] **Step 8: 跑测试 + ruff + 回归**
+- [x] **Step 8: 跑测试 + ruff + 回归**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_confirm_gate.py -q`
 Expected: PASS
@@ -1050,7 +1050,7 @@ Expected: All checks passed!
 Run: `.venv\Scripts\python.exe -m pytest tests/test_console.py -q --tb=short 2>&1 | tail -3`
 Expected: 无新增失败（若 test_console 存在且断言 run_roundtable 事件序列，同步适配 session_token 分支）
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add src/advanced_trading_agent/web/console.py tests/test_confirm_gate.py

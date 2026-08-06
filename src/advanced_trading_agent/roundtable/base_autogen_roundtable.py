@@ -16,8 +16,9 @@ Shared behaviour:
 * :meth:`_number_rounds`     - segment 5 agent messages per round
 * :meth:`_parse_agent_json_block` - read trailing stance JSON block
 * :meth:`_extract_stance_with_llm` - cheap LLM re-extraction (double-check)
-* AutoGen failure & Moderator JSON failure both **fall back to WATCH +
-  warning**, never raise. (Red lines 1 & 2)
+* AutoGen failure & Moderator JSON failure **raise**
+  :class:`RoundtableRunError` (ADR-0019): LLM/圆桌失败直接报错, 不再返回
+  fallback result. (Red lines 1 & 2)
 """
 
 from __future__ import annotations
@@ -92,6 +93,22 @@ def _is_moderator_final_json(messages: list[Any]) -> bool:
         return "final_decision" in obj and "pressure" in obj
     except (json.JSONDecodeError, ValueError):
         return False
+
+
+class RoundtableRunError(RuntimeError):
+    """GraphFlow 圆桌失败 (ADR-0019): 直接报错, 不再返回 fallback result."""
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        error_code: str,
+        raw_messages: list[dict[str, Any]] | None = None,
+    ):
+        self.reason = reason
+        self.error_code = error_code
+        self.raw_messages = raw_messages or []
+        super().__init__(f"{error_code}: {reason}")
 
 
 class RoundtableStatus(str, Enum):
@@ -584,19 +601,20 @@ class BaseAutoGenRoundtable(ABC):
     async def _run_autogen_roundtable(self, **kwargs: Any) -> Any:
         """Async core: build team, stream events, parse result.
 
-        Red line 1: any failure inside AutoGen results in a WATCH-style
-        fallback result with a warning; we never raise to the caller.
+        Red line 1 (ADR-0019, 2026-08-06): any failure inside AutoGen is
+        **raised** as :class:`RoundtableRunError` — build error / stream
+        error / timeout / 未收敛 / 解析失败一律直接报错, 不再返回
+        fallback result (用户决策: 不静默降级, 用户必须看到明确错误).
+        Callers (console SSE) catch it and yield an error event.
 
         Phase 2 audit trail: the run is wrapped in
-        :func:`asyncio.timeout` and every fallback path now carries
-        :class:`RoundtableStatus` + ``error_code`` so the front-end can
-        render the run as completed / degraded / failed without scanning
-        the free-text ``error`` field.
+        :func:`asyncio.timeout`; every failure path carries a structured
+        ``error_code`` on the raised exception.
 
         ADR-0018 PR-2b (Plan-then-Execute): GraphFlow 是**唯一**决策路径
         (双轮 + Moderator 介入). 用户决策 (2026-08-06): 删掉 RoundRobin
         单轮圆桌, 不再降级 — GraphFlow 构建失败 / 超时 / 未收敛 / 解析失败
-        一律返回 fallback result (带 error_code + warnings), 但绝不抛异常.
+        一律抛 :class:`RoundtableRunError` (ADR-0019).
         """
         from autogen_agentchat.conditions import MaxMessageTermination  # noqa: F401
 
@@ -613,43 +631,36 @@ class BaseAutoGenRoundtable(ABC):
             team = self._build_graph_flow(agents, task=task)
         except Exception as exc:
             logger.error("GraphFlow build failed: %s", exc)
-            return self._build_fallback_result(
+            raise RoundtableRunError(
                 reason=f"graphflow_build_error: {type(exc).__name__}: {exc}",
-                status=RoundtableStatus.FAILED,
                 error_code="graphflow_build_error",
-                raw_messages=[],
-                **kwargs,
-            )
+            ) from exc
 
         graph_msgs, graph_error = await self._collect_team_messages(
             team, task, agents, agent_started_at
         )
         if graph_error is not None:
-            return self._build_fallback_result(
+            raise RoundtableRunError(
                 reason=graph_error,
-                status=RoundtableStatus.FAILED,
                 error_code=graph_error.split(":", 1)[0].strip(),
                 raw_messages=graph_msgs,
-                **kwargs,
             )
 
-        # GraphFlow 跑完但 Moderator 没出 final JSON → 未收敛, 视为失败
-        # (不再降级 RoundRobin, 用户决策).
+        # GraphFlow 跑完但 Moderator 没出 final JSON → 未收敛, 直接报错
+        # (不再降级 RoundRobin, 用户决策; ADR-0019 不再返回 fallback result).
         if not _is_moderator_final_json(
             [m for m in graph_msgs if m.get("type") == "TextMessage"]
         ):
             logger.warning("GraphFlow 未收敛: Moderator 没有输出 final JSON")
-            return self._build_fallback_result(
+            raise RoundtableRunError(
                 reason="moderator_final_json_missing",
-                status=RoundtableStatus.FAILED,
                 error_code="moderator_final_json_missing",
                 raw_messages=graph_msgs,
-                **kwargs,
             )
 
-        # Red line 2: Moderator JSON parse failure also returns a fallback
-        # result, not a raised exception.
-        return self._parse_output_or_fallback(
+        # Red line 2 (ADR-0019): Moderator JSON parse failure raises
+        # RoundtableRunError instead of returning a fallback result.
+        return self._parse_output_or_raise(
             graph_msgs, reason_prefix="graphflow", **kwargs
         )
 
@@ -685,8 +696,14 @@ class BaseAutoGenRoundtable(ABC):
             return raw_messages, f"autogen_stream_error: {type(exc).__name__}: {exc}"
         return raw_messages, None
 
-    def _parse_output_or_fallback(self, raw_messages, *, reason_prefix: str, **kwargs):
-        """Parse output; on failure return a fallback result (red line 2)."""
+    def _parse_output_or_raise(
+        self, raw_messages, *, reason_prefix: str, **kwargs
+    ):
+        """Parse output; on failure raise :class:`RoundtableRunError` (red line 2).
+
+        ADR-0019: 解析失败不再返回 fallback result, 直接抛异常 — 调用方
+        (console SSE) 捕获后 yield error 事件.
+        """
         try:
             result = self._parse_output(raw_messages, **kwargs)
             # ADR-0018 PR-2b: 结构化终止标记 — GraphFlow 收敛 = moderator_final.
@@ -699,13 +716,11 @@ class BaseAutoGenRoundtable(ABC):
             return result
         except Exception as exc:
             logger.error("Moderator parse failed: %s", exc)
-            return self._build_fallback_result(
+            raise RoundtableRunError(
                 reason=f"moderator_parse_error: {type(exc).__name__}: {exc}",
-                status=RoundtableStatus.FAILED,
                 error_code="moderator_parse_error",
                 raw_messages=raw_messages,
-                **kwargs,
-            )
+            ) from exc
 
     async def run_stream(self, **kwargs: Any):
         """Streaming variant of :meth:`run` that yields events as they happen.
@@ -907,7 +922,12 @@ class BaseAutoGenRoundtable(ABC):
     ) -> Any:
         """Return a WATCH-style fallback result. Subclasses may override.
 
-        Phase 2: the fallback result is now tagged with a
+        ADR-0019 (2026-08-06): 主路径 (_run_autogen_roundtable) **不再调用**
+        本方法 — 失败一律抛 :class:`RoundtableRunError`. 保留仅供子类
+        确定性降级路径 / 覆写使用 (RoundtableStatus.DETERMINISTIC_FALLBACK
+        枚举同样保留).
+
+        Phase 2: the fallback result is tagged with a
         :class:`RoundtableStatus` and a short machine-readable
         ``error_code`` so callers can branch on the run outcome without
         parsing the free-text ``reason`` / ``error`` fields.

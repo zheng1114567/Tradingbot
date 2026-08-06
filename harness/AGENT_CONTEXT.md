@@ -138,7 +138,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 - 每个 Agent 第一行必须写 `role=XXX`（与 display_name 一致）
 - 引用证据必须用 `[ev_xxxxx]` ID；裸字符串引用 → 拒答
 - Risk Manager 只能输出 `neutral / downgrade / veto`
-- **ADR-0018（2026-08-06）**：AutoGen 圆桌 = GraphFlow 双轮 Plan-then-Execute（`_build_graph_flow`），**RoundRobin 单轮已删**；Moderator 终裁 JSON 必须含 `final_decision + pressure`（`_is_moderator_final_json` 终止判定）；失败 → fallback result（`error_code` 标记，不抛异常）
+- **ADR-0018（2026-08-06）**：AutoGen 圆桌 = GraphFlow 双轮 Plan-then-Execute（`_build_graph_flow`），**RoundRobin 单轮已删**；Moderator 终裁 JSON 必须含 `final_decision + pressure`（`_is_moderator_final_json` 终止判定）；失败 → **抛 `RoundtableRunError`**（ADR-0019：直接报错，不静默降级，不再返回 fallback result）
 - 5 个 skill 文件在 `roundtable/skills/`（market/event/analysis/risk/moderator，moderator 用 integrate/question/finalize 三模板）
 
 ### 7.5 状态

@@ -1,18 +1,20 @@
 """GraphFlow 失败处理 tests (ADR-0018 PR-2b, 用户决策: 删 RoundRobin 圆桌).
 
 覆盖 _run_autogen_roundtable 的失败路径 (GraphFlow 是唯一决策路径):
-- GraphFlow 构建失败 → fallback result (error_code=graphflow_build_error)
-- GraphFlow 流异常 / 超时 → fallback result
-- GraphFlow 未收敛 (Moderator 没出 final JSON) → fallback result
-- 收敛 + 解析失败 → fallback result (moderator_parse_error)
+- GraphFlow 构建失败 → 抛 RoundtableRunError (error_code=graphflow_build_error)
+- GraphFlow 流异常 / 超时 → 抛 RoundtableRunError
+- GraphFlow 未收敛 (Moderator 没出 final JSON) → 抛 RoundtableRunError
+- 收敛 + 解析失败 → 抛 RoundtableRunError (moderator_parse_error)
 - 收敛 + 解析成功 → 正常 result
 
-所有失败路径都不抛异常 (red line 1), 返回带 error_code 的 fallback result.
+ADR-0019 (2026-08-06): 所有失败路径直接抛 RoundtableRunError (不再
+返回带 error_code 的 fallback result, 不静默降级).
 """
 
 from __future__ import annotations
 
 import asyncio
+import pytest
 from unittest.mock import MagicMock, patch
 
 from advanced_trading_agent.roundtable.base_autogen_roundtable import (
@@ -110,24 +112,31 @@ def test_graph_flow_converged_returns_parsed_result() -> None:
 
 
 # ------------------------------------------------------------------
-# 2. GraphFlow 构建失败 → fallback result, 不降级
+# 2. GraphFlow 构建失败 → 抛 RoundtableRunError (ADR-0019)
 # ------------------------------------------------------------------
-def test_graph_flow_build_failure_returns_fallback() -> None:
-    """_build_graph_flow 抛异常 (拓扑不合法) → fallback result."""
+def test_graph_flow_build_failure_raises() -> None:
+    """_build_graph_flow 抛异常 (拓扑不合法) → 直接抛 RoundtableRunError."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableRunError,
+    )
+
     rt = _GraphFlowStub()
     with patch.object(rt, "_build_graph_flow", side_effect=ValueError("graph invalid")):
-        result = _run(rt, ticker="000001.SZ")
-    assert isinstance(result, BaseRoundtableResult)
-    assert result.error_code == "graphflow_build_error"
-    assert "graph invalid" in (result.error or "")
-    assert result.status.value == "failed"
+        with pytest.raises(RoundtableRunError) as exc_info:
+            _run(rt, ticker="000001.SZ")
+    assert exc_info.value.error_code == "graphflow_build_error"
+    assert "graph invalid" in str(exc_info.value)
 
 
 # ------------------------------------------------------------------
-# 3. GraphFlow 流异常 → fallback result
+# 3. GraphFlow 流异常 → 抛 RoundtableRunError
 # ------------------------------------------------------------------
-def test_graph_flow_stream_error_returns_fallback() -> None:
-    """GraphFlow 运行中抛异常 (LLM 故障) → fallback result, 不抛给调用方."""
+def test_graph_flow_stream_error_raises() -> None:
+    """GraphFlow 运行中抛异常 (LLM 故障) → 直接抛 RoundtableRunError."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableRunError,
+    )
+
     rt = _GraphFlowStub()
     graph_team = _make_fake_team(
         [{"source": "Market_Agent", "content": "半条"}],
@@ -137,19 +146,25 @@ def test_graph_flow_stream_error_returns_fallback() -> None:
         patch.object(rt, "_build_graph_flow", return_value=graph_team),
         patch.object(rt, "_serialize_event", side_effect=_as_event),
     ):
-        result = _run(rt, ticker="000001.SZ")
-    assert result.error_code == "autogen_stream_error"
-    assert "llm down" in (result.error or "")
-    assert result.raw_messages == _with_type(
+        with pytest.raises(RoundtableRunError) as exc_info:
+            _run(rt, ticker="000001.SZ")
+    assert exc_info.value.error_code == "autogen_stream_error"
+    assert "llm down" in str(exc_info.value)
+    # 已收的消息保留 (审计用)
+    assert exc_info.value.raw_messages == _with_type(
         [{"source": "Market_Agent", "content": "半条"}]
     )
 
 
 # ------------------------------------------------------------------
-# 4. GraphFlow 超时 → fallback result
+# 4. GraphFlow 超时 → 抛 RoundtableRunError
 # ------------------------------------------------------------------
-def test_graph_flow_timeout_returns_fallback() -> None:
-    """GraphFlow 超时 → fallback result (timeout error_code)."""
+def test_graph_flow_timeout_raises() -> None:
+    """GraphFlow 超时 → 直接抛 RoundtableRunError (timeout error_code)."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableRunError,
+    )
+
     rt = _GraphFlowStub()
     rt.timeout_seconds = 0.001  # 立即超时
 
@@ -163,19 +178,24 @@ def test_graph_flow_timeout_returns_fallback() -> None:
         patch.object(rt, "_build_graph_flow", return_value=graph_team),
         patch.object(rt, "_serialize_event", side_effect=_as_event),
     ):
-        result = _run(rt, ticker="000001.SZ")
-    assert result.error_code.startswith("timeout")
-    assert result.status.value == "failed"
+        with pytest.raises(RoundtableRunError) as exc_info:
+            _run(rt, ticker="000001.SZ")
+    assert exc_info.value.error_code.startswith("timeout")
 
 
 # ------------------------------------------------------------------
-# 5. GraphFlow 未收敛 → fallback result
+# 5. GraphFlow 未收敛 → 抛 RoundtableRunError
 # ------------------------------------------------------------------
-def test_graph_flow_not_converged_returns_fallback() -> None:
-    """Moderator 没出 final JSON (GraphFlow 空转) → 未收敛, fallback result.
+def test_graph_flow_not_converged_raises() -> None:
+    """Moderator 没出 final JSON (GraphFlow 空转) → 未收敛, 直接抛错.
 
-    用户决策: 不再降级 RoundRobin, 未收敛即失败.
+    用户决策: 不再降级 RoundRobin, 未收敛即失败 (ADR-0019: 不再返回
+    fallback result).
     """
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableRunError,
+    )
+
     rt = _GraphFlowStub()
     graph_msgs = [
         {"source": "Market_Agent", "content": "第一轮报告"},
@@ -186,18 +206,22 @@ def test_graph_flow_not_converged_returns_fallback() -> None:
         patch.object(rt, "_build_graph_flow", return_value=graph_team),
         patch.object(rt, "_serialize_event", side_effect=_as_event),
     ):
-        result = _run(rt, ticker="000001.SZ")
-    assert result.error_code == "moderator_final_json_missing"
-    assert result.status.value == "failed"
+        with pytest.raises(RoundtableRunError) as exc_info:
+            _run(rt, ticker="000001.SZ")
+    assert exc_info.value.error_code == "moderator_final_json_missing"
     # 已收的消息保留 (审计用)
-    assert result.raw_messages == _with_type(graph_msgs)
+    assert exc_info.value.raw_messages == _with_type(graph_msgs)
 
 
 # ------------------------------------------------------------------
-# 6. 收敛 + 解析失败 → fallback result (red line 2)
+# 6. 收敛 + 解析失败 → 抛 RoundtableRunError (red line 2)
 # ------------------------------------------------------------------
-def test_parse_failure_returns_fallback() -> None:
-    """GraphFlow 收敛但 _parse_output 抛异常 → fallback result."""
+def test_parse_failure_raises() -> None:
+    """GraphFlow 收敛但 _parse_output 抛异常 → 直接抛 RoundtableRunError."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableRunError,
+    )
+
     rt = _GraphFlowStub()
     graph_msgs = [
         {
@@ -215,6 +239,50 @@ def test_parse_failure_returns_fallback() -> None:
         patch.object(rt, "_parse_output", side_effect=_boom),
         patch.object(rt, "_serialize_event", side_effect=_as_event),
     ):
-        result = _run(rt, ticker="000001.SZ")
-    assert result.error_code == "moderator_parse_error"
-    assert "schema fail" in (result.error or "")
+        with pytest.raises(RoundtableRunError) as exc_info:
+            _run(rt, ticker="000001.SZ")
+    assert exc_info.value.error_code == "moderator_parse_error"
+    assert "schema fail" in str(exc_info.value)
+
+# ── ADR-0019: 失败路径改为直接报错 (不再返回 fallback result) ──
+
+
+def test_graphflow_build_error_raises_instead_of_fallback():
+    """GraphFlow 构建失败 → 抛 RoundtableRunError, 不返回 fallback result."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableRunError,
+    )
+
+    stub = _GraphFlowStub()
+    with patch.object(stub, "_build_graph_flow", side_effect=RuntimeError("boom")):
+        with pytest.raises(RoundtableRunError) as exc_info:
+            asyncio.run(stub.run())
+    assert "graphflow_build_error" in str(exc_info.value)
+
+
+def test_graphflow_timeout_raises_instead_of_fallback():
+    """GraphFlow 流超时 → 抛 RoundtableRunError, 不返回 fallback result."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableRunError,
+    )
+
+    stub = _GraphFlowStub()
+    fake_team = _make_fake_team([], raises=TimeoutError("slow"))
+    with patch.object(stub, "_build_graph_flow", return_value=fake_team):
+        with pytest.raises(RoundtableRunError):
+            asyncio.run(stub.run())
+
+
+def test_moderator_no_final_json_raises():
+    """Moderator 没出 final JSON → 抛 RoundtableRunError."""
+    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+        RoundtableRunError,
+    )
+
+    stub = _GraphFlowStub()
+    fake_team = _make_fake_team(
+        [{"type": "TextMessage", "content": "这是讨论不是 JSON"}]
+    )
+    with patch.object(stub, "_build_graph_flow", return_value=fake_team):
+        with pytest.raises(RoundtableRunError):
+            asyncio.run(stub.run())

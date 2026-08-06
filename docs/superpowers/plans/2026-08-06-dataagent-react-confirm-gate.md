@@ -1065,7 +1065,7 @@ git commit -m "feat(web): 数据准备确认 gate (SSE 拆分 + session_token �
 - Modify: `src/advanced_trading_agent/web/console.py`
 - Test: `tests/test_data_dependency_routing.py`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `tests/test_data_dependency_routing.py`:
 
@@ -1094,12 +1094,12 @@ def test_unknown_keyword_no_extra_domains():
     assert isinstance(deps, set)
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_data_dependency_routing.py -q`
 Expected: FAIL（`_data_scope_domains` 不存在）
 
-- [ ] **Step 3: 实现数据依赖表 + _data_scope_domains**
+- [x] **Step 3: 实现数据依赖表 + _data_scope_domains**
 
 在 `console.py`（`_classify_roundtable_intent` 附近）加：
 
@@ -1137,7 +1137,7 @@ def _data_scope_domains(intent: dict[str, Any], question: str) -> set[str]:
     return domains
 ```
 
-- [ ] **Step 4: 路由接入 — 数据准备段按依赖表检查**
+- [x] **Step 4: 路由接入 — 数据准备段按依赖表检查**
 
 在 Task 4 的准备段里，把"需要检查的域"传入 DataPrepReactAgent 的任务提示（Task 3 的 `prepare` 加可选参数 `domains: set[str] | None = None`，追加到 task 文本）：
 
@@ -1168,7 +1168,7 @@ console 侧调用改为：
                 )
 ```
 
-- [ ] **Step 5: 跑测试 + ruff + 回归**
+- [x] **Step 5: 跑测试 + ruff + 回归**
 
 Run: `.venv\Scripts\python.exe -m pytest tests/test_data_dependency_routing.py tests/test_data_prep_agent.py -q`
 Expected: PASS
@@ -1176,7 +1176,7 @@ Expected: PASS
 Run: `.venv\Scripts\ruff.exe check src/advanced_trading_agent/web/console.py src/advanced_trading_agent/agents/data_prep_agent.py tests/test_data_dependency_routing.py`
 Expected: All checks passed!
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/advanced_trading_agent/web/console.py src/advanced_trading_agent/agents/data_prep_agent.py tests/test_data_dependency_routing.py

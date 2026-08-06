@@ -4727,6 +4727,12 @@ body:not([data-active-tab="roundtable"]) .workspace { padding-bottom: 24px; }
 }
 .footer-disclaimer { color: var(--ink-3); }
 .footer-cost { font-family: var(--font-mono); }
+/* ADR-0018 PR-2b: 结构化终止徽标 — 仅异常终止 (降级/超时/未收敛) 时显示 */
+.termination-badge {
+  color: #b45309; background: #fef3c7; border: 1px solid #fcd34d;
+  padding: 1px 8px; border-radius: 999px; font-size: 10px; font-weight: 600;
+  white-space: nowrap;
+}
 
 /* v6.5: 流空状态 — 隐藏 input-bar, chat-welcome 顶部 80px 处居中显示 */
 body[data-flow-empty="true"] .input-bar { display: none !important; }

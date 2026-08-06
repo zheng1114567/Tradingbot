@@ -1856,6 +1856,7 @@
           : '';
         const verdictFooter = `<div class="verdict-footer">
           <span class="footer-disclaimer">⚠ 本结论仅为研究输出，不构成交易建议；系统不下单、不接券商接口。</span>
+          ${_terminationBadge(ev.metadata)}
           <span class="footer-cost">${esc(costSummary)}</span>
         </div>`;
         // v6.5: verdict 同时写入对话流 (作为「SystemAgent 总结报告」卡) 和旧 rtVerdict 容器 (兼容)
@@ -2984,6 +2985,26 @@ function renderMetadata(metadata = {}) {
        函数保留以便将来打开 (把这里改成原来 return) 或后端 fallback. */
     if (!metadata || !Object.keys(metadata).length) return '';
     return '';
+  }
+
+  /* ADR-0018 PR-2b: 结构化终止徽标. 正常收敛 (moderator_final / 空) 不显示;
+     降级/超时/未收敛时给用户一个可见的黄色提示, 避免"圆桌怎么只跑一半"困惑. */
+  function _terminationBadge(metadata) {
+    if (!metadata) return '';
+    const kind = String(metadata.termination_kind || '');
+    if (!kind || kind === 'moderator_final' || kind === 'graphflow_ok') return '';
+    const map = {
+      'max_turns': '圆桌到达轮次上限后收束',
+      'fallback': '圆桌降级模式',
+      'error': '圆桌异常收束',
+      'graphflow_build_error': '圆桌构建失败',
+      'moderator_final_json_missing': '主持人未输出终裁, 结论基于已有发言',
+    };
+    const label = map[kind] || ('圆桌终止: ' + String(kind));
+    const safe = String(label).replace(/[&<>"']/g, (c) => (
+      {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]
+    ));
+    return '<span class="termination-badge">⚠ ' + safe + '</span>';
   }
 
   function compactPairs(obj) {

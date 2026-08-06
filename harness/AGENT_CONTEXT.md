@@ -55,7 +55,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 | 想改什么 | 必读 |
 |---------|------|
 | Agent prompt / spec | `src/advanced_trading_agent/agents/specs.py`（v2 6 段结构） + `agents/contract.py`（ReAct 构造） + `agents/schemas.py`（Pydantic 输出）|
-| 圆桌 | `src/advanced_trading_agent/roundtable/base_autogen_roundtable.py`（基类） + `etf_watchlist_autogen.py` / `market_hotspot_autogen.py` / `single_ticker_autogen.py` |
+| 圆桌 | `src/advanced_trading_agent/roundtable/base_autogen_roundtable.py`（基类 + `_build_graph_flow` 双轮拓扑） + `etf_watchlist_autogen.py` / `market_hotspot_autogen.py` + `skills/`（5 个角色 skill） |
 | 风控 | `src/advanced_trading_agent/risk/hard_risk.py`（**单一事实源，不可改不改**）+ `soft_risk.py` |
 | 数据采集 | `src/advanced_trading_agent/data_agent/scanner.py`（扫描）+ `collector.py`（供应商适配）+ `vendor_router.py`（回退链）+ `local_cache.py`（缓存）|
 | LLM | `src/advanced_trading_agent/llm/client.py`（重试+熔断+多 provider）+ `provider_registry.py` |
@@ -138,6 +138,8 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 - 每个 Agent 第一行必须写 `role=XXX`（与 display_name 一致）
 - 引用证据必须用 `[ev_xxxxx]` ID；裸字符串引用 → 拒答
 - Risk Manager 只能输出 `neutral / downgrade / veto`
+- **ADR-0018（2026-08-06）**：AutoGen 圆桌 = GraphFlow 双轮 Plan-then-Execute（`_build_graph_flow`），**RoundRobin 单轮已删**；Moderator 终裁 JSON 必须含 `final_decision + pressure`（`_is_moderator_final_json` 终止判定）；失败 → fallback result（`error_code` 标记，不抛异常）
+- 5 个 skill 文件在 `roundtable/skills/`（market/event/analysis/risk/moderator，moderator 用 integrate/question/finalize 三模板）
 
 ### 7.5 状态
 - LangGraph state 字段白名单：`agent_evidence` / `agent_tool_calls` / `agent_self_checks`
@@ -207,4 +209,4 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 
 ---
 
-**最后更新**：2026-07-31（§5 改写为 Windows + macOS / Linux 双平台命令表；§6 / §9 同步 lint 收尾状态）· 维护人：Mavis + author
+**最后更新**：2026-08-06（§4 圆桌文件表去掉已删的 single_ticker_autogen；§7.4 加 ADR-0018 GraphFlow 双轮）· 维护人：Mavis + author

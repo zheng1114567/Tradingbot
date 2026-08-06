@@ -60,6 +60,7 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 - 不得补造外部数据，缺失必须说"数据不足"
 - Risk Manager 只能输出 neutral / downgrade / veto
 - ADR-0011 / ADR-0008 v2 规则 18-20：任一 Round 1 evidence Agent 报 `stance=neutral` 且 `data_status=insufficient` → 最终裁定强制 NEUTRAL；NEUTRAL 不参与 consensus，不进入 memory signal_attribution
+- **ADR-0018（2026-08-06 生效）**：AutoGen 圆桌 = GraphFlow 双轮 Plan-then-Execute（Market→Event→Analysis→Risk 报告 → Moderator 提问 → 第二轮回应 → 裁定 JSON），**已删除 RoundRobin 单轮圆桌**；Moderator 终裁必须含 `final_decision` (RECOMMEND/WATCH/REJECT) + `pressure` (upgrade/neutral/downgrade)，供 `_is_moderator_final_json` 结构化终止；GraphFlow 失败/未收敛 → 带 `error_code` 的 fallback result（不抛异常，不降级单轮）
 
 ### 3.5 工具白名单
 - 每个 Agent 的工具在 `tool_nodes/registry.py` 注册

@@ -44,6 +44,38 @@
   - **安全网**: regex `/\d+\.\s+/` 只在段内 (按 `\n` split) 切，匹配后才展开；普通正文里的 "12.5 美元" / "3.14" 不被破坏
   - CSS 增强: `.md-ol` 用 brand 橙色方块序号 (counter + ::before 22×22px)，`.md-ul` 用 brand 橙色圆点，缩进 30px 让序号更显眼
 
+- **refactor(web): chat-first 圆桌主页 (v6.5)**（用户反馈 P0: 圆桌过程视觉噪声 / 用户只想问问题 + 看结论）
+  - **核心交互重构**: 圆桌过程对用户隐藏，结论前置；空状态显示居中 welcome 对话框
+    - 中栏 `v6-col-center.rt-flow` 加 `.chat-welcome` 居中对话框：greeting pill + 衬线大字「问点什么？」+ 副标 + composer (textarea + Live Mode toggle + 发送按钮) + 4 个推荐 chip (热门 ETF / 今日热点 / 板块扫描 / 数据健康) + 研究免责声明
+    - 用户从 chip 触发或 composer 发送：自动 `hideWelcome()` + 加 user bubble + 切到 rt-flow 对话态
+    - 欢迎期 `body[data-flow-empty="true"]` 隐藏底部 `input-bar`（避免与 welcome 重复）+ `display: none` input-bar 内的 Live Mode / chips / 文本框
+    - 用户开始对话后 `hideWelcome()` 自动设 `data-flow-empty="false"`，input-bar 显示，承担后续追问
+  - **深度思考折叠** (替换 v6.3 圆形分段头): 圆桌过程从"暴露 5 个 agent 卡"改为"折叠块"
+    - 每 5 个 `agent_speak` 触发 `addRoundHeader(round)` 创建 `<div class="deep-think" data-round="N">`，默认 open (用户想看可看)
+    - Round 1 = "各席位独立发言"（brand 红 round1 icon + 列表 icon），Round 2+ = "自由讨论"（violet chat icon）
+    - `addTimelineTurn` 自动把 agent 发言注入到当前 round 的 `[data-round-body]` 内（`getCurrentRoundBody()` 找最后一个 deep-think）
+    - 点 header 任意位置 = `toggleDeepThink(card)` 展开/折叠
+  - **SystemAgent 总结报告** (`appendChatSummary`): verdict 事件触发时插入 `<div class="summary-report">` 到 rt-flow
+    - SystemAgent 角色卡 (avatar + 名称 + 「圆桌总结」角色 chip) + verdict markdown 全文 + 引用 evidence_id 列表
+    - verdict footer 同时显示「本次消耗 ¥X」+「不构成交易建议」一行 disclaimer
+  - **删除顶栏 cost pill**: 旧「今日消耗 ¥X.XX」pill (`.daily-cost-pill`) 全删；`costCalculator.recordRun` / `refreshDailyPill` / `localStorage` 累计逻辑全部移除
+    - 成本只保留两处：welcome 4 个推荐 chip 上「¥0.5 / ¥0.05 / ¥0.1 / ¥0」的成本提示 + verdict 总结报告 footer 的「本次消耗」
+  - **左右栏可折叠** (`initColCollapse`):
+    - 左/右栏角落新增 ↙/↗ collapse 按钮 (`#collapseLeftBtn` / `#collapseRightBtn`)
+    - 折叠时按钮变 ↩/↪ recall 按钮 (`#recallLeftBtn` / `#recallRightBtn`)
+    - 键盘 `[` / `]` 快捷键切换 (在 rt-flow focus 之外时)
+    - grid 列宽由 CSS 变量驱动 `--left-w: 280px` / `--right-w: 300px`，折叠时 `v6-shell[data-left="collapsed"]` 把对应列宽改成 0 + `display: none`
+  - **兼容旧 DOM** (关键 — `console.js` 有 ~50 处 `$('rtVerdict')` / `$('stanceBoard')` / `$('speakerGrid')` / `$('roundtableMap')` / `$('evidenceBoard')` 引用):
+    - 旧 DOM 全部包到 `<div class="v6-hidden-payload" hidden>` 容器（不渲染但保留节点供 console.js 写入）
+    - console.js 写入旧 DOM 不影响可见层（隐藏容器），verdict / stance / evidence 的"可见输出"改为注入到 rt-flow (turn-card / 深度思考卡 / 总结报告卡)
+  - **顶栏精简**: 删除多余的 "r" tab 快捷键提示 (单 tab 圆桌, 快捷键无意义)
+  - **媒体查询修复 (max-width: 1280px)**: v6.2 旧 media query 把 grid 改成 2 列 (`minmax(0, 1fr) 280px`), grid auto-flow 把 v6-col-right 推到下一行
+    - 修复: 强制 3 列 `280px minmax(0, 1fr) 220px !important` (v6.5.2) — data-gate 在 280 内自然放下, 右列 220 给中列更多空间
+  - **CSS Grid stretch**: v6-shell 加 `grid-template-rows: minmax(0, 1fr)` + `align-items: stretch`，让 v6-col-center 在 row 内 stretch，chat-welcome 视觉上更接近视口中心
+  - **.chat-col**: `min-height: calc(100vh - 140px)` 撑高中栏，`.rt-flow` padding `80px 0 32px` 顶部留呼吸
+  - **base.html cache buster**: `?v=6.5.1` 加在 `app.css` / `console.js` 的 `<link>` / `<script>` 上，避免浏览器缓存旧版本导致 v6.5 改动不生效
+  - **预览稿**: `docs/preview/chat-ui-preview.html` 写好的 standalone 预览稿，design review 用
+
 ### Tests
 - **test(roundtable): participant_contract 同步 v6.3 prompt 变更**
   - `test_discussion_budget_and_phase_contract` 旧断言 `assert "120 字" in contract` → 新断言 `assert "200" in contract and "≤ 200" in contract` + `assert "summary" in contract and "50" in contract`

@@ -40,7 +40,22 @@ class StubEl {
     this.id = id;
     this.textContent = '';
     this.hidden = true;
+    this.dataset = {};
+    this.children = [];
     this._classes = new Set();
+  }
+  appendChild(child) {
+    // 从旧父节点移除 (wrapBuildCacheCollapsible 搬移 children 依赖此行为).
+    if (child._parent) {
+      const idx = child._parent.children.indexOf(child);
+      if (idx !== -1) child._parent.children.splice(idx, 1);
+    }
+    child._parent = this;
+    this.children.push(child);
+    return child;
+  }
+  get firstChild() {
+    return this.children[0] || null;
   }
   set classList(_) { /* satisfy static analysis */
     throw new Error('classList should be a getter, not a setter');
@@ -76,6 +91,7 @@ const elements = new Map();
 
 global.document = {
   getElementById: (id) => (elements.has(id) ? elements.get(id) : null),
+  createElement: (tag) => new StubEl(tag),
 };
 // `$` is the module-level helper from console.js. The extracted function
 // depends on it; inject a local binding before eval so the helper resolves.
@@ -137,6 +153,7 @@ function extractFn(name) {
 
 try {
   eval(extractFn('formatBuildCacheElapsed'));
+  eval(extractFn('wrapBuildCacheCollapsible'));
   eval(extractFn('renderBuildCacheProgress'));
 } catch (e) {
   fail('eval failed: ' + e.message);

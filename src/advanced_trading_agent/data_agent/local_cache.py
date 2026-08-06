@@ -357,6 +357,14 @@ class LocalCache:
     ) -> list[dict[str, Any]]:
         if df.empty:
             return []
+        # 数据访问契约 (DailyBarRecord.trade_date: str) 要求字符串日期; SQLite/parquet
+        # 读出的 datetime64 经 to_dict 会泄漏成 pandas Timestamp → schema_fail, 本地
+        # 缓存被契约拒绝后只能退到实时供应商 (供应商限流/宕机时即"缓存未命中")。
+        # 统一把 datetime 列转成 ISO 字符串日期, 与 SQLite 落盘的 TEXT 格式一致。
+        df = df.copy()
+        for col in df.columns:
+            if pd.api.types.is_datetime64_any_dtype(df[col]):
+                df[col] = df[col].dt.strftime("%Y-%m-%d")
         records = df.to_dict("records")
         for record in records:
             record.setdefault("data_source", "local_cache")
@@ -862,6 +870,15 @@ def get_cached_limit_up(trade_date: str | None = None) -> dict[str, Any]:
     return {}
 
 
+def _coerce_cached_news_record(record: dict[str, Any]) -> dict[str, Any]:
+    """契约 (NewsRecord 字符串字段) 拒绝 None; 旧缓存记录可能把 code 等写成 None,
+    读侧归一成空串, 否则 get_news/local_cache 被契约 schema_fail 后缓存被跳过。"""
+    for fld in ("code", "source", "time", "url", "type", "summary"):
+        if record.get(fld) is None:
+            record[fld] = ""
+    return record
+
+
 def get_cached_news(ticker: str, trade_date: str | None = None) -> list[dict[str, Any]]:
     """Read cached ticker news from local storage."""
     td = trade_date or date.today().isoformat()
@@ -871,7 +888,7 @@ def get_cached_news(ticker: str, trade_date: str | None = None) -> list[dict[str
         data = json.loads(path.read_text("utf-8"))
         if isinstance(data, list):
             return [
-                record
+                _coerce_cached_news_record(record)
                 for record in data
                 if isinstance(record, dict) and not is_noise_news_record(record)
             ]
@@ -1208,7 +1225,7 @@ def get_cached_sector_news(
         data = json.loads(path.read_text("utf-8"))
         if isinstance(data, list):
             return [
-                record
+                _coerce_cached_news_record(record)
                 for record in data
                 if isinstance(record, dict) and not is_noise_news_record(record)
             ]

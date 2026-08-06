@@ -142,6 +142,10 @@ class Config:
             "output_language": "Chinese",
             # 圆桌发言模式: 第一轮流轮独立发言后, 自由讨论至多 N 条 (MaxMessageTermination)
             "autogen_discussion_messages": 5,
+            # 圆桌整场超时: 5 agent × 2 轮 = 10 次 LLM 调用; 用推理模型时每次
+            # 15-30s (deepseek 带 <think>), 120s 只够一轮多就被截断 (用户反馈
+            # "圆桌只转了一轮就停")。300s 给两轮 + 余量; LLM 真卡住仍会超时兜底。
+            "autogen_timeout": 300.0,
             # 数据
             # v3.1: 2026-08-03 应急调整 — 东财 push2 整段 IP 被反爬 ban, akshare 接口 404, sina 403.
             # 处置: 把能用的放前面, 死掉的挪到 fallback 链最末位, 让 cache miss 时快速失败

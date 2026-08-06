@@ -21,7 +21,7 @@ from ..llm.client import (
     openai_compatible_model_info,
     resolve_openai_compatible_settings,
 )
-from .base_autogen_roundtable import BaseAutoGenRoundtable
+from .base_autogen_roundtable import BaseAutoGenRoundtable, RoundtableRunError
 from .skills import get_skill
 
 logger = logging.getLogger(__name__)
@@ -205,10 +205,12 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
             team = self._build_graph_flow(agents, task=task)
         except Exception as exc:
             logger.error("GraphFlow build failed: %s", exc)
-            return ETFWatchlistAutoGenResult(
-                summary=f"AutoGen GraphFlow failed: {exc}",
-                raw_messages=[],
-            )
+            # ADR-0019: 失败直接报错 (runner.run_watchlist_roundtable 已有
+            # except Exception → RuntimeError 兜底).
+            raise RoundtableRunError(
+                reason=f"graphflow_build_error: {type(exc).__name__}: {exc}",
+                error_code="graphflow_build_error",
+            ) from exc
 
         raw_messages: list[dict[str, Any]] = []
         try:
@@ -216,10 +218,11 @@ class ETFWatchlistAutoGenRoundtable(BaseAutoGenRoundtable):
                 raw_messages.append(self._serialize_event(event))
         except Exception as exc:
             logger.error("AutoGen GraphFlow stream failed: %s", exc)
-            return ETFWatchlistAutoGenResult(
-                summary=f"AutoGen GraphFlow failed: {exc}",
+            raise RoundtableRunError(
+                reason=f"autogen_stream_error: {type(exc).__name__}: {exc}",
+                error_code="autogen_stream_error",
                 raw_messages=raw_messages,
-            )
+            ) from exc
 
         return self._parse_output(raw_messages, candidates, max_final_decisions)
 

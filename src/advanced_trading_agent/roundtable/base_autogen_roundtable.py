@@ -741,6 +741,11 @@ class BaseAutoGenRoundtable(ABC):
         * ``"result"`` — payload: the parsed :class:`BaseRoundtableResult`
           (or subclass-specific result). Emitted last.
 
+        ADR-0019: on failure (build / timeout / stream / parse) a ``"status"``
+        marker is yielded first, then :class:`RoundtableRunError` is **raised**
+        — no fallback ``"result"`` is emitted. The console ``_drive()`` catches
+        it and forwards an SSE error event.
+
         Internally temporarily flips each agent's ``model_client_stream`` to
         ``True`` so the LLM client emits token-stream chunks. The flag is
         restored on exit so the blocking :meth:`run` keeps its original
@@ -765,7 +770,9 @@ class BaseAutoGenRoundtable(ABC):
 
         task = self._build_task_prompt(**kwargs)
         # ADR-0018 PR-2b: GraphFlow 是唯一决策路径 (用户决策删 RoundRobin).
-        # 构建失败 → 直接 yield 失败状态 + fallback result, 不再降级.
+        # ADR-0019: 构建失败 → yield failed 状态后抛 RoundtableRunError (不再
+        # 返回 fallback result; console _drive() 的 except BaseException 兜底
+        # 转 SSE error 事件).
         try:
             team = self._build_graph_flow(agents, task=task)
         except Exception as exc:
@@ -773,15 +780,12 @@ class BaseAutoGenRoundtable(ABC):
             for agent, prev in prev_stream_states:
                 agent._model_client_stream = prev
             yield ("status", {"status": "failed", "error": str(exc)})
-            result = self._build_fallback_result(
+            # ADR-0019: 失败直接报错 (run_stream 抛 RoundtableRunError,
+            # console 的 _drive() except BaseException 转 SSE error 事件).
+            raise RoundtableRunError(
                 reason=f"graphflow_build_error: {type(exc).__name__}: {exc}",
-                status=RoundtableStatus.FAILED,
                 error_code="graphflow_build_error",
-                raw_messages=[],
-                **kwargs,
-            )
-            yield ("result", result)
-            return
+            ) from exc
 
         agent_started_at: dict[str, float] = {}
         raw_messages: list[dict[str, Any]] = []
@@ -859,15 +863,11 @@ class BaseAutoGenRoundtable(ABC):
             if flushed is not None:
                 yield flushed
             yield ("status", {"status": "timeout"})
-            result = self._build_fallback_result(
+            raise RoundtableRunError(
                 reason=f"timeout_{int(self.timeout_seconds)}s",
-                status=RoundtableStatus.FAILED,
                 error_code="timeout",
                 raw_messages=raw_messages,
-                **kwargs,
             )
-            yield ("result", result)
-            return
         except (
             Exception
         ) as exc:  # pragma: no cover - exercised via tests via monkeypatch
@@ -876,15 +876,11 @@ class BaseAutoGenRoundtable(ABC):
             if flushed is not None:
                 yield flushed
             yield ("status", {"status": "failed", "error": str(exc)})
-            result = self._build_fallback_result(
+            raise RoundtableRunError(
                 reason=f"autogen_stream_error: {type(exc).__name__}: {exc}",
-                status=RoundtableStatus.FAILED,
                 error_code="autogen_stream_error",
                 raw_messages=raw_messages,
-                **kwargs,
-            )
-            yield ("result", result)
-            return
+            ) from exc
         finally:
             # Restore agents' original model_client_stream setting so the
             # blocking :meth:`run` keeps its previous behaviour.
@@ -900,14 +896,12 @@ class BaseAutoGenRoundtable(ABC):
             yield ("status", {"status": "completed"})
         except Exception as exc:
             logger.error("Moderator parse failed: %s", exc)
-            result = self._build_fallback_result(
+            yield ("status", {"status": "failed", "error": str(exc)})
+            raise RoundtableRunError(
                 reason=f"moderator_parse_error: {type(exc).__name__}: {exc}",
-                status=RoundtableStatus.FAILED,
                 error_code="moderator_parse_error",
                 raw_messages=raw_messages,
-                **kwargs,
-            )
-            yield ("status", {"status": "failed", "error": str(exc)})
+            ) from exc
         yield ("result", result)
 
     def _build_fallback_result(

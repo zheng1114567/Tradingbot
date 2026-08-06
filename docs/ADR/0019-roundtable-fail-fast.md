@@ -41,8 +41,17 @@ class RoundtableRunError(RuntimeError):
 - 解析失败 → `_parse_output_or_fallback` 改名 `_parse_output_or_raise`，
   `error_code="moderator_parse_error"`
 
-调用方（web console SSE 流）捕获 `RoundtableRunError` 后 yield error 事件，
-把明确错误推给前端；不再产生假装成功的 result。
+**同一语义同步覆盖所有入口**：
+- `run_stream`（console SSE 主路径使用的流式变体）内同 4 个失败点同样改为
+  抛 `RoundtableRunError`（保留已 yield 的 `status` 事件，不再返回 fallback result）
+- `etf_watchlist_autogen.py` 覆写的 `_run_autogen_roundtable`（build/stream 失败）
+  同样改为抛 `RoundtableRunError`；其调用方
+  `roundtable/etf_watchlist_runner.py::run_watchlist_roundtable` 已有
+  `except Exception → RuntimeError` 兜底，无需改动
+
+调用方（web console SSE 流）通过现有 `_drive()` 的 `except BaseException`
+兜底捕获 `RoundtableRunError` 并转 SSE `error` 事件推给前端；不再产生
+假装成功的 result。
 
 `_build_fallback_result` 方法与 `RoundtableStatus.DETERMINISTIC_FALLBACK` 枚举
 **保留**（供确定性降级路径 / 子类覆写使用），但主路径不再调用，加注释说明。
@@ -70,8 +79,9 @@ class RoundtableRunError(RuntimeError):
   错误事件，不再误以为失败是正常结果；审计快照（raw_messages）随异常携带，
   调试不丢上下文。
 - **负面**：任何 LLM 抖动都会变成用户可见错误（研究辅助系统可接受）；
-  已部署的调用方如果没捕获 `RoundtableRunError` 会冒泡 500，需要同步改
-  console SSE 流。
+  已部署的调用方如果没捕获 `RoundtableRunError` 会冒泡 500——本仓库
+  console `_drive()` 已有 `except BaseException` 兜底转 SSE error，
+  `etf_watchlist_runner` 已有 `except Exception → RuntimeError` 兜底，均无需改。
 - **中和**：回滚成本低——恢复 4 个 `_build_fallback_result` 返回点即可；
   `_build_fallback_result` 本身保留，无删除。
 - **需要同步更新的文件**：`harness/AGENT_CONTEXT.md` § 7.4 圆桌 fallback 描述、

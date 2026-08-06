@@ -15,7 +15,7 @@ from advanced_trading_agent.roundtable.base_autogen_roundtable import (
     AGENT_SPEAKERS,
     BaseAutoGenRoundtable,
     BaseRoundtableResult,
-    RoundtableStatus,
+    RoundtableRunError,
     TEAM_SIZE,
 )
 from advanced_trading_agent.roundtable.etf_watchlist_autogen import (
@@ -385,8 +385,8 @@ def test_run_stream_skips_terminate_and_empty_text():
 
 def test_run_stream_falls_back_on_timeout():
     """If ``team.run_stream`` blocks longer than the configured timeout,
-    ``run_stream`` must yield a ``status=timeout`` marker and a
-    fallback result with status FAILED.
+    ``run_stream`` must yield a ``status=timeout`` marker and then raise
+    :class:`RoundtableRunError` (ADR-0019: 失败直接报错).
     """
     rt = _MinimalRoundtable()
     rt.timeout_seconds = 0.01
@@ -404,22 +404,21 @@ def test_run_stream_falls_back_on_timeout():
 
     async def _consume():
         with patch.object(rt, "_build_graph_flow", return_value=team):
-            return [
-                ev
+            events: list[tuple] = []
+            try:
                 async for ev in rt.run_stream(
                     ticker="000001.SZ",
                     trade_date="2026-07-10",
                     backtest_result={"sample_size": 10},
-                )
-            ]
+                ):
+                    events.append(ev)
+            except RoundtableRunError as exc:
+                events.append(("raised", exc.error_code))
+            return events
 
     events = asyncio.run(_consume())
     assert ("status", {"status": "timeout"}) in events
-    result_marker = next(((k, p) for k, p in events if k == "result"), None)
-    assert result_marker is not None
-    _, result = result_marker
-    assert result.status == RoundtableStatus.FAILED
-    assert result.error_code == "timeout"
+    assert ("raised", "timeout") in events
 
 
 def test_discussion_budget_and_phase_contract():

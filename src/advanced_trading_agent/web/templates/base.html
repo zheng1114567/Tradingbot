@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>钱盾 · 圆桌</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/app.css?v=6.6.0">
+</head>
+<body data-state="idle" data-flow-empty="true">
+  <!-- ErrorBoundary banner -->
+  <div class="error-boundary-banner" id="errorBoundaryBanner" role="alert" hidden>
+    <span class="error-boundary-icon" aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </span>
+    <span class="error-boundary-text" id="errorBoundaryText">出错了</span>
+    <button class="error-boundary-action" type="button" id="errorBoundaryAction">刷新页面</button>
+    <button class="error-boundary-dismiss" type="button" id="errorBoundaryDismiss" aria-label="关闭">×</button>
+  </div>
+
+  <div id="app" class="app">
+
+    <!-- 顶栏 (chat-first v6.6) -->
+    <header class="topbar">
+      <button class="icon-btn" type="button" id="drawerToggle" aria-label="打开控制台" title="控制台 (Esc)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+      <a class="brand" href="/" aria-label="钱盾">
+        <span class="brand-mark">盾</span>
+        <span class="brand-text">
+          <strong>钱盾</strong>
+          <small>多智能体 ETF 分析</small>
+        </span>
+      </a>
+
+      <div class="topbar-center">
+        <div class="status-cluster">
+          <span class="status-dot is-on" id="statusDot"></span>
+          <span id="statusText">实时 · SSE 已连接</span>
+        </div>
+        <div class="session-id">
+          <span style="color: var(--ink-3);">会话</span>
+          <strong id="conversationBadge">—</strong>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="data-pill" id="dataPill" title="数据采集状态">
+          <span class="dot"></span>
+          <span id="dataDate">2026-08-06</span>
+        </span>
+        <button class="icon-btn" type="button" id="themeToggleBtn" aria-label="暗色" aria-pressed="false" title="切换暗色">
+          <span class="theme-icon-moon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 0 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></span>
+          <span class="theme-icon-sun" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/></svg></span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主聊天区 (chat-first v6.6) -->
+    <main class="chat" id="chatScroll" role="main">
+      <!-- 空状态 / 用户消息 / 助手消息 — 由 main.js 动态管理 -->
+    </main>
+
+    <!-- 底部输入区 -->
+    <div class="composer">
+      <div class="composer-inner">
+        <textarea id="composerTextarea" placeholder="问我任何 A 股板块 / ETF 问题…" rows="1" aria-label="消息输入"></textarea>
+        <div class="composer-tools">
+          <button class="tool-btn" type="button" title="附件" aria-label="附件">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
+          <button class="tool-btn" type="button" title="语音" aria-label="语音">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+          </button>
+        </div>
+        <button class="send-btn" type="button" id="composerSend" title="发送 (Enter)" aria-label="发送消息">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l14 0M13 5l7 7-7 7"/></svg>
+        </button>
+      </div>
+      <div class="composer-foot">钱盾 · v6.6 · 多智能体 ETF 分析 · 不构成交易建议</div>
+    </div>
+
+    <!-- 抽屉 (右侧, 玻璃磨砂) -->
+    <div id="drawerScrim" class="scrim" hidden></div>
+    <aside id="drawer" class="drawer" aria-label="控制台" aria-hidden="true" hidden>
+      <header class="drawer-head">
+        <div class="drawer-title">
+          <span class="icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </span>
+          控制台
+        </div>
+        <button type="button" id="drawerClose" class="drawer-close" aria-label="关闭 (Esc)">×</button>
+      </header>
+      <nav class="drawer-tabs" role="tablist" aria-label="控制台面板">
+        <div class="drawer-tab is-active" data-tab="llm" role="tab" tabindex="0">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15L19 4M18 5l3 3M15 8l3 3"/></svg></span>
+          LLM API Key
+        </div>
+        <div class="drawer-tab" data-tab="data" role="tab" tabindex="0">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="13" width="3" height="7"/><rect x="11" y="9" width="3" height="11"/><rect x="16" y="5" width="3" height="15"/></svg></span>
+          数据采集
+        </div>
+      </nav>
+      <div class="drawer-body">
+        <div class="drawer-pane is-active" data-pane="llm" id="llmPane" role="tabpanel">
+          <div class="pane-loading">加载中…</div>
+        </div>
+        <div class="drawer-pane" data-pane="data" id="dataPane" role="tabpanel">
+          <div class="pane-loading">加载中…</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 数据采集 popover (右上角状态点下方) -->
+    <div id="dataPopover" class="popover-wrap" hidden></div>
+
+  </div>
+
+  <!-- 入口: 6 个 ES 模块 (chat-first v6.6) -->
+  <script type="module" src="/static/main.js?v=6.6.0"></script>
+</body>
+</html>

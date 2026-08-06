@@ -47,7 +47,8 @@
         hideWelcome();
         const mainInput = $('input');
         if (mainInput) mainInput.value = text;
-        appendUserBubble(text, formatClock());
+        /* v6.5.10: 不在此调 appendUserBubble. streamRoundtable() (在 send() / triggerMainSend() 里
+           最终走到) 会统一加 user bubble. 之前这里 + streamRoundtable 各调一次, 出现重复. */
         triggerMainSend();
         input.value = '';
       };
@@ -79,7 +80,8 @@
         };
         if (mainInput) mainInput.value = examples[quick] || chip.textContent;
         hideWelcome();
-        appendUserBubble(mainInput.value, formatClock());
+        /* v6.5.10: 不在此调 appendUserBubble. triggerMainSend → send() → streamRoundtable()
+           会统一加 user bubble. 之前这里调一次, streamRoundtable 又调一次, 出现重复. */
         if (quick === 'audit' && typeof runAudit === 'function') runAudit();
         else triggerMainSend();
       });

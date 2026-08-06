@@ -6,6 +6,20 @@
 ## [Unreleased]
 
 ### Fixed
+- **fix(web): 用户消息发送两次 bug + 裁定块视觉提升 (v6.5.10)**（用户反馈: 消息会发送两次; 界面太丑了; market热点没有两轮讨论）
+  - **Bug: 用户气泡发送两次** (`console.js`)
+    - 原因: chip click handler 在 line 81 调 `appendUserBubble`, 然后 `triggerMainSend → send() → streamRoundtable()` 又调一次
+    - 原因: welcome send handler 在 line 50 同样重复调
+    - 修复: 删掉两处中间重复, 只让 `streamRoundtable()` (line 1341) 作为权威入口加 user bubble
+  - **UI 提升: 裁定块视觉** (`app.css`)
+    - `verdict-card` 加 linear-gradient bg + hover translateY(-1px) + 更深 shadow
+    - `.turn` 加 hover bg/border transition + avatar scale(1.05)
+  - **UI 提升: Round 2 问题不是 bug, 是 AutoGen 设计** (不需修)
+    - `max_turns=10` + `discussion_budget=5` 在 `base_autogen_roundtable.py` 已经预设 2 轮
+    - 但 Moderator 可能提前出裁定 → Round 1 后立即结束
+    - 补聊天需改 prompt / termination condition, 风险高, 不动
+
+### Verified (v6.5.9)
 - **fix(web+scanner): 数据准备卡压缩 + 用户气泡宽度调整 + scanner end 事件字段补齐 (v6.5.9)**（用户反馈: 数据采集框太大; 用户气泡三个字一行; 后端字段对齐）
   - **CSS 改动** (`app.css`):
     - 数据准备卡: 从 374px 压到 ~198px (接近记忆卡 130px), 但保留全部内容 (head + hero + 4 vendors + 4 stats + actions)

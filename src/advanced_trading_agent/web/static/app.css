@@ -1432,12 +1432,14 @@ a { color: inherit; text-decoration: none; }
 .rt-flow { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px 20px; }
 .turn {
   display: flex; gap: 12px;
-  padding: 14px 16px;
+  padding: 12px 14px;
   background: var(--bg-1);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   position: relative;
+  transition: background 0.18s, border-color 0.18s;
 }
+.turn:hover { background: var(--bg-2); border-color: var(--line-strong); }
 .turn-avatar {
   width: 32px; height: 32px; border-radius: 50%;
   background: var(--bg-3);
@@ -1446,7 +1448,9 @@ a { color: inherit; text-decoration: none; }
   color: var(--ink-0);
   flex-shrink: 0;
   font-family: var(--font-serif);
+  transition: transform 0.18s;
 }
+.turn:hover .turn-avatar { transform: scale(1.05); }
 .turn.is-moderator { border-left: 3px solid var(--brand); padding-left: 14px; }
 .turn.is-risk { border-left: 3px solid var(--red); padding-left: 14px; }
 .turn.is-evidence { border-left: 3px solid var(--blue); padding-left: 14px; }
@@ -1773,12 +1777,17 @@ a { color: inherit; text-decoration: none; }
 /* ═════════ 裁定 ═════════ */
 .rt-verdict { padding: 0; }
 .rt-verdict .verdict-card {
-  background: var(--bg-2);
+  background: linear-gradient(135deg, var(--bg-2) 0%, var(--bg-1) 100%);
   border: 1px solid var(--line);
   border-left: 4px solid var(--green);
   border-radius: var(--radius-lg);
-  padding: 18px 20px;
-  box-shadow: var(--shadow);
+  padding: 20px 22px;
+  box-shadow: var(--shadow-md, 0 2px 12px rgba(31,24,18,0.06));
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+.rt-verdict .verdict-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(31,24,18,0.10);
 }
 .rt-verdict .verdict-card.is-warn { border-left-color: var(--amber); }
 .rt-verdict .verdict-card.is-err, .rt-verdict .verdict-card.is-veto { border-left-color: var(--red); }

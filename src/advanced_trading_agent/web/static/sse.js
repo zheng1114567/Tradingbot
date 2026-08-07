@@ -25,17 +25,22 @@ export function parseSSEEvent(raw) {
  * Connect to an SSE endpoint with exponential-backoff reconnect.
  * @param {string} url
  * @param {(event: object) => void} onEvent
+ * @param {(status: string) => void} [onStatus]  'connecting' | 'open' | 'retrying' | 'closed'
  * @returns {{ close: () => void }}
  */
-export function connectSSE(url, onEvent) {
+export function connectSSE(url, onEvent, onStatus) {
   let es = null;
   let attempt = 0;
   let closed = false;
   let buffer = '';
 
+  const emit = (s) => { if (onStatus) { try { onStatus(s); } catch (_) { /* UI callback must not break the stream */ } } };
+
   const open = () => {
     if (closed) return;
+    emit('connecting');
     es = new EventSource(url);
+    es.onopen = () => { attempt = 0; emit('open'); };
     es.onmessage = (e) => {
       buffer += e.data + '\n';
       const blocks = buffer.split(/\r?\n\r?\n/);
@@ -48,6 +53,7 @@ export function connectSSE(url, onEvent) {
     es.onerror = () => {
       if (closed) return;
       es.close();
+      emit('retrying');
       const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
       attempt++;
       setTimeout(open, delay);
@@ -56,6 +62,6 @@ export function connectSSE(url, onEvent) {
 
   open();
   return {
-    close() { closed = true; if (es) es.close(); },
+    close() { closed = true; if (es) es.close(); emit('closed'); },
   };
 }

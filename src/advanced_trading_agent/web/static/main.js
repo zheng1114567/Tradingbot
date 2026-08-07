@@ -5,7 +5,7 @@ import { connectSSE } from './sse.js';
 import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat } from './chat.js';
 import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
-import { renderApiKeySection, initDrawer, bindLlmPane } from './drawer.js';
+import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
 import { initSidebar, loadConversationList } from './sidebar.js';
 import { loadMemoryPane, loadSystemStatus, renderCacheRefreshButton, bindCacheRefresh } from './memory-panel.js';
 import { initScanProgress, renderScanProgress } from './scan-progress.js';
@@ -15,6 +15,7 @@ import {
 } from './roundtable-flow.js';
 import { escapeHtml } from './utils.js';
 import { apiFetch } from './api.js';
+import { initShortcuts } from './shortcuts.js';
 
 const CONV_ENDPOINT = '/api/v1/roundtable/run';
 const SSE_ENDPOINT = '/api/v1/roundtable/stream';
@@ -165,7 +166,27 @@ async function sendMessage(text) {
 }
 
 function subscribeToSSE() {
-  return connectSSE(`${SSE_ENDPOINT}?conversation_id=${currentConvId}`, onSSEEvent);
+  return connectSSE(`${SSE_ENDPOINT}?conversation_id=${currentConvId}`, onSSEEvent, updateSseStatus);
+}
+
+/** 顶栏状态点: SSE 连接状态可视化 (LLM 断流不白屏 — 用户能看到连接丢了). */
+function updateSseStatus(state) {
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+  if (!dot || !text) return;
+  if (state === 'open') {
+    dot.className = 'status-dot ok';
+    text.textContent = '实时 · SSE 已连接';
+  } else if (state === 'retrying') {
+    dot.className = 'status-dot';
+    text.textContent = '网络波动 · SSE 重连中…';
+  } else if (state === 'connecting') {
+    dot.className = 'status-dot';
+    text.textContent = 'SSE 连接中…';
+  } else {
+    dot.className = 'status-dot err';
+    text.textContent = 'SSE 已断开';
+  }
 }
 
 function onSSEEvent(ev) {
@@ -272,6 +293,19 @@ function removePlaceholder() {
 function replacePlaceholder(id, html) {
   const el = document.querySelector(`[data-conversation-id="${id}"] .bubble.placeholder`);
   if (el) el.outerHTML = html;
+}
+
+/** 移动端会话历史: 顶栏按钮 + 遮罩 + 选中会话后自动收起 (≤768px 侧边栏改为抽屉式覆盖层). */
+function initMobileNav() {
+  const btn = document.getElementById('mobileHistoryBtn');
+  const scrim = document.getElementById('mobileNavScrim');
+  const setOpen = (open) => document.body.classList.toggle('mobile-nav-open', open);
+  if (btn) btn.addEventListener('click', () => setOpen(!document.body.classList.contains('mobile-nav-open')));
+  if (scrim) scrim.addEventListener('click', () => setOpen(false));
+  // 点击任意会话条目 → 关闭移动导航 (sidebar.js 负责加载会话)
+  document.body.addEventListener('click', (e) => {
+    if (e.target.closest('.sidebar .conv-item')) setOpen(false);
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -439,4 +473,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Error retry (重试卡片)
   initRetry();
+
+  // 移动端会话历史抽屉 (≤768px)
+  initMobileNav();
+
+  // 全局快捷键: / 聚焦输入 · n 新建对话 · r 重发上一条 · Esc 关闭抽屉/移动导航
+  initShortcuts(window, {
+    onFocus: () => {
+      const ta = document.getElementById('composerTextarea');
+      if (ta) ta.focus();
+    },
+    onNew: () => newConversation(),
+    onRetry: () => { if (lastMessage) sendMessage(lastMessage); },
+    onEsc: () => {
+      closeDrawer();
+      document.body.classList.remove('mobile-nav-open');
+    },
+  });
 });

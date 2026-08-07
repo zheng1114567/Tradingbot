@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>钱盾 · 圆桌</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/app.css?v=6.8.1">
+  <link rel="stylesheet" href="/static/app.css?v=6.10.0">
 </head>
 <body data-state="idle" data-flow-empty="true">
   <!-- ErrorBoundary banner -->
@@ -22,6 +22,9 @@
 
     <!-- 顶栏 (chat-first v6.6) -->
     <header class="topbar">
+      <button class="icon-btn mobile-nav-btn" type="button" id="mobileHistoryBtn" aria-label="会话历史" title="会话历史">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5h5M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l4 2"/></svg>
+      </button>
       <button class="icon-btn" type="button" id="drawerToggle" aria-label="打开控制台" title="控制台 (Esc)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
       </button>
@@ -69,6 +72,9 @@
       </div>
     </aside>
 
+    <!-- 移动端导航遮罩 (≤768px 会话历史覆盖层) -->
+    <div id="mobileNavScrim" aria-hidden="true"></div>
+
     <!-- 主聊天区 (chat-first v6.6) -->
     <main class="chat" id="chatScroll" role="main">
       <!-- 空状态 / 用户消息 / 助手消息 — 由 main.js 动态管理 -->
@@ -78,19 +84,11 @@
     <div class="composer">
       <div class="composer-inner">
         <textarea id="composerTextarea" placeholder="问我任何 A 股板块 / ETF 问题…" rows="1" aria-label="消息输入"></textarea>
-        <div class="composer-tools">
-          <button class="tool-btn" type="button" title="附件" aria-label="附件">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-          </button>
-          <button class="tool-btn" type="button" title="语音" aria-label="语音">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
-          </button>
-        </div>
         <button class="send-btn" type="button" id="composerSend" title="发送 (Enter)" aria-label="发送消息">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l14 0M13 5l7 7-7 7"/></svg>
         </button>
       </div>
-      <div class="composer-foot">钱盾 · v6.6 · 多智能体 ETF 分析 · 不构成交易建议</div>
+      <div class="composer-foot">钱盾 · <span id="appVersion">…</span> · 多智能体 ETF 分析 · 不构成交易建议</div>
     </div>
 
     <!-- 抽屉 (右侧, 玻璃磨砂) -->
@@ -144,7 +142,7 @@
 
   </div>
 
-  <!-- 入口: 6 个 ES 模块 (chat-first v6.6) -->
-  <script type="module" src="/static/main.js?v=6.8.1"></script>
+  <!-- 入口: ES 模块 (chat-first v6.10) -->
+  <script type="module" src="/static/main.js?v=6.10.0"></script>
 </body>
 </html>

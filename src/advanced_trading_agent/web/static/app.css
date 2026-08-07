@@ -6378,3 +6378,55 @@ textarea:focus-visible,
 .sidebar-toggle:active {
   transform: scale(0.95);
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   Mobile fixes (v6.10, 2026-08-08)
+   - ≤768px: 会话历史侧边栏改为左侧覆盖层 (替代 display:none, 移动端可看历史)
+   - ≤480px: 抽屉 100vw (修复 375px 屏 420px 溢出) + 聊天/输入区收紧
+   - 快捷键提示仅桌面端显示
+   ═══════════════════════════════════════════════════════════════ */
+
+/* 移动端导航按钮: 默认隐藏 (桌面用侧边栏原生 toggle) */
+.mobile-nav-btn { display: none; }
+
+@media (max-width: 768px) {
+  .mobile-nav-btn { display: inline-flex; }
+
+  /* 会话历史: 侧边栏 → 左侧覆盖层 (覆盖 5998 行 display:none) */
+  .sidebar {
+    display: flex;
+    top: 0;
+    z-index: 210;
+    width: min(320px, 86vw);
+    transform: translateX(-100%);
+    box-shadow: var(--shadow-lg);
+    transition: transform 0.3s ease;
+  }
+  body.mobile-nav-open .sidebar,
+  body.mobile-nav-open .sidebar.is-collapsed {
+    width: min(320px, 86vw);
+    transform: translateX(0);
+  }
+  /* 折叠态在移动端强制展开 (否则历史不可见) */
+  body.mobile-nav-open .sidebar.is-collapsed .sidebar-body { display: flex; }
+  body.mobile-nav-open .sidebar.is-collapsed .sidebar-label { opacity: 1; width: auto; }
+
+  #mobileNavScrim {
+    display: none;
+    position: fixed; inset: 0;
+    background: rgba(31, 24, 18, 0.35);
+    z-index: 209;
+  }
+  body.mobile-nav-open #mobileNavScrim { display: block; }
+}
+
+@media (max-width: 480px) {
+  .drawer { width: 100vw; }                 /* 修复 375px 屏抽屉溢出 */
+  .chat { padding: 14px 12px 10px; gap: 10px; }
+  .composer { padding: 10px 10px 14px; }
+  .bubble { font-size: 13.5px; }
+  .session-id, .data-pill { display: none; } /* 小屏收顶栏 */
+  .status-cluster { padding: 4px 8px; font-size: 11px; }
+  .topbar { padding: 8px 10px; gap: 8px; }
+  .composer-foot { font-size: 10px; }
+}

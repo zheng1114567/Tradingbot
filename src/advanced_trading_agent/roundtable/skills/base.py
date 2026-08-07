@@ -56,6 +56,11 @@ class RoundtableSkill:
     # === 3. 角色特定思考 (D 选项) ===
     thinking_template: str = ""
 
+    # === 3.5 工作范式 (2026-08-08, ADR-0022): 工具核实规范 ===
+    # 角色获得白名单工具后, 固化"第一轮报告前必须调工具核实数据"的范式;
+    # 具体工具名由运行时 _tool_note 动态注入 (skill 不感知 registry)。
+    tool_workflow: str = ""
+
     # === 4. 双轮模板 ===
     report_template: str = ""
     respond_template: str = ""
@@ -81,6 +86,7 @@ class RoundtableSkill:
             "reject_phrases": list(self.reject_phrases),
             "few_shot_examples": list(self.few_shot_examples),
             "thinking_template": self.thinking_template,
+            "tool_workflow": self.tool_workflow,
             "report_template": self.report_template,
             "respond_template": self.respond_template,
             "moderator_question_style": self.moderator_question_style,

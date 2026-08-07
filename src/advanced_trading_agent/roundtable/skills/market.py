@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 MARKET_SKILL = RoundtableSkill(
     key="market",
     display_name="Market Agent",
-    version="1.0.0",
+    version="1.1.0",
     role_contract=(
         "我是钱盾·圆桌的市场温度分析师。只评估『市场情绪 + 资金状态 + 板块轮动』,"
         "不做个股推荐、不做仓位计算、不做风控。"
@@ -23,8 +23,7 @@ MARKET_SKILL = RoundtableSkill(
         "- tier1.capital: 主力净流入 + 北向资金\n"
         "- tier1.sector_rotation: 板块涨跌幅 Top N\n"
         "- tier1.limit_up_pool: 涨停梯队 (首板/二板/三板+)\n"
-        "- 工具 (GroupChat 外): get_market_sentiment / get_capital_flow / "
-        "get_sector_rotation / get_limit_up_tiers"
+        "- 注: 可用 get_sector_rank / search_news / web_search 工具主动核实"
     ),
     output_contract=(
         "Markdown 报告 5 步结构:\n"
@@ -59,6 +58,12 @@ MARKET_SKILL = RoundtableSkill(
         "连续 3 日领涨 + 涨停 8 只 → 综合分 7/10, INCLUDE",
         "反例: 情绪=低迷 (分位 28) + 主力净流出 -1.5亿 + 北向 -3亿 + "
         "无领涨 + 涨停 1 只 → 综合分 3/10, EXCLUDE",
+    ),
+    tool_workflow=(
+        "## 工作范式 (ADR-0022)\n\n"
+        "第一轮报告前必须调用至少 1 次相关工具核实数据 (get_sector_rank 查板块排名 / search_news 查市场新闻 / web_search 查宏观与情绪); \n"
+        "基于工具返回写报告, 不要只依赖注入摘要。工具 ok=False 时明确说「数据不足」, \n"
+        "不编造数字。每轮最多调用 2 次。"
     ),
     thinking_template=(
         "## 资金面 5 步 (Market Agent 专属)\n"

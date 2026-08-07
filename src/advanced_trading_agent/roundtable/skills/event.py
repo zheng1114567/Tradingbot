@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 EVENT_SKILL = RoundtableSkill(
     key="event",
     display_name="Event Agent",
-    version="1.1.0",
+    version="1.2.0",
     role_contract=(
         "我是钱盾·圆桌的事件分析师, 唯一职责是按反伪链条规则评估事件的交易价值。"
         "只关心『实体映射 / 收入暴露 / 传导长度 / 已定价 / 证据等级』5 个维度,"
@@ -67,6 +67,12 @@ EVENT_SKILL = RoundtableSkill(
         "+ 未定价 (板块 -2%) → event_score 7/10, INCLUDE",
         "反例: 传闻 + 无实体映射 + chain_quality=weak + 已过度定价 (板块 +8%) "
         "→ event_score 2/10, EXCLUDE",
+    ),
+    tool_workflow=(
+        "## 工作范式 (ADR-0022)\n\n"
+        "第一轮报告前必须调用至少 1 次相关工具核实事件: \n"
+        "search_news 搜板块/关键词新闻, web_search 搜宏观政策/行业事件; \n"
+        "新闻不足时明确说「无新闻支撑」, 不凭板块名编造事件。每轮最多调用 2 次。"
     ),
     thinking_template=(
         "## 事件链 5 步 (Event Agent 专属)\n"

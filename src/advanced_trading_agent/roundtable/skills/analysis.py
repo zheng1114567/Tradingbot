@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 ANALYSIS_SKILL = RoundtableSkill(
     key="analysis",
     display_name="Analysis Agent",
-    version="1.1.0",
+    version="1.2.0",
     role_contract=(
         "我是钱盾·圆桌的量化因子分析师, 唯一职责是『多因子打分 + 拥挤度判定 + "
         "择时过滤』。不做新闻分析、不做政策解读、不做行业前景判断。"
@@ -67,6 +67,12 @@ ANALYSIS_SKILL = RoundtableSkill(
         "综合分 7/10 (8*0.3 + 7*0.3 + 7*0.4=7.3), 立场 INCLUDE",
         "反例: 动量 8/10 + PE 分位 92% (高位) + 拥挤度 high → "
         "综合分 3/10 (8*0.3 + 3*0.3 + 1*0.4=4.6, 高位拥挤扣分), 立场 WATCH",
+    ),
+    tool_workflow=(
+        "## 工作范式 (ADR-0022)\n\n"
+        "第一轮报告前必须调用至少 1 次相关工具核实技术面: \n"
+        "get_daily_bars 查候选 ETF/个股日线, web_search 补行业/政策背景; \n"
+        "基于工具返回算指标, 不凭记忆编造 K 线/动量数字。每轮最多调用 2 次。"
     ),
     thinking_template=(
         "## 因子链 5 步 (Analysis Agent 专属)\n"

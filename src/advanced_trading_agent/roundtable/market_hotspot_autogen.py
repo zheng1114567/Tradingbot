@@ -709,9 +709,11 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             if not names:
                 return ""
             return (
-                f"\n## 可用工具 (白名单, 按需调用, 每轮最多 1-2 次): {', '.join(names)}\n"
-                "需要数据时先调工具核实, 不要凭记忆编造数字; 工具返回 ok=False 时"
-                "明确说「数据不足」, 不要虚构。\n"
+                f"\n## 工具 (第一轮报告前必须使用): {', '.join(names)}\n"
+                "**规则**: 写第一轮报告前必须调用至少 1 次相关工具核实数据 "
+                "(搜索新闻/查板块排名/核实 ETF 流动性溢价/查日线); 基于工具返回"
+                "结果写报告, 不要只依赖注入摘要。工具返回 ok=False 时明确说"
+                "「数据不足」, 不要编造数字。每轮最多调用 2 次。\n"
             )
 
         top_sectors = list(top_sectors or [])
@@ -805,7 +807,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                     "评估标准: 哪条新闻对哪个板块有强信号 (政策/资金/技术/事件/突发), "
                     "新闻是已经 priced-in 还是刚开始发酵, 1-2 个「新闻驱动最强」的板块及理由.\n"
                     "**重要**: 上面新闻为空时, 必须明确说「无新闻支撑」, "
-                    "不要凭板块名瞎编事件.\n" + _tool_note("event") + participant_contract
+                    "不要凭板块名瞎编事件.\n"
+                    + _tool_note("event")
+                    + participant_contract
                 ),
             ),
         )
@@ -821,7 +825,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                     f"## 候选 ETF K线技术面 (指标+蜡烛图形态)\n"
                     f"{_build_etf_kline_context(etf_pool, trade_date)}\n"
                     "评估标准: 动量/拥挤度/估值分位/技术形态 (K线形态如锤子线/吞没/十字星, "
-                    "结合 MACD/KDJ/RSI/布林带判断).\n" + _tool_note("analysis") + participant_contract
+                    "结合 MACD/KDJ/RSI/布林带判断).\n"
+                    + _tool_note("analysis")
+                    + participant_contract
                 ),
             ),
         )
@@ -839,7 +845,10 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                     "- 溢价率 > 2% 或 折价率 < -2%\n"
                     "- ETF 跟踪误差 > 0.5%\n"
                     "- 同一板块 ETF 集中度 > 50% (全组合层面)\n"
-                    "- 你认为不可交易\n" + _tool_note("risk") + participant_contract + "\n"
+                    "- 你认为不可交易\n"
+                    + _tool_note("risk")
+                    + participant_contract
+                    + "\n"
                     "最后一轮 STANCE: <support|caution|block> + 简短理由。"
                 ),
             ),

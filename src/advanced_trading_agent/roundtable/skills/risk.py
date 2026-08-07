@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.2.0",
+    version="1.3.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -66,6 +66,13 @@ RISK_SKILL = RoundtableSkill(
         "stance=neutral",
         "反例: 板块成交额 3亿 (<5亿阈值) + PE 分位 96% (高位) → "
         "stance=downgrade (双重阻断)",
+    ),
+    tool_workflow=(
+        "## 工作范式 (ADR-0022)\n\n"
+        "第一轮报告前必须调用 get_etf_spot_detail 核实候选 ETF 的 \n"
+        "流动性/溢价率 (否决依据必须来自工具返回的数字); \n"
+        "web_search 可查政策/监管反向风险; 工具 ok=False 时 stance=neutral \n"
+        "并明说「数据不足」。每轮最多调用 2 次。"
     ),
     thinking_template=(
         "## 风控 3 步 (Risk Agent 专属)\n"

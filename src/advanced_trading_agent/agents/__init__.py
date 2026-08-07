@@ -1,11 +1,9 @@
 """
 Agent 模块初始化 — 重写版
 
-每个 Agent 的工厂函数返回一个 LangGraph 可调用的节点函数。
-
 Note: agent factories are lazy-imported to break a circular chain:
   tool_nodes.registry → backtest_tools → backtest.review → agents.memory_agent
-  → agents.__init__ → market_agent → tool_nodes.registry
+  → agents.__init__ → tool_nodes.registry
 """
 
 from typing import Any
@@ -14,10 +12,7 @@ from typing import Any
 def __getattr__(name: str) -> Any:
     """Lazy factory resolution to break circular imports."""
     _LAZY: dict[str, str] = {
-        "create_system_agent": ".system_agent",
         "create_memory_agent": ".memory_agent",
-        "create_approval_agent": ".approval_agent",
-        "create_report_agent": ".report_agent",
     }
     if name in _LAZY:
         import importlib
@@ -28,7 +23,4 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(msg)
 
 
-__all__ = [
-    "create_system_agent", "create_memory_agent",
-    "create_approval_agent", "create_report_agent",
-]
+__all__ = ["create_memory_agent"]

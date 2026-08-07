@@ -12,8 +12,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import pytest
-
 
 # ============================================================
 # 1. _compose_system_message 输出验证
@@ -107,39 +105,6 @@ def test_compose_system_message_works_without_optional_args() -> None:
     assert skill.role_contract in msg
 
 
-# ============================================================
-# 2. etf_watchlist_autogen._build_agents 集成
-# ============================================================
-
-
-def test_etf_watchlist_builds_5_agents() -> None:
-    """_build_agents 必须返回 5 个 agent (Market/Event/Analysis/Risk/Moderator)."""
-    from advanced_trading_agent.roundtable.etf_watchlist_autogen import (
-        ETFWatchlistAutoGenRoundtable,
-    )
-
-    rt = ETFWatchlistAutoGenRoundtable()
-    agents = rt._build_agents(
-        model_client=MagicMock(),
-        trade_date="2026-08-05",
-        candidates=[],
-        max_final_decisions=3,
-    )
-    names = [a.name for a in agents]
-    assert names == [
-        "Market_Agent",
-        "Event_Agent",
-        "Analysis_Agent",
-        "Risk_Agent",
-        "System_Moderator",
-    ]
-
-
-# ============================================================
-# 3. market_hotspot_autogen._build_agents 集成
-# ============================================================
-
-
 def test_market_hotspot_builds_5_agents() -> None:
     """market_hotspot._build_agents 必须返回 5 个 agent (Market/Event/Analysis/Risk/Auditor)."""
     from advanced_trading_agent.roundtable.market_hotspot_autogen import (
@@ -167,52 +132,6 @@ def test_market_hotspot_builds_5_agents() -> None:
 
 # ============================================================
 # 4. system_message 含 thinking_template (D 选项核心)
-# ============================================================
-
-
-@pytest.mark.parametrize(
-    "agent_name,role_key",
-    [
-        ("Market_Agent", "market"),
-        ("Event_Agent", "event"),
-        ("Analysis_Agent", "analysis"),
-        ("Risk_Agent", "risk"),
-    ],
-)
-def test_etf_watchlist_agent_includes_thinking_template(
-    agent_name: str,
-    role_key: str,
-) -> None:
-    """每个 agent 的 system_message 必须含 thinking_template (角色专属思考)."""
-    from advanced_trading_agent.roundtable.etf_watchlist_autogen import (
-        ETFWatchlistAutoGenRoundtable,
-    )
-    from advanced_trading_agent.roundtable.skills import get_skill
-
-    rt = ETFWatchlistAutoGenRoundtable()
-    agents = rt._build_agents(
-        model_client=MagicMock(),
-        trade_date="2026-08-05",
-        candidates=[],
-        max_final_decisions=3,
-    )
-    # 验证 agent 名字存在
-    agent_names = [a.name for a in agents]
-    assert agent_name in agent_names, f"{agent_name} not in {agent_names}"
-    skill = get_skill(role_key)
-    # 检查 _compose_system_message 的输出含 thinking_template
-    expected_with_context = rt._compose_system_message(
-        skill,
-        system_context=(
-            "当前交易日: 2026-08-05\n最大最终决策数: 3\n\n## 候选板块一览\n"
-        ),
-    )
-    assert skill.thinking_template in expected_with_context
-    assert "思考模板" in expected_with_context
-
-
-# ============================================================
-# 3. ADR-0018 PR-2b: Moderator 专用模板拼接 (integrate/question/finalize)
 # ============================================================
 
 

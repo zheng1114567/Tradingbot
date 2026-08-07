@@ -8,7 +8,7 @@
 ### Harness
 - [x] `AGENTS.md`（已写）
 - [x] `docs/LAUNCH.md`（已写）
-- [ ] `docs/RUNBOOK.md`
+- [x] `docs/RUNBOOK.md`
 - [ ] `docs/API.md`
 - [x] `CHANGELOG.md`
 - [x] `harness/contracts/agent_spec.template.py`

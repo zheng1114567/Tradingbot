@@ -51,9 +51,19 @@ class RawDataAdopter:
             ("stock.daily", daily),
             ("market.daily", market),
             ("sector.context", sector_context),
-            ("market.limit_up_summary", [limit_up_summary] if isinstance(limit_up_summary, dict) and limit_up_summary else []),
+            (
+                "market.limit_up_summary",
+                [limit_up_summary]
+                if isinstance(limit_up_summary, dict) and limit_up_summary
+                else [],
+            ),
             ("market.dragon_tiger", dragon_tiger),
-            ("market.breadth", [market_breadth] if isinstance(market_breadth, dict) and market_breadth else []),
+            (
+                "market.breadth",
+                [market_breadth]
+                if isinstance(market_breadth, dict) and market_breadth
+                else [],
+            ),
             ("stock.capital_flow", capital_flow),
             ("news.events", news),
         ]
@@ -75,14 +85,15 @@ class RawDataAdopter:
             "daily": daily,
             "market": market,
             "sector_context": sector_context,
-            "limit_up_summary": limit_up_summary if isinstance(limit_up_summary, dict) else {},
+            "limit_up_summary": limit_up_summary
+            if isinstance(limit_up_summary, dict)
+            else {},
             "dragon_tiger": dragon_tiger if isinstance(dragon_tiger, list) else [],
-            "market_breadth": market_breadth if isinstance(market_breadth, dict) else {},
+            "market_breadth": market_breadth
+            if isinstance(market_breadth, dict)
+            else {},
             "capital_flow": capital_flow,
             "news": news,
             "risk": risk if isinstance(risk, dict) else {},
             "route_trace": route_trace,
         }
-
-
-RawDataCollector = RawDataAdopter

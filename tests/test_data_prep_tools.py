@@ -29,8 +29,7 @@ def test_data_prep_whitelist_excludes_vendor_tools():
         name
         for name in names
         if any(
-            v in name
-            for v in ("akshare", "baostock", "mootdx", "tushare", "eastmoney")
+            v in name for v in ("akshare", "baostock", "mootdx", "tushare", "eastmoney")
         )
     }
     assert vendor_names == set()
@@ -54,7 +53,7 @@ def test_check_data_health_tolerates_failure(monkeypatch):
     """data_health 异常时返回 unknown 快照, 不抛错 (工具必须容错)."""
     from advanced_trading_agent.tool_nodes import data_prep_tools as dpt
 
-    def boom():
+    def boom(*_args, **_kwargs):
         raise RuntimeError("health service down")
 
     monkeypatch.setattr(
@@ -64,6 +63,73 @@ def test_check_data_health_tolerates_failure(monkeypatch):
     result = dpt.check_data_health("northbound")
     assert result["status"] == "unknown"
     assert "down" in str(result.get("detail"))
+
+
+def test_check_data_health_reads_cached_daily_records(monkeypatch, tmp_path):
+    """check_data_health 从本地缓存 manifest 读日线 records 生成健康报告 (成功路径).
+
+    回归: 修复前调用 `build_daily_health_report()` 缺必填 `records` 参数 →
+    恒 TypeError → 工具恒返回 status="unknown"。
+    """
+    import json
+
+    from advanced_trading_agent.tool_nodes import data_prep_tools as dpt
+
+    cache_dir = tmp_path / "local_cache"
+    cache_dir.mkdir()
+    daily_path = cache_dir / "daily_600000.json"
+    daily_path.write_text(
+        json.dumps(
+            [
+                {"date": "2026-08-04", "close": 10.0, "volume": 1000},
+                {"date": "2026-08-05", "close": 10.5, "volume": 1200},
+                {"date": "2026-08-06", "close": 10.8, "volume": 1300},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    manifest = {
+        "schema_version": "1",
+        "entries": {
+            "daily:600000:1d": {
+                "key": "daily:600000:1d",
+                "kind": "daily",
+                "ticker": "600000",
+                "freq": "1d",
+                "path": str(daily_path),
+                "start_date": "2026-08-04",
+                "end_date": "2026-08-06",
+                "source": "test",
+                "row_count": 3,
+                "schema_version": "1",
+                "last_updated_at": "",
+                "checksum": "",
+                "status": "ready",
+                "notes": None,
+            }
+        },
+    }
+    (cache_dir / "cache_manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+
+    class _FakeLocalCache:
+        pass
+
+    _FakeLocalCache.cache_dir = cache_dir  # noqa: N806
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.LocalCache", _FakeLocalCache
+    )
+
+    report = dpt.check_data_health()
+    assert report["domain"] == "daily"
+    assert report["status"] == "ok"
+    assert report["row_count"] == 3
+
+    # domain 过滤到不存在的 ticker → 无 records → unavailable, 不抛错
+    report = dpt.check_data_health("999999")
+    assert report["status"] in ("unavailable", "unknown")
 
 
 def test_trigger_data_collection_returns_report(monkeypatch):
@@ -95,7 +161,12 @@ def test_get_coverage_report_aggregates_gaps(monkeypatch):
     monkeypatch.setattr(
         dpt,
         "check_cache_readiness",
-        lambda td: {"status": "degraded", "score": 40, "items": items, "remediation": []},
+        lambda td: {
+            "status": "degraded",
+            "score": 40,
+            "items": items,
+            "remediation": [],
+        },
     )
     monkeypatch.setattr(dpt, "check_data_health", lambda domain="": {})
     report = dpt.get_coverage_report("2026-08-06")

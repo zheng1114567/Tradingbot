@@ -1,4 +1,5 @@
 """Cache metadata for local market data files."""
+
 from __future__ import annotations
 
 import hashlib
@@ -97,7 +98,9 @@ class CacheManifest:
         return {
             "schema_version": SCHEMA_VERSION,
             "updated_at": datetime.now(timezone.utc).isoformat(),
-            "entries": {key: asdict(entry) for key, entry in sorted(self.entries.items())},
+            "entries": {
+                key: asdict(entry) for key, entry in sorted(self.entries.items())
+            },
         }
 
     def save(self) -> None:
@@ -118,7 +121,9 @@ class CacheManifest:
                 # 读取与并发 os.replace 竞争时可能短暂 PermissionError;
                 # 按"无 manifest"处理, 由后续 update_daily 重建, 不扩散异常。
                 return
-            raw_entries = payload.get("entries", {}) if isinstance(payload, dict) else {}
+            raw_entries = (
+                payload.get("entries", {}) if isinstance(payload, dict) else {}
+            )
             if not isinstance(raw_entries, dict):
                 return
             for key, raw in raw_entries.items():

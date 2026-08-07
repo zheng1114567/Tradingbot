@@ -31,18 +31,16 @@ import threading
 import time
 import uuid
 from datetime import date, datetime
-from pathlib import Path
 from typing import Any, Generator
 
 import pandas as pd
-from pydantic import ValidationError
+from pydantic import BaseModel
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Query, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -53,6 +51,9 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from ..core._common import (
+    request_id_var as _request_id_var,
+)  # structured logging contextvar
 from ..llm.client import (
     MissingAPIKeyError,
     clear_thread_api_key,
@@ -62,11 +63,20 @@ from ..llm.client import (
     set_thread_llm_overrides,
 )
 from .metrics import METRICS
+from .routers.data import router as data_router
 from .routers.memory import router as memory_router
+from .routers.scan import router as scan_router
+from .routers.system import router as system_router
 from .security import (
     RateLimiter,
     client_ip_from_headers,
     safe_error_message,
+)
+
+# Shared helpers for roundtable endpoints (migrated to dependencies.py)
+from .dependencies import (
+    _normalize_iso_trade_date,
+    _invalid_trade_date_response,
 )
 
 logger = logging.getLogger(__name__)
@@ -139,8 +149,8 @@ TEMPLATES = Environment(
 app = FastAPI(
     title="钱盾·圆桌",
     version="0.3.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
     openapi_url="/openapi.json",
 )
 
@@ -161,7 +171,11 @@ _ALLOWED_HOSTS: tuple[str, ...] = tuple(
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(_ALLOWED_HOSTS))
 
 # W5a: 低耦合路由拆到 web/routers/ (先拆 memory; 复杂 SSE 路由待专项拆分)
+# 2026-08-07: 拆分 data/memory/scan/system 到独立 router
 app.include_router(memory_router)
+app.include_router(data_router)
+app.include_router(scan_router)
+app.include_router(system_router)
 
 # v3.1: dev/launch 阶段禁用浏览器静态文件 cache, 防止改完代码浏览器看不到更新
 # (生产环境可改为短 max-age + 文件 hash)
@@ -476,6 +490,9 @@ async def request_id_middleware(request: Request, call_next):
     """
     rid = request.headers.get("X-Request-Id") or f"req_{uuid.uuid4().hex[:12]}"
     request.state.request_id = rid
+    # Propagate to structured logging context so every logger.info() in
+    # the request path carries the same request_id.
+    _request_id_token = _request_id_var.set(rid)
     start = time.perf_counter()
     try:
         response = await call_next(request)
@@ -488,6 +505,8 @@ async def request_id_middleware(request: Request, call_next):
         METRICS.inc_http_request(request.url.path, 500)
         METRICS.observe_http_duration(request.url.path, elapsed)
         raise
+    finally:
+        _request_id_var.reset(_request_id_token)
     elapsed = time.perf_counter() - start
     METRICS.inc_http_request(request.url.path, response.status_code)
     METRICS.observe_http_duration(request.url.path, elapsed)
@@ -617,27 +636,8 @@ _TICKER_RE = re.compile(r"\b(\d{6}\.(SH|SZ|BJ))\b", re.IGNORECASE)
 _DATE_ISO_RE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 _DATE_COMPACT_RE = re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)")
 
-
-def _normalize_iso_trade_date(value: Any) -> str | None:
-    """Return a strict YYYY-MM-DD date, or None for invalid user input."""
-    raw = str(value or "").strip()
-    if not _DATE_ISO_RE.fullmatch(raw):
-        return None
-    try:
-        return date.fromisoformat(raw).isoformat()
-    except ValueError:
-        return None
-
-
-def _invalid_trade_date_response() -> JSONResponse:
-    return JSONResponse(
-        content={
-            "type": "error",
-            "error": "invalid_trade_date",
-            "detail": "trade_date must be a valid YYYY-MM-DD date.",
-        },
-        status_code=400,
-    )
+# _normalize_iso_trade_date and _invalid_trade_date_response are now
+# imported from .dependencies (shared with portfolio/data routers)
 
 
 def _is_market_hotspot_query(question: str) -> bool:
@@ -1486,10 +1486,6 @@ def _preview_memory_context(intent: dict[str, Any], trade_date: str) -> str:
     return ""
 
 
-def _dialog_memory_context(*args: Any, **kwargs: Any) -> str:
-    return ""
-
-
 def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
     """Run the cached market scan. :class:`DataCoordinator` must be resolved
     by the caller first (typically via ``_stream_build_cache_progress``
@@ -1510,15 +1506,10 @@ def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
         auto_refresh_cache=False,
         live_news_fallback=True,
     )
-    try:
-        bundle = scanner.scan_and_collect(
-            trade_date,
-            live_news=True,
-            collect_all_selected=True,
-        )
-    except TypeError:
-        bundle = scanner.scan_and_collect(trade_date, live_news=True)
-    context = getattr(bundle, "scan_context", {}) or {}
+    bundle = scanner.scan_and_collect(trade_date, live_news=True)
+    # ScanBundle 无 ``scan_context`` 字段 (曾误读恒空 dict); shared_raw
+    # 即扫描共享上下文 (market / sector_context / risk / breadth)。
+    context = getattr(bundle, "shared_raw", {}) or {}
     return bundle, context
 
 
@@ -2135,18 +2126,34 @@ def run_roundtable(
                 "data_items": data_items,
             }
             token = _create_data_prep_session(td)
-            if report.status != "insufficient":
-                _mark_data_ready(token, coverage)
             yield {
                 "type": "data_report",
                 "report": report.model_dump(),
                 "tool_calls": trace,
             }
+            # chat-first (ADR-0019 调整): 前端无确认按钮, 数据就绪直接续流
+            # 圆桌; 数据不足则明确报错, 不再停在 confirmation_requested.
+            if report.status == "insufficient":
+                yield {
+                    "type": "error",
+                    "message": "数据准备不充分，无法启动圆桌分析 — 请稍后重试或换一个交易日。",
+                }
+                return
+            _mark_data_ready(token, coverage)
             yield {
-                "type": "confirmation_requested",
+                "type": "confirmation_accepted",
                 "session_token": token,
-                "coverage": coverage,
             }
+            yield from _run_market_hotspot_roundtable_with_events(
+                q,
+                td,
+                data_context,
+                data_items,
+                conversation_id,
+                provider,
+                model,
+                api_key,
+            )
             return
 
         try:
@@ -2161,102 +2168,25 @@ def run_roundtable(
             "items": _evidence_kpi_from_data_items(data_items),
         }
 
-        # ── 2b. Run TradingSystem.analyze (F2, DEPRECATED ADR-0017) ──
-        # 注意: 实际上 _classify_roundtable_intent 已把 ticker 转成
-        # intent="open" + yield 错误, 永远不会走到这里; 这是双保险.
-        from ..graph.workflow import TradingSystem
-
-        # 不要静默 fallback 到 000001.SZ：意图是单股时必须由用户提供
-        # 6 位代码（带 .SH/.SZ/.BJ 后缀）。没识别到 ticker 时走 NEUTRAL
-        # 数据不足语义（ADR-0011），让用户重新问或选 ticker。
+        # ── 2b. 单股非 ETF 意图 (ticker) ──
+        # 2026-08-08: TradingSystem (workflow.py) 已删 (无生产调用方);
+        # 单股分析由 _run_single_etf_evaluation (sector_etf) 覆盖。
+        # 走到这里说明 _classify_roundtable_intent 放行了一个非 ETF 单股意图,
+        # 直接给出明确指引 (不静默 fallback)。
         ticker = intent.get("ticker") or _extract_ticker(q)
-        if not ticker:
-            yield {
-                "type": "error",
-                "message": (
-                    "未识别到具体标的代码（6 位 + .SH/.SZ/.BJ）。"
-                    "若想分析单只票，请明确写 6 位代码（例：分析 600519.SH）。"
-                    "若是问板块 / 市场热点，请改写问题。"
-                ),
-            }
-            return
-        try:
-            system = TradingSystem()
-            final_state, final_report = system.analyze(
-                ticker,
-                trade_date=td,
-                use_multi_agent=True,
-                conversation_id=conversation_id,
-            )
-        except Exception as exc:
-            logger.error("analyze failed: %s", exc)
-            yield {
-                "type": "error",
-                "message": f"analyze failed: {safe_error_message(exc)}",
-            }
-            return
-
-        # ── 3. Convert final_state to agent_speak events ──
-        agent_specs = [
-            ("market", "Market Agent", "市场分析", "📊"),
-            ("event", "Event Agent", "事件捕捉", "📰"),
-            ("analysis", "Analysis Agent", "量化因子", "🔬"),
-            ("backtest", "Backtest Agent", "回测审查", "🧪"),
-            ("decision", "System Final Decision", "系统裁定", "🏛️"),
-        ]
-        for kind, agent_name, label, icon in agent_specs:
-            text = _agent_text_for(final_state or {}, kind)
-            if not text or not str(text).strip():
-                continue
-            yield {
-                "type": "agent_speak",
-                "agent": agent_name,
-                "label": label,
-                "icon": icon,
-                "call_id": f"ticker-stub-{kind}-{uuid.uuid4().hex[:8]}",
-                "ts": datetime.utcnow().isoformat() + "Z",
-                "text": str(text),
-                "phase": "discussion",
-                "role": agent_name,
-                "seat_id": kind,
-                "status": "speaking",
-            }
-            yield {
-                "type": "agent_done",
-                "agent": agent_name,
-                "phase": "discussion",
-                "seat_id": kind,
-            }
-
-        # ── 4. Verdict ──
-        verdict_text = (
-            final_report
-            or (final_state or {}).get("final_report", "")
-            or "未生成最终结论"
-        )
-        _persist_conversation_history(
-            q,
-            str(verdict_text),
-            td,
-            intent,
-            conversation_id,
-        )
-        # Front-end ``handle('verdict')`` reads ``ev.metadata`` to drive the
-        # cost pill + footer; the ticker path used to emit bare ``text``
-        # only, so the UI always fell back to the text-length heuristic.
-        # Mirror the market_hotspot / sector_etf envelopes so cost tracking
-        # is accurate across all four intent buckets.
         yield {
-            "type": "verdict",
-            "text": str(verdict_text),
-            "metadata": {
-                "provider": provider or "",
-                "model": model or "",
-                "mode": "ticker_roundtable",
-                "ticker": ticker or "",
-                "trade_date": td,
-            },
+            "type": "error",
+            "message": (
+                "当前版本仅支持板块 ETF 分析与市场热点分析。"
+                + (
+                    f"单股 {ticker} 请改用对应板块或 6 位 ETF 代码提问。"
+                    if ticker
+                    else ""
+                )
+                + "若想分析单只票，请明确写 6 位 ETF 代码（例：分析 588000.SH）。"
+            ),
         }
+        return
     finally:
         restore()
 
@@ -2267,6 +2197,7 @@ def run_roundtable(
 
 _MARKET_HOTSPOT_AGENT_DISPLAY = {
     "Market_Agent": ("Market Agent", "市场分析", "📊", "discussion"),
+    "Event_Agent": ("Event Agent", "事件驱动", "📰", "discussion"),
     "Analysis_Agent": ("Analysis Agent", "量化因子", "🔬", "discussion"),
     "Auditor_Agent": ("Auditor Agent", "审计收口", "🧾", "discussion"),
     "Risk_Agent": ("Risk Agent", "风险管控", "🛡️", "risk"),
@@ -2313,16 +2244,24 @@ def _ticker_change_pct(ticker: str, trade_date: str) -> float | None:
 
 def _collect_market_hotspot_data(
     trade_date: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Collect (top_sectors, gainers, etf_pool) for the market-hotspot roundtable.
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    dict[str, list[str]],
+]:
+    """Collect (top_sectors, gainers, etf_pool, risk_lists) for the roundtable.
 
-    Returns three parallel lists:
+    Returns four parallel structures:
       * top_sectors — sector name + score + change_pct
       * gainers — top tickers with their sector / change
       * etf_pool — ETF candidates (5XXXXX.SH / 1XXXXX.SZ) with sector
+      * risk_lists — {st_status, suspended, delisting} from the cache-only
+        scan path (data_agent layer, no network). Used by the web layer to
+        run hard-risk ``check_all`` on the roundtable's ETF picks.
 
     Fails soft: any exception → empty list for the affected group, never raises.
-    The 4-agent roundtable is allowed to run with empty context (the agents
+    The 5-agent roundtable is allowed to run with empty context (the agents
     just degrade gracefully), and the fallback inside
     :class:`MarketHotspotAutogenRoundtable` will use whatever data we have.
     """
@@ -2423,7 +2362,19 @@ def _collect_market_hotspot_data(
     except Exception as exc:  # pragma: no cover
         logger.warning("SectorETFSelector failed: %s", exc)
 
-    return top_sectors, gainers, etf_pool
+    # Hard-risk lists (ST/停牌/退市) from the cache-only scan path — the web
+    # layer later runs ``HardRiskController.check_all`` on the ETF picks so
+    # code-level hard risk (AGENTS.md §3.1) covers the market-hotspot path.
+    risk_lists: dict[str, list[str]] = {}
+    if scanner is not None:
+        try:
+            shared = scanner.collect_shared_data(trade_date)
+            risk_lists = shared.get("risk", {}) if isinstance(shared, dict) else {}
+        except Exception as exc:  # pragma: no cover - data unavailable
+            logger.warning("risk list collection failed: %s", exc)
+            risk_lists = {}
+
+    return top_sectors, gainers, etf_pool, risk_lists
 
 
 def _run_market_hotspot_roundtable(
@@ -2466,8 +2417,10 @@ def _run_market_hotspot_roundtable(
         "msg": "启动真 AutoGen 4 圆桌: 市场/分析/审计/风控",
     }
 
-    # ── A. Collect data context (top sectors / gainers / etf pool) ──
-    top_sectors, gainers, etf_pool = _collect_market_hotspot_data(trade_date)
+    # ── A. Collect data context (top sectors / gainers / etf pool / risk lists) ──
+    top_sectors, gainers, etf_pool, risk_lists = _collect_market_hotspot_data(
+        trade_date
+    )
     _t_data_ms = int((_time.monotonic() - _t0_data) * 1000)
     yield {
         "type": "market_hotspot_data",
@@ -2591,34 +2544,14 @@ def _run_market_hotspot_roundtable(
     if _exc_holder[0] is not None:
         safe_message = safe_error_message(_exc_holder[0])
         logger.error("market-hotspot AutoGen roundtable crashed: %s", safe_message)
+        # ADR-0019 (2026-08-06): 失败直接报错, 不再返回 fallback result。
+        # 兜底推荐已删除 — 用户看到的是明确错误, 而非圆桌从未作出的推荐。
         yield {
             "type": "error",
             "message": f"market_hotspot_roundtable: {safe_message}",
-        }
-        fallback = etf_pool[:3]
-        etf_payload = [
-            {
-                "code": e["code"],
-                "name": e["name"],
-                "reason": f"板块 {e['sector']} 评分 {e['score']:.1f} (圆桌异常, 走兜底)",
-                "sector": e.get("sector", ""),
-                "rank": i + 1,
-            }
-            for i, e in enumerate(fallback)
-        ]
-        yield {
-            "type": "etf_recommendation",
-            "items": etf_payload,
-            "disclaimer": DISCLAIMER,
-            "fallback": True,
-            "trade_date": trade_date,
-        }
-        yield {
-            "type": "verdict",
-            "text": "## 市场热点 + ETF 推荐\n(圆桌异常, 走兜底推荐)\n\n" + DISCLAIMER,
             "metadata": {
-                "provider": "fallback",
-                "mode": "market_hotspot_roundtable_fallback",
+                "provider": "",
+                "mode": "market_hotspot_roundtable",
                 "model": "",
                 "final_decisions_applied": False,
                 "roundtable_status": "failed",
@@ -2643,35 +2576,14 @@ def _run_market_hotspot_roundtable(
             "market-hotspot AutoGen round table FAILED: %s",
             getattr(result, "error", ""),
         )
+        # ADR-0019: 失败直接报错, 不再返回 fallback result (同异常分支)。
         yield {
             "type": "error",
             "message": f"market_hotspot_roundtable: {safe_error_message(getattr(result, 'error', 'failed'))}",
-        }
-        fallback = etf_pool[:3]
-        etf_payload = [
-            {
-                "code": e["code"],
-                "name": e["name"],
-                "reason": f"板块 {e['sector']} 评分 {e['score']:.1f} (圆桌降级, 走兜底)",
-                "sector": e.get("sector", ""),
-                "rank": i + 1,
-            }
-            for i, e in enumerate(fallback)
-        ]
-        yield {
-            "type": "etf_recommendation",
-            "items": etf_payload,
-            "disclaimer": DISCLAIMER,
-            "fallback": True,
-            "trade_date": trade_date,
-        }
-        yield {
-            "type": "verdict",
-            "text": "## 市场热点 + ETF 推荐\n(圆桌降级, 走兜底推荐)\n\n" + DISCLAIMER,
             "metadata": {
-                "provider": "fallback",
-                "mode": "market_hotspot_roundtable_fallback",
-                "model": "",
+                "provider": getattr(result, "llm_provider", "") or "",
+                "mode": "market_hotspot_roundtable",
+                "model": getattr(result, "model", "") or "",
                 "final_decisions_applied": False,
                 "roundtable_status": "failed",
                 "timings": {
@@ -2713,6 +2625,34 @@ def _run_market_hotspot_roundtable(
 
     # ── E. Emit etf_recommendation event (the headline output) ──
     etf_payload = [rec.to_dict() for rec in (result.etf_recommendations or [])]
+    # 硬风控兜底 (AGENTS.md §3.1: 代码层硬风控不可覆盖, LLM 不得覆写)。
+    # 圆桌 Risk_Agent 已做软性否决; 此处对推荐结果再执行 hard_risk.check_all
+    # (ST/停牌/退市), HARD_VETO 的 ETF 从推荐中剔除并记录 warnings。
+    hard_vetoes: list[tuple[str, str]] = []
+    if risk_lists and etf_payload:
+        from ..risk.hard_risk import HardRiskController, RiskVerdictType
+
+        controller = HardRiskController()
+        filtered: list[dict[str, Any]] = []
+        for item in etf_payload:
+            verdict = controller.check_all(
+                code=str(item.get("code") or ""),
+                st_list=risk_lists.get("st_status") or None,
+                suspended_list=risk_lists.get("suspended") or None,
+                delisting_list=risk_lists.get("delisting") or None,
+            )
+            if verdict.verdict == RiskVerdictType.HARD_VETO:
+                hard_vetoes.append(
+                    (str(item.get("code") or ""), "; ".join(verdict.reasons))
+                )
+            else:
+                filtered.append(item)
+        etf_payload = filtered
+    if hard_vetoes:
+        logger.warning(
+            "market-hotspot hard-risk vetoes: %s",
+            [f"{c} ({r})" for c, r in hard_vetoes],
+        )
     _result_status = getattr(result, "status", RoundtableStatus.COMPLETED)
     _result_error_code = getattr(result, "error_code", "") or ""
     _result_termination = getattr(result, "termination_reason", "") or ""
@@ -2722,14 +2662,17 @@ def _run_market_hotspot_roundtable(
         "disclaimer": result.disclaimer or DISCLAIMER,
         "fallback": False,
         "trade_date": trade_date,
-        "warnings": list(result.warnings or []),
+        "warnings": list(result.warnings or [])
+        + [f"hard_risk_veto: {c} ({r})" for c, r in hard_vetoes],
         "roundtable_status": str(_result_status),
-        "risk_veto": _result_error_code == "all_candidates_risk_blocked",
+        "risk_veto": _result_error_code == "all_candidates_risk_blocked"
+        or bool(hard_vetoes),
         # v6.5.10 (issue 2026-08-06-1648): Risk 否决时拿低相关板块 ETF 作为反方案
         # 前端 verdict 块会显示「Risk 否决了热门, 这些是同交易日控制集中度的替代」。
         "risk_veto_alternatives": list(
             getattr(result, "risk_veto_alternatives", []) or []
         ),
+        "hard_risk_vetoes": [{"code": c, "reasons": r} for c, r in hard_vetoes],
     }
     yield _etf_recommendation_event
 
@@ -2764,7 +2707,12 @@ def _run_market_hotspot_roundtable(
             "termination_kind": getattr(result, "termination_kind", "") or "",
             "termination_detail": getattr(result, "termination_detail", "") or "",
             "termination_source": getattr(result, "termination_source", "") or "",
-            "risk_veto": _result_error_code == "all_candidates_risk_blocked",
+            # ADR-0018: Moderator 终裁 JSON 透传 (2026-08-08 起, 前端 verdict 卡
+            # 优先读真实 decision/pressure, 不再靠 etf_items 启发式猜)。
+            "final_decision": getattr(result, "final_decision", "") or "",
+            "pressure": getattr(result, "pressure", "") or "",
+            "risk_veto": _result_error_code == "all_candidates_risk_blocked"
+            or bool(hard_vetoes),
             # v6.5.10: 与 etf_recommendation event 同字段, 便于前端统一读 metadata.risk_veto_alternatives
             "risk_veto_alternatives": list(
                 getattr(result, "risk_veto_alternatives", []) or []
@@ -3470,6 +3418,7 @@ def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
 #  HTTP endpoints
 # ═══════════════════════════════════════════════════════════════
 
+
 _LIVE_RUN_LOCK = threading.Lock()
 
 # ── 数据准备确认 gate (spec 2026-08-06 §4/§5) ────────────────
@@ -3522,43 +3471,255 @@ def confirm_data_prep(token: str) -> bool:
         return True
 
 
-@app.get("/api/v1/system/status")
-async def api_status():
-    from ..config import config
+# ── chat-first 契约: 两步 roundtable (POST /run 排队 → GET /stream 流式) ──
+# 前端 main.js 先 POST /api/v1/roundtable/run 拿到 conversation_id, 再用
+# EventSource 订阅 GET /api/v1/roundtable/stream。后端在此先登记 pending 运行,
+# stream 端点再取出并执行, 把后端原生事件翻译成前端渲染的事件词汇。
+_PENDING_RUNS: dict[str, dict[str, Any]] = {}
+_PENDING_RUNS_LOCK = threading.Lock()
+_PENDING_RUNS_TTL_SECONDS = 600
 
+# 前端 timeline.js 的 stance chip 枚举 (renderRoleNode / renderVoteChip)
+_FRONTEND_STANCE_MAP = {
+    "support": "RECOMMEND",
+    "recommend": "RECOMMEND",
+    "caution": "WATCH",
+    "watch": "WATCH",
+    "block": "REJECT",
+    "reject": "REJECT",
+    "downgrade": "DOWNGRADE",
+    "veto": "VETO",
+    "neutral": "NEUTRAL",
+}
+
+
+def _frontend_role(name: str) -> str:
+    """Map backend agent/role labels onto the 5 timeline role keys."""
+    n = (name or "").lower()
+    if "market" in n:
+        return "market"
+    if "risk" in n:
+        return "risk"
+    if "moderator" in n:
+        return "moderator"
+    if "event" in n:
+        return "event"
+    # analysis / backtest / decision / sector / etf / auditor all land here
+    return "analysis"
+
+
+def _frontend_agent_evidence(ev: dict[str, Any]) -> dict[str, Any]:
     return {
-        "status": "ok",
-        "llm_provider": config.get("llm_provider", "-"),
-        "llm_model": config.get("llm_model", "-"),
+        "type": "agent_evidence",
+        "role": _frontend_role(str(ev.get("role") or ev.get("agent") or "")),
+        "stance": "NEUTRAL",
+        "summary": str(ev.get("text") or ev.get("summary") or ""),
+        "sources": [],
+        "ts": str(ev.get("ts") or ""),
+        "round": 1,
     }
 
 
-# v6.6 (chat-first): LLM 配置端点 — 主 JS (drawer LLM Key tab) 调用
-# 返回 masked api key + 当前 active provider + 可用 provider 列表
-# (注意: 返回纯数据字典, 由全局响应包装器统一加 {ok, data, meta} 框架)
-@app.get("/api/v1/system/llm-config")
-async def api_llm_config():
-    from ..config import config
-    import os
+def _frontend_verdict_card(
+    ev: dict[str, Any],
+    etf_items: list[dict[str, Any]],
+    etf_warnings: list[str],
+    stance_items: list[dict[str, Any]],
+    risk_veto: bool,
+    risk_veto_alts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build the verdict card shape timeline.js.renderVerdictCard consumes."""
+    text = str(ev.get("text") or ev.get("summary") or "")
+    metadata = ev.get("metadata") or {}
+    veto = risk_veto or bool(metadata.get("risk_veto"))
+    # ADR-0018: 优先用 Moderator 终裁 JSON 的真实 decision/pressure;
+    # 缺失/非法时回落启发式 (向后兼容旧 roundtable 路径)。
+    real_decision = str(metadata.get("final_decision") or "").strip().upper()
+    real_pressure = str(metadata.get("pressure") or "").strip().lower()
+    if real_decision in {"RECOMMEND", "WATCH", "REJECT"}:
+        decision = real_decision
+        if real_pressure in {"upgrade", "neutral", "downgrade"}:
+            pressure = real_pressure
+        elif decision == "REJECT":
+            pressure = "downgrade"
+        else:
+            pressure = "neutral"
+        confidence = 0.9 if decision == "REJECT" else 0.75
+    else:
+        if veto:
+            decision, pressure, confidence = "REJECT", "downgrade", 0.9
+        elif etf_items:
+            decision, pressure, confidence = "RECOMMEND", "upgrade", 0.75
+        else:
+            decision, pressure, confidence = "NEUTRAL", "neutral", 0.5
 
-    raw_key = config.get("llm_api_key", "") or os.environ.get("ATA_LLM_API_KEY", "") or ""
-    # Mask all but last 4 chars
-    masked = ("*" * max(0, len(raw_key) - 4)) + raw_key[-4:] if raw_key else ""
-    active = config.get("llm_provider", "minimax")
+    votes = {"recommend": 0, "watch": 0, "neutral": 0}
+    for item in stance_items:
+        s = str(item.get("stance") or "").strip().lower()
+        if s in ("support", "recommend"):
+            votes["recommend"] += 1
+        elif s in ("caution", "watch"):
+            votes["watch"] += 1
+        else:
+            votes["neutral"] += 1
+    if not stance_items:
+        votes["recommend"] = len(etf_items)
+
+    sources: list[dict[str, Any]] = []
+    if veto:
+        for alt in risk_veto_alts:
+            if isinstance(alt, dict):
+                sources.append(
+                    {
+                        "up": False,
+                        "text": f"{alt.get('code', '')} {alt.get('name', '')}".strip(),
+                    }
+                )
+            else:
+                sources.append({"up": False, "text": str(alt)})
+    else:
+        for item in etf_items:
+            if isinstance(item, dict):
+                sources.append(
+                    {
+                        "up": True,
+                        "text": f"{item.get('code', '')} {item.get('name', '')}".strip(),
+                    }
+                )
 
     return {
-        "active_provider": active,
-        "api_key_masked": masked,
-        "base_url": config.get("llm_base_url", ""),
-        "model": config.get("llm_model", ""),
-        "providers": [
-            {"id": "minimax",   "name": "MiniMax",   "default_model": "MiniMax-Text-01"},
-            {"id": "openai",    "name": "OpenAI",    "default_model": "gpt-4o"},
-            {"id": "anthropic", "name": "Anthropic", "default_model": "claude-3-5-sonnet"},
-            {"id": "deepseek",  "name": "DeepSeek",  "default_model": "deepseek-r1"},
-        ],
+        "type": "verdict",
+        "decision": decision,
+        "pressure": pressure,
+        "confidence": confidence,
+        "votes": votes,
+        "sources": sources,
+        "reasoning": text,
     }
 
+
+def _frontend_final_reply(
+    card: dict[str, Any],
+    ev: dict[str, Any],
+    etf_items: list[dict[str, Any]],
+    etf_warnings: list[str],
+) -> dict[str, Any]:
+    """Build the 3-callout final reply shape timeline.js.renderFinalReply consumes."""
+    text = str(ev.get("text") or ev.get("summary") or "")
+    summary = re.sub(r"(?m)^#+\s*", "", text).strip() or "圆桌分析完成"
+    recs = [
+        f"{item.get('name', '')}（{item.get('code', '')}）"
+        for item in etf_items
+        if isinstance(item, dict) and (item.get("name") or item.get("code"))
+    ]
+    recommendations = "；".join(recs) if recs else "见上方裁定卡"
+    if card["decision"] == "REJECT":
+        risk = "风险否决：热门候选被风控拦截，建议转向控制集中度的替代方向。"
+    elif etf_warnings:
+        risk = "；".join(str(w) for w in etf_warnings)
+    else:
+        risk = ""
+    return {
+        "type": "final_reply",
+        "summary": summary,
+        "recommendations": recommendations,
+        "risk_warnings": risk,
+        "action_items": "请结合行情与自身风险承受能力谨慎决策。",
+    }
+
+
+def _adapt_frontend_events(events):
+    """Translate backend roundtable events into the chat-first SSE contract.
+
+    Backend emits intent_meta / data_* / agent_speak / agent_stance /
+    etf_recommendation / verdict; the front-end (main.js + timeline.js) renders
+    conversation_started / agent_evidence / round_divider / verdict /
+    final_reply / error.  Unknown backend events are dropped.  Generator keeps
+    the stream live as events arrive from a long-running roundtable.
+    """
+    started = False
+    etf_items: list[dict[str, Any]] = []
+    etf_warnings: list[str] = []
+    stance_items: list[dict[str, Any]] = []
+    risk_veto = False
+    risk_veto_alts: list[dict[str, Any]] = []
+
+    def _kickstart() -> list[dict[str, Any]]:
+        nonlocal started
+        if started:
+            return []
+        started = True
+        return [
+            {"type": "conversation_started", "agents": []},
+            {"type": "round_divider", "round": 1},
+        ]
+
+    for ev in events:
+        t = ev.get("type")
+        if t == "agent_speak":
+            yield from _kickstart()
+            yield _frontend_agent_evidence(ev)
+        elif t == "build_cache_progress":
+            # 数据未采集好: 先回复“正在采集数据” (进度事件 → data_prep_progress)
+            yield from _kickstart()
+            msg = str(ev.get("msg") or ev.get("stage") or "").strip()
+            yield {
+                "type": "data_prep_progress",
+                "message": f"正在采集数据：{msg}" if msg else "正在采集数据…",
+            }
+        elif t == "agent_stance":
+            stance_items = list(ev.get("items") or [])
+        elif t == "etf_recommendation":
+            etf_items = list(ev.get("items") or [])
+            etf_warnings = list(ev.get("warnings") or [])
+            risk_veto = bool(ev.get("risk_veto"))
+            risk_veto_alts = list(ev.get("risk_veto_alternatives") or [])
+        elif t == "verdict":
+            yield from _kickstart()
+            card = _frontend_verdict_card(
+                ev, etf_items, etf_warnings, stance_items, risk_veto, risk_veto_alts
+            )
+            if card:
+                yield card
+                yield _frontend_final_reply(card, ev, etf_items, etf_warnings)
+        elif t == "error":
+            yield from _kickstart()
+            yield {
+                "type": "error",
+                "message": str(ev.get("message") or "unknown error"),
+            }
+
+
+# ═══════════════════════════════════════════════════════════════
+#  Pydantic 请求模型 (POST 端点)
+# ═══════════════════════════════════════════════════════════════
+# 字段类型提供 OpenAPI 请求 schema; 取值合法性 (日期格式/范围/必填) 仍在
+# handler 手动校验, 以保留测试锁定的 400 错误语义 (Pydantic 只做结构解析).
+# cache_days / unit_shares 用 ``int | str`` 兼容旧调用方传字符串数字/非法值.
+
+
+class RoundtableRunRequest(BaseModel):
+    message: str | None = None
+    q: str | None = None
+    conversation_id: str | None = None
+    trade_date: str | None = None
+    session_token: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    live_confirmed: bool | None = None
+
+
+class RoundtableConfirmRequest(BaseModel):
+    session_token: str | None = None
+
+
+class RoundtableAuditRequest(BaseModel):
+    trade_date: str | None = None
+    live_confirmed: bool | None = None
+
+
+# api_status and api_llm_config moved to routers/system.py
 
 # /api/health removed 2026-07-31 (Layer 1-E): duplicate of /healthz.
 # Replaced by /healthz (K8s liveness) and /readyz (K8s readiness).
@@ -3600,9 +3761,9 @@ async def api_delete_conversation(conversation_id: str):
 
 
 @app.post("/api/v1/roundtable/confirm")
-async def api_roundtable_confirm(payload: dict[str, Any]):
+async def api_roundtable_confirm(payload: RoundtableConfirmRequest):
     """确认数据就绪 → 解锁续流 (幂等). 失败返回 404/409 语义."""
-    token = str(payload.get("session_token") or "").strip()
+    token = str(payload.session_token or "").strip()
     if not token:
         return JSONResponse(
             content={"type": "error", "message": "missing session_token"},
@@ -3623,15 +3784,15 @@ async def api_roundtable_confirm(payload: dict[str, Any]):
 
 
 @app.post("/api/v1/roundtable/audit")
-async def api_roundtable_audit(payload: dict[str, Any]):
-    requested_trade_date = payload.get("trade_date")
+async def api_roundtable_audit(payload: RoundtableAuditRequest, request: Request):
+    requested_trade_date = payload.trade_date
     if requested_trade_date is None or str(requested_trade_date).strip() == "":
         trade_date = date.today().isoformat()
     else:
         trade_date = _normalize_iso_trade_date(requested_trade_date)
         if trade_date is None:
             return _invalid_trade_date_response()
-    if not bool(payload.get("live_confirmed")):
+    if not bool(payload.live_confirmed):
         return JSONResponse(
             content={
                 "type": "locked",
@@ -3646,25 +3807,63 @@ async def api_roundtable_audit(payload: dict[str, Any]):
         )
 
     async def gen():
-        try:
-            yield f"data: {json.dumps({'type': 'session_meta', 'trade_date': trade_date}, ensure_ascii=False)}\n\n"
-            # Phase 0.7: stream build_cache progress to keep the audit UI
-            # alive while the cold-start scan cache is being built.
+        # 冷启动扫描 + build_cache 进度转发都放到 worker 线程, 避免阻塞
+        # event loop (扫描可能 3-6 分钟); 与 run/stream 端点同一模式.
+        queue: asyncio.Queue[dict | None] = asyncio.Queue()
+        cancel_event = threading.Event()
+
+        def work():
             try:
-                for ev in _stream_build_cache_progress(trade_date):
-                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                queue.put_nowait({"type": "session_meta", "trade_date": trade_date})
+                try:
+                    for ev in _stream_build_cache_progress(trade_date):
+                        if cancel_event.is_set():
+                            return
+                        queue.put_nowait(ev)
+                except Exception as exc:
+                    logger.warning("audit build_cache progress stream failed: %s", exc)
+                if cancel_event.is_set():
+                    return
+                bundle, context = _scan_market_hotspots(trade_date)
+                snapshot = _market_data_quality_snapshot(bundle, context)
+                audit = _format_data_quality_audit(snapshot)
+                queue.put_nowait(
+                    {
+                        "type": "data_source",
+                        "status": "ok",
+                        "msg": audit,
+                        "snapshot": snapshot,
+                        "items": snapshot.get("items", []),
+                    }
+                )
+                queue.put_nowait(
+                    {
+                        "type": "audit_complete",
+                        "status": "ok",
+                        "msg": "数据源审计完成",
+                    }
+                )
             except Exception as exc:
-                logger.warning("audit build_cache progress stream failed: %s", exc)
-            bundle, context = _scan_market_hotspots(trade_date)
-            snapshot = _market_data_quality_snapshot(bundle, context)
-            audit = _format_data_quality_audit(snapshot)
-            yield f"data: {json.dumps({'type': 'data_source', 'status': 'ok', 'msg': audit, 'snapshot': snapshot, 'items': snapshot.get('items', [])}, ensure_ascii=False)}\n\n"
-            yield f"data: {json.dumps({'type': 'audit_complete', 'status': 'ok', 'msg': '数据源审计完成'}, ensure_ascii=False)}\n\n"
-        except Exception as exc:
-            logger.error("data audit failed: %s", exc)
-            yield f"data: {json.dumps({'type': 'error', 'message': safe_error_message(exc)}, ensure_ascii=False)}\n\n"
-        finally:
-            _LIVE_RUN_LOCK.release()
+                logger.error("data audit failed: %s", exc)
+                queue.put_nowait({"type": "error", "message": safe_error_message(exc)})
+            finally:
+                _LIVE_RUN_LOCK.release()
+                queue.put_nowait(None)
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        while True:
+            # 客户端断开则置取消标记, 停止 build_cache 转发与后续扫描.
+            if await request.is_disconnected():
+                cancel_event.set()
+                break
+            try:
+                ev = await asyncio.wait_for(queue.get(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
+            if ev is None:
+                break
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
         gen(),
@@ -3678,13 +3877,20 @@ async def api_roundtable_audit(payload: dict[str, Any]):
 
 
 @app.post("/api/v1/roundtable/run")
-async def api_roundtable_post(payload: dict[str, Any], request: Request):
-    """POST variant — accepts the full envelope (q, trade_date, conversation_id,
-    provider/model/api_key overrides) in the body."""
-    q = str(payload.get("q", "")).strip()
+async def api_roundtable_post(payload: RoundtableRunRequest, request: Request):
+    """Chat-first contract: accept ``{message, conversation_id}`` and reply with
+    the accepted ``conversation_id`` as JSON.  The heavy roundtable work is then
+    streamed by ``GET /api/v1/roundtable/stream`` as SSE.
+
+    Legacy callers that send ``q`` / ``live_confirmed`` still work: ``q`` is
+    accepted as a fallback alias, and the live-mode lock no longer blocks a
+    plain chat request (the front-end has no live toggle).
+    """
+    q = str(payload.message or payload.q or "").strip()
     if not q:
         return JSONResponse(
-            content={"type": "error", "message": "missing q"}, status_code=400
+            content={"type": "error", "message": "missing q or message"},
+            status_code=400,
         )
     if len(q) > _MAX_QUESTION_CHARS:
         return JSONResponse(
@@ -3696,13 +3902,13 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
             },
             status_code=400,
         )
-    trade_date = payload.get("trade_date")
-    conversation_id = payload.get("conversation_id")
-    session_token = str(payload.get("session_token") or "").strip() or None
+    trade_date = payload.trade_date
+    conversation_id = payload.conversation_id
+    session_token = str(payload.session_token or "").strip() or None
     if trade_date is not None and str(trade_date).strip() != "":
         if _normalize_iso_trade_date(trade_date) is None:
             return _invalid_trade_date_response()
-    if payload.get("api_key"):
+    if payload.api_key:
         return JSONResponse(
             content={
                 "type": "error",
@@ -3710,18 +3916,58 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
             },
             status_code=400,
         )
-    provider = request.headers.get("X-LLM-Provider") or payload.get("provider")
-    model = request.headers.get("X-LLM-Model") or payload.get("model")
+    provider = request.headers.get("X-LLM-Provider") or payload.provider
+    model = request.headers.get("X-LLM-Model") or payload.model
     api_key = request.headers.get("X-LLM-API-Key")
-    live_confirmed = bool(payload.get("live_confirmed"))
 
-    if not live_confirmed:
-        return JSONResponse(
-            content={
-                "type": "locked",
-                "message": "正式分析已锁定 — 请勾选 Live 模式确认",
-            },
-            status_code=200,
+    cid = str(conversation_id or "").strip() or f"conv-{uuid.uuid4().hex[:8]}"
+    with _PENDING_RUNS_LOCK:
+        # 清理从未被 stream 消费的过期 pending (防内存缓慢增长)
+        _expire_before = time.time() - _PENDING_RUNS_TTL_SECONDS
+        for _stale in [
+            _k
+            for _k, _v in _PENDING_RUNS.items()
+            if _v.get("created_at", 0) < _expire_before
+        ]:
+            _PENDING_RUNS.pop(_stale, None)
+        _PENDING_RUNS[cid] = {
+            "q": q,
+            "trade_date": trade_date,
+            "conversation_id": cid,
+            "provider": provider,
+            "model": model,
+            "api_key": api_key,
+            "session_token": session_token,
+            "created_at": time.time(),
+        }
+    return JSONResponse(
+        content={"conversation_id": cid, "type": "accepted"},
+        status_code=200,
+    )
+
+
+@app.get("/api/v1/roundtable/stream")
+async def api_roundtable_stream(
+    conversation_id: str = Query(...), request: Request = None
+):
+    """SSE stream for a pending roundtable run (chat-first contract).
+
+    ``POST /api/v1/roundtable/run`` queues a run under a conversation id; this
+    endpoint pops it and streams front-end-shaped events (conversation_started /
+    agent_evidence / verdict / final_reply / error).  Unknown ids get a terminal
+    error event so an EventSource reconnect loop cannot re-run expensive work.
+    """
+    with _PENDING_RUNS_LOCK:
+        pending = _PENDING_RUNS.pop(conversation_id, None)
+    if pending is None:
+        return StreamingResponse(
+            iter(
+                [
+                    f"data: {json.dumps({'type': 'error', 'message': '会话不存在或已过期，请重新提问'}, ensure_ascii=False)}\n\n"
+                ]
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     async def gen():
@@ -3730,21 +3976,22 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
 
         def work():
             try:
-                for ev in run_roundtable(
-                    q,
-                    trade_date=trade_date,
-                    conversation_id=conversation_id,
-                    provider=provider,
-                    model=model,
-                    api_key=api_key,
-                    session_token=session_token,
+                for ev in _adapt_frontend_events(
+                    run_roundtable(
+                        pending["q"],
+                        trade_date=pending.get("trade_date"),
+                        conversation_id=pending.get("conversation_id"),
+                        provider=pending.get("provider"),
+                        model=pending.get("model"),
+                        api_key=pending.get("api_key"),
+                        session_token=pending.get("session_token"),
+                    )
                 ):
                     if cancel_event.is_set():
-                        # 客户端已断开 — 不再消耗生成器, 停止后续 LLM 调用
                         break
                     queue.put_nowait(ev)
             except Exception as e:
-                logger.error("roundtable failed: %s", e)
+                logger.error("roundtable stream failed: %s", e)
                 queue.put_nowait({"type": "error", "message": safe_error_message(e)})
             finally:
                 queue.put_nowait(None)
@@ -3752,8 +3999,8 @@ async def api_roundtable_post(payload: dict[str, Any], request: Request):
         t = threading.Thread(target=work, daemon=True)
         t.start()
         while True:
-            # 每 ~1s 轮询一次客户端断连; 断开则置取消标记, 让 work() 停掉
-            # 生成器 (不再产生新的 LLM 调用), 避免关页面后持续烧 token
+            # 客户端断开则置取消标记, 让 work() 停掉生成器 (不再产生新的
+            # LLM 调用), 避免关页面后持续烧 token。
             if await request.is_disconnected():
                 cancel_event.set()
                 break
@@ -3797,837 +4044,8 @@ async def api_roundtable_preview(
     return JSONResponse(content=preview_roundtable(q, trade_date=trade_date))
 
 
-# ═══════════════════════════════════════════════════════════════
-#  Account / portfolio endpoints (P0 capital — see account package)
-# ═══════════════════════════════════════════════════════════════
-
-
-def _account_store():
-    """Lazy import to keep the web module importable without the account package."""
-    from ..account import AccountStore
-
-    return AccountStore.instance()
-
-
-def _summarize_account(store) -> dict[str, Any]:
-    """Return a PnL snapshot suitable for ``/api/account`` and ``/api/pnl``."""
-    acc = store.account
-    return {
-        "initial_cash": acc.initial_cash,
-        "cash": acc.cash,
-        "total_market_value": acc.total_market_value(),
-        "total_pnl": acc.total_pnl(),
-        "realized_pnl": acc.total_realized_pnl(),
-        "unrealized_pnl": acc.total_unrealized_pnl(),
-        "position_count": len(acc.positions),
-        "order_count": len(acc.orders),
-        "updated_at": acc.updated_at,
-    }
-
-
-@app.get("/api/v1/portfolio/account")
-async def api_get_account():
-    """Return the current paper account snapshot + summary."""
-    return JSONResponse(content=_summarize_account(_account_store()))
-
-
-@app.get("/api/v1/portfolio/positions")
-async def api_get_positions():
-    """List current positions, sorted by market value descending."""
-    acc = _account_store().account
-    positions = sorted(
-        (
-            p.to_dict()
-            | {"market_value": p.market_value, "unrealized_pnl": p.unrealized_pnl}
-            for p in acc.positions.values()
-        ),
-        key=lambda p: p.get("market_value", 0),
-        reverse=True,
-    )
-    return JSONResponse(content={"items": positions, "count": len(positions)})
-
-
-@app.get("/api/v1/portfolio/orders")
-async def api_get_orders(limit: int = Query(50, ge=1, le=500)):
-    """Return the most recent N orders, newest first."""
-    orders = list(reversed(_account_store().account.orders[-limit:]))
-    return JSONResponse(
-        content={"items": [o.to_dict() for o in orders], "count": len(orders)}
-    )
-
-
-@app.post("/api/v1/portfolio/orders")
-async def api_post_order(payload: dict[str, Any], request: Request):
-    """Submit a paper order. The matcher enforces the same rules as backtests.
-
-    Required body fields: ``code`` (str), ``side`` (buy|sell), ``decision_id`` (str).
-    Optional: ``shares`` (float), ``notional`` (float CNY), ``trade_date``
-    (YYYY-MM-DD), ``price_field`` (open|close), ``name`` (str),
-    ``security_type`` (stock|etf).
-
-    修复 Phase 0.3: 默认 lockdown，必须显式设 ``ATA_ALLOW_RAW_ORDERS=true`` 才接受；
-    任何 raw order 都必须有 ``decision_id``，否则拒绝；client 不再能注入
-    volume/amount 默认值绕过流动性检查。
-    """
-    # Phase 0.3 — 紧急 lockdown: 必须显式开
-    if os.environ.get("ATA_ALLOW_RAW_ORDERS", "").lower() not in ("1", "true", "yes"):
-        return JSONResponse(
-            content={
-                "type": "execution_locked",
-                "reason": "approved-decision flow not yet implemented; "
-                "set ATA_ALLOW_RAW_ORDERS=true to enable raw orders",
-            },
-            status_code=423,
-        )
-    code = str(payload.get("code", "")).strip()
-    side = str(payload.get("side", "")).strip().lower()
-    if not code or side not in {"buy", "sell"}:
-        return JSONResponse(
-            content={
-                "type": "error",
-                "detail": "code and side (buy|sell) are required",
-            },
-            status_code=400,
-        )
-    # Phase 0.3 — decision_id 必填，关联到 ApprovedDecision（Phase 3.4 完整接入）
-    decision_id = payload.get("decision_id")
-    if not decision_id or not isinstance(decision_id, str):
-        return JSONResponse(
-            content={
-                "type": "missing_decision_id",
-                "reason": "decision_id is required to associate this order with a system decision",
-            },
-            status_code=400,
-        )
-    if not (payload.get("shares") or payload.get("notional")):
-        return JSONResponse(
-            content={
-                "type": "error",
-                "detail": "either shares or notional is required",
-            },
-            status_code=400,
-        )
-    trade_date = str(payload.get("trade_date") or "").strip()
-    if not trade_date:
-        return JSONResponse(
-            content={
-                "type": "missing_snapshot",
-                "reason": "trade_date is required so the server can build the "
-                "snapshot from LocalMarketCache",
-            },
-            status_code=400,
-        )
-    trade_date = _normalize_iso_trade_date(trade_date)
-    if trade_date is None:
-        return _invalid_trade_date_response()
-    from ..account.paper_broker import build_intent
-
-    try:
-        intent = build_intent(
-            code=code,
-            side=side,
-            shares=payload.get("shares"),
-            notional=payload.get("notional"),
-            trade_date=trade_date,
-            price_field=payload.get("price_field", "open"),
-            security_type=payload.get("security_type"),
-        )
-    except (ValidationError, ValueError, TypeError) as exc:
-        logger.warning("raw order intent validation failed: %s", exc)
-        return JSONResponse(
-            content={
-                "type": "error",
-                "error": "invalid_order_intent",
-                "detail": "invalid order intent",
-            },
-            status_code=400,
-        )
-    # Phase 0.3 — snapshot 由 server 从 LocalMarketCache 构建, 不再接受 client 注入.
-    # client 提供的 volume/amount/is_limit_up 一律忽略, 防止伪造绕过 matcher 检查.
-    from ..data_agent.local_cache import get_cached_daily
-
-    rows = get_cached_daily(
-        code,
-        start_date=trade_date,
-        end_date=trade_date,
-        allow_online_repair=False,
-    )
-    if not rows:
-        return JSONResponse(
-            content={
-                "type": "missing_snapshot",
-                "reason": f"no cached daily data for {code} on {trade_date}; "
-                "run data collection first",
-            },
-            status_code=400,
-        )
-    snapshot = rows[-1]
-    order = _account_store().submit_order(intent, snapshot, decision_id=decision_id)
-    return JSONResponse(
-        content={
-            "order": order.to_dict(),
-            "account": _summarize_account(_account_store()),
-        }
-    )
-
-
-@app.get("/api/v1/portfolio/pnl")
-async def api_get_pnl():
-    """Per-position and aggregate PnL."""
-    acc = _account_store().account
-    by_position = []
-    for p in acc.positions.values():
-        by_position.append(
-            {
-                "code": p.code,
-                "name": p.name,
-                "shares": p.shares,
-                "avg_cost": p.avg_cost,
-                "last_price": p.last_price,
-                "market_value": p.market_value,
-                "realized_pnl": p.realized_pnl,
-                "unrealized_pnl": p.unrealized_pnl,
-            }
-        )
-    by_position.sort(key=lambda p: p["market_value"], reverse=True)
-    return JSONResponse(
-        content={
-            "summary": _summarize_account(_account_store()),
-            "positions": by_position,
-        }
-    )
-
-
-@app.get("/api/v1/risk/current")
-async def api_get_risk_current():
-    """Current account-level risk state derived from the live portfolio."""
-    from ..risk.hard_risk import HardRiskController
-
-    acc = _account_store().account
-    ctrl = HardRiskController()
-    items: list[dict[str, Any]] = []
-    # Aggregate sector exposure is not tracked (sector metadata not in
-    # the account yet); report per-position participation instead so
-    # the UI has something to show. Sector tracking is left as a
-    # follow-up; the schema and a hook are in place via Position.code.
-    for p in acc.positions.values():
-        if p.last_price is None or p.last_price <= 0:
-            continue
-        # Conservative impact estimate: a 10% participation rate would
-        # # cost ~2 bps per unit, mirroring ExecutionMatcher._impact_bps.
-        # We don't know the daily volume, so we just mark "no data".
-        items.append(
-            {
-                "code": p.code,
-                "name": p.name,
-                "shares": p.shares,
-                "last_price": p.last_price,
-                "market_value": p.market_value,
-                "unrealized_pnl": p.unrealized_pnl,
-            }
-        )
-    # Cash ratio as a single number
-    total = acc.total_market_value()
-    cash_ratio = acc.cash / total if total > 0 else 1.0
-    return JSONResponse(
-        content={
-            "config": {
-                "max_single_position_pct": ctrl.max_single_pct,
-                "max_sector_pct": ctrl.max_sector_pct,
-                "max_total_pct": ctrl.max_total_pct,
-                "min_daily_volume_cny": ctrl.min_volume,
-                "impact_cost_threshold": ctrl.impact_threshold,
-            },
-            "state": {
-                "cash_ratio": cash_ratio,
-                "position_count": len(acc.positions),
-                "order_count": len(acc.orders),
-            },
-            "positions": items,
-        }
-    )
-
-
-@app.get("/api/v1/risk/snapshot")
-async def api_risk_snapshot():
-    """Compact risk-meter snapshot for the v5 UI's sidebar dashboard.
-
-    Returns the five top-level risk indicators the front-end renders as
-    a compact meter + sub-rows. Each row carries a ``status`` of
-    ``ok | warn | err | none`` and a numeric ``value`` + human-friendly
-    ``label``. ``score`` is a 0-100 composite used for the meter
-    (lower = safer; intentionally derived, not stored).
-
-    The hard-risk limits in ``HardRiskController`` are the only source
-    of truth for the upper bounds; this endpoint never invents limits.
-    """
-    from ..risk.hard_risk import HardRiskController
-
-    acc = _account_store().account
-    ctrl = HardRiskController()
-    total = acc.total_market_value()
-
-    # Single-position cap usage: 0% = unused, 100% = at the cap.
-    max_position_pct = 0.0
-    if total > 0:
-        for p in acc.positions.values():
-            mv = p.market_value or 0
-            ratio = mv / total
-            if ratio > max_position_pct:
-                max_position_pct = ratio
-    cap_usage = max_position_pct / ctrl.max_single_pct if ctrl.max_single_pct else 0.0
-
-    # Industry concentration: rough proxy from sector metadata if any
-    # position carries it; otherwise fall back to position count share.
-    # Hard-risk upper bound is ``max_sector_pct`` (default 30%).
-    industry_share = 0.0
-    if acc.positions:
-        # Without sector metadata, treat as single-sector concentration
-        # equal to the largest position ratio. This matches the comment
-        # in ``api_get_risk_current``: sector tracking is a follow-up.
-        industry_share = max_position_pct
-    industry_status = "ok" if industry_share <= ctrl.max_sector_pct else "err"
-
-    # Valuation percentile: pulled from the most recent scan cache if
-    # available, otherwise reported as "no data" so the UI can show a
-    # neutral bar without inventing a number.
-    valuation_pct: float | None = None
-    valuation_status = "none"
-    try:
-        from ..data_agent.local_cache import LocalCache
-
-        cache = LocalCache()
-        scan = cache.load("sector_scan") or {}
-        valuation_pct = float(scan.get("valuation_percentile") or 0) or None
-        if valuation_pct is not None:
-            if valuation_pct >= 85:
-                valuation_status = "err"
-            elif valuation_pct >= 70:
-                valuation_status = "warn"
-            else:
-                valuation_status = "ok"
-    except Exception:  # noqa: BLE001
-        # Cache not present or sector_scan missing — that's fine, the
-        # UI will render "no data" instead of failing the whole snapshot.
-        valuation_pct = None
-        valuation_status = "none"
-
-    # Stop-loss line: 5% is the hard default in the agent contract.
-    stop_loss_pct = 0.05
-    stop_loss_status = "ok"
-
-    # Daily drawdown: derive from realized + unrealized PnL if available.
-    # Without a PnL ledger this stays at 0.0; the front-end still renders
-    # the row.
-    daily_dd_pct = 0.0
-    try:
-        from .idempotency import _today_pnl_total  # type: ignore
-
-        pnl_total = float(_today_pnl_total() or 0.0)
-        if total > 0 and pnl_total < 0:
-            daily_dd_pct = abs(pnl_total) / total
-    except Exception:  # noqa: BLE001
-        daily_dd_pct = 0.0
-    daily_dd_status = (
-        "err" if daily_dd_pct > 0.05 else "warn" if daily_dd_pct > 0.02 else "ok"
-    )
-
-    # Composite score 0-100. We weight the four "live" indicators
-    # equally and leave "no data" indicators neutral at 50. Lower is
-    # safer; the v5 UI colors it green → amber → red across the bar.
-    indicator_scores = [
-        1.0 - min(cap_usage, 1.0),  # lower usage is better
-        1.0 - min(industry_share / max(ctrl.max_sector_pct, 0.01), 1.0),
-        1.0 - (valuation_pct / 100.0) if valuation_pct is not None else 0.5,
-        1.0 - daily_dd_pct / 0.05,  # 5% = 0 score
-    ]
-    composite_0_1 = sum(indicator_scores) / len(indicator_scores)
-    score = int(round((1.0 - max(0.0, min(1.0, composite_0_1))) * 100))
-
-    return JSONResponse(
-        content={
-            "score": score,
-            "level": "ok" if score < 40 else "warn" if score < 70 else "err",
-            "indicators": [
-                {
-                    "id": "single_position",
-                    "label": "单票仓位上限",
-                    "value": round(cap_usage * 100, 1),
-                    "unit": "%",
-                    "limit": round(ctrl.max_single_pct * 100, 1),
-                    "status": (
-                        "ok"
-                        if cap_usage < 0.8
-                        else "warn"
-                        if cap_usage < 1.0
-                        else "err"
-                    ),
-                },
-                {
-                    "id": "industry_concentration",
-                    "label": "行业集中度",
-                    "value": round(industry_share * 100, 1),
-                    "unit": "%",
-                    "limit": round(ctrl.max_sector_pct * 100, 1),
-                    "status": industry_status,
-                },
-                {
-                    "id": "valuation",
-                    "label": "估值分位",
-                    "value": round(valuation_pct, 1)
-                    if valuation_pct is not None
-                    else None,
-                    "unit": "%",
-                    "limit": 85.0,
-                    "status": valuation_status,
-                },
-                {
-                    "id": "stop_loss",
-                    "label": "止损线",
-                    "value": round(stop_loss_pct * 100, 1),
-                    "unit": "%",
-                    "limit": 5.0,
-                    "status": stop_loss_status,
-                },
-                {
-                    "id": "daily_drawdown",
-                    "label": "单日最大回撤",
-                    "value": round(daily_dd_pct * 100, 2),
-                    "unit": "%",
-                    "limit": 5.0,
-                    "status": daily_dd_status,
-                },
-            ],
-            "thresholds": {
-                "warn": 40,
-                "err": 70,
-            },
-        }
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-#  Data source health + cache refresh + memory (P1 API)
-# ═══════════════════════════════════════════════════════════════
-
-
-@app.get("/api/v1/data/health")
-async def api_data_health(trade_date: str | None = Query(None)):
-    """Probe required data sources and return an auditable health report.
-
-    Non-trading-day behavior: when the requested date is a weekend or A-share
-    public holiday, the report is marked ``data_available=false`` and the
-    effective trade date is left as the **requested** date (no silent
-    fallback to last Friday). The previous / next session dates are exposed
-    so the UI can show "today is not a trading day — last session was X,
-    next is Y" and the user can deliberately pick a different date.
-
-    v3.1+ (W2b): ``run_data_source_health`` 内部已 asyncio 化 (每 probe 独立
-    8s 超时)。这里直接 await 异步版本, 探针经 ``asyncio.to_thread`` 跑在事件
-    循环线程池, 不阻塞 loop; 外层 5s 兜底。
-    """
-    from ..data_agent.data_health import _run_data_source_health_async
-    from ..data_agent.trading_calendar import session_state, resolve_market_trade_date
-
-    # 内部每探针超时 15s (data_health.PROBE_TIMEOUT_S), 6 探针并发 gather 最坏 ~15s;
-    # 外层必须留足余量, 否则健康检查总被 5s 砍成 unavailable, gate 永远显示"缓存未命中"。
-    # 前端 checkDataGate 的 AbortController 是 30s, 这里取 25s 留余量。
-    HEALTH_PROBE_TIMEOUT_S = 25.0
-    probe_timed_out = False
-    probe_error: str | None = None
-    try:
-        payload = await asyncio.wait_for(
-            _run_data_source_health_async(trade_date=trade_date),
-            timeout=HEALTH_PROBE_TIMEOUT_S,
-        )
-        if not isinstance(payload, dict):
-            return JSONResponse(content=jsonable_encoder(payload))
-    except asyncio.TimeoutError:
-        # Vendor fallback chain hung (akshare/eastmoney offline) — return
-        # a minimal payload so the UI can still render the gate.
-        probe_timed_out = True
-        td = resolve_market_trade_date(trade_date)
-        payload = {
-            "requested_date": trade_date or date.today().isoformat(),
-            "trade_date": td,
-            "effective_trade_date": td,
-            "overall_status": "unavailable",
-            "coverage": {
-                "daily_probe_rows": 0,
-                "daily_coverage_status": "missing",
-                "news_probe_count": 0,
-                "news_ok_count": 0,
-                "news_coverage_status": "missing",
-                "ticker_news_status": "unavailable",
-                "sector_news_status": "unavailable",
-            },
-            "probes": {},
-        }
-    except Exception as exc:  # pragma: no cover - defensive
-        probe_error = exc
-        logger.error("run_data_source_health crashed: %s", probe_error)
-        td = resolve_market_trade_date(trade_date)
-        payload = {
-            "requested_date": trade_date or date.today().isoformat(),
-            "trade_date": td,
-            "effective_trade_date": td,
-            "overall_status": "unavailable",
-            "coverage": {
-                "daily_probe_rows": 0,
-                "news_probe_count": 0,
-                "news_ok_count": 0,
-            },
-            "probes": {},
-        }
-    state = session_state(trade_date)
-    payload["session"] = {
-        "requested_date": state["date"],
-        "is_session": state["is_session"],
-        "reason": state["reason"],
-        "previous_session": state["previous_session"],
-        "next_session": state["next_session"],
-    }
-    if not state["is_session"]:
-        # Keep `requested_date` and `effective_trade_date` honest — don't
-        # pretend we have data for a date the market never traded on.
-        payload["requested_date"] = state["date"]
-        payload["effective_trade_date"] = state["date"]
-        payload["trade_date"] = state["date"]
-        payload["data_available"] = False
-    else:
-        payload["data_available"] = True
-    if probe_timed_out:
-        payload["probe_timed_out"] = True
-        payload["probe_timeout_s"] = HEALTH_PROBE_TIMEOUT_S
-    if probe_error:
-        payload["probe_error"] = safe_error_message(probe_error)
-    return JSONResponse(
-        content=jsonable_encoder(
-            payload, custom_encoder={datetime: lambda v: v.isoformat()}
-        )
-    )
-
-
-@app.post("/api/v1/data/cache/refresh")
-async def api_cache_refresh(payload: dict[str, Any] | None = None):
-    """Refresh the local data cache. Body fields: trade_date, cache_days, force_news.
-
-    Non-trading-day aware: if the requested date is a weekend or A-share
-    public holiday, return ``type=non_trading_day`` with previous / next
-    session dates instead of silently running a refresh that will fetch
-    nothing from upstream vendors. The UI uses that response to show
-    "today is not a trading day" rather than a misleading "ok".
-    """
-    payload = payload or {}
-    if not bool(payload.get("live_confirmed")):
-        return JSONResponse(
-            content={
-                "type": "locked",
-                "detail": "cache refresh requires live_confirmed=true",
-            },
-            status_code=200,
-        )
-    from ..data_agent.trading_calendar import session_state
-
-    requested_date = payload.get("trade_date")
-    if requested_date is not None and str(requested_date).strip():
-        requested_date = _normalize_iso_trade_date(requested_date)
-        if requested_date is None:
-            return _invalid_trade_date_response()
-    state = session_state(requested_date)
-    is_session = state["is_session"]
-    # 尊重用户给定的日期 — 不静默回退到上一交易日
-    trade_date = state["date"]
-    # 非交易日短路: baostock 在周末/节假日会 timeout, 不浪费 5+ 分钟
-    if not is_session:
-        return JSONResponse(
-            content={
-                "type": "non_trading_day",
-                "trade_date": trade_date,
-                "reason": state["reason"],
-                "previous_session": state["previous_session"],
-                "next_session": state["next_session"],
-                "data_available": False,
-                "detail": (
-                    f"{trade_date} 不是 A 股交易日 ({state['reason']})；"
-                    f"上游供应商周末/假期不提供新数据。"
-                    f"如需采集，请下方'交易日'改为上一交易日 ({state['previous_session']})或其他日期后重试。"
-                ),
-            },
-        )
-    try:
-        cache_days = int(payload.get("cache_days", 60))
-    except (TypeError, ValueError):
-        return JSONResponse(
-            content={
-                "type": "error",
-                "error": "invalid_cache_days",
-                "detail": "cache_days must be an integer between 1 and 365.",
-            },
-            status_code=400,
-        )
-    if cache_days < 1 or cache_days > 365:
-        return JSONResponse(
-            content={
-                "type": "error",
-                "error": "invalid_cache_days",
-                "detail": "cache_days must be an integer between 1 and 365.",
-            },
-            status_code=400,
-        )
-    try:
-        from ..data_agent.data_coordinator import DataCoordinator
-
-        report = DataCoordinator().refresh(
-            trade_date=trade_date,
-            force_news=bool(payload.get("force_news", False)),
-            days_back=cache_days,
-            compute_signals=True,
-        )
-    except Exception as exc:
-        safe_message = safe_error_message(exc)
-        logger.error("cache refresh failed: %s", safe_message)
-        return JSONResponse(
-            content={
-                "type": "error",
-                "detail": f"cache refresh failed: {safe_message}",
-            },
-            status_code=500,
-        )
-    return JSONResponse(
-        content={
-            "type": "ok",
-            "trade_date": trade_date,
-            "cache_dir": report.cache_dir,
-            "cache_days": cache_days,
-        },
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-#  Real-time scan progress (SSE) — Layer 2-F
-# ═══════════════════════════════════════════════════════════════
-
-
-@app.get("/api/v1/scan/stream")
-async def api_scan_stream(
-    trade_date: str | None = Query(None),
-    top_n: int | None = Query(None, ge=1, le=200),
-    live_news: bool = Query(False),
-):
-    """Server-Sent Events stream of a live scan run.
-
-    Events (newline-delimited ``data: {json}\\n\\n``):
-      * ``start`` — emitted once at the top
-      * ``phase_start``/``phase_end`` — coarse scan / shared phases
-      * ``ticker_start``/``ticker_end`` — per-candidate row
-      * ``error`` — phase-level failure
-      * ``end`` — final summary (always emitted, even on error)
-
-    The endpoint honors the same envelope-skip rules as other SSE streams
-    (the ``text/event-stream`` content type short-circuits the wrapper).
-    Local-cache-only by default; pass ``live_news=true`` to fall back to
-    online news when the cache is empty.
-    """
-    from ..data_agent.scanner import MarketScanner
-    from ..data_agent.trading_calendar import session_state
-
-    session = session_state(trade_date)
-
-    async def _event_gen():
-        import time as _time
-
-        scan_started = _time.perf_counter()
-        # Non-trading-day: 仍发 start + 明确 error, 让 UI 识别“当日无数据”
-        if not session["is_session"]:
-            err_msg = (
-                session["date"]
-                + " 不是 A 股交易日 ("
-                + session["reason"]
-                + ")；上游供应商当日无新数据。"
-                "上一交易日 "
-                + session["previous_session"]
-                + "，下一交易日 "
-                + session["next_session"]
-                + "。"
-            )
-            yield f"data: {json.dumps({'event': 'start', 'trade_date': session['date'], 'phase': 'precheck', 'non_trading_day': True, 'data_available': False, 'started_at': scan_started}, ensure_ascii=False)}\n\n"
-            yield f"data: {json.dumps({'event': 'error', 'phase': 'precheck', 'code': 'non_trading_day', 'message': err_msg, 'session': session}, ensure_ascii=False)}\n\n"
-            yield f"data: {json.dumps({'event': 'end', 'phase': 'precheck', 'trade_date': session['date'], 'results': 0, 'collected': 0, 'route_attempts': 0, 'top_sectors_count': 0, 'etf_pool_size': 0, 'non_trading_day': True, 'data_available': False}, ensure_ascii=False)}\n\n"
-            yield 'data: {"event": "stream_close", "ok": true}\n\n'
-            return
-        scanner = MarketScanner(
-            top_sectors=5,
-            top_n=top_n or 10,
-            cache_only=True,
-            auto_refresh_cache=False,
-            live_news_fallback=bool(live_news),
-        )
-        try:
-            # 非阻塞预热: 只后台刷新安全动作 (news_batch 等), 排除会写
-            # daily parquet 的 scan_cache/daily_ticker, 避免与只读扫描竞态;
-            # 不改变本流的事件结构。
-            try:
-                from ..data_agent.data_coordinator import (
-                    DataCoordinator,
-                    market_hotspot_needs,
-                )
-
-                DataCoordinator().resolve(
-                    market_hotspot_needs(),
-                    trade_date,
-                    refresh_exclude={"scan_cache", "daily_ticker"},
-                )
-            except Exception as exc:  # pragma: no cover - 预热为增强
-                logger.debug("scan_stream news warm-up skipped: %s", exc)
-            for ev in scanner.scan_streaming(
-                trade_date=trade_date,
-                top_n=top_n,
-                live_news=bool(live_news),
-            ):
-                payload = {
-                    "ts": _time.time(),
-                    "elapsed_ms": round(
-                        (_time.perf_counter() - scan_started) * 1000, 2
-                    ),
-                    **ev,
-                }
-                yield f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
-            # Sentinel event so the client knows the connection is healthy
-            # even when the generator above returns silently.
-            yield 'data: {"event": "stream_close", "ok": true}\n\n'
-        except Exception as exc:  # noqa: BLE001
-            logger.error("scan_stream failed: %s", exc)
-            err = {
-                "event": "error",
-                "phase": "stream",
-                "message": f"scan stream failed: {safe_error_message(exc)}",
-            }
-            yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        _event_gen(),
-        media_type="text/event-stream; charset=utf-8",
-        headers={
-            "Cache-Control": "no-cache, no-transform",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-        },
-    )
-
-
-# ═══════════════════════════════════════════════════════════════
-#  对照模拟器 (counterfactual simulator) — 「当时跟着钱盾会怎样」
-#  替代旧的 paper account 概念: 用 memory JSONL 历史 signal + 实际持仓
-#  跑回放, 算"跟着钱盾 vs 不跟"的 P&L 差异
-# ═══════════════════════════════════════════════════════════════
-
-
-@app.post("/api/v1/simulator/counterfactual")
-async def api_simulator_counterfactual(request: Request):
-    """运行对照模拟.
-
-    Body:
-        {
-            "holdings": [{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.5}, ...],
-            "start_date": "2026-07-01",
-            "end_date": "2026-07-31",
-            "unit_shares": 100   (optional, default 100)
-        }
-    """
-    from ..simulator.counterfactual import run_counterfactual
-
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "ok": False,
-                "error": "invalid_json",
-                "message": "Body must be valid JSON.",
-                # Envelope_middleware surfaces ``detail`` as the user-facing
-                # message in the {ok:false, error:{message, ...}} wrapper.
-                # Without it the error renders as the literal "error" string.
-                "detail": "Body must be valid JSON.",
-            },
-        )
-    if not isinstance(body, dict):
-        return JSONResponse(
-            status_code=400,
-            content={
-                "ok": False,
-                "error": "invalid_body",
-                "message": "Body must be a JSON object.",
-                "detail": "Body must be a JSON object.",
-            },
-        )
-
-    holdings = body.get("holdings") or []
-    start_date = str(body.get("start_date") or "").strip()
-    end_date = str(body.get("end_date") or "").strip()
-    try:
-        unit_shares = int(body.get("unit_shares") or 100)
-    except (TypeError, ValueError):
-        return JSONResponse(
-            status_code=400,
-            content={
-                "ok": False,
-                "error": "invalid_unit_shares",
-                "message": "unit_shares must be a positive integer.",
-                "detail": "unit_shares must be a positive integer.",
-            },
-        )
-    if unit_shares <= 0:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "ok": False,
-                "error": "invalid_unit_shares",
-                "message": "unit_shares must be a positive integer.",
-                "detail": "unit_shares must be a positive integer.",
-            },
-        )
-
-    if not holdings or not start_date or not end_date:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "ok": False,
-                "error": "missing_params",
-                "message": "holdings / start_date / end_date 必填",
-                "detail": "holdings / start_date / end_date 必填",
-            },
-        )
-    if start_date > end_date:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "ok": False,
-                "error": "invalid_date_range",
-                "message": "start_date 必须 <= end_date",
-                "detail": "start_date 必须 <= end_date",
-            },
-        )
-
-    try:
-        result = run_counterfactual(
-            holdings, start_date, end_date, unit_shares=unit_shares
-        )
-    except Exception as exc:
-        safe_message = safe_error_message(exc)
-        logger.error("counterfactual failed: %s", safe_message)
-        return JSONResponse(
-            status_code=500,
-            content={
-                "ok": False,
-                "error": "simulator_failed",
-                "message": safe_message,
-                "detail": safe_message,
-            },
-        )
-
-    return JSONResponse(content=result)
+# Data endpoints (api_data_health, api_cache_refresh) moved to
+# routers/data.py
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -4647,12 +4065,6 @@ _LEGACY_REDIRECTS: dict[tuple[str, str], str] = {
     ("/api/rt/preview", "GET"): "/api/v1/roundtable/preview",
     ("/api/rt/audit", "POST"): "/api/v1/roundtable/audit",
     ("/api/rt", "POST"): "/api/v1/roundtable/run",
-    ("/api/account", "GET"): "/api/v1/portfolio/account",
-    ("/api/positions", "GET"): "/api/v1/portfolio/positions",
-    ("/api/orders", "GET"): "/api/v1/portfolio/orders",
-    ("/api/orders", "POST"): "/api/v1/portfolio/orders",
-    ("/api/pnl", "GET"): "/api/v1/portfolio/pnl",
-    ("/api/risk/current", "GET"): "/api/v1/risk/current",
     ("/api/data/health", "GET"): "/api/v1/data/health",
     ("/api/cache/refresh", "POST"): "/api/v1/data/cache/refresh",
     ("/api/memory/decisions", "GET"): "/api/v1/memory/decisions",
@@ -4682,160 +4094,8 @@ for (old_path, method), new_path in _LEGACY_REDIRECTS.items():
     )
 
 
-# ═══════════════════════════════════════════════════════════════
-#  Health / readiness / metrics (K8s probes + Prometheus scrape)
-# ═══════════════════════════════════════════════════════════════
-
-# Bounded probe budgets. Each check must return within this many seconds
-# or the orchestrator will time out. The check helpers are expected to
-# fail fast on local IO errors; 1s is a comfortable ceiling.
-_READY_CHECK_TIMEOUT_S = 1.0
-
-
-def _safe_check(probe: str, fn):
-    """Run a readiness probe with a hard timeout and exception guard.
-
-    Returns ``(ok, detail)`` where ``detail`` is a short human-readable
-    reason on failure. Never raises — the endpoint must answer 503, not
-    crash, so K8s can rotate the pod cleanly.
-    """
-    try:
-        ok, detail = fn()
-        return {"ok": bool(ok), "detail": detail}
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.warning(
-            "readiness check %s raised: %s",
-            probe,
-            exc,
-        )
-        # Include a redacted, truncated error so the operator can tell
-        # *why* the probe died from the 503 body without having to
-        # scrape pod logs.
-        msg = safe_error_message(exc)
-        return {
-            "ok": False,
-            "detail": f"{probe} check raised {exc.__class__.__name__}: {msg}",
-        }
-
-
-def _check_memory() -> tuple[bool, str | None]:
-    """Verify the memory store directory is writable.
-
-    Memory is configured as ``~/.advanced_trading_agent/memory.jsonl``
-    via :data:`config.memory_path`; we test the parent directory since
-    JSONL is append-only and the file may not exist yet.
-    """
-    from ..config import config
-
-    memory_path = Path(
-        str(os.environ.get("ATA_MEMORY_PATH") or config.get("memory_path") or "")
-    ).expanduser()
-    if not memory_path.parent or str(memory_path.parent) == ".":
-        return False, "memory_path is unset or invalid"
-    memory_path.parent.mkdir(parents=True, exist_ok=True)
-    probe = memory_path.parent / f".__ata_readiness_{os.getpid()}"
-    try:
-        with open(probe, "w", encoding="utf-8") as f:
-            f.write("ok")
-    except OSError as exc:
-        return False, f"memory dir not writable: {exc}"
-    finally:
-        try:
-            probe.unlink()
-        except OSError:
-            pass
-    return True, None
-
-
-def _check_cache() -> tuple[bool, str | None]:
-    """Verify the data cache directory is writable."""
-    from ..config import config
-
-    cache_dir = Path(
-        str(os.environ.get("ATA_DATA_CACHE_DIR") or config.get("data_cache_dir") or "")
-    ).expanduser()
-    if not str(cache_dir):
-        return False, "data_cache_dir is unset"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    probe = cache_dir / f".__ata_readiness_{os.getpid()}.tmp"
-    try:
-        with open(probe, "w", encoding="utf-8") as f:
-            f.write("ok")
-    except OSError as exc:
-        return False, f"cache dir not writable: {exc}"
-    finally:
-        try:
-            probe.unlink()
-        except OSError:
-            pass
-    return True, None
-
-
-def _check_llm() -> tuple[bool, str | None]:
-    """Verify the LLM provider is configured.
-
-    We intentionally do NOT call the upstream LLM here — readiness
-    probes are hit every few seconds, and a paid API call on every
-    probe would be both expensive and a DOS vector. If the operator
-    needs end-to-end LLM health, wire that into a separate ``/api/llm/ping``
-    endpoint instead.
-    """
-    from ..config import config
-
-    provider = str(config.get("llm_provider") or "").strip()
-    if not provider:
-        return False, "llm_provider is unset (set ATA_LLM_PROVIDER)"
-    model = str(config.get("llm_model") or "").strip()
-    if not model:
-        return False, "llm_model is unset (set ATA_LLM_MODEL)"
-    return True, None
-
-
-@app.get("/healthz", include_in_schema=False)
-async def healthz():
-    """K8s liveness probe — the process is up.
-
-    Returns 200 unconditionally (per K8s contract: liveness failure
-    kills the pod, so we only fail it on uncaught crashes). No rate
-    limit, no external IO. The path is non-``/api/`` so the security
-    middleware bypasses CSRF/rate-limit naturally.
-    """
-    return {"ok": True}
-
-
-@app.get("/readyz", include_in_schema=False)
-async def readyz():
-    """K8s readiness probe — the process can serve real traffic.
-
-    Runs three bounded local probes (memory dir, cache dir, LLM
-    config). Returns 200 only when all three pass; otherwise 503 with
-    a per-check breakdown so the operator can see which dependency
-    is degraded. Like :func:`healthz` this path is non-``/api/`` and
-    bypasses the security middleware.
-    """
-    checks = {
-        "memory": _safe_check("memory", _check_memory),
-        "cache": _safe_check("cache", _check_cache),
-        "llm": _safe_check("llm", _check_llm),
-    }
-    ok = all(c["ok"] for c in checks.values())
-    return JSONResponse(
-        {"ok": ok, "checks": checks},
-        status_code=200 if ok else 503,
-    )
-
-
-@app.get("/api/v1/system/metrics", include_in_schema=False)
-async def metrics():
-    """Prometheus scrape target — in-process counters + histogram.
-
-    Emits text exposition format (``text/plain; version=0.0.4``)
-    directly. This local-first console no longer has a Web token gate.
-    """
-    return Response(
-        METRICS.render_prometheus(),
-        media_type="text/plain; version=0.0.4; charset=utf-8",
-    )
+# Health/readiness/metrics endpoints (healthz, readyz, metrics, _safe_check,
+# _check_memory, _check_cache, _check_llm) moved to routers/system.py
 
 
 @app.get("/", response_class=HTMLResponse)

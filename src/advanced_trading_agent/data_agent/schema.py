@@ -4,6 +4,7 @@ These models describe point-in-time market and event records consumed by the
 tests and older callers. Agent decision/report schemas live in
 ``advanced_trading_agent.agents.schemas``.
 """
+
 from __future__ import annotations
 
 from datetime import date, datetime

@@ -14,6 +14,7 @@
   - sector_resonance 板块共振 (0~100)
   - composite       综合短线评分 (0~100, >50 偏多)
 """
+
 from __future__ import annotations
 
 import json
@@ -45,24 +46,27 @@ _SIGNAL_WEIGHTS: dict[str, float] = {
 # Data containers
 # ====================================================================
 
+
 @dataclass
 class ShortTermSignal:
     """单个信号结果"""
+
     name: str
     ticker: str
-    score: float              # -100~100 (directional) 或 0~100 (magnitude-only)
-    direction: str            # "bullish" | "bearish" | "neutral"
-    confidence: float         # 0~1
+    score: float  # -100~100 (directional) 或 0~100 (magnitude-only)
+    direction: str  # "bullish" | "bearish" | "neutral"
+    confidence: float  # 0~1
     details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
 class SignalReport:
     """单个 ticker 的全量信号报告"""
+
     ticker: str
     trade_date: str
     signals: dict[str, ShortTermSignal] = field(default_factory=dict)
-    composite: float = 50.0   # 0~100, >50 偏多
+    composite: float = 50.0  # 0~100, >50 偏多
     n_signals: int = 0
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,16 +82,20 @@ class SignalReport:
             if isinstance(v, (list, tuple)):
                 return [_native(x) for x in v]
             return v
+
         return {
             "ticker": self.ticker,
             "trade_date": self.trade_date,
-            "signals": {k: {
-                "name": v.name,
-                "score": _native(v.score),
-                "direction": v.direction,
-                "confidence": _native(v.confidence),
-                "details": _native(v.details),
-            } for k, v in self.signals.items()},
+            "signals": {
+                k: {
+                    "name": v.name,
+                    "score": _native(v.score),
+                    "direction": v.direction,
+                    "confidence": _native(v.confidence),
+                    "details": _native(v.details),
+                }
+                for k, v in self.signals.items()
+            },
             "composite": _native(self.composite),
             "n_signals": _native(self.n_signals),
         }
@@ -96,6 +104,7 @@ class SignalReport:
 # ====================================================================
 # Signal engine
 # ====================================================================
+
 
 class ShortTermSignalEngine:
     """短线信号引擎 — 从本地缓存批量读取数据，批量计算信号"""
@@ -208,7 +217,11 @@ class ShortTermSignalEngine:
                 if isinstance(data, dict):
                     self._hot_sector_constituents = data
                     total = sum(len(v) for v in data.values())
-                    logger.debug("Hot sector constituents loaded: %d sectors, %d tickers", len(data), total)
+                    logger.debug(
+                        "Hot sector constituents loaded: %d sectors, %d tickers",
+                        len(data),
+                        total,
+                    )
                     return len(data)
             except Exception:
                 pass
@@ -295,7 +308,9 @@ class ShortTermSignalEngine:
             )
 
         # 按综合评分降序排列
-        results = dict(sorted(results.items(), key=lambda x: x[1].composite, reverse=True))
+        results = dict(
+            sorted(results.items(), key=lambda x: x[1].composite, reverse=True)
+        )
         logger.info("Computed short-term signals for %d tickers", len(results))
         return results
 
@@ -327,9 +342,9 @@ class ShortTermSignalEngine:
         slope20 = _compute_slope(ma20, 3)
 
         # 多头排列: MA5 > MA10 > MA20
-        bull_alignment = (m5 > m10 > m20)
+        bull_alignment = m5 > m10 > m20
         # 空头排列: MA5 < MA10 < MA20
-        bear_alignment = (m5 < m10 < m20)
+        bear_alignment = m5 < m10 < m20
 
         # 价格相对位置
         above_all = c > m5 > m10 > m20
@@ -558,7 +573,9 @@ class ShortTermSignalEngine:
                 "momentum_10d": round(mom10 * 100, 2),
                 "momentum_20d": round(mom20 * 100, 2),
                 "rsi_6": round(rsi, 1) if rsi is not None else None,
-                "acceleration": "accelerating" if mom5 > mom10 > mom20 else ("decelerating" if mom5 < mom10 < mom20 else "mixed"),
+                "acceleration": "accelerating"
+                if mom5 > mom10 > mom20
+                else ("decelerating" if mom5 < mom10 < mom20 else "mixed"),
             },
         )
 
@@ -675,7 +692,11 @@ class ShortTermSignalEngine:
                 sector_strength[name] = score
 
         # 取板块排名的 top N 作为热点
-        top_sectors = {s.get("sector_name", "") for s in self._sector_ranking[:10] if s.get("sector_name")}
+        top_sectors = {
+            s.get("sector_name", "")
+            for s in self._sector_ranking[:10]
+            if s.get("sector_name")
+        }
 
         matched = []
         total_strength = 0.0
@@ -820,6 +841,7 @@ class ShortTermSignalEngine:
             try:
                 import json as _json
                 import re as _re
+
                 ind_data = _json.loads(ind_path.read_text("utf-8"))
                 _prefix_re = _re.compile(r"^[A-Z]\d{2,3}")
                 for ticker, industry in ind_data.items():
@@ -882,8 +904,19 @@ class ShortTermSignalEngine:
         df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
 
         # 确保数值列类型正确
-        numeric_cols = ["open", "high", "low", "close", "preclose", "volume", "amount",
-                        "pctChg", "turn", "pct_chg", "turnover"]
+        numeric_cols = [
+            "open",
+            "high",
+            "low",
+            "close",
+            "preclose",
+            "volume",
+            "amount",
+            "pctChg",
+            "turn",
+            "pct_chg",
+            "turnover",
+        ]
         for col in numeric_cols:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -920,6 +953,7 @@ class ShortTermSignalEngine:
         }
 
         from ..core.atomic_write import atomic_write_text
+
         atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
         logger.info("Signal results saved: %s (%d tickers)", path, len(results))
         return path
@@ -928,6 +962,7 @@ class ShortTermSignalEngine:
 # ====================================================================
 # 便捷函数 — 供外部模块直接调用
 # ====================================================================
+
 
 def compute_short_term_signals(
     trade_date: str | None = None,
@@ -1011,6 +1046,7 @@ def format_signal_results(
 # ====================================================================
 # 内部工具函数
 # ====================================================================
+
 
 def _col(df: pd.DataFrame, name: str) -> pd.Series | None:
     """模糊查找列名 (支持 pct_chg / pctChg 等变体)"""

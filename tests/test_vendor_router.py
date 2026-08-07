@@ -149,7 +149,14 @@ class TestVendorChain:
 
         def mootdx(code):
             order.append("mootdx")
-            return [{"code": code, "close": 10.0, "data_source": "mootdx", "trade_date": "2026-08-05"}]
+            return [
+                {
+                    "code": code,
+                    "close": 10.0,
+                    "data_source": "mootdx",
+                    "trade_date": "2026-08-05",
+                }
+            ]
 
         register_vendor_impl("get_daily", "local_cache", local_cache)
         register_vendor_impl("get_daily", "akshare", akshare)
@@ -220,9 +227,7 @@ class TestVendorChain:
                 assert out[0]["code"] == "000001.SZ"
                 assert out[0]["source"] == "sina"
                 assert out[0]["title"] == "测试新闻"
-            out = route_to_vendor(
-                "get_news", code="000001.SZ", _route_trace=trace
-            )
+            out = route_to_vendor("get_news", code="000001.SZ", _route_trace=trace)
             assert out[0]["code"] == "000001.SZ"
             assert out[0]["source"] == "sina"
             assert out[0]["title"] == "测试新闻"

@@ -4,6 +4,7 @@ The checks in this module are intentionally read-only. They inspect local cache
 files and the daily cache manifest so the UI can warn about missing data before
 starting a vendor/LLM-backed analysis run.
 """
+
 from __future__ import annotations
 
 import json
@@ -49,17 +50,55 @@ def build_local_cache_readiness(
     td = resolve_market_trade_date(trade_date)
     cache_dir = Path(output_dir or config.get("results_dir")) / "local_cache"
     checks = [
-        _file_check("board_index", "板块成分索引", cache_dir / "board_index.json", required=True),
-        _file_check("sector_ranking", "当日板块排名", cache_dir / f"sector_ranking_{td}.json", required=True),
-        _file_check("sector_cache", "板块原始缓存", cache_dir / f"sector_cache_{td}.json", required=False),
-        _file_check("limit_up", "涨停梯队", cache_dir / f"limit_up_{td}.json", required=True),
-        _file_check("dragon_tiger", "龙虎榜/游资", cache_dir / f"dragon_tiger_{td}.json", required=True),
-        _file_check("northbound", "北向资金 Top10", cache_dir / f"northbound_top10_{td}.json", required=True),
-        _file_check("risk_snapshot", "风险快照", cache_dir / f"risk_{td}.json", required=True),
-        _file_check("short_term_signals", "短线信号", cache_dir / f"short_term_signals_{td}.json", required=False),
+        _file_check(
+            "board_index", "板块成分索引", cache_dir / "board_index.json", required=True
+        ),
+        _file_check(
+            "sector_ranking",
+            "当日板块排名",
+            cache_dir / f"sector_ranking_{td}.json",
+            required=True,
+        ),
+        _file_check(
+            "sector_cache",
+            "板块原始缓存",
+            cache_dir / f"sector_cache_{td}.json",
+            required=False,
+        ),
+        _file_check(
+            "limit_up", "涨停梯队", cache_dir / f"limit_up_{td}.json", required=True
+        ),
+        _file_check(
+            "dragon_tiger",
+            "龙虎榜/游资",
+            cache_dir / f"dragon_tiger_{td}.json",
+            required=True,
+        ),
+        _file_check(
+            "northbound",
+            "北向资金 Top10",
+            cache_dir / f"northbound_top10_{td}.json",
+            required=True,
+        ),
+        _file_check(
+            "risk_snapshot", "风险快照", cache_dir / f"risk_{td}.json", required=True
+        ),
+        _file_check(
+            "short_term_signals",
+            "短线信号",
+            cache_dir / f"short_term_signals_{td}.json",
+            required=False,
+        ),
         _daily_manifest_check(cache_dir, td, min_daily_files=min_daily_files),
-        _directory_check("news", "个股新闻缓存", cache_dir / "news" / td, required=require_news),
-        _directory_check("sector_news", "板块新闻缓存", cache_dir / "sector_news" / td, required=require_news),
+        _directory_check(
+            "news", "个股新闻缓存", cache_dir / "news" / td, required=require_news
+        ),
+        _directory_check(
+            "sector_news",
+            "板块新闻缓存",
+            cache_dir / "sector_news" / td,
+            required=require_news,
+        ),
     ]
     required = [item for item in checks if item.required]
     ok_required = sum(1 for item in required if item.status == "ok")
@@ -73,7 +112,9 @@ def build_local_cache_readiness(
     else:
         status = "ready"
 
-    score = int(round((ok_required + warn_required * 0.5) / max(len(required), 1) * 100))
+    score = int(
+        round((ok_required + warn_required * 0.5) / max(len(required), 1) * 100)
+    )
     return {
         "trade_date": td,
         "cache_dir": str(cache_dir),
@@ -89,34 +130,72 @@ def build_local_cache_readiness(
 
 def _file_check(id_: str, label: str, path: Path, *, required: bool) -> CacheCheck:
     if not path.exists():
-        return CacheCheck(id_, label, "missing", required, path=str(path), detail="文件不存在")
+        return CacheCheck(
+            id_, label, "missing", required, path=str(path), detail="文件不存在"
+        )
     count = _json_count(path)
     status = "ok" if count else "warn"
     detail = f"{count} 条记录" if count else "文件存在但没有可计数记录"
-    return CacheCheck(id_, label, status, required, count=count, path=str(path), detail=detail)
+    return CacheCheck(
+        id_, label, status, required, count=count, path=str(path), detail=detail
+    )
 
 
 def _directory_check(id_: str, label: str, path: Path, *, required: bool) -> CacheCheck:
     files = sorted(path.glob("*.json")) if path.exists() else []
     data_files = [item for item in files if item.name != "_cache_status.json"]
     if data_files:
-        return CacheCheck(id_, label, "ok", required, count=len(data_files), path=str(path), detail="已有本地新闻缓存")
+        return CacheCheck(
+            id_,
+            label,
+            "ok",
+            required,
+            count=len(data_files),
+            path=str(path),
+            detail="已有本地新闻缓存",
+        )
     if (path / "_cache_status.json").exists():
-        return CacheCheck(id_, label, "warn", required, count=0, path=str(path), detail="已尝试缓存，但未落地新闻文件")
-    return CacheCheck(id_, label, "missing", required, path=str(path), detail="目录或缓存文件不存在")
+        return CacheCheck(
+            id_,
+            label,
+            "warn",
+            required,
+            count=0,
+            path=str(path),
+            detail="已尝试缓存，但未落地新闻文件",
+        )
+    return CacheCheck(
+        id_, label, "missing", required, path=str(path), detail="目录或缓存文件不存在"
+    )
 
 
-def _daily_manifest_check(cache_dir: Path, trade_date: str, *, min_daily_files: int) -> CacheCheck:
+def _daily_manifest_check(
+    cache_dir: Path, trade_date: str, *, min_daily_files: int
+) -> CacheCheck:
     manifest_path = cache_dir / "cache_manifest.json"
     if not manifest_path.exists():
-        return CacheCheck("daily_manifest", "候选逐票日线", "missing", True, path=str(manifest_path), detail="cache_manifest.json 不存在")
+        return CacheCheck(
+            "daily_manifest",
+            "候选逐票日线",
+            "missing",
+            True,
+            path=str(manifest_path),
+            detail="cache_manifest.json 不存在",
+        )
     try:
         with manifest_lock:
             payload = json.loads(manifest_path.read_text("utf-8"))
     except (json.JSONDecodeError, OSError):
         # OSError: 读取与并发 os.replace 竞争时可能短暂 PermissionError,
         # 按"无法解析"处理 (与 CacheManifest._load 一致), 不扩散异常。
-        return CacheCheck("daily_manifest", "候选逐票日线", "missing", True, path=str(manifest_path), detail="cache_manifest.json 无法解析")
+        return CacheCheck(
+            "daily_manifest",
+            "候选逐票日线",
+            "missing",
+            True,
+            path=str(manifest_path),
+            detail="cache_manifest.json 无法解析",
+        )
 
     entries = payload.get("entries", {}) if isinstance(payload, dict) else {}
     covered = 0
@@ -194,32 +273,44 @@ def _json_count(path: Path) -> int:
 
 
 def _remediation(trade_date: str, checks: list[CacheCheck]) -> list[dict[str, str]]:
-    missing_required = [item for item in checks if item.required and item.status == "missing"]
+    missing_required = [
+        item for item in checks if item.required and item.status == "missing"
+    ]
     warn_required = [item for item in checks if item.required and item.status == "warn"]
     if missing_required:
         names = "、".join(item.label for item in missing_required[:4])
-        return [{
-            "level": "err",
-            "title": "先补齐必需本地缓存",
-            "detail": f"{names} 缺失；建议运行 build-cache --date {trade_date} 后再启动市场热点圆桌。",
-        }]
+        return [
+            {
+                "level": "err",
+                "title": "先补齐必需本地缓存",
+                "detail": f"{names} 缺失；建议运行 build-cache --date {trade_date} 后再启动市场热点圆桌。",
+            }
+        ]
     if warn_required:
         names = "、".join(item.label for item in warn_required[:4])
-        return [{
-            "level": "warn",
-            "title": "缓存可用但覆盖偏弱",
-            "detail": f"{names} 覆盖不足；正式分析前建议刷新对应缓存。",
-        }]
-    optional_missing = [item for item in checks if not item.required and item.status == "missing"]
+        return [
+            {
+                "level": "warn",
+                "title": "缓存可用但覆盖偏弱",
+                "detail": f"{names} 覆盖不足；正式分析前建议刷新对应缓存。",
+            }
+        ]
+    optional_missing = [
+        item for item in checks if not item.required and item.status == "missing"
+    ]
     if optional_missing:
         names = "、".join(item.label for item in optional_missing[:4])
-        return [{
-            "level": "warn",
-            "title": "可选缓存未完全就绪",
-            "detail": f"{names} 缺失；系统可继续，但新闻/短线解释力会下降。",
-        }]
-    return [{
-        "level": "ok",
-        "title": "本地缓存已就绪",
-        "detail": "市场热点扫描所需必需缓存均可用。",
-    }]
+        return [
+            {
+                "level": "warn",
+                "title": "可选缓存未完全就绪",
+                "detail": f"{names} 缺失；系统可继续，但新闻/短线解释力会下降。",
+            }
+        ]
+    return [
+        {
+            "level": "ok",
+            "title": "本地缓存已就绪",
+            "detail": "市场热点扫描所需必需缓存均可用。",
+        }
+    ]

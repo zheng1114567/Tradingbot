@@ -71,9 +71,12 @@ def build(
         logger.info("=== Local cache hit for %s → %s ===", td, cache_dir)
         cache_risk_snapshot(td, output_dir=str(cache_dir.parent))
         if compute_signals:
-            _run_signal_computation(cache_dir, td)
+            _safe_run_signal_computation(cache_dir, td)
         if refresh_news:
-            _cache_batch_news(cache_dir, td, force=force_news)
+            try:
+                _cache_batch_news(cache_dir, td, force=force_news)
+            except Exception as exc:  # pragma: no cover - network dependent
+                logger.warning("news batch failed (best-effort): %s", exc)
         _print_cache_gaps(cache_dir, td)
         _print_summary(cache_dir)
         return cache_dir
@@ -83,42 +86,73 @@ def build(
     if gaps:
         logger.info("Cache gaps before build: %s", ", ".join(gaps))
 
+    # 每个 eod 采集步骤 best-effort: 单供应商失败不中断整个 build
+    # (否则 baostock/efinance 网络异常会让 api_cache_refresh 500 → 前端“刷新失败”)
     # 1. Board index (sector → stocks) via efinance
-    board_index = _cache_board_index(cache_dir)
-    logger.info(
-        "Board index: %d sectors, %d stock-sector pairs",
-        len(board_index),
-        sum(len(v) for v in board_index.values()),
-    )
+    try:
+        board_index = _cache_board_index(cache_dir)
+        logger.info(
+            "Board index: %d sectors, %d stock-sector pairs",
+            len(board_index),
+            sum(len(v) for v in board_index.values()),
+        )
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("board_index failed (best-effort): %s", exc)
+        board_index = {}
 
     # 2. Sector ranking via efinance probe aggregation
-    sector_ranking = _cache_sector_ranking(cache_dir, board_index, td)
+    try:
+        sector_ranking = _cache_sector_ranking(cache_dir, board_index, td)
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("sector_ranking failed (best-effort): %s", exc)
+        sector_ranking = []
     logger.info("Sector ranking: %d sectors ranked", len(sector_ranking))
 
     # 2.5 Hot sector constituents via efinance (for sector_resonance signal matching)
-    _cache_hot_sector_constituents(cache_dir, td)
+    try:
+        _cache_hot_sector_constituents(cache_dir, td)
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("hot_sector_constituents failed (best-effort): %s", exc)
 
     # 3. Industry map via baostock (best-effort)
-    _cache_industry_map(cache_dir)
+    try:
+        _cache_industry_map(cache_dir)
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("industry_map failed (best-effort): %s", exc)
 
     # 4. Daily data snapshot for top stocks via baostock (best-effort)
-    _cache_daily_snapshot(cache_dir, board_index, td, days_back=days_back)
+    try:
+        _cache_daily_snapshot(cache_dir, board_index, td, days_back=days_back)
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("daily_snapshot failed (best-effort): %s", exc)
 
     # 5. Dragon-tiger via efinance
-    _cache_dragon_tiger(cache_dir, td)
+    try:
+        _cache_dragon_tiger(cache_dir, td)
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("dragon_tiger failed (best-effort): %s", exc)
 
     # 6. Limit-up pool via akshare
-    _cache_limit_up(cache_dir, td)
+    try:
+        _cache_limit_up(cache_dir, td)
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("limit_up failed (best-effort): %s", exc)
 
     # 7. Risk snapshot. This is cheap and makes offline scans auditable.
-    cache_risk_snapshot(td, output_dir=str(cache_dir.parent))
+    try:
+        cache_risk_snapshot(td, output_dir=str(cache_dir.parent))
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("risk_snapshot failed (best-effort): %s", exc)
 
     # 7.5 Northbound proxy from daily cache (top turnover stocks).
-    _cache_northbound_proxy(cache_dir, td)
+    try:
+        _cache_northbound_proxy(cache_dir, td)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("northbound proxy failed (best-effort): %s", exc)
 
     # 8. Compute short-term signals from cached data (batch mode)
     if compute_signals:
-        _run_signal_computation(cache_dir, td)
+        _safe_run_signal_computation(cache_dir, td)
 
     # 9. Pre-cache news for top signal candidates + hot sectors
     if refresh_news:
@@ -150,7 +184,11 @@ def ensure_scan_cache(
     cache_dir = Path(output_dir or config.get("results_dir")) / "local_cache"
     gaps = _cache_gaps(cache_dir, td, require_news=require_news)
     if not gaps and not force_news:
-        logger.info("Scan cache ready for %s → %s", td, cache_dir)
+        # 缓存齐全: 不跑完整 build。但短线信号是可选通道 (不在 required gap),
+        # 缺失时不会触发 build → 这里单独轻量补算 (本地指标计算, 几秒级),
+        # 否则 short_term_signals_{td}.json 会像 northbound 一样永远缺失。
+        if compute_signals:
+            _safe_run_signal_computation(cache_dir, td)
         return cache_dir
     logger.info(
         "Scan cache missing for %s (%s); refreshing on startup.",
@@ -1029,9 +1067,7 @@ def _cache_via_baostock(
             df["data_source"] = "baostock_cached"
             df["code"] = ticker
             df.to_parquet(cache_path, index=False)
-            DailyStore(daily_dir.parent).merge_and_upsert(
-                ticker, df.to_dict("records")
-            )
+            DailyStore(daily_dir.parent).merge_and_upsert(ticker, df.to_dict("records"))
             return True
         except Exception as exc:
             logger.debug("baostock daily fetch failed for %s: %s", ticker, exc)
@@ -1360,7 +1396,11 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
                 amount = float(row["amount"])
             except (TypeError, ValueError):
                 amount = None
-        if amount is None and pd.notna(row.get("volume")) and pd.notna(row.get("close")):
+        if (
+            amount is None
+            and pd.notna(row.get("volume"))
+            and pd.notna(row.get("close"))
+        ):
             try:
                 amount = float(row["volume"]) * float(row["close"])
             except (TypeError, ValueError):
@@ -1395,6 +1435,9 @@ def _cache_gaps(
         ("dragon_tiger", cache_dir / f"dragon_tiger_{trade_date}.json"),
         ("limit_up", cache_dir / f"limit_up_{trade_date}.json"),
         ("risk_snapshot", cache_dir / f"risk_{trade_date}.json"),
+        # 2026-08-08: northbound proxy 缺失也要触发 build, 否则当日北向永远
+        # 回退前 5 天 (生成依赖当日日线, 在 build 流程第 7.5 步执行)。
+        ("northbound_top10", cache_dir / f"northbound_top10_{trade_date}.json"),
     ]
     daily_dir = cache_dir / "daily"
     gaps = [name for name, path in required if not path.exists()]
@@ -1618,6 +1661,14 @@ def _fetch_first_available(method: str, **kwargs: Any) -> list[Any]:
 # ------------------------------------------------------------------
 # Short-term signal computation (batch from cache)
 # ------------------------------------------------------------------
+
+
+def _safe_run_signal_computation(cache_dir: Path, trade_date: str) -> None:
+    """Run short-term signal computation; never raise (build is best-effort)."""
+    try:
+        _run_signal_computation(cache_dir, trade_date)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("short_term_signals failed (best-effort): %s", exc)
 
 
 def _run_signal_computation(cache_dir: Path, trade_date: str) -> None:

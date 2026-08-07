@@ -10,6 +10,7 @@
 - get_skill() 支持 display name 与 AutoGen speaker name 两种 key
 - list_skill_keys() 顺序稳定
 """
+
 from __future__ import annotations
 
 import pytest
@@ -72,10 +73,16 @@ def test_all_skills_are_roundtable_skill_instances() -> None:
 
 @pytest.mark.parametrize("key", sorted(EXPECTED_SKILL_KEYS))
 def test_skill_version_is_1_0_0(key: str) -> None:
-    """新 skill 从 1.0.0 起, 不允许 0.x."""
+    """新 skill 从 1.0.0 起, 不允许 0.x; 允许向后兼容演进 (1.x.y, AGENTS.md §3.3)."""
     skill = get_skill(key)
-    assert skill.version == "1.0.0", (
-        f"{key} version should be 1.0.0, got {skill.version}"
+    parts = skill.version.split(".")
+    assert len(parts) == 3, f"{key} version must be semver x.y.z, got {skill.version!r}"
+    major, minor, patch = parts
+    assert major.isdigit() and minor.isdigit() and patch.isdigit(), (
+        f"{key} version must be numeric semver, got {skill.version!r}"
+    )
+    assert (int(major), int(minor), int(patch)) >= (1, 0, 0), (
+        f"{key} version should start from 1.0.0, got {skill.version}"
     )
 
 
@@ -99,9 +106,7 @@ def test_skill_has_no_missing_required_fields(key: str) -> None:
 def test_role_skill_has_thinking_template(key: str) -> None:
     """4 角色必须有 thinking_template (D 选项核心)."""
     skill = get_skill(key)
-    assert skill.thinking_template.strip(), (
-        f"{key} has empty thinking_template"
-    )
+    assert skill.thinking_template.strip(), f"{key} has empty thinking_template"
     # 5 角色有特定步数; Risk 3 步, 其他 5 步
     if key == "risk":
         assert "3 步" in skill.thinking_template, (
@@ -234,12 +239,23 @@ def test_to_dict_contains_all_fields() -> None:
     skill = get_skill("market")
     d = skill.to_dict()
     expected_keys = {
-        "key", "display_name", "version",
-        "role_contract", "input_contract", "output_contract",
-        "boundary_rules", "failure_modes", "reject_phrases", "few_shot_examples",
+        "key",
+        "display_name",
+        "version",
+        "role_contract",
+        "input_contract",
+        "output_contract",
+        "boundary_rules",
+        "failure_modes",
+        "reject_phrases",
+        "few_shot_examples",
         "thinking_template",
-        "report_template", "respond_template", "moderator_question_style",
-        "integrate_template", "question_template", "finalize_template",
+        "report_template",
+        "respond_template",
+        "moderator_question_style",
+        "integrate_template",
+        "question_template",
+        "finalize_template",
         "output_schema",
     }
     assert set(d.keys()) == expected_keys, (
@@ -255,8 +271,10 @@ def test_to_dict_contains_all_fields() -> None:
 
 def test_skills_independent_from_agents_specs() -> None:
     """roundtable/skills/ 与 agents/specs.py 独立 (本 ADR §5).
-    
+
     RoundtableSkill 与 AgentSkillSpec 字段集不同, 不应共享 registry.
+    2026-08-08: 幽灵 spec 清理后两个 registry 完全不相交 (risk 只属于
+    roundtable/skills, specs.py 只剩 data_prep/memory)。
     """
     from advanced_trading_agent.agents.specs import AGENT_SKILLS
 
@@ -264,11 +282,6 @@ def test_skills_independent_from_agents_specs() -> None:
     agent_keys = set(AGENT_SKILLS.keys())
 
     # 没有 key 同时出现在两个 registry
-    # (历史: 之前 specs.py 也有 market/event/analysis/risk key,
-    #  PR-A 已删; 但仍有 risk key 残留, 应独立)
     overlap = roundtable_keys & agent_keys
-    assert "risk" in overlap, (
-        "sanity check: risk key 应该在两个 registry 都存在 (独立性测试)"
-    )
-    # 注意: 这是**临时重叠**, 不代表字段共用
-    # 真正的独立性由 RoundtableSkill vs AgentSkillSpec dataclass 字段差异保证
+    assert not overlap, f"两个 registry 不应有重叠 key: {overlap}"
+    # 独立性由 RoundtableSkill vs AgentSkillSpec dataclass 字段差异保证

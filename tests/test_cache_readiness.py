@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 
-from advanced_trading_agent.data_agent.cache_readiness import build_local_cache_readiness
+from advanced_trading_agent.data_agent.cache_readiness import (
+    build_local_cache_readiness,
+)
 
 
 def test_local_cache_readiness_reports_ready_when_required_files_exist(tmp_path):
@@ -41,23 +43,34 @@ def test_local_cache_readiness_reports_ready_when_required_files_exist(tmp_path)
             },
         }
     }
-    (cache_dir / "cache_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (cache_dir / "cache_manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
 
-    result = build_local_cache_readiness("2026-07-10", output_dir=tmp_path, min_daily_files=2)
+    result = build_local_cache_readiness(
+        "2026-07-10", output_dir=tmp_path, min_daily_files=2
+    )
 
     assert result["status"] == "ready"
     assert result["score"] == 100
     assert result["required_ok"] == result["required_count"]
     assert result["missing_required"] == []
-    assert any(item["id"] == "daily_manifest" and item["count"] == 2 for item in result["items"])
+    assert any(
+        item["id"] == "daily_manifest" and item["count"] == 2
+        for item in result["items"]
+    )
 
 
 def test_local_cache_readiness_flags_missing_required_cache(tmp_path):
     cache_dir = tmp_path / "local_cache"
     cache_dir.mkdir()
-    (cache_dir / "board_index.json").write_text(json.dumps([{"sector": "半导体"}]), encoding="utf-8")
+    (cache_dir / "board_index.json").write_text(
+        json.dumps([{"sector": "半导体"}]), encoding="utf-8"
+    )
 
-    result = build_local_cache_readiness("2026-07-10", output_dir=tmp_path, min_daily_files=1)
+    result = build_local_cache_readiness(
+        "2026-07-10", output_dir=tmp_path, min_daily_files=1
+    )
 
     assert result["status"] == "missing_required"
     assert "sector_ranking" in result["missing_required"]
@@ -88,9 +101,13 @@ def test_local_cache_readiness_does_not_count_missing_manifest_file(tmp_path):
             }
         }
     }
-    (cache_dir / "cache_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (cache_dir / "cache_manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
 
-    result = build_local_cache_readiness("2026-07-10", output_dir=tmp_path, min_daily_files=1)
+    result = build_local_cache_readiness(
+        "2026-07-10", output_dir=tmp_path, min_daily_files=1
+    )
 
     assert result["status"] == "missing_required"
     assert "daily_manifest" in result["missing_required"]
@@ -98,7 +115,9 @@ def test_local_cache_readiness_does_not_count_missing_manifest_file(tmp_path):
     assert daily["count"] == 0
 
 
-def test_local_cache_readiness_counts_project_relative_manifest_paths(tmp_path, monkeypatch):
+def test_local_cache_readiness_counts_project_relative_manifest_paths(
+    tmp_path, monkeypatch
+):
     monkeypatch.chdir(tmp_path)
     output_dir = tmp_path / "data" / "results"
     cache_dir = output_dir / "local_cache"
@@ -125,9 +144,13 @@ def test_local_cache_readiness_counts_project_relative_manifest_paths(tmp_path, 
             }
         }
     }
-    (cache_dir / "cache_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (cache_dir / "cache_manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
 
-    result = build_local_cache_readiness("2026-07-10", output_dir=output_dir, min_daily_files=1)
+    result = build_local_cache_readiness(
+        "2026-07-10", output_dir=output_dir, min_daily_files=1
+    )
 
     assert result["status"] == "ready"
     daily = next(item for item in result["items"] if item["id"] == "daily_manifest")

@@ -40,7 +40,9 @@ class DataAgentRequest(BaseModel):
         if not v:
             return v
         if not re.match(r"^\d{6}\.(SH|SZ|BJ)$", v, re.IGNORECASE):
-            raise ValueError(f"Invalid ticker format: {v!r}. Expected pattern: 000001.SZ")
+            raise ValueError(
+                f"Invalid ticker format: {v!r}. Expected pattern: 000001.SZ"
+            )
         return v.upper()
 
     @field_validator("trade_date", "start_date", "end_date")
@@ -50,7 +52,9 @@ class DataAgentRequest(BaseModel):
             return v
         clean = v.replace("-", "")
         if not re.match(r"^\d{8}$", clean):
-            raise ValueError(f"Invalid date format: {v!r}. Expected YYYY-MM-DD or YYYYMMDD")
+            raise ValueError(
+                f"Invalid date format: {v!r}. Expected YYYY-MM-DD or YYYYMMDD"
+            )
         return v
 
     def normalized_trade_date(self) -> str:

@@ -4,6 +4,7 @@ The rulebook is intentionally small: it captures the deterministic thresholds
 that constrain agent output so post-trade review can compare signals generated
 under the same rule set.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -110,7 +111,9 @@ def proposal_from_performance(performance: Any) -> StrategyChangeProposal | None
     if recommendation not in {"DOWNWEIGHT", "PAUSE"}:
         return None
 
-    proposed_action = "pause_alpha_source" if recommendation == "PAUSE" else "downweight_alpha_source"
+    proposed_action = (
+        "pause_alpha_source" if recommendation == "PAUSE" else "downweight_alpha_source"
+    )
     metrics = {
         "sample_size": getattr(performance, "sample_size", 0),
         "tradable_count": getattr(performance, "tradable_count", 0),
@@ -155,7 +158,9 @@ def load_strategy_proposals(path: str | None = None) -> list[dict[str, Any]]:
     return proposals
 
 
-def write_strategy_proposals(proposals: list[dict[str, Any]], path: str | None = None) -> str:
+def write_strategy_proposals(
+    proposals: list[dict[str, Any]], path: str | None = None
+) -> str:
     """Persist the strategy audit queue as JSONL (atomic write)."""
     queue_path = strategy_audit_queue_path(path)
     atomic_write_jsonl(queue_path, proposals)

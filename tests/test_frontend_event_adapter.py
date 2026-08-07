@@ -1,0 +1,178 @@
+"""Unit tests for the frontend SSE event adapter (console.py).
+
+Covers ``_frontend_verdict_card`` / ``_frontend_agent_evidence`` /
+``_adapt_frontend_events`` — the translation layer between backend
+roundtable events and the chat-first SSE contract consumed by main.js +
+timeline.js (spec 2026-08-06, audit 2026-08-07 §7.1 P2 gap).
+"""
+
+from __future__ import annotations
+
+from advanced_trading_agent.web.console import (
+    _adapt_frontend_events,
+    _frontend_agent_evidence,
+    _frontend_verdict_card,
+)
+
+
+# --- _frontend_verdict_card: 真实 Moderator 终裁优先 ---
+
+
+def test_verdict_card_reads_real_final_decision():
+    """ADR-0018: metadata.final_decision/pressure 透传时优先于启发式."""
+    ev = {
+        "type": "verdict",
+        "text": "## 裁定\n看好科创芯片。",
+        "metadata": {"final_decision": "WATCH", "pressure": "neutral"},
+    }
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[],
+        etf_warnings=[],
+        stance_items=[],
+        risk_veto=False,
+        risk_veto_alts=[],
+    )
+    assert card["decision"] == "WATCH"
+    assert card["pressure"] == "neutral"
+    assert card["confidence"] == 0.75
+
+
+def test_verdict_card_reads_reject_with_downgrade():
+    ev = {
+        "type": "verdict",
+        "text": "风险过高",
+        "metadata": {"final_decision": "REJECT", "pressure": "downgrade"},
+    }
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[{"code": "588000.SH"}],
+        etf_warnings=[],
+        stance_items=[],
+        risk_veto=False,
+        risk_veto_alts=[],
+    )
+    assert card["decision"] == "REJECT"
+    assert card["pressure"] == "downgrade"
+    assert card["confidence"] == 0.9
+
+
+def test_verdict_card_falls_back_to_heuristic_without_metadata():
+    """无真实终裁字段 (旧路径) → 回落启发式, 行为不变."""
+    ev = {"type": "verdict", "text": "t", "metadata": {}}
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[{"code": "588000.SH", "name": "科创"}],
+        etf_warnings=[],
+        stance_items=[],
+        risk_veto=False,
+        risk_veto_alts=[],
+    )
+    assert card["decision"] == "RECOMMEND"
+    assert card["pressure"] == "upgrade"
+    assert card["confidence"] == 0.75
+
+
+def test_verdict_card_risk_veto_force_reject():
+    ev = {"type": "verdict", "text": "t", "metadata": {}}
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[],
+        etf_warnings=[],
+        stance_items=[],
+        risk_veto=True,
+        risk_veto_alts=[{"code": "159915.SZ", "name": "创业"}],
+    )
+    assert card["decision"] == "REJECT"
+    assert card["pressure"] == "downgrade"
+    assert [s["up"] for s in card["sources"]] == [False]
+
+
+# --- _frontend_agent_evidence: role 归一化 ---
+
+
+def test_agent_evidence_role_normalization():
+    """Event_Agent 发言 → role=event; Auditor → analysis (moderator 另有名)."""
+    ev = {
+        "role": "Event_Agent",
+        "text": "事件面: 政策利好",
+        "ts": "2026-08-08T00:00:00Z",
+    }
+    out = _frontend_agent_evidence(ev)
+    assert out["role"] == "event"
+    assert out["stance"] == "NEUTRAL"
+    assert "政策利好" in out["summary"]
+
+    ev = {"role": "Moderator", "text": "汇总", "ts": ""}
+    assert _frontend_agent_evidence(ev)["role"] == "moderator"
+    ev = {"role": "Risk_Agent", "text": "风险", "ts": ""}
+    assert _frontend_agent_evidence(ev)["role"] == "risk"
+
+
+# --- _adapt_frontend_events: 事件流翻译 ---
+
+
+def test_adapt_emits_conversation_started_once_then_agent_evidence():
+    events = [
+        {"type": "agent_speak", "role": "Market_Agent", "text": "市场面", "ts": "t1"},
+        {"type": "agent_speak", "role": "Event_Agent", "text": "事件面", "ts": "t2"},
+    ]
+    out = list(_adapt_frontend_events(events))
+    types = [e["type"] for e in out]
+    assert types == [
+        "conversation_started",
+        "round_divider",
+        "agent_evidence",
+        "agent_evidence",
+    ]
+    assert out[2]["role"] == "market"
+    assert out[3]["role"] == "event"
+    assert out[3]["summary"] == "事件面"
+
+
+def test_adapt_verdict_yields_verdict_then_final_reply():
+    events = [
+        {
+            "type": "etf_recommendation",
+            "items": [{"code": "588000.SH", "name": "科创芯片"}],
+            "warnings": ["w1"],
+        },
+        {
+            "type": "verdict",
+            "text": "## 结论\n看多。",
+            "metadata": {"final_decision": "RECOMMEND", "pressure": "upgrade"},
+        },
+    ]
+    out = list(_adapt_frontend_events(events))
+    verdict = next(e for e in out if e["type"] == "verdict")
+    assert verdict["decision"] == "RECOMMEND"
+    assert verdict["pressure"] == "upgrade"
+    final = next(e for e in out if e["type"] == "final_reply")
+    assert "科创芯片" in final["recommendations"]
+    assert "w1" in final["risk_warnings"]
+
+
+def test_adapt_error_passthrough():
+    out = list(_adapt_frontend_events([{"type": "error", "message": "boom"}]))
+    assert out[-1] == {"type": "error", "message": "boom"}
+    # 未知事件静默丢弃 (agent_done / intent_meta 等不进前端)
+    out = list(_adapt_frontend_events([{"type": "agent_done", "agent": "x"}]))
+    assert out == []
+
+
+def test_adapt_maps_build_cache_progress_to_data_prep():
+    """数据未采集好时, build_cache_progress → data_prep_progress (前端显示“正在采集数据”)."""
+    out = list(
+        _adapt_frontend_events(
+            [{"type": "build_cache_progress", "msg": "补齐板块缓存中"}]
+        )
+    )
+    assert out[0]["type"] == "conversation_started"
+    progress = next(e for e in out if e["type"] == "data_prep_progress")
+    assert "正在采集数据" in progress["message"]
+    assert "板块缓存" in progress["message"]
+
+    # 无 msg 时仍给出占位提示
+    out = list(_adapt_frontend_events([{"type": "build_cache_progress"}]))
+    progress = next(e for e in out if e["type"] == "data_prep_progress")
+    assert "正在采集数据" in progress["message"]

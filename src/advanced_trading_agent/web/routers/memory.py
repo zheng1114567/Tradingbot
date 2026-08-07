@@ -1,9 +1,10 @@
 """Memory API routes — ``/api/v1/memory/*``.
 
 W5a 拆分 (2026-08-04): 从 web/console.py 抽出最少依赖的内存路由, 建立
-``web/routers/`` 包模式。复杂路由 (roundtable/data/risk/portfolio SSE) 仍留在
-console.py, 待专项拆分 + e2e 验证。
+``web/routers/`` 包模式。2026-08-07 起 data/scan/system 也拆入 ``web/routers/``;
+roundtable SSE (``/api/v1/roundtable/stream``) 留在 console.py。
 """
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Query

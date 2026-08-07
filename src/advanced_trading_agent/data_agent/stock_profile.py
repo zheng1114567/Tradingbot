@@ -30,7 +30,11 @@ class StockProfileResolver:
             return _STATIC_PROFILES[normalized]
         return StockProfile(
             ticker=normalized or ticker,
-            aliases=[item for item in {ticker, normalized, self._ticker_digits(normalized)} if item],
+            aliases=[
+                item
+                for item in {ticker, normalized, self._ticker_digits(normalized)}
+                if item
+            ],
             source="ticker_only",
             confidence=0.2,
         )
@@ -52,26 +56,28 @@ class StockProfileResolver:
 
 
 # Pre-populate well-known static profiles
-_STATIC_PROFILES.update({
-    "000001.SZ": StockProfile(
-        ticker="000001.SZ",
-        company_name="平安银行",
-        sector_keyword="银行",
-        sector_name="银行",
-        aliases=["平安银行", "平安银行股份有限公司", "000001", "000001.SZ"],
-        source="built_in_a_share_profile",
-        confidence=0.95,
-    ),
-    "000001.SH": StockProfile(
-        ticker="000001.SH",
-        company_name="上证指数",
-        sector_keyword=None,
-        sector_name=None,
-        aliases=["上证指数", "上证综指", "000001", "000001.SH"],
-        source="built_in_a_share_profile",
-        confidence=0.95,
-    ),
-})
+_STATIC_PROFILES.update(
+    {
+        "000001.SZ": StockProfile(
+            ticker="000001.SZ",
+            company_name="平安银行",
+            sector_keyword="银行",
+            sector_name="银行",
+            aliases=["平安银行", "平安银行股份有限公司", "000001", "000001.SZ"],
+            source="built_in_a_share_profile",
+            confidence=0.95,
+        ),
+        "000001.SH": StockProfile(
+            ticker="000001.SH",
+            company_name="上证指数",
+            sector_keyword=None,
+            sector_name=None,
+            aliases=["上证指数", "上证综指", "000001", "000001.SH"],
+            source="built_in_a_share_profile",
+            confidence=0.95,
+        ),
+    }
+)
 
 
 __all__ = ["StockProfile", "StockProfileResolver"]

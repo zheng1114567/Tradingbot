@@ -7,7 +7,9 @@ LLM 直接调 vendor 层 (akshare/baostock/mootdx) = 违规, 由 registry 白名
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -31,15 +33,47 @@ def check_cache_readiness(trade_date: str = "") -> dict[str, Any]:
 
 
 def check_data_health(domain: str = "") -> dict[str, Any]:
-    """返回指定数据域的健康快照 (可用/降级/失败). 只读."""
-    from ..data_agent import data_health
+    """返回指定数据域的健康快照 (可用/降级/失败). 只读.
 
+    ``build_daily_health_report`` 需要日线 records; 这里从本地缓存 manifest
+    读取当日线记录 (不触发任何 vendor 网络调用), 无缓存时返回
+    ``unavailable`` 快照。``domain`` 可过滤到指定 ticker 子串, 空值 = 全局日线。
+    """
+    from ..data_agent import data_health
+    from ..data_agent.cache_manifest import CacheManifest
+    from ..data_agent.local_cache import LocalCache
+
+    domain_key = (domain or "").strip().lower()
     try:
-        report = data_health.build_daily_health_report()
+        manifest = CacheManifest(LocalCache().cache_dir)
+        records: list[dict[str, Any]] = []
+        for entry in manifest.entries.values():
+            if entry.kind != "daily":
+                continue
+            if domain_key and domain_key not in entry.ticker.lower():
+                continue
+            path = Path(entry.path)
+            if not path.is_file():
+                continue
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(rows, list):
+                records.extend(rows)
+            elif isinstance(rows, dict):
+                records.extend(rows.get("records") or rows.get("data") or [])
+            if records:
+                break
+        report = data_health.build_daily_health_report(
+            records, cache_entry={"domain": domain_key or "daily"}
+        )
+        report["domain"] = domain_key or "daily"
+        return report
     except Exception as exc:  # pragma: no cover - 防御
         logger.warning("check_data_health failed: %s", exc)
-        return {"domain": domain, "status": "unknown", "detail": str(exc)}
-    return report
+        return {
+            "domain": domain_key or "daily",
+            "status": "unknown",
+            "detail": str(exc),
+        }
 
 
 def trigger_data_collection(

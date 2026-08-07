@@ -1,4 +1,5 @@
 """Smoke tests for web/static/sse.js — uses dynamic import()."""
+
 import subprocess
 from pathlib import Path
 
@@ -9,8 +10,12 @@ URL = SSE.as_uri()
 
 def _run(js):
     full = f"import('{URL}').then(m => {{ {js} }}).catch(e => {{ console.error(e.message); process.exit(2); }})"
-    return subprocess.run(["node", "--input-type=module", "-e", full],
-                          capture_output=True, text=True, timeout=15)
+    return subprocess.run(
+        ["node", "--input-type=module", "-e", full],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
 
 
 def test_parse_data_only_event():

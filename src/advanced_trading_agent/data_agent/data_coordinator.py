@@ -65,33 +65,47 @@ class ArtifactPolicy:
     key: str
     mode: str
     ttl: float | None = None
-    dated: bool = False      # 文件名带 {trade_date}: f"{key}_{date}.json"
-    date_dir: bool = False   # 目录带 {trade_date}: f"{key}/{date}/"
+    dated: bool = False  # 文件名带 {trade_date}: f"{key}_{date}.json"
+    date_dir: bool = False  # 目录带 {trade_date}: f"{key}/{date}/"
     required: bool = True
 
 
 ARTIFACT_POLICY: dict[str, ArtifactPolicy] = {
     "board_index": ArtifactPolicy("board_index", "static", required=True),
     "industry_map": ArtifactPolicy("industry_map", "static", required=False),
-    "sector_ranking": ArtifactPolicy("sector_ranking", "eod", dated=True, required=True),
+    "sector_ranking": ArtifactPolicy(
+        "sector_ranking", "eod", dated=True, required=True
+    ),
     "sector_cache": ArtifactPolicy("sector_cache", "eod", dated=True, required=False),
     "hot_sector_constituents": ArtifactPolicy(
         "hot_sector_constituents", "eod", dated=True, required=False
     ),
     "dragon_tiger": ArtifactPolicy("dragon_tiger", "eod", dated=True, required=True),
     "limit_up": ArtifactPolicy("limit_up", "eod", dated=True, required=True),
-    "northbound_top10": ArtifactPolicy("northbound_top10", "eod", dated=True, required=True),
+    "northbound_top10": ArtifactPolicy(
+        "northbound_top10", "eod", dated=True, required=True
+    ),
     "risk": ArtifactPolicy("risk", "eod", dated=True, required=True),
-    "short_term_signals": ArtifactPolicy("short_term_signals", "eod", dated=True, required=False),
+    "short_term_signals": ArtifactPolicy(
+        "short_term_signals", "eod", dated=True, required=False
+    ),
     # 逐 ticker, 存在 + manifest end_date 覆盖 + mtime TTL
     "daily": ArtifactPolicy("daily", "intraday", ttl=DAILY_TTL_S, required=True),
-    "news": ArtifactPolicy("news", "intraday", ttl=NEWS_TTL_S, date_dir=True, required=False),
+    "news": ArtifactPolicy(
+        "news", "intraday", ttl=NEWS_TTL_S, date_dir=True, required=False
+    ),
     "sector_news": ArtifactPolicy(
         "sector_news", "intraday", ttl=NEWS_TTL_S, date_dir=True, required=False
     ),
-    "etf_spot": ArtifactPolicy("etf_spot", "intraday", ttl=ETF_SPOT_TTL_S, dated=True, required=False),
-    "etf_daily": ArtifactPolicy("etf_daily", "intraday", ttl=DAILY_TTL_S, required=False),
-    "financial": ArtifactPolicy("financial", "intraday", ttl=FINANCIAL_TTL_S, required=False),
+    "etf_spot": ArtifactPolicy(
+        "etf_spot", "intraday", ttl=ETF_SPOT_TTL_S, dated=True, required=False
+    ),
+    "etf_daily": ArtifactPolicy(
+        "etf_daily", "intraday", ttl=DAILY_TTL_S, required=False
+    ),
+    "financial": ArtifactPolicy(
+        "financial", "intraday", ttl=FINANCIAL_TTL_S, required=False
+    ),
 }
 
 # 刷新动作 kind → 所属 group (group 决定并发去重键)
@@ -238,10 +252,23 @@ class DataCoordinator:
         key = policy.key
         if key == "daily":
             ticker = str(need.get("ticker") or "")
-            return [self.cache_dir / "daily" / f"{ticker.replace('.', '_')}.parquet"] if ticker else []
+            return (
+                [self.cache_dir / "daily" / f"{ticker.replace('.', '_')}.parquet"]
+                if ticker
+                else []
+            )
         if key == "etf_daily":
             ticker = str(need.get("ticker") or "")
-            return [self.cache_dir / "etf" / "daily" / f"{ticker.replace('.', '_')}.parquet"] if ticker else []
+            return (
+                [
+                    self.cache_dir
+                    / "etf"
+                    / "daily"
+                    / f"{ticker.replace('.', '_')}.parquet"
+                ]
+                if ticker
+                else []
+            )
         if key == "etf_spot":
             return [self.cache_dir / "etf" / f"etf_spot_{td}.json"]
         if policy.date_dir:
@@ -261,28 +288,42 @@ class DataCoordinator:
         path = paths[0]
         if policy.mode == "static":
             if path.exists():
-                return ArtifactStatus(policy.key, "static_ok", path=str(path), reason="存在即可")
-            return ArtifactStatus(policy.key, "missing", path=str(path), reason="静态工件缺失")
+                return ArtifactStatus(
+                    policy.key, "static_ok", path=str(path), reason="存在即可"
+                )
+            return ArtifactStatus(
+                policy.key, "missing", path=str(path), reason="静态工件缺失"
+            )
 
         if policy.mode == "eod":
             # 文件名带 {trade_date}, 存在即覆盖当日
             if path.exists():
                 return ArtifactStatus(
-                    policy.key, "fresh", path=str(path), mtime=path.stat().st_mtime, reason="当日缓存已就绪"
+                    policy.key,
+                    "fresh",
+                    path=str(path),
+                    mtime=path.stat().st_mtime,
+                    reason="当日缓存已就绪",
                 )
-            return ArtifactStatus(policy.key, "missing", path=str(path), reason="当日工件缺失")
+            return ArtifactStatus(
+                policy.key, "missing", path=str(path), reason="当日工件缺失"
+            )
 
         # intraday: 目录取最新文件 mtime; 单文件取自身 mtime
         if path.is_dir():
             files = [p for p in path.glob("*.json") if p.name != "_cache_status.json"]
             if not files:
-                return ArtifactStatus(policy.key, "missing", path=str(path), reason="目录无数据文件")
+                return ArtifactStatus(
+                    policy.key, "missing", path=str(path), reason="目录无数据文件"
+                )
             mtime = max(p.stat().st_mtime for p in files)
             latest = max(files, key=lambda p: p.stat().st_mtime)
             path = latest
         else:
             if not path.exists():
-                return ArtifactStatus(policy.key, "missing", path=str(path), reason="文件不存在")
+                return ArtifactStatus(
+                    policy.key, "missing", path=str(path), reason="文件不存在"
+                )
             mtime = path.stat().st_mtime
 
         ttl = policy.ttl or DAILY_TTL_S
@@ -291,16 +332,31 @@ class DataCoordinator:
             covered = self._daily_covers(td, need)
             if not covered:
                 return ArtifactStatus(
-                    policy.key, "missing", path=str(path), mtime=mtime, ttl=ttl,
+                    policy.key,
+                    "missing",
+                    path=str(path),
+                    mtime=mtime,
+                    ttl=ttl,
                     reason=f"日线未覆盖 {td}",
                 )
         if now - mtime > ttl:
             age_min = int((now - mtime) // 60)
             return ArtifactStatus(
-                policy.key, "stale", path=str(path), mtime=mtime, ttl=ttl,
+                policy.key,
+                "stale",
+                path=str(path),
+                mtime=mtime,
+                ttl=ttl,
                 reason=f"已 {age_min} 分钟未更新 (>TTL {int(ttl // 60)} 分钟)",
             )
-        return ArtifactStatus(policy.key, "fresh", path=str(path), mtime=mtime, ttl=ttl, reason="TTL 内新鲜")
+        return ArtifactStatus(
+            policy.key,
+            "fresh",
+            path=str(path),
+            mtime=mtime,
+            ttl=ttl,
+            reason="TTL 内新鲜",
+        )
 
     def _daily_covers(self, td: str, need: dict[str, Any]) -> bool:
         ticker = str(need.get("ticker") or "")
@@ -417,9 +473,17 @@ class DataCoordinator:
             if st.state not in ("stale", "missing"):
                 continue
             artifact = st.artifact
-            if artifact in ("board_index", "industry_map", "sector_ranking",
-                            "hot_sector_constituents", "dragon_tiger", "limit_up",
-                            "northbound_top10", "risk", "short_term_signals"):
+            if artifact in (
+                "board_index",
+                "industry_map",
+                "sector_ranking",
+                "hot_sector_constituents",
+                "dragon_tiger",
+                "limit_up",
+                "northbound_top10",
+                "risk",
+                "short_term_signals",
+            ):
                 _add(("scan_cache", td))
             elif artifact == "sector_cache":
                 _add(("sector_cache", td))
@@ -534,7 +598,12 @@ class DataCoordinator:
 
             _emit_progress(on_progress, "行情/板块缓存补齐中 (gaps 重建)", "info")
             ensure_scan_cache(
-                td, compute_signals=False, require_news=False, refresh_news=False
+                # 2026-08-08: compute_signals=True — web 刷新路径也生成短线信号
+                # (可选通道, 缺失不触发 build, 靠 ensure_scan_cache 无 gap 时轻量补算)
+                td,
+                compute_signals=True,
+                require_news=False,
+                refresh_news=False,
             )
         if "sector_cache" in kinds:
             _emit_progress(on_progress, "板块原始缓存构建中", "info")
@@ -554,7 +623,9 @@ class DataCoordinator:
                 cache.ensure_daily_data(ticker, end_date=td)
         # etf_spot: v1 不自动刷新 (属 sector_etf 采集链路), 仅报告状态
         if "etf_spot" in kinds:
-            _emit_progress(on_progress, "ETF 快照采集暂由板块链路负责 (v1 不自动刷新)", "info")
+            _emit_progress(
+                on_progress, "ETF 快照采集暂由板块链路负责 (v1 不自动刷新)", "info"
+            )
 
 
 __all__ = [

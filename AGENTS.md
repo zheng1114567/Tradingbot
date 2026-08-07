@@ -5,7 +5,7 @@
 
 ## 0. 项目一句话
 
-A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + FastAPI，多智能体（12 Agent + 圆桌 7 角色）盘后生成观察池，三层硬风控不可覆盖，单租户、不接实盘、研究辅助性质。
+A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + FastAPI，多智能体（11 Agent + 圆桌 5 角色）盘后生成观察池，三层硬风控不可覆盖，单租户、不接实盘、研究辅助性质。
 
 ## 1. 必读
 
@@ -28,7 +28,7 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
              │
 数据层     DataAgent (6 阶段：input→raw→cleaned→analysis→payload→final)
              │
-决策层     LangGraph Workflow (15 节点) + AutoGen Roundtable (4 类)
+决策层     AutoGen Roundtable (GraphFlow 5 角色) + graph/sector_etf_workflow.py
              │
 风控层     hard_risk.py (代码层) + soft_risk.py (LLM 软风控)
              │
@@ -52,7 +52,7 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 ### 3.3 Agent 必须有 spec
 - 每个 Agent 必须在 `agents/specs.py` 注册 `AgentSkillSpec`
 - 6 段必填：role_contract / input_contract / boundary_rules / failure_modes / few_shot / reject_phrases
-- version 字段：1.0.0 起，破坏性变更 +1.0，向后兼容 +0.1
+- version 字段：1.0.0 起，破坏性变更 +1.0，向后兼容 +0.1（`0.0.0` 保留给“未发布占位”agent，如 report/approval —— 不调 LLM、不参与生产决策路径；与 `tests/test_specs_v2.py` 的 0.0.0 断言一致）
 
 ### 3.4 圆桌规则
 - 每个 Agent 第一行必须写 `role=XXX`
@@ -194,10 +194,120 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 
 ## 11. 版本
 
-- 本规约版本：v1.2
+- 本规约版本：**v1.3**
 - 创建日期：2026-07-31
-- 最近更新：2026-08-01（§3.4 引用 ADR-0011 NEUTRAL 触发规则；§3.5 加 pre_roundtable_evidence 工具白名单说明）
+- 最近更新：**2026-08-06**
+  - §12 新增：**Sub-agent 工作流**（钱盾 coding team，4 角色 + 触发词 + handoff 契约）
+  - §3.4 引用 ADR-0011 NEUTRAL 触发规则（v1.2）
+  - §3.5 加 pre_roundtable_evidence 工具白名单说明（v1.2）
 - 下次评审：Phase 1 完成后
+
+---
+
+## 12. Sub-agent 工作流（钱盾 coding team）
+
+> 本节是 AI Agent（Claude / Codex / Cursor）和人类开发者的**协作约定**，
+> 不是软建议。sub-agent prompt 的完整定义在 `~/.pi/agent/agents/`（全局），
+> 本节只讲"怎么用、何时用、不该用什么"。
+
+### 12.1 四个角色
+
+| Agent         | 中文触发词                                                  | 何时调用                                                   |
+|---------------|-------------------------------------------------------------|------------------------------------------------------------|
+| `scout`       | 定位 / 找 / 查 / 扫一遍 / 在哪 / 看哪里 / 搜一下           | 动手前需要知道代码长什么样、文件在哪、依赖关系             |
+| `architect`   | 设计 / 规划 / 方案 / 怎么改 / 拆解 / 想一下 / 架构 / 思路    | 多文件改动、新 API 设计、触发 ADR 的事项                   |
+| `implementer` | 写 / 改 / 实现 / 修 / 加 / 补 / 跑通它 / 落地 / 搞定        | 执行 architect 的 plan；也接受小 ad-hoc 任务（≤ 2 行改动） |
+| `reviewer`    | 审 / 检查 / 看看有没有问题 / 对一下 / 对齐 / PR review       | PR 前 / 实现完成后；审查设计文档也算                        |
+
+完整 prompt 定义：
+
+- `~/.pi/agent/agents/_shared.md` — 6 条共享价值观（每个 agent 都引用）
+- `~/.pi/agent/agents/scout.md` / `architect.md` / `implementer.md` / `reviewer.md`
+
+### 12.2 推荐工作流
+
+```
+                ┌──────────────────┐
+                │   coordinator    │  ← 主会话（人类 + 主 AI）
+                └────────┬─────────┘
+                         │
+            ┌────────────┼────────────┐
+            ▼            ▼            ▼
+        ┌───────┐   ┌──────────┐  ┌──────────┐
+        │ scout │ → │ architect│→ │implementer│ → reviewer
+        └───────┘   └──────────┘  └──────────┘
+```
+
+- **小改动**（typo / 1–2 行 / 纯 doc 改）：**直接调 `implementer`**，跳过 architect
+- **多文件 / API 设计 / 触发 ADR**：**必须**走 scout → architect → implementer → reviewer 全链
+- **Code review**：调 `reviewer`；两轴审查（Spec 轴 vs Quality 轴）
+
+### 12.3 Handoff 契约（每个 agent 的输出是严格 schema）
+
+- `scout` → Files Retrieved / Key Code / Architecture / Gotchas / Start Here / Open Questions
+- `architect` → Goal / Deep-Module Decisions / Plan / Verification Plan / Open Questions
+- `implementer` → Completed / Files Changed / Commits / **Verification Run（带命令输出，不是"通过"二字）** / Handoff to reviewer
+- `reviewer` → Summary / Spec Compliance / Findings（带 severity）/ Verdict（APPROVE / REQUEST CHANGES / BLOCK）
+
+**关键纪律**：
+- 不要让下游 agent 看不到 handoff
+- 不要让上游 agent 在 handoff 里加"自由发挥"段落
+- 缺字段 = handoff 失败，不是"差不多就行"
+
+### 12.4 共享价值观（每个 agent 必守）
+
+| #  | 价值观                       | 一句话                                              |
+|----|------------------------------|-----------------------------------------------------|
+| 1  | Deep modules                 | 接口窄、实现深                                      |
+| 2  | TDD when possible            | 先红 → 再绿 → 再重构；refactor 时旧测试要先在并绿    |
+| 3  | Evidence before assertions   | 跑过才算数，引用输出不脑补                          |
+| 4  | Unknown is OK                | 不知道就说不知道，不补造；`[UNVERIFIED]` 标注猜测   |
+| 5  | Bash is read-only by default | 只有 `implementer` 能写（且只能在 plan 范围内）     |
+| 6  | Handoff schema is a contract | 严格 schema；缺字段下游不重读上下文                  |
+
+完整版 + 例外见 `~/.pi/agent/agents/_shared.md`。
+
+### 12.5 项目内硬约束（高于 sub-agent prompt）
+
+sub-agent prompt 是通用工程实践，**本项目有以下额外规约不可绕过**：
+
+| 规约                                              | 来源           | sub-agent 必须遵守？                                          |
+|---------------------------------------------------|----------------|---------------------------------------------------------------|
+| 改 `hard_risk.py` 必须写 ADR                      | §3.1 + §7      | **是**（architect/implementer/reviewer 全部检查）             |
+| 圆桌 prompt 改 version 字段                       | §3.4           | **是**（implementer 写入 commit）                             |
+| 工具调用必须走 `tool_nodes/registry.py` 白名单    | §3.5           | **是**（reviewer 检查）                                       |
+| 不可 push / force-push / merge                    | §6             | **是**（implementer 默认不 push）                             |
+| P0-1 disclaimer 不可绕过                          | §7             | **是**（LLM 软风控 + reviewer 双重检查）                      |
+| 新增硬风控规则要走 ADR-0020+                      | 见 `docs/research/clarify-hard-risk-rules-2026-08-06.md` | **是**（architect 强约束）                                    |
+
+**冲突解决**：本项目规约 > sub-agent prompt。LLM **不得**用 sub-agent prompt 里的"灵活"措辞覆盖硬风控 / 工具白名单 / push 权限。
+
+### 12.6 不该用 sub-agent 的场景
+
+| 场景                                | 应该用                                          |
+|-------------------------------------|-------------------------------------------------|
+| 生产环境实时决策                    | LangGraph 路径 + `risk/hard_risk.py`            |
+| LLM 软风控                          | `agents/risk_soft.py` + 圆桌                    |
+| 硬风控代码生成                      | `risk/hard_risk.py` + ADR 流程                  |
+| 数据采集                            | `data_agent/`（sub-agent 不知道数据 schema）    |
+| 实时账户 / 撮合                      | `account/` + `execution/`（不在 LLM 决策路径）  |
+
+**核心原则**：sub-agent 只做**研究和工程实现**，不参与**生产决策路径**。
+
+### 12.7 工作流参考实例
+
+参考 `docs/research/clarify-hard-risk-rules-2026-08-06.md` 的端到端跑通：
+
+1. `scout` 定位 `risk/hard_risk.py` 全貌 → 报告
+2. `architect` 读 scout 报告，回答 Open Questions → 澄清文档（25.8 KB / 374 行）
+3. `reviewer` 审查澄清文档 → REQUEST CHANGES（1 Major + 1 Major + 6 Minor）
+4. 主会话按 reviewer 推荐修 6 处 → reviewer 二次 verification-only pass → V3 抓出表格/口诀不一致 → 修完 → APPROVE
+5. （待续）`implementer` 实施 G1 fix-now → 10 步 checklist
+
+**关键教训**：
+- reviewer 抓 V3 的内部不一致 = **two-pass review 设计的核心价值**（第一轮深度审查，第二轮专门抓回归）
+- architect 主动写物理文件（不只是 in-conversation 输出）= senior 级别的判断
+- corrections to upstream agent 是健康协作的标志，不是吹毛求疵
 
 ---
 

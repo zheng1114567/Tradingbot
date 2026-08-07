@@ -49,7 +49,6 @@ _DATA_PATHS = frozenset(
     {
         "/api/v1/data/cache/refresh",
         "/api/cache/refresh",
-        "/api/v1/simulator/counterfactual",
         "/api/v1/scan/stream",
         "/api/v1/data/health",
     }
@@ -113,7 +112,10 @@ class RateLimiter:
 
     DEFAULT_LIMITS: dict[str, tuple[float, int]] = {
         # (window_seconds, max_requests)
-        "rt": (60.0, 15),  # 圆桌 run/preview/audit — 默认 15/min (ATA_RT_RATE_LIMIT_PER_MIN 可调)
+        "rt": (
+            60.0,
+            15,
+        ),  # 圆桌 run/preview/audit — 默认 15/min (ATA_RT_RATE_LIMIT_PER_MIN 可调)
         "data": (60.0, 15),  # 缓存刷新 — 默认 15/min (ATA_DATA_RATE_LIMIT_PER_MIN 可调)
         "write": (60.0, 30),  # 写操作 — 防止误操作轰炸
         "default": (60.0, 60),

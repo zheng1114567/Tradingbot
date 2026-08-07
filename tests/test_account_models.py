@@ -9,6 +9,7 @@ Covers:
 These tests do *not* touch the broker or the store — the dataclass
 contract must hold on its own so the broker can rely on it.
 """
+
 from __future__ import annotations
 
 import pytest

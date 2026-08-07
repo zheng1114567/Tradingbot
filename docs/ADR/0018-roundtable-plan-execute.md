@@ -100,25 +100,23 @@ Moderator `finalize_template` 输出双格式:
 `BaseRoundtableResult` 加 3 个字段: `termination_kind` / `termination_detail` / `termination_source`。
 前端 markdown 渲染 + JSON 解析并存。
 
-### 2.6 Fallback: GraphFlow 失败 → RoundRobin 单轮
+### 2.6 Fallback: GraphFlow 失败 → 直接报错 (2026-08-06 ADR-0019 修订)
+
+> **ADR-0019 修订**：RoundRobin 单轮已物理删除；GraphFlow 失败/未收敛不再降级，
+> 直接抛 ``RoundtableRunError``（带 ``error_code``），由上层 catch 后以 SSE ``error``
+> 事件呈现。2026-08-08 web 层同步删除“圆桌异常走兜底推荐”分支（原 console.py
+> 会在异常后挑 etf_pool 前 3 只当假推荐发出，与 ADR-0019 “不产生假装成功的 result”
+> 冲突，已改为只发 error 事件）。
 
 ```python
-async def run_with_fallback(self, task):
-    try:
-        # 主路径 GraphFlow
-        result = await self._build_graph_flow().run(task=task)
-        if not self._is_moderator_final_json(result.messages):
-            raise ModeratorIncompleteError(...)
-        return self._wrap_result(result, kind="moderator_final", ...)
-    except (ModeratorIncompleteError, TimeoutError) as e:
-        # 降级 RoundRobin 单轮
-        result = await RoundRobinGroupChat(...).run(task=task)
-        return self._wrap_result(result, kind="fallback", detail=f"GraphFlow 失败: {e}")
-    except Exception as e:
-        return BaseRoundtableResult(kind="error", detail=f"{type(e).__name__}: {e}", ...)
+# 现状 (base_autogen_roundtable.py run_stream / run):
+#   圆桌成功 → Moderator 终裁 JSON (final_decision + pressure) 收敛 → 返回 result
+#   圆桌失败/超时/未收敛 → raise RoundtableRunError(reason=..., error_code=...)  # 不降级
 ```
 
 `termination_kind` 4 种: `moderator_final` / `max_turns` / `fallback` / `error`。
+实现只产出 `moderator_final`（`fallback` 值随 RoundRobin 删除不再产出，保留枚举值
+仅为序列化兼容）。
 
 ## 3. 文件结构
 

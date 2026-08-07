@@ -86,8 +86,12 @@ def _end_summary(
     The function is pure and side-effect-free, so it's safe to call from
     any of the early-return ``end`` paths in :meth:`MarketScanner.scan_streaming`.
     """
-    sectors = {getattr(r, "sector", None) for r in results if getattr(r, "sector", None)}
-    etf_in_results = sum(1 for r in results if _is_etf_ticker(getattr(r, "ticker", None)))
+    sectors = {
+        getattr(r, "sector", None) for r in results if getattr(r, "sector", None)
+    }
+    etf_in_results = sum(
+        1 for r in results if _is_etf_ticker(getattr(r, "ticker", None))
+    )
     if etf_in_results == 0 and ticker_data:
         etf_in_results = sum(1 for code in ticker_data.keys() if _is_etf_ticker(code))
     return {
@@ -434,9 +438,16 @@ class MarketScanner:
             return
 
         ctx["northbound_top10"] = top10
+        # 检测是否为回退数据 (来自前几日缓存)
+        is_fallback = any(isinstance(s, dict) and "_fallback_date" in s for s in top10)
         ctx["northbound_status"] = {
             "status": "available",
             "record_count": len(top10),
+            **(
+                {"data_quality": "degraded", "note": "回退到前几日缓存"}
+                if is_fallback
+                else {}
+            ),
         }
 
         for stock in top10:

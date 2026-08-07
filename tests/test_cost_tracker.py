@@ -1,4 +1,5 @@
 """Tests for LLM cost tracker."""
+
 from __future__ import annotations
 
 from advanced_trading_agent.llm.cost_tracker import CostRecord, CostTracker

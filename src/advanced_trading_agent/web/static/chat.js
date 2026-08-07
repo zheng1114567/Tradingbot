@@ -102,6 +102,30 @@ export function removeWelcome() {
   if (w) w.remove();
 }
 
+/**
+ * Reset the chat window to a fresh state (new conversation):
+ * clear all messages + show the welcome block again.
+ */
+export function resetChat() {
+  const container = document.getElementById('chatScroll');
+  if (container) {
+    container.innerHTML = '';
+    container.insertAdjacentHTML('beforeend', renderWelcome());
+    container.querySelectorAll('.welcome-prompt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const text = btn.dataset.prompt;
+        if (!text) return;
+        const ta = document.getElementById('composerTextarea');
+        if (ta) {
+          ta.value = text;
+          ta.focus();
+          ta.dispatchEvent(new Event('input'));
+        }
+      });
+    });
+  }
+}
+
 export function initComposer(onSend) {
   const textarea = document.getElementById('composerTextarea');
   const sendBtn = document.getElementById('composerSend');

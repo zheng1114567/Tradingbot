@@ -3,7 +3,7 @@
 覆盖:
 - 会话创建 / mark_ready / is_ready 状态机
 - confirm 幂等 + 未就绪/未知 token 拒绝
-- run_roundtable 准备段: data_report + confirmation_requested 后停止 (不跑圆桌)
+- run_roundtable 准备段 (chat-first): 数据就绪自动续流圆桌; insufficient 直接报错
 - run_roundtable 续流段: 带 session_token → confirmation_accepted + 圆桌事件
 """
 
@@ -34,8 +34,8 @@ def test_confirm_is_idempotent():
     _reset_sessions()
     token = c._create_data_prep_session(trade_date="2026-08-06")
     c._mark_data_ready(token, {})
-    assert c.confirm_data_prep(token) is True   # 第一次确认成功
-    assert c.confirm_data_prep(token) is True   # 幂等, 不报错
+    assert c.confirm_data_prep(token) is True  # 第一次确认成功
+    assert c.confirm_data_prep(token) is True  # 幂等, 不报错
 
 
 def test_confirm_unknown_token_returns_false():
@@ -50,14 +50,14 @@ def test_confirm_requires_ready_state():
     assert c.confirm_data_prep(token) is False
 
 
-# ── SSE 时序: 准备段 → confirmation_requested 后停止 ──────────────
+# ── SSE 时序: 准备段 (chat-first) 自动续流 / 数据不足报错 ──────────
 
 
 def _patch_roundtable_env(monkeypatch):
     """mock 掉 key / llm overrides / 缓存进度流 / 扫描, 让 run_roundtable
     只走纯逻辑路径 (市场热点意图分类是纯规则, 无需 LLM)."""
     monkeypatch.setattr(c, "require_llm_api_key", lambda *a, **k: ("test-key", "TEST"))
-    monkeypatch.setattr(c, "_apply_llm_overrides", lambda *a, **k: (lambda: None))
+    monkeypatch.setattr(c, "_apply_llm_overrides", lambda *a, **k: lambda: None)
     monkeypatch.setattr(c, "_stream_build_cache_progress", lambda td: iter(()))
     monkeypatch.setattr(c, "_scan_market_hotspots", lambda td: (object(), {}))
     monkeypatch.setattr(
@@ -86,31 +86,43 @@ class _FakePrep:
         )
 
 
-def test_run_roundtable_prep_emits_confirmation_and_stops(monkeypatch):
-    """准备段: 数据事件后必须发 confirmation_requested 且不再发圆桌事件."""
+def test_run_roundtable_prep_auto_resumes_roundtable(monkeypatch):
+    """chat-first: 数据就绪后自动续流圆桌 (不再停在 confirmation_requested)."""
     _reset_sessions()
     _patch_roundtable_env(monkeypatch)
+    fake_roundtable_events = iter(
+        [
+            {"type": "agent_speak", "agent": "Market_Agent", "text": "hi"},
+            {"type": "verdict", "text": "结论"},
+        ]
+    )
+    monkeypatch.setattr(
+        c,
+        "_run_market_hotspot_roundtable_with_events",
+        lambda *a, **k: fake_roundtable_events,
+    )
     with mock.patch(
         "advanced_trading_agent.agents.data_prep_agent.DataPrepReactAgent",
         lambda: _FakePrep(),
     ):
         events = list(c.run_roundtable("市场热点", trade_date="2026-08-06"))
     types = [ev.get("type") for ev in events]
-    assert "confirmation_requested" in types
-    idx = types.index("confirmation_requested")
-    # 确认点之后不允许出现圆桌事件
-    assert "verdict" not in types[idx:]
-    assert "agent_speak" not in types[idx:]
-    assert types[-1] == "confirmation_requested"
+    assert "confirmation_requested" not in types
+    assert "confirmation_accepted" in types
+    assert "agent_speak" in types
+    assert "verdict" in types
     # 会话已建且带 coverage (ready 报告)
-    token = events[idx]["session_token"]
+    token = events[types.index("confirmation_accepted")]["session_token"]
     assert c._is_data_ready(token) is True
 
 
-def test_run_roundtable_prep_insufficient_not_marked_ready(monkeypatch):
-    """status=insufficient 的报告 → 会话创建但 data_ready=False (确认会被拒)."""
+def test_run_roundtable_prep_insufficient_errors(monkeypatch):
+    """status=insufficient 的报告 → 直接 error, 不建就绪会话也不跑圆桌."""
     _reset_sessions()
     _patch_roundtable_env(monkeypatch)
+    monkeypatch.setattr(
+        c, "_run_market_hotspot_roundtable_with_events", lambda *a, **k: iter(())
+    )
 
     class _FakePrepInsufficient:
         def prepare(self, question, trade_date=None, domains=None):
@@ -134,10 +146,15 @@ def test_run_roundtable_prep_insufficient_not_marked_ready(monkeypatch):
     ):
         events = list(c.run_roundtable("市场热点", trade_date="2026-08-06"))
     types = [ev.get("type") for ev in events]
-    idx = types.index("confirmation_requested")
-    token = events[idx]["session_token"]
-    assert c._is_data_ready(token) is False
-    assert c.confirm_data_prep(token) is False
+    assert types[-1] == "error"
+    assert "数据准备不充分" in events[-1]["message"]
+    assert "verdict" not in types
+    assert "confirmation_accepted" not in types
+    # 会话仍创建但未就绪 (保留 token 审计), 确认会被拒
+    with c._DATA_PREP_LOCK:
+        sessions = list(c._DATA_PREP_SESSIONS.values())
+    assert sessions
+    assert all(not s.get("data_ready") for s in sessions)
 
 
 # ── SSE 时序: 续流段 → confirmation_accepted + 圆桌事件 ──────────
@@ -157,7 +174,9 @@ def test_run_roundtable_resume_with_confirmed_token(monkeypatch):
         ]
     )
     monkeypatch.setattr(
-        c, "_run_market_hotspot_roundtable_with_events", lambda *a, **k: fake_roundtable_events
+        c,
+        "_run_market_hotspot_roundtable_with_events",
+        lambda *a, **k: fake_roundtable_events,
     )
 
     events = list(

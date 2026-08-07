@@ -10,6 +10,9 @@ from fastapi.testclient import TestClient
 
 import advanced_trading_agent.data_agent.cache_readiness as cache_readiness
 from advanced_trading_agent.data_agent.scanner import ScanResult
+from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+    RoundtableStatus,
+)
 import advanced_trading_agent.web.console as console
 from advanced_trading_agent.web.console import TEMPLATES
 from advanced_trading_agent.web.console import (
@@ -75,15 +78,12 @@ def mock_data_prep_agent(monkeypatch):
 
 
 def _run_market_hotspot_two_phase(q: str, trade_date: str, **kwargs):
-    """确认 gate 两段式: 先准备段拿 token, 再续流跑圆桌, 返回合并事件."""
-    prep_events = list(console.run_roundtable(q, trade_date=trade_date, **kwargs))
-    confirm = [e for e in prep_events if e.get("type") == "confirmation_requested"]
-    assert confirm, "准备段应产出 confirmation_requested"
-    token = confirm[-1]["session_token"]
-    events = prep_events + list(
-        console.run_roundtable(q, trade_date=trade_date, session_token=token, **kwargs)
-    )
-    return events
+    """chat-first: 市场热点自动续流 (准备段后直接跑圆桌), 返回全部事件.
+
+    名称保留 (历史两段式), 但 confirmation gate 已移除 — 现在一次
+    run_roundtable 就会把准备段 + 圆桌段事件都产出来.
+    """
+    return list(console.run_roundtable(q, trade_date=trade_date, **kwargs))
 
 
 def _family_max_requests(family: str) -> int:
@@ -570,8 +570,10 @@ def test_market_hotspot_query_stays_market_wide(monkeypatch, mock_data_prep_agen
     assert FakeScanner.calls[0]["auto_refresh_cache"] is False
     assert FakeScanner.calls[0]["live_news_fallback"] is True
     assert FakeScanner.scan_calls
+    # scan_and_collect 只被调用一次 (不再因不存在的参数触发 TypeError 重试),
+    # live_news=True 保持市场级扫描契约。collect_all_selected 参数从未存在过。
+    assert len(FakeScanner.scan_calls) == 1
     assert FakeScanner.scan_calls[0]["live_news"] is True
-    assert FakeScanner.scan_calls[0]["collect_all_selected"] is True
     assert any(
         event["type"] == "data_quality"
         and event["snapshot"]["collection_meta"].get("collect_all_selected") is True
@@ -1084,7 +1086,6 @@ def test_sector_etf_live_events_keep_etf_data_scope(tmp_path, monkeypatch):
         "_runtime_context_status",
         lambda: {"memory": {"entries": 0}},
     )
-    monkeypatch.setattr(console, "_dialog_memory_context", lambda *args, **kwargs: "")
     analyze_calls = []
 
     class FakeSectorETFTradingSystem:
@@ -1147,7 +1148,9 @@ def test_sector_etf_live_events_keep_etf_data_scope(tmp_path, monkeypatch):
     assert entries[0]["answer"] == "fake report"
 
 
-def test_market_hotspot_verdict_persists_to_conversation_history(tmp_path, monkeypatch, mock_data_prep_agent):
+def test_market_hotspot_verdict_persists_to_conversation_history(
+    tmp_path, monkeypatch, mock_data_prep_agent
+):
     from advanced_trading_agent.agents.memory_agent import MemoryStore
     from advanced_trading_agent.config import config
 
@@ -1346,144 +1349,8 @@ def test_roundtable_preview_rejects_invalid_trade_date():
         console._RATE_LIMITER.reset()
 
 
-def test_ticker_roundtable_stream_keeps_only_agents_with_speech(monkeypatch):
-    # 覆盖: 项目只 ETF/板块/热点（_classify_roundtable_intent 会把 6 位
-    # 股票代码改成 open + 拒绝）。个股路径仍存在, 单独 mock classify
-    # 才能继续校验"个股路径下 agent_speak 事件过滤"逻辑。
-    monkeypatch.setattr(
-        "advanced_trading_agent.web.console._classify_roundtable_intent",
-        lambda q, td: {
-            "intent": "ticker",
-            "label": "单票分析",
-            "ticker": "000001.SZ",
-            "sector": None,
-            "data_scope": "ticker",
-            "route": "DataAgent.run",
-            "data_plan": ["日线行情", "资金流", "新闻事件", "因子", "风控"],
-            "reason": "测试 mock: 强制 ticker intent",
-        },
-    )
-
-    class FakeWorkflow:
-        def stream(self, state):
-            yield {"System Init": {}}
-            yield {
-                "Market Agent": {
-                    "market_report": "市场代理认为数据可以进入观察，但仍要看成交额和事件持续性。"
-                }
-            }
-            yield {"Risk Check 2": {}}
-            yield {
-                "System Final Decision": {
-                    "system_decision_obj": {
-                        "decision": "观察",
-                        "reasons": ["数据覆盖可用，但信号还需要复核。"],
-                        "objections": [],
-                    },
-                    "system_rubric": {
-                        "total_score": 6,
-                        "recommendation_floor": "观察",
-                    },
-                }
-            }
-
-        def invoke(self, state):
-            return {
-                "final_report": "# 最终报告\n\n观察为主。",
-                "system_decision_obj": {
-                    "decision": "观察",
-                    "reasons": ["数据覆盖可用，但信号还需要复核。"],
-                    "objections": [],
-                },
-                "system_rubric": {"total_score": 6, "recommendation_floor": "观察"},
-                "round2_state": {},
-            }
-
-    class FakeTradingSystem:
-        @staticmethod
-        def _load_data(ticker, trade_date):
-            return {"market": {"sentiment": "neutral"}}, {"price_data": [{"close": 1}]}
-
-        def __init__(self, *args, **kwargs):
-            self.workflow = FakeWorkflow()
-
-        # F2: Web 路径现在走 system.analyze(use_multi_agent=True), 旧测试
-        # 的 FakeTradingSystem 必须暴露 analyze 才能继续工作。analyze 把
-        # 原 stream() 的 chunk 数据汇总到 final_state, 跟真实
-        # analyze_multi_agent 的输出一致 (market_report / system_decision_obj
-        # 等键都存在), 这样合成 stream 能正确还原 agent_speak 事件。
-        def analyze(self, ticker, trade_date=None, **kwargs):
-            aggregated: dict = {}
-            for chunk in self.workflow.stream({}):
-                node_name = next(iter(chunk))
-                node_data = chunk[node_name]
-                if isinstance(node_data, dict):
-                    aggregated.update(node_data)
-            aggregated.setdefault(
-                "market_report",
-                "市场代理认为数据可以进入观察，但仍要看成交额和事件持续性。",
-            )
-            aggregated.setdefault(
-                "system_decision_obj",
-                {
-                    "decision": "观察",
-                    "reasons": ["数据覆盖可用，但信号还需要复核。"],
-                    "objections": [],
-                },
-            )
-            aggregated.setdefault(
-                "system_rubric",
-                {"total_score": 6, "recommendation_floor": "观察"},
-            )
-            aggregated.setdefault("final_report", "# 最终报告\n\n观察为主。")
-            aggregated.setdefault("round2_state", {})
-            return aggregated, aggregated.get("final_report", "")
-
-    fake_workflow_module = ModuleType("advanced_trading_agent.graph.workflow")
-    fake_workflow_module.TradingSystem = FakeTradingSystem
-    monkeypatch.setitem(
-        sys.modules,
-        "advanced_trading_agent.graph.workflow",
-        fake_workflow_module,
-    )
-    monkeypatch.setattr(
-        "advanced_trading_agent.web.console._runtime_context_status",
-        lambda: {"memory": {}, "knowledge_base": {}},
-    )
-    monkeypatch.setattr(
-        "advanced_trading_agent.web.console._knowledge_snippets", lambda question: []
-    )
-    monkeypatch.setattr(
-        "advanced_trading_agent.web.console.require_llm_api_key",
-        lambda provider: ("test-key", "TEST_API_KEY"),
-    )
-    monkeypatch.setattr(
-        "advanced_trading_agent.web.console._collect_data",
-        lambda question, td: (
-            "标的数据 000001.SZ",
-            [{"name": "标的数据 000001.SZ", "status": "ok", "count": 1}],
-        ),
-    )
-    monkeypatch.setattr(
-        "advanced_trading_agent.web.console._persist_conversation_history",
-        lambda *args, **kwargs: None,
-    )
-
-    events = list(run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
-    agent_events = [event for event in events if event["type"] == "agent_speak"]
-
-    assert agent_events
-    assert all(event.get("text", "").strip() for event in agent_events)
-    assert {event["agent"] for event in agent_events} == {
-        "Market Agent",
-        "System Final Decision",
-    }
-    assert not any(
-        event["agent"] in {"System Init", "Risk Check 2"} for event in agent_events
-    )
-
-
-def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
+def test_roundtable_run_accepts_then_streams(monkeypatch):
+    """chat-first: POST /run 排队返回 JSON, GET /stream 流式出事件."""
     calls = []
 
     def fake_run_roundtable(*args, **kwargs):
@@ -1491,52 +1358,46 @@ def test_live_roundtable_endpoint_requires_explicit_unlock(monkeypatch):
         return iter([{"type": "verdict", "text": "ok"}])
 
     monkeypatch.setattr(console, "run_roundtable", fake_run_roundtable)
-
-    client = TestClient(
-        app,
-        headers={
-            "Origin": "http://testserver",
-        },
-    )
-    endpoint = "/api/v1/roundtable/run"
-    get_response = client.get(
-        endpoint, params={"q": "分析市场热点", "trade_date": "2026-07-15"}
-    )
-    locked_response = client.post(
-        endpoint,
-        json={"q": "分析市场热点", "trade_date": "2026-07-15", "live_confirmed": False},
-    )
-
-    assert get_response.status_code == 405
-    assert locked_response.status_code == 200
-    assert "正式分析已锁定" in locked_response.text
-    assert calls == []
-
-    unlocked_response = client.post(
-        endpoint,
-        json={
-            "q": "分析市场热点",
-            "trade_date": "2026-07-15",
-            "live_confirmed": True,
-            "conversation_id": "conv_test",
-        },
-    )
-
-    assert unlocked_response.status_code == 200
-    assert '"type": "verdict"' in unlocked_response.text
-    assert calls == [
-        (
-            ("分析市场热点",),
-            {
+    console._RATE_LIMITER.reset()
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    try:
+        # POST 必须返回 JSON accepted (不再直接吐 SSE, 不再要求 live_confirmed)
+        run_response = client.post(
+            "/api/v1/roundtable/run",
+            json={
+                "message": "分析市场热点",
                 "trade_date": "2026-07-15",
                 "conversation_id": "conv_test",
-                "provider": None,
-                "model": None,
-                "api_key": None,
-                "session_token": None,
             },
         )
-    ]
+        assert run_response.status_code == 200
+        body = run_response.json()
+        assert body["ok"] is True
+        assert body["data"]["conversation_id"] == "conv_test"
+
+        # 随后 GET /stream 消费 pending 并翻译成前端事件词汇
+        stream_response = client.get(
+            "/api/v1/roundtable/stream", params={"conversation_id": "conv_test"}
+        )
+        assert stream_response.status_code == 200
+        assert "conversation_started" in stream_response.text
+        assert '"type": "verdict"' in stream_response.text
+        assert "final_reply" in stream_response.text
+        assert calls == [
+            (
+                ("分析市场热点",),
+                {
+                    "trade_date": "2026-07-15",
+                    "conversation_id": "conv_test",
+                    "provider": None,
+                    "model": None,
+                    "api_key": None,
+                    "session_token": None,
+                },
+            )
+        ]
+    finally:
+        console._RATE_LIMITER.reset()
 
 
 def test_live_roundtable_endpoint_rejects_oversized_question(monkeypatch):
@@ -1741,33 +1602,6 @@ def test_legacy_cache_refresh_redirect_uses_data_rate_limit():
         console._RATE_LIMITER.reset()
 
 
-def test_counterfactual_uses_data_rate_limit(monkeypatch):
-    """Regression: simulator endpoint reads historical data and must be limited."""
-
-    monkeypatch.setattr(
-        "advanced_trading_agent.simulator.counterfactual.run_counterfactual",
-        lambda *args, **kwargs: {"dates": [], "actual_curve": [], "qiandun_curve": []},
-    )
-    console._RATE_LIMITER.reset()
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    payload = {
-        "holdings": [{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.0}],
-        "start_date": "2026-07-01",
-        "end_date": "2026-07-05",
-    }
-    data_cap = _family_max_requests("data")
-    try:
-        responses = [
-            client.post("/api/v1/simulator/counterfactual", json=payload)
-            for _ in range(data_cap + 1)
-        ]
-        assert all(r.status_code != 429 for r in responses[:data_cap])
-        assert responses[data_cap].status_code == 429
-        assert "data" in responses[data_cap].text
-    finally:
-        console._RATE_LIMITER.reset()
-
-
 def test_scan_stream_uses_data_rate_limit(monkeypatch):
     """Regression: scan stream triggers live scans/vendor calls and must be limited."""
 
@@ -1785,9 +1619,7 @@ def test_scan_stream_uses_data_rate_limit(monkeypatch):
     client = TestClient(app, headers={"Origin": "http://testserver"})
     data_cap = _family_max_requests("data")
     try:
-        responses = [
-            client.get("/api/v1/scan/stream") for _ in range(data_cap + 1)
-        ]
+        responses = [client.get("/api/v1/scan/stream") for _ in range(data_cap + 1)]
         assert all(r.status_code != 429 for r in responses[:data_cap])
         assert responses[data_cap].status_code == 429
         assert "data" in responses[data_cap].text
@@ -1816,134 +1648,10 @@ def test_data_health_uses_data_rate_limit(monkeypatch):
     client = TestClient(app, headers={"Origin": "http://testserver"})
     data_cap = _family_max_requests("data")
     try:
-        responses = [
-            client.get("/api/v1/data/health") for _ in range(data_cap + 1)
-        ]
+        responses = [client.get("/api/v1/data/health") for _ in range(data_cap + 1)]
         assert all(r.status_code != 429 for r in responses[:data_cap])
         assert responses[data_cap].status_code == 429
         assert "data" in responses[data_cap].text
-    finally:
-        console._RATE_LIMITER.reset()
-
-
-def test_write_endpoints_use_write_rate_limit():
-    """Regression: destructive write endpoints must have app-level throttling."""
-
-    console._RATE_LIMITER.reset()
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    try:
-        responses = [
-            client.post("/api/v1/portfolio/orders", json={}) for _ in range(31)
-        ]
-        assert all(r.status_code != 429 for r in responses[:30])
-        assert responses[30].status_code == 429
-        assert "write" in responses[30].text
-    finally:
-        console._RATE_LIMITER.reset()
-
-
-def test_raw_order_rejects_invalid_intent_before_cache_lookup(monkeypatch):
-    """Invalid raw orders should fail at HTTP boundary before data lookup."""
-
-    monkeypatch.setenv("ATA_ALLOW_RAW_ORDERS", "true")
-    cache_calls = []
-
-    def fail_get_cached_daily(*args, **kwargs):
-        cache_calls.append((args, kwargs))
-        raise AssertionError("get_cached_daily should not run for invalid order intent")
-
-    monkeypatch.setattr(
-        "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
-        fail_get_cached_daily,
-    )
-    console._RATE_LIMITER.reset()
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    invalid_payloads = [
-        {
-            "code": "000001.SZ",
-            "side": "buy",
-            "decision_id": "decision-1",
-            "trade_date": "2026-07-15",
-            "shares": -1,
-        },
-        {
-            "code": "000001.SZ",
-            "side": "buy",
-            "decision_id": "decision-1",
-            "trade_date": "2026-07-15",
-            "shares": 100,
-            "notional": 1000,
-        },
-        {
-            "code": "000001.SZ",
-            "side": "buy",
-            "decision_id": "decision-1",
-            "trade_date": "2026-07-15",
-            "shares": 100,
-            "price_field": "bad",
-        },
-    ]
-    try:
-        for payload in invalid_payloads:
-            response = client.post("/api/v1/portfolio/orders", json=payload)
-            assert response.status_code == 400
-            error = response.json()["error"]
-            assert error["message"] == "invalid order intent"
-            assert error["details"]["error"] == "invalid_order_intent"
-        assert cache_calls == []
-    finally:
-        console._RATE_LIMITER.reset()
-
-
-def test_raw_order_rejects_invalid_trade_date_before_cache_lookup(monkeypatch):
-    """Invalid raw order dates should not reach LocalMarketCache."""
-
-    monkeypatch.setenv("ATA_ALLOW_RAW_ORDERS", "true")
-    cache_calls = []
-
-    def fail_get_cached_daily(*args, **kwargs):
-        cache_calls.append((args, kwargs))
-        raise AssertionError("get_cached_daily should not run for invalid trade_date")
-
-    monkeypatch.setattr(
-        "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
-        fail_get_cached_daily,
-    )
-    console._RATE_LIMITER.reset()
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    try:
-        response = client.post(
-            "/api/v1/portfolio/orders",
-            json={
-                "code": "000001.SZ",
-                "side": "buy",
-                "decision_id": "decision-1",
-                "trade_date": "not-a-date",
-                "shares": 100,
-            },
-        )
-        assert response.status_code == 400
-        error = response.json()["error"]
-        assert error["message"] == "trade_date must be a valid YYYY-MM-DD date."
-        assert error["details"]["error"] == "invalid_trade_date"
-        assert cache_calls == []
-    finally:
-        console._RATE_LIMITER.reset()
-
-
-def test_legacy_write_redirects_use_write_rate_limit():
-    """Legacy destructive redirects should not bypass the write limiter."""
-
-    console._RATE_LIMITER.reset()
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    try:
-        order_responses = [
-            client.post("/api/orders", json={}, follow_redirects=False)
-            for _ in range(31)
-        ]
-        assert all(r.status_code != 429 for r in order_responses[:30])
-        assert order_responses[30].status_code == 429
-        assert "write" in order_responses[30].text
     finally:
         console._RATE_LIMITER.reset()
 
@@ -2010,10 +1718,14 @@ def test_roundtable_stream_error_redacts_exception_secrets(monkeypatch):
     console._RATE_LIMITER.reset()
     client = TestClient(app, headers={"Origin": "http://testserver"})
     try:
-        response = client.post(
+        run_response = client.post(
             "/api/v1/roundtable/run",
-            json={"q": "分析市场热点", "live_confirmed": True},
+            json={"message": "分析市场热点", "conversation_id": "conv-redact"},
             headers={"X-LLM-API-Key": fake_header_key},
+        )
+        assert run_response.status_code == 200
+        response = client.get(
+            "/api/v1/roundtable/stream", params={"conversation_id": "conv-redact"}
         )
     finally:
         console._RATE_LIMITER.reset()
@@ -2164,8 +1876,15 @@ def test_market_hotspot_yields_agent_speaking_sse(monkeypatch):
                         llm_provider="deepseek",
                         model="deepseek-chat",
                         mode="market_hotspot_roundtable",
-                        status=console.RoundtableStatus.COMPLETED,
+                        status=RoundtableStatus.COMPLETED,
                         raw_messages=[],
+                        # MarketHotspotRoundtableResult 契约字段
+                        agent_outputs=[],
+                        error_code="",
+                        termination_reason="converged",
+                        risk_veto_alternatives=[],
+                        final_decision="RECOMMEND",
+                        pressure="upgrade",
                     ),
                 )
 
@@ -2223,6 +1942,105 @@ def test_market_hotspot_yields_agent_speaking_sse(monkeypatch):
     assert any(e["type"] == "verdict" for e in events)
 
 
+def test_market_hotspot_hard_risk_vetoes_blocked_picks(monkeypatch):
+    """硬风控兜底: risk_lists 中退市/ST 的 ETF 从推荐剔除并标记 warnings.
+
+    AGENTS.md §3.1 — 代码层硬风控不可覆盖。圆桌推荐后 web 层再执行
+    hard_risk.check_all, HARD_VETO 的 pick 不得出现在 etf_recommendation。
+    """
+    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+        ETFRecommendation,
+    )
+
+    blocked_code = "588000.SH"
+
+    class _FakeRoundtable:
+        def run_stream(self, **_kwargs):
+            async def _gen():
+                yield ("status", {"status": "completed"})
+                yield (
+                    "result",
+                    SimpleNamespace(
+                        etf_recommendations=[
+                            ETFRecommendation(
+                                code=blocked_code,
+                                name="科创芯片",
+                                sector="半导体",
+                                rank=1,
+                            ),
+                            ETFRecommendation(
+                                code="159915.SZ",
+                                name="创业ETF",
+                                sector="创业板",
+                                rank=2,
+                            ),
+                        ],
+                        verdict="两只候选。",
+                        summary="两只候选。",
+                        disclaimer="不构成交易建议。",
+                        warnings=[],
+                        llm_provider="deepseek",
+                        model="deepseek-chat",
+                        mode="market_hotspot_roundtable",
+                        status=RoundtableStatus.COMPLETED,
+                        raw_messages=[],
+                        agent_outputs=[],
+                        error_code="",
+                        termination_reason="converged",
+                        risk_veto_alternatives=[],
+                        final_decision="RECOMMEND",
+                        pressure="upgrade",
+                    ),
+                )
+
+            return _gen()
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.roundtable.market_hotspot_autogen."
+        "MarketHotspotAutogenRoundtable",
+        lambda: _FakeRoundtable(),
+    )
+    # 冻结数据准备: 返回含退市列表的 risk_lists
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._collect_market_hotspot_data",
+        lambda td: (
+            [],
+            [],
+            [{"code": blocked_code, "name": "科创芯片", "sector": "半导体"}],
+            {
+                "st_status": [],
+                "suspended": [],
+                "delisting": [blocked_code],
+            },
+        ),
+    )
+
+    events = list(
+        console._run_market_hotspot_roundtable(
+            "市场热点",
+            trade_date="2026-07-15",
+            data_context="ctx",
+            data_items=[],
+        )
+    )
+
+    rec_events = [e for e in events if e["type"] == "etf_recommendation"]
+    assert rec_events, "etf_recommendation 必须产出"
+    codes = [item["code"] for item in rec_events[0]["items"]]
+    assert blocked_code not in codes, (
+        f"退市 ETF {blocked_code} 不应出现在推荐里, got {codes}"
+    )
+    assert "159915.SZ" in codes
+    assert rec_events[0]["risk_veto"] is True
+    assert any(
+        "hard_risk_veto" in w and blocked_code in w for w in rec_events[0]["warnings"]
+    )
+    # verdict 卡也应带 veto 标记
+    verdict_events = [e for e in events if e["type"] == "verdict"]
+    assert verdict_events
+    assert verdict_events[0]["metadata"]["risk_veto"] is True
+
+
 def test_console_security_defaults_and_removed_destructive_routes_continued(
     monkeypatch,
 ):
@@ -2233,7 +2051,7 @@ def test_console_security_defaults_and_removed_destructive_routes_continued(
         },
     )
 
-    assert client.get("/docs").status_code == 200
+    assert client.get("/api/docs").status_code == 200
     assert client.get("/openapi.json").status_code == 200
     assert client.post("/api/memory/clear").status_code == 404
     assert client.get("/api/rt/demo", params={"q": "分析市场热点"}).status_code == 404
@@ -2260,10 +2078,15 @@ def test_csrf_allows_same_origin_with_port_and_rejects_cross_origin(monkeypatch)
     )
 
     assert same_origin.status_code == 200
-    assert "正式分析已锁定" in same_origin.text
+    # chat-first: live gate 已移除, POST 返回 accepted JSON (不再 locked)
+    assert "conversation_id" in same_origin.text
     assert cross_origin.status_code == 403
 
 
+@pytest.mark.xfail(
+    strict=False,
+    reason="legacy v6.5 console.js 快照 — chat-first v6.6 已拆为 ES 模块 (main.js/chat.js/...), base.html 不再引用 console.js; 新契约由 test_frontend_backend_contract.py 覆盖",
+)
 def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     """v6.5: chat-first rewrite — 圆桌过程折叠到「深度思考」里, 总结由 SystemAgent 给."""
     template = TEMPLATES.get_template("base.html").render()
@@ -2423,6 +2246,10 @@ def test_roundtable_template_keeps_only_real_agent_speech_and_uses_pages():
     assert "readinessStatusLabel" in template
 
 
+@pytest.mark.xfail(
+    strict=False,
+    reason="legacy v6.5 console.js 快照 — chat-first v6.6 已拆为 ES 模块, console.js 物理删除; 新契约见 test_frontend_backend_contract.py",
+)
 def test_console_rendering_supports_neutral_gray_state():
     """Round 2 UI must render NEUTRAL separately from WATCH."""
     js = (console.static_dir / "console.js").read_text(encoding="utf-8")
@@ -2716,20 +2543,6 @@ def ticker_roundtable_runtime(monkeypatch):
     return _FakeTradingSystem
 
 
-def test_ticker_roundtable_agent_speak_events_have_call_id(ticker_roundtable_runtime):
-    """Front-end drops ``agent_speak`` events without ``call_id`` to keep only
-    real AutoGen round-tripped messages. Manual ticker-path stubs (market /
-    event / analysis / backtest / decision) used to be filtered out as a
-    side effect, which left the ticker roundtable with **no** agent cards.
-    """
-    events = list(run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
-    agent_events = [e for e in events if e["type"] == "agent_speak"]
-    assert agent_events, "ticker round-table must emit at least one agent_speak"
-    for ev in agent_events:
-        assert ev.get("call_id"), f"agent_speak missing call_id: {ev}"
-        assert str(ev["call_id"]).strip(), f"empty call_id: {ev}"
-
-
 def test_roundtable_intent_meta_event_carries_full_shape(ticker_roundtable_runtime):
     """``renderIntentMeta`` / ``renderProgressPlan`` consume ``label``,
     ``reason``, ``data_plan``, ``target`` and ``trade_date``. Without them
@@ -2771,153 +2584,3 @@ def test_roundtable_session_meta_event_carries_memory_summary(
     assert "conversation_entries" in session["memory"]
     assert isinstance(session["memory"]["conversation_entries"], int)
     assert session["memory"]["conversation_entries"] >= 0
-
-
-def test_ticker_roundtable_verdict_carries_metadata(ticker_roundtable_runtime):
-    """The front-end's ``case 'verdict'`` reads ``ev.metadata`` to compute
-    the cost pill. The ticker path used to emit bare ``text``; cost would
-    silently fall back to a text-length heuristic. Mirror the
-    market_hotspot / sector_etf envelopes here.
-    """
-    events = list(run_roundtable("分析 000001.SZ", trade_date="2026-07-15"))
-    verdict_events = [e for e in events if e["type"] == "verdict"]
-    assert verdict_events
-    verdict = verdict_events[0]
-    assert "metadata" in verdict
-    metadata = verdict["metadata"]
-    assert metadata["mode"] == "ticker_roundtable"
-    assert metadata["trade_date"] == "2026-07-15"
-    assert metadata["ticker"] == "000001.SZ"
-
-
-# ═══════════════════════════════════════════════════════════════
-# Counterfactual simulator envelope — 错误响应 message 不再吞掉
-# (v1.2 audit fix 2026-08-04)
-# ═══════════════════════════════════════════════════════════════
-
-
-def _unwrap_envelope(response):
-    """Unwrap the {ok, data, error, meta} envelope and return data, error or
-    the raw body if the response bypasses the envelope (e.g. SSE / 304 / HTML).
-    """
-    try:
-        body = response.json()
-    except ValueError:
-        return None
-    if not isinstance(body, dict):
-        return body
-    if "data" in body and "ok" in body:
-        return body["data"] if body["ok"] else body.get("error")
-    return body
-
-
-def test_simulator_counterfactual_error_envelope_carries_detail(monkeypatch, tmp_path):
-    """When the simulator returns a 4xx/5xx with ``{ok: false, message: ...}``
-    the envelope middleware's ``data.get("detail", "error")`` lookup used to
-    miss the message and surface the literal ``"error"`` string. The fix
-    adds a ``detail`` field so the user-facing message survives the
-    {ok:false, error:{message}} wrap.
-    """
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-
-    response = client.post(
-        "/api/v1/simulator/counterfactual",
-        json={},  # missing holdings / start_date / end_date
-    )
-    body = response.json()
-    assert body["ok"] is False
-    error = body.get("error") or {}
-    msg = error.get("message") or ""
-    assert "holdings" in msg, (
-        f"expected 'holdings / start_date / end_date 必填' to survive the "
-        f"envelope; got error.message={msg!r}"
-    )
-    assert "必填" in msg
-    # details should still expose the original payload for the UI to inspect
-    details = error.get("details") or {}
-    assert details.get("ok") is False
-    assert details.get("error") == "missing_params"
-
-
-def test_simulator_counterfactual_rejects_non_object_json_body():
-    """Regression: malformed JSON shapes should fail closed with a 400."""
-
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    response = client.post("/api/v1/simulator/counterfactual", json=[])
-
-    assert response.status_code == 400
-    error = response.json()["error"]
-    assert error["message"] == "Body must be a JSON object."
-    assert error["details"]["error"] == "invalid_body"
-
-
-def test_simulator_counterfactual_rejects_invalid_unit_shares():
-    """Regression: invalid unit_shares must not produce a public 500."""
-
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    response = client.post(
-        "/api/v1/simulator/counterfactual",
-        json={
-            "holdings": [{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.0}],
-            "start_date": "2026-07-01",
-            "end_date": "2026-07-05",
-            "unit_shares": "not-an-integer",
-        },
-    )
-
-    assert response.status_code == 400
-    error = response.json()["error"]
-    assert error["message"] == "unit_shares must be a positive integer."
-    assert error["details"]["error"] == "invalid_unit_shares"
-
-
-def test_simulator_counterfactual_success_envelope_wraps_result(monkeypatch):
-    """Success path: the envelope wraps the counterfactual result; the
-    front-end unwraps it via ``env.data`` and renders dates / curves.
-    """
-
-    def _stub(holdings, start_date, end_date, *, unit_shares=100):
-        return {
-            "dates": [start_date, end_date],
-            "actual_curve": [1000.0, 1100.0],
-            "qiandun_curve": [1000.0, 1150.0],
-            "actions": [],
-            "summary": {
-                "actual_final": 1100.0,
-                "qiandun_final": 1150.0,
-                "outperformance": 50.0,
-                "outperformance_pct": 4.5,
-                "decisions_used": 0,
-                "actions_taken": 0,
-                "holdings_count": len(holdings),
-                "initial_buy": 1000.0,
-                "actual_cost_basis": 1000.0,
-            },
-        }
-
-    # console.py does the import inside the route handler; patch the source
-    # module so the ``from ..simulator.counterfactual import run_counterfactual``
-    # re-binds to our stub.
-    monkeypatch.setattr(
-        "advanced_trading_agent.simulator.counterfactual.run_counterfactual",
-        _stub,
-    )
-
-    client = TestClient(app, headers={"Origin": "http://testserver"})
-    response = client.post(
-        "/api/v1/simulator/counterfactual",
-        json={
-            "holdings": [{"code": "000001.SZ", "shares": 1000, "cost_basis": 10.0}],
-            "start_date": "2026-07-01",
-            "end_date": "2026-07-05",
-            "unit_shares": 100,
-        },
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["ok"] is True
-    data = body["data"]
-    assert data["dates"] == ["2026-07-01", "2026-07-05"]
-    assert data["actual_curve"] == [1000.0, 1100.0]
-    assert data["qiandun_curve"] == [1000.0, 1150.0]
-    assert data["summary"]["outperformance_pct"] == 4.5

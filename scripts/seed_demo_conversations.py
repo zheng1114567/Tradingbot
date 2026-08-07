@@ -2,6 +2,7 @@
 
 Run as: python -m scripts.seed_demo_conversations
 """
+
 from __future__ import annotations
 
 import advanced_trading_agent.config as cfg
@@ -20,7 +21,7 @@ def main() -> None:
     for i, q in enumerate(a_questions):
         store.store_conversation(
             question=q,
-            answer=f"关于「{q[:12]}...」的回复（条目 {i+1}）。当前数据覆盖评分较高，可继续观察。",
+            answer=f"关于「{q[:12]}...」的回复（条目 {i + 1}）。当前数据覆盖评分较高，可继续观察。",
             trade_date="2026-07-15",
             target_type="sector",
             target="半导体",
@@ -34,7 +35,7 @@ def main() -> None:
     for i, q in enumerate(b_questions):
         store.store_conversation(
             question=q,
-            answer=f"关于「{q[:10]}...」的回复（条目 {i+1}）。当前数据覆盖评分较高，可继续观察。",
+            answer=f"关于「{q[:10]}...」的回复（条目 {i + 1}）。当前数据覆盖评分较高，可继续观察。",
             trade_date="2026-07-15",
             target_type="ticker",
             target="300750.SZ",

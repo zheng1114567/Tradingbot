@@ -41,7 +41,11 @@ class AShareSignalBuilder:
         signals: dict[str, Any] = {}
 
         hot_money = cls._build_hot_money(tier2)
-        signals["hot_money"] = hot_money if hot_money is not None else _insufficient("hot_money", "游资数据源未接入")
+        signals["hot_money"] = (
+            hot_money
+            if hot_money is not None
+            else _insufficient("hot_money", "游资数据源未接入")
+        )
 
         signals["policy"] = cls._build_policy(tier2)
         signals["unlock"] = cls._build_unlock(tier2)
@@ -71,9 +75,7 @@ class AShareSignalBuilder:
             return None
 
         limit_up = limit_up if isinstance(limit_up, dict) else {}
-        dragon_tiger_list = (
-            list(dragon_tiger) if isinstance(dragon_tiger, list) else []
-        )
+        dragon_tiger_list = list(dragon_tiger) if isinstance(dragon_tiger, list) else []
 
         # ── Extract raw data ──
         first_board = int(limit_up.get("first_board", 0) or 0)
@@ -83,14 +85,11 @@ class AShareSignalBuilder:
         total_limit_up = first_board + second_board + third_plus
 
         dt_active = (
-            len(dragon_tiger_list)
-            >= _HOT_MONEY_THRESHOLDS["dragon_tiger_active_limit"]
+            len(dragon_tiger_list) >= _HOT_MONEY_THRESHOLDS["dragon_tiger_active_limit"]
         )
 
         # ── Target ticker board count ──
-        ticker = (
-            tier2.get("data_summary", {}).get("ticker", "")
-        )
+        ticker = tier2.get("data_summary", {}).get("ticker", "")
         target_board_count = 0
         for s in limit_up_stocks:
             if isinstance(s, dict) and s.get("code") == ticker:
@@ -113,7 +112,10 @@ class AShareSignalBuilder:
 
         if not limit_up_stocks and not dragon_tiger_list:
             # Both sources present but empty → no activity detected
-            if tier2.get("limit_up_summary") is not None and tier2.get("dragon_tiger") is not None:
+            if (
+                tier2.get("limit_up_summary") is not None
+                and tier2.get("dragon_tiger") is not None
+            ):
                 signal = "absent"
                 score = 10.0
                 data_status = "available"
@@ -127,9 +129,7 @@ class AShareSignalBuilder:
             if target_board_count >= _HOT_MONEY_THRESHOLDS["board_high_risk"]:
                 signal = "overheated"
                 score = 80.0 + min(target_board_count * 5.0, 20.0)
-                warnings.append(
-                    f"标的 {target_board_count} 连板, 短线兑现风险上升"
-                )
+                warnings.append(f"标的 {target_board_count} 连板, 短线兑现风险上升")
                 if dt_active:
                     warnings.append("龙虎榜活跃，游资博弈激烈")
             elif target_board_count >= _HOT_MONEY_THRESHOLDS["board_speculative"]:
@@ -190,17 +190,46 @@ class AShareSignalBuilder:
 
     _POLICY_KEYWORDS = [
         # 国务院/中央级别
-        "国务院", "发改委", "央行", "人民银行", "证监会", "银保监", "财政部",
-        "国常会", "政治局", "中央经济工作",
+        "国务院",
+        "发改委",
+        "央行",
+        "人民银行",
+        "证监会",
+        "银保监",
+        "财政部",
+        "国常会",
+        "政治局",
+        "中央经济工作",
         # 行业政策
-        "集采", "带量采购", "医保目录", "医保谈判", "DRG", "两票制",
-        "补贴", "税收优惠", "减税", "出口退税",
+        "集采",
+        "带量采购",
+        "医保目录",
+        "医保谈判",
+        "DRG",
+        "两票制",
+        "补贴",
+        "税收优惠",
+        "减税",
+        "出口退税",
         # 监管
-        "反垄断", "立案调查", "问询函", "监管函", "警示函", "停牌核查",
-        "立案", "处罚", "整顿",
+        "反垄断",
+        "立案调查",
+        "问询函",
+        "监管函",
+        "警示函",
+        "停牌核查",
+        "立案",
+        "处罚",
+        "整顿",
         # 利好信号
-        "重大利好", "产业规划", "十四五", "示范项目", "试点",
-        "国产替代", "自主可控", "新基建",
+        "重大利好",
+        "产业规划",
+        "十四五",
+        "示范项目",
+        "试点",
+        "国产替代",
+        "自主可控",
+        "新基建",
     ]
 
     @classmethod
@@ -220,7 +249,9 @@ class AShareSignalBuilder:
             "risk_level": "unavailable",
             "unlock_date": None,
             "unlock_ratio_float": None,
-            "warnings": ["baostock 无解禁数据接口，需 akshare stock_restricted_release_detail_em"],
+            "warnings": [
+                "baostock 无解禁数据接口，需 akshare stock_restricted_release_detail_em"
+            ],
             "evidence": [],
             "data_status": "missing",
         }
@@ -247,13 +278,31 @@ class AShareSignalBuilder:
         evidence: list[str] = []
 
         if isinstance(momentum, (int, float)):
-            top_factors.append({"factor": "momentum_20d", "value": round(momentum, 4), "direction": "bullish" if momentum > 0 else "bearish"})
+            top_factors.append(
+                {
+                    "factor": "momentum_20d",
+                    "value": round(momentum, 4),
+                    "direction": "bullish" if momentum > 0 else "bearish",
+                }
+            )
             evidence.append(f"momentum_20d={momentum:.3f}")
         if isinstance(ma_trend, (int, float)):
-            top_factors.append({"factor": "ma_trend", "value": round(ma_trend, 4), "direction": "bullish" if ma_trend > 0 else "bearish"})
+            top_factors.append(
+                {
+                    "factor": "ma_trend",
+                    "value": round(ma_trend, 4),
+                    "direction": "bullish" if ma_trend > 0 else "bearish",
+                }
+            )
             evidence.append(f"ma_trend={ma_trend:.3f}")
         if isinstance(volatility, (int, float)):
-            top_factors.append({"factor": "volatility", "value": round(volatility, 4), "direction": "neutral"})
+            top_factors.append(
+                {
+                    "factor": "volatility",
+                    "value": round(volatility, 4),
+                    "direction": "neutral",
+                }
+            )
 
         if not top_factors:
             return _insufficient("multifactor", "因子值为空")
@@ -281,6 +330,7 @@ class AShareSignalBuilder:
 
 
 # ── Helpers ────────────────────────────────────────────────────
+
 
 def _insufficient(category: str, reason: str) -> dict[str, Any]:
     return {

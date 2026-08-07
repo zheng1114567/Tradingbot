@@ -6,6 +6,15 @@
 ## [Unreleased]
 
 ### Added
+- **feat(memory): 「＋ 新建对话」按钮 = 新开对话窗口** — 记忆抽屉顶部加「新建对话」,
+  点击关闭 SSE、重置会话 id、清空聊天区并回到欢迎页 (main.js newConversation + chat.js resetChat,
+  CustomEvent 跨模块通信); 原「✍️ 新建记忆」表单改名「📝 手写笔记」避免语义混淆
+- **feat(memory): 手动新建记忆 (kind="note")** — 记忆抽屉新增「新建记忆」表单 (内容 + 标签),
+  `POST /api/v1/memory/notes` 创建 + `GET /api/v1/memory/notes` 读取; `MemoryStore.store_note/load_notes`,
+  `clear_all(["note"])` 可单独清除; 新增 test_memory_notes.py
+- **feat(web): topbar 日期不再硬编码** — base.html 占位 `—`, 页面加载即同步 `/api/v1/system/status`
+  的 trade_date (改为 `effective_data_trade_date`: 数据实际发布日, 非仅回退周末);
+  data/health 回调也更新 topbar 日期
 - **feat(web): UI 重构 · chat-first 单视图 (spec 2026-08-06)**
   - **单视图架构**: 删 5 tab 导航 → 1 chat 视图 + 右抽屉 2 tab (LLM Key + 数据采集)
   - **console.js 拆 6 模块** (5671 → 6): chat / timeline / popover / drawer / sse / utils
@@ -17,6 +26,63 @@
   - **契约测试**: `tests/test_frontend_backend_contract.py` 7 active + 2 xpass(legacy) tests
   - **保留 5-tab UI**: `base.legacy.html` + `console.legacy.js` 入 git 历史供回滚参考
   - **17 处 emoji → SVG** (Lucide/Tabler 风格线条 + currentColor) 已落地 mockup + 实际 web
+
+### Fixed
+- **refactor(cleanup): 幽灵 Agent 与死代码全面清除 (2026-08-08)** —
+  ① specs.py 删 9 个幽灵条目 (hot_money/policy/unlock/system/report/approval/industry_quality/etf_microstructure/risk),
+  只保留真实生产的 data_prep/memory; 圆桌 5 角色由 RoundtableSkill 体系管理 (不重复注册)
+  ② 删 workflow.py 死图 + system_agent/approval_agent/report_agent + graph conditional/state/risk_nodes
+  + roundtable vote_aggregator/contradiction_detector (无生产调用方)
+  ③ 删 cli_helpers 链: cli_helpers.py + pipeline.py + data_agent/cli.py + auto_review.py
+  + etf_watchlist_autogen.py + industry_mapping.py (死链, 仅 main.py re-export)
+  ④ 删 backtest 非 engine 模块: portfolio/review/scheduler/data_qa/paper/alpha/experiment
+  (engine 保留 — console 单 ETF 回测在用); 保留 backtest/metrics.py (测试断言依赖)
+  ⑤ 删死工具: analysis_tools/backtest_tools/event_tools/market_tools/pre_roundtable_evidence,
+  registry 白名单精简为 data_prep 4 工具
+  ⑥ main.py 简化 (去 cli_helpers re-export); 连带删 30+ 死测试, 全量 759 passed
+- **fix(web): 数据采集 popover「⏱ -1/5」** — `steps.length - 1` 在 steps 为空时 = -1; 改 `Math.max(0, ...)`
+- **fix(web): scan 进度前后端契约断裂** — 后端 `scan_streaming` 发 `phase_start/phase_end/ticker_*`, 前端只处理
+  `channel_start/channel_done` → 通道永不更新, 一直“扫描中…45s”且显示未知通道; CHANNEL_LABELS 对齐
+  后端 phase 名 (scan/collect_shared/ticker), 事件处理重写
+- **fix(data): build 采集步骤无容错 → “刷新数据缓存”失败** — `_cache_daily_snapshot` (baostock)/
+  `_cache_industry_map`/`_cache_hot_sector_constituents` 无 try/except, 网络异常让整个 build 抛 →
+  api_cache_refresh 500 → 前端“刷新失败”; 全部 eod 步骤改 best-effort (失败仅警告不中断), signals/news 同样保护
+- **fix(web): 会话编号不显示** — 发送消息拿到 conversation_id 后更新顶栏「会话」badge; 新建对话重置为 —
+- **revert(memory): 删除手写笔记功能** — 按用户要求移除“✍️ 新建记忆”表单 (kind="note" 前端 + /notes 端点 +
+  store_note/load_notes + 测试 + 文档), 保留「＋ 新建对话」= 新开对话窗口
+- **fix(web): 审计 SSE 解析错误** — `roundtable-flow.js` 的 audit 用 `resp.json()` 解析
+  `text/event-stream` 响应 → 报 `Unexpected token 'd', "data: {"ty"...`; 已按 Content-Type 分流
+  (locked/busy 走 JSON, 正常流走 ReadableStream 逐行解析 `data:`), 采集进度 → data_source → 完成
+  逐步渲染; 采集阶段显示“正在采集数据: <stage>”
+- **feat(web): 问问题时数据未就绪 → 先回复“正在采集数据”** — `_adapt_frontend_events` 把
+  `build_cache_progress` 映射为 `data_prep_progress` 事件, 前端思考占位符下方显示琥珀色进度行
+  (不再 3-6 分钟空白“正在思考…”) —
+  ① DataCoordinator.refresh 的 scan_cache 动作 `compute_signals=False` → web “刷新数据缓存”
+  不计算短线信号; ② `ensure_scan_cache` 无 gap 时直接 return, 而 signals 不在 gap required 列表
+  → 缺失永不触发 → 短线信号通道永久空 (实测 07-31 后 10 天无文件)。已修: ① compute_signals=True,
+  ② 无 gap 时若 compute_signals=True 单独轻量补算 (本地指标计算); 已补生成 08-07 信号 (528 只)
+- **fix(data): northbound_top10 缺失永远不触发 build (回退前 5 天死循环)** —
+  `_cache_gaps` required 列表漏了 `northbound_top10` → 当日北向文件缺失时
+  `ensure_scan_cache` 认为缓存完整不重建 → 读取端永远回退前一日 (日志反复
+  “2026-08-07 缺失, 回退到 2026-08-06”)。已加入 required, 缺失即触发 build
+  (northbound 是日线成交额代理, 日线就绪后自动生成); 新增 test_build_cache_gaps.py
+- **fix(data_prep): `check_data_health` 缺必填 `records` 参数 (P0)** — 工具恒抛 TypeError 被自身吞掉、恒返回 `status=unknown`; 现从本地缓存 manifest 读日线 records 生成真实健康报告 (不触发 vendor 网络调用), 新增成功路径单测
+- **fix(web): 补 `POST /api/v1/system/report-error` (P0)** — 前端 `main.js` `showError` 调用的错误上报端点后端缺失 (每次浏览器 JS 错误都 404); 已加 Pydantic 请求模型 + 日志落盘 + 契约测试
+- **fix(web): 圆桌异常不再产兜底推荐 (ADR-0019 对齐)** — console.py 原在圆桌崩溃/FAILED 时从 etf_pool 挑 3 只发假推荐 + verdict; 现只发 SSE error 事件（元数据含 timings/provider），不再“假装成功”
+- **fix(web): `_scan_market_hotspots` 传不存在的 `collect_all_selected=True` 参数** — 首次调用必抛 TypeError 靠 except 兜底重试 (vestigial workaround); 已删, 单次调用; `bundle.scan_context` 字段不存在 (恒空 dict) → 改用 `shared_raw`
+- **fix(web): `_MARKET_HOTSPOT_AGENT_DISPLAY` 缺 Event_Agent** — 圆桌 2026-07-31 起 5 agent, display map 只有 4 个, Event_Agent 发言落到默认图标
+- **fix(roundtable+web): Moderator 终裁 JSON 的 `final_decision`/`pressure` 被丢弃** — ADR-0018 裁定字段不达 SSE verdict 卡, 前端靠 etf_items 启发式猜 decision; 已透传到 result + verdict 事件, `_frontend_verdict_card` 优先读真实值, 缺失时回落启发式 (向后兼容)
+- **fix(roundtable): risk skill 引用 4 个不存在工具** — `get_liquidity` / `get_valuation_percentile` / `check_policy_reverse_risk` / `run_hard_risk_check` 不在 registry 白名单 (§3.5); 已从 skill 文本删除, 改为“数据由圆桌中心注入”, version 1.0.0 → 1.1.0
+- **fix(risk): market_hotspot 路径接入 hard_risk.check_all** — web 直连 roundtable 的主路径此前完全不执行代码层硬风控 (只在 LangGraph 路径生效); 现 `_collect_market_hotspot_data` 用 cache-only scanner 采 ST/停牌/退市列表, 圆桌推荐 emit 前对每个 ETF 执行 check_all, HARD_VETO 剔除并进 warnings/verdict 元数据 (AGENTS.md §3.1 不可覆盖)
+- **fix(llm): anthropic provider 忽略 per-thread API key** — `_lazy_client` 只读 `os.environ`; web 每请求 key 隔离对 anthropic 失效; 已改为 thread key 优先
+- **refactor(cleanup): 删除 3 个纯死代码模块 (Task 3 部分)** — `simulator/` (counterfactual, web 端点已删)、`backtest/sector_backtest.py` (零引用)、`data_agent/baostock_guard.py` (零引用); 连带删除失去被测对象的 test_simulator_counterfactual.py (18 用例); `agents/auto_review.py` 保留 (test_memory_agent_neutral_skip 依赖其 pending_count)
+- **refactor(cleanup): 再删 2 个零引用死链** — `data_agent/watchlist_engine.py` + `roundtable/etf_watchlist_runner.py` (互引死链, 无测试依赖)
+- **docs(AGENTS.md): §3.3 明确 `0.0.0` = 未发布占位 agent 语义** (report/approval 不调 LLM), 消除与 test_specs_v2 0.0.0 断言的字面冲突
+- **fix(scripts): `audit_frontend_backend_contract.py` 不认识拆分的 routers/ 目录** — 误报 10 个 missing; 现扫描 console.py + web/routers/*.py (prefix 拼接) + 模板字符串参数归一化, 结果 Missing: 0
+- **fix(data): `_make_run_dir` 同秒并发 run 目录碰撞** — 时间戳 run_id 并发时共享目录 + 覆盖写; 加短 uuid 后缀保证唯一
+- **fix(test): `test_roundtable_skills` 版本断言把“1.0.0 起”实现成“必须恰为 1.0.0”** — 阻断 §3.3 的向后兼容 +0.1 演进; 放宽为合法 semver ≥ 1.0.0
+- **docs(API.md): 同步已删除的 portfolio/risk/simulator 端点与 301 重定向表**; 新增 report-error 端点文档
+- **docs: `web/routers/memory.py` 过期 docstring 更新** (portfolio 端点已删); ADR-0018 §2.6 修订为 ADR-0019 直接报错语义; AGENT_CONTEXT/AGENTS.md 口径 12→11 Agent
 
 ### Changed
 - 5 tab 路由 (`#roundtable` `#portfolio` `#risk` `#data` `#account`) 完全从生产 web 删除

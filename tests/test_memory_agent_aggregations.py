@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import pytest
 
-from advanced_trading_agent.agents.memory_agent import MemoryStore, SystemDecision, DecisionType
+from advanced_trading_agent.agents.memory_agent import (
+    MemoryStore,
+    SystemDecision,
+    DecisionType,
+)
 
 
 @pytest.fixture
@@ -35,7 +39,9 @@ def _make_neutral_decision(sources: list[str] | None = None):
 def test_list_includes_decision_kind(store):
     """v3.x: list_conversations() 应聚合 decision 类 entry, 不再只挑 conversation."""
     # 用 store_decision 写 1 条 NEUTRAL (decision_event) + 1 条 RECOMMEND (decision)
-    store.store_decision("000001.SZ", "2026-07-31", _make_neutral_decision(["data_missing"]))
+    store.store_decision(
+        "000001.SZ", "2026-07-31", _make_neutral_decision(["data_missing"])
+    )
     sd = SystemDecision(
         decision=DecisionType.RECOMMEND,
         reasoning="test",
@@ -62,16 +68,18 @@ def test_list_includes_decision_kind(store):
 def test_list_mixes_conversation_and_decision(store):
     """v3.x: conversation + decision 在同一个 list 里共存, 排序按 last_active。"""
     # 1 个 conversation (走 _write_index_entries test helper, pin created_at)
-    store._write_index_entries([
-        {
-            "kind": "conversation",
-            "conversation_id": "conv-A",
-            "question": "Q1",
-            "answer": "A1",
-            "trade_date": "2026-07-31",
-            "created_at": "2026-07-31T01:00:00",
-        }
-    ])
+    store._write_index_entries(
+        [
+            {
+                "kind": "conversation",
+                "conversation_id": "conv-A",
+                "question": "Q1",
+                "answer": "A1",
+                "trade_date": "2026-07-31",
+                "created_at": "2026-07-31T01:00:00",
+            }
+        ]
+    )
     # 1 个 NEUTRAL decision (decision_event kind)
     store.store_decision("000001.SZ", "2026-07-31", _make_neutral_decision(["x"]))
 
@@ -86,16 +94,18 @@ def test_list_mixes_conversation_and_decision(store):
 
 def test_clear_all_no_filter(store):
     """clear_all(None) 清空所有 rows。"""
-    store._write_index_entries([
-        {
-            "kind": "conversation",
-            "conversation_id": "c1",
-            "question": "Q",
-            "answer": "A",
-            "trade_date": "2026-07-31",
-            "created_at": "2026-07-31T01:00:00",
-        }
-    ])
+    store._write_index_entries(
+        [
+            {
+                "kind": "conversation",
+                "conversation_id": "c1",
+                "question": "Q",
+                "answer": "A",
+                "trade_date": "2026-07-31",
+                "created_at": "2026-07-31T01:00:00",
+            }
+        ]
+    )
     store.store_decision("000001.SZ", "2026-07-31", _make_neutral_decision(["x"]))
     assert len(store.load()) == 2
 
@@ -108,16 +118,18 @@ def test_clear_all_no_filter(store):
 
 def test_clear_all_filter_decision_only(store):
     """clear_all(["decision"]) 只清 decision, 保留 conversation。"""
-    store._write_index_entries([
-        {
-            "kind": "conversation",
-            "conversation_id": "c1",
-            "question": "Q",
-            "answer": "A",
-            "trade_date": "2026-07-31",
-            "created_at": "2026-07-31T01:00:00",
-        }
-    ])
+    store._write_index_entries(
+        [
+            {
+                "kind": "conversation",
+                "conversation_id": "c1",
+                "question": "Q",
+                "answer": "A",
+                "trade_date": "2026-07-31",
+                "created_at": "2026-07-31T01:00:00",
+            }
+        ]
+    )
     store.store_decision("000001.SZ", "2026-07-31", _make_neutral_decision(["x"]))
     store.store_decision("600519.SH", "2026-07-31", _make_neutral_decision(["y"]))
     assert len(store.load()) == 3

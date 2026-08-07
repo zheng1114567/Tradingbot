@@ -5,6 +5,7 @@ it from Task Scheduler, cron, or a terminal.  Each pass checks local cache
 readiness first; if the requested trade date is missing locally, it refreshes
 the cache and then runs a small cache-first scan with live vendor fallback.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -107,9 +108,15 @@ def run_hourly_debug_once(
         "cache_before": before,
         "cache_after": after,
         "scan": {
-            "candidate_count": len(getattr(bundle, "results", []) or []) if bundle else 0,
-            "ticker_data_count": len(getattr(bundle, "ticker_data", {}) or {}) if bundle else 0,
-            "route_attempt_count": len(getattr(bundle, "route_trace", []) or []) if bundle else 0,
+            "candidate_count": len(getattr(bundle, "results", []) or [])
+            if bundle
+            else 0,
+            "ticker_data_count": len(getattr(bundle, "ticker_data", {}) or {})
+            if bundle
+            else 0,
+            "route_attempt_count": len(getattr(bundle, "route_trace", []) or [])
+            if bundle
+            else 0,
             "skipped": scan_skipped,
             "coverage": coverage,
         },
@@ -284,7 +291,9 @@ def _adjustment_advice(
     return advice
 
 
-def _write_hourly_debug_report(root: Path, trade_date: str, payload: dict[str, Any]) -> Path:
+def _write_hourly_debug_report(
+    root: Path, trade_date: str, payload: dict[str, Any]
+) -> Path:
     out_dir = root / "hourly_debug"
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -298,18 +307,30 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run hourly cache/debug checks for market-hotspot analysis."
     )
     parser.add_argument("--date", "-d", dest="trade_date", help="Trade date YYYY-MM-DD")
-    parser.add_argument("--output-dir", help="Results/cache root; default uses configured results_dir")
-    parser.add_argument("--interval-seconds", type=int, default=DEFAULT_INTERVAL_SECONDS)
+    parser.add_argument(
+        "--output-dir", help="Results/cache root; default uses configured results_dir"
+    )
+    parser.add_argument(
+        "--interval-seconds", type=int, default=DEFAULT_INTERVAL_SECONDS
+    )
     parser.add_argument("--max-runs", type=int, help="Stop after N runs")
     parser.add_argument("--once", action="store_true", help="Run one pass and exit")
-    parser.add_argument("--no-pull", action="store_true", help="Do not refresh missing local cache")
+    parser.add_argument(
+        "--no-pull", action="store_true", help="Do not refresh missing local cache"
+    )
     parser.add_argument(
         "--no-require-news-cache",
         action="store_true",
         help="Do not treat missing same-day ticker/sector news cache as a refresh trigger",
     )
-    parser.add_argument("--cache-only", action="store_true", help="Disable live vendor fallback during scan")
-    parser.add_argument("--scan-top-n", type=int, default=8, help="Top candidates to collect per pass")
+    parser.add_argument(
+        "--cache-only",
+        action="store_true",
+        help="Disable live vendor fallback during scan",
+    )
+    parser.add_argument(
+        "--scan-top-n", type=int, default=8, help="Top candidates to collect per pass"
+    )
     return parser
 
 

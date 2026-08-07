@@ -24,6 +24,7 @@ Design choices
   crash never loses history. The account snapshot is rewritten on
   every commit; cheap enough at the volumes this system produces.
 """
+
 from __future__ import annotations
 
 from .models import (

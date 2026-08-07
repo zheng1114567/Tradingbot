@@ -110,6 +110,10 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
     etf_recommendations: list[ETFRecommendation] = field(default_factory=list)
     verdict: str = ""
     disclaimer: str = DISCLAIMER
+    # ADR-0018: Moderator 终裁 JSON 的机器可读字段。2026-08-08 起透传到
+    # result / SSE verdict 卡, 前端不再靠有无 etf_items 启发式猜 decision。
+    final_decision: str = ""
+    pressure: str = ""
     # 2026-08-05 (H6): moderator JSON 缺失/无效 → 走 fallback 路径时为 True,
     # 上层同时把 status 降级为 RoundtableStatus.DETERMINISTIC_FALLBACK.
     is_fallback_recommendation: bool = False
@@ -131,6 +135,8 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
                 ],
                 "verdict": self.verdict,
                 "disclaimer": self.disclaimer,
+                "final_decision": self.final_decision,
+                "pressure": self.pressure,
                 "is_fallback_recommendation": self.is_fallback_recommendation,
                 "risk_veto_alternatives": list(self.risk_veto_alternatives),
             }
@@ -831,6 +837,22 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             auditor_payload.get("etf_recommendations", []) if auditor_payload else [],
             fallback_pool=etf_pool,
         )
+        # ADR-0018: 透传 Moderator 终裁 JSON 的机器可读字段 (供 SSE verdict 卡用)。
+        # 非法值/缺失 → 空串, 由上层回落启发式 (不在此处猜)。
+        final_decision = (
+            str(auditor_payload.get("final_decision", "") or "").strip().upper()
+            if auditor_payload
+            else ""
+        )
+        pressure = (
+            str(auditor_payload.get("pressure", "") or "").strip().lower()
+            if auditor_payload
+            else ""
+        )
+        if final_decision not in {"RECOMMEND", "WATCH", "REJECT"}:
+            final_decision = ""
+        if pressure not in {"upgrade", "neutral", "downgrade"}:
+            pressure = ""
 
         # Phase 2: Risk veto is now *real* — any ETF the Risk Agent
         # explicitly block-stanced in its last message is removed from
@@ -912,6 +934,8 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             etf_pool=etf_pool,
             etf_recommendations=etf_recs,
             verdict=verdict_text,
+            final_decision=final_decision,
+            pressure=pressure,
             disclaimer=DISCLAIMER,
             status=status,
             error_code=error_code,

@@ -10,7 +10,7 @@ Covers:
 
 - Envelope wraps JSON success + error responses
 
-- /healthz /readyz /api/v1/system/metrics /docs bypass envelope
+- /healthz /readyz /api/v1/system/metrics /api/docs bypass envelope
 
 - APIError → wrapped envelope
 
@@ -26,10 +26,7 @@ Run with: pytest tests/test_api_v1.py -v
 
 """
 
-
-
 from __future__ import annotations
-
 
 
 import os
@@ -39,13 +36,9 @@ import time
 from pathlib import Path
 
 
-
 import pytest
 
 from fastapi.testclient import TestClient
-
-
-
 
 
 # ============================================================
@@ -55,29 +48,12 @@ from fastapi.testclient import TestClient
 # ============================================================
 
 
-
-
-
-
-
-
-
 @pytest.fixture
-
 def client() -> TestClient:
 
     from advanced_trading_agent.web.console import app  # noqa: WPS433
 
-
-
     return TestClient(app)
-
-
-
-
-
-
-
 
 
 # ============================================================
@@ -87,15 +63,7 @@ def client() -> TestClient:
 # ============================================================
 
 
-
-
-
-def test_envelope_success_shape(
-
-    client: TestClient
-
-) -> None:
-
+def test_envelope_success_shape(client: TestClient) -> None:
     """200 JSON → {ok: true, data, meta: {request_id, took_ms}}."""
 
     r = client.get("/api/v1/system/status")
@@ -115,11 +83,7 @@ def test_envelope_success_shape(
     assert isinstance(body["meta"]["took_ms"], (int, float))
 
 
-
-
-
 def test_envelope_error_shape(client: TestClient) -> None:
-
     """404 → {ok: false, error: {code, message, details}, meta}."""
 
     r = client.get("/api/v1/this/does/not/exist")
@@ -148,9 +112,6 @@ def test_envelope_error_shape(client: TestClient) -> None:
 # ============================================================
 
 
-
-
-
 def test_healthz_bypasses_envelope(client: TestClient) -> None:
 
     r = client.get("/healthz")
@@ -162,9 +123,6 @@ def test_healthz_bypasses_envelope(client: TestClient) -> None:
     assert body == {"ok": True}
 
     assert "meta" not in body  # no envelope
-
-
-
 
 
 def test_readyz_bypasses_envelope(client: TestClient) -> None:
@@ -180,14 +138,7 @@ def test_readyz_bypasses_envelope(client: TestClient) -> None:
     assert "meta" not in body
 
 
-
-
-
-def test_metrics_bypasses_envelope(
-
-    client: TestClient
-
-) -> None:
+def test_metrics_bypasses_envelope(client: TestClient) -> None:
 
     r = client.get("/api/v1/system/metrics")
 
@@ -202,9 +153,6 @@ def test_metrics_bypasses_envelope(
     assert not r.text.lstrip().startswith("{")
 
 
-
-
-
 def test_home_bypasses_envelope(client: TestClient) -> None:
 
     r = client.get("/")
@@ -217,14 +165,8 @@ def test_home_bypasses_envelope(client: TestClient) -> None:
 
     import json as _json
 
-
-
     with pytest.raises(_json.JSONDecodeError):
-
         _json.loads(r.text)
-
-
-
 
 
 # ============================================================
@@ -234,52 +176,21 @@ def test_home_bypasses_envelope(client: TestClient) -> None:
 # ============================================================
 
 
-
-
-
 @pytest.mark.parametrize(
-
     "old,new,method",
-
     [
-
         ("/api/status", "/api/v1/system/status", "GET"),
-
         ("/api/conversations", "/api/v1/roundtable/conversations", "GET"),
-
         ("/api/rt/preview", "/api/v1/roundtable/preview", "GET"),
-
         ("/api/rt", "/api/v1/roundtable/run", "POST"),
-
         ("/api/rt/audit", "/api/v1/roundtable/audit", "POST"),
-
-        ("/api/account", "/api/v1/portfolio/account", "GET"),
-
-        ("/api/positions", "/api/v1/portfolio/positions", "GET"),
-
-        ("/api/orders", "/api/v1/portfolio/orders", "GET"),
-
-        ("/api/pnl", "/api/v1/portfolio/pnl", "GET"),
-
-        ("/api/risk/current", "/api/v1/risk/current", "GET"),
-
         ("/api/data/health", "/api/v1/data/health", "GET"),
-
         ("/api/cache/refresh", "/api/v1/data/cache/refresh", "POST"),
-
         ("/api/memory/decisions", "/api/v1/memory/decisions", "GET"),
-
         ("/api/memory/conversations", "/api/v1/memory/conversations", "GET"),
-
     ],
-
 )
-
-def test_legacy_redirects(
-
-    client: TestClient, old: str, new: str, method: str
-
-) -> None:
+def test_legacy_redirects(client: TestClient, old: str, new: str, method: str) -> None:
 
     r = client.request(method, old, follow_redirects=False)
 
@@ -290,15 +201,7 @@ def test_legacy_redirects(
     assert location == new or location.startswith(new + "?")
 
 
-
-
-
-def test_legacy_health_deleted(
-
-    client: TestClient
-
-) -> None:
-
+def test_legacy_health_deleted(client: TestClient) -> None:
     """/api/health was removed (duplicate of /healthz)."""
 
     r = client.get("/api/health", follow_redirects=False)
@@ -306,17 +209,11 @@ def test_legacy_health_deleted(
     assert r.status_code in (404, 405)
 
 
-
-
-
 # ============================================================
 
 # 4. OpenAPI
 
 # ============================================================
-
-
-
 
 
 def test_openapi_schema(client: TestClient) -> None:
@@ -338,29 +235,20 @@ def test_openapi_schema(client: TestClient) -> None:
     assert any("/api/v1/" in p for p in body["paths"])
 
 
-
-
-
 def test_swagger_ui(client: TestClient) -> None:
 
-    r = client.get("/docs")
+    r = client.get("/api/docs")
 
     assert r.status_code == 200
 
     assert "swagger" in r.text.lower() or "openapi" in r.text.lower()
 
 
-
-
-
 def test_redoc_ui(client: TestClient) -> None:
 
-    r = client.get("/redoc")
+    r = client.get("/api/redoc")
 
     assert r.status_code == 200
-
-
-
 
 
 # ============================================================
@@ -370,36 +258,24 @@ def test_redoc_ui(client: TestClient) -> None:
 # ============================================================
 
 
-
-
-
 def test_idempotency_module_round_trip(
-
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-
 ) -> None:
-
     """Idempotency cache hit returns same payload."""
 
     monkeypatch.setenv("ATA_IDEMPOTENCY_DIR", str(tmp_path))
 
     from advanced_trading_agent.web import idempotency
 
-
-
     payload = {"action": "refresh", "date": "2026-07-30"}
 
     response1 = {"ok": True, "data": {"refreshed": True}}
-
-
 
     # First call: no cache
 
     assert idempotency.get_cached("key-1", payload) is None
 
     idempotency.cache("key-1", payload, response1)
-
-
 
     # Second call: hit
 
@@ -408,22 +284,14 @@ def test_idempotency_module_round_trip(
     assert cached == response1
 
 
-
-
-
 def test_idempotency_different_payloads(
-
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-
 ) -> None:
-
     """Same key, different payload → cache miss."""
 
     monkeypatch.setenv("ATA_IDEMPOTENCY_DIR", str(tmp_path))
 
     from advanced_trading_agent.web import idempotency
-
-
 
     idempotency.cache("key-1", {"a": 1}, {"ok": True, "data": "first"})
 
@@ -432,28 +300,18 @@ def test_idempotency_different_payloads(
     assert idempotency.get_cached("key-1", {"a": 2}) is None
 
 
-
-
-
 def test_idempotency_ttl_expired(
-
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-
 ) -> None:
-
     """Expired cache entry is evicted on read."""
 
     monkeypatch.setenv("ATA_IDEMPOTENCY_DIR", str(tmp_path))
 
     from advanced_trading_agent.web import idempotency
 
-
-
     payload = {"a": 1}
 
     idempotency.cache("key-1", payload, {"ok": True, "data": "v1"})
-
-
 
     # Backdate the file
 
@@ -465,8 +323,6 @@ def test_idempotency_ttl_expired(
 
     os.utime(cache_files[0], (old_time, old_time))
 
-
-
     # Read should evict
 
     assert idempotency.get_cached("key-1", payload) is None
@@ -474,22 +330,14 @@ def test_idempotency_ttl_expired(
     assert not cache_files[0].exists()
 
 
-
-
-
 def test_idempotency_clear_expired(
-
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-
 ) -> None:
-
     """clear_expired() removes stale files."""
 
     monkeypatch.setenv("ATA_IDEMPOTENCY_DIR", str(tmp_path))
 
     from advanced_trading_agent.web import idempotency
-
-
 
     idempotency.cache("k1", {}, {"ok": True, "data": "v1"})
 
@@ -497,16 +345,11 @@ def test_idempotency_clear_expired(
 
     os.utime(cache_files[0], (time.time() - 48 * 3600, time.time() - 48 * 3600))
 
-
-
     removed = idempotency.clear_expired()
 
     assert removed == 1
 
     assert not cache_files[0].exists()
-
-
-
 
 
 # ============================================================
@@ -516,14 +359,9 @@ def test_idempotency_clear_expired(
 # ============================================================
 
 
-
-
-
 def test_status_to_error_code_mapping() -> None:
 
     from advanced_trading_agent.web.errors import status_to_error_code
-
-
 
     assert status_to_error_code(400) == "E_VALIDATION"
 
@@ -546,14 +384,9 @@ def test_status_to_error_code_mapping() -> None:
     assert status_to_error_code(418).startswith("E_HTTP_")
 
 
-
-
-
 def test_error_code_constants() -> None:
 
     from advanced_trading_agent.web.errors import ErrorCode
-
-
 
     assert ErrorCode.E_AUTH_MISSING == "E_AUTH_MISSING"
 
@@ -572,30 +405,17 @@ def test_error_code_constants() -> None:
     assert ErrorCode.E_INTERNAL == "E_INTERNAL"
 
 
-
-
-
-def test_api_error_to_envelope(
-
-    client: TestClient
-
-) -> None:
-
+def test_api_error_to_envelope(client: TestClient) -> None:
     """APIError raised in endpoint → wrapped as {ok: false, error: {code, message}}."""
 
     from advanced_trading_agent.web.console import app  # noqa: WPS433
 
     from advanced_trading_agent.web.errors import APIError, ErrorCode
 
-
-
     @app.get("/__test_api_error__")
-
     def _raise_api_error():  # noqa: ANN202
 
         raise APIError(ErrorCode.E_VALIDATION, "test error", status=400)
-
-
 
     r = client.get("/__test_api_error__")
 
@@ -609,18 +429,11 @@ def test_api_error_to_envelope(
 
     assert body["error"]["message"] == "test error"
 
-
-
     # Cleanup
 
     app.router.routes = [
-
         r for r in app.router.routes if getattr(r, "path", "") != "/__test_api_error__"
-
     ]
-
-
-
 
 
 # ============================================================
@@ -630,22 +443,11 @@ def test_api_error_to_envelope(
 # ============================================================
 
 
-
-
-
-def test_request_id_propagated(
-
-    client: TestClient
-
-) -> None:
+def test_request_id_propagated(client: TestClient) -> None:
 
     custom = "req_my_custom_id_42"
 
-    r = client.get(
-
-        "/api/v1/system/status", headers={"X-Request-Id": custom}
-
-    )
+    r = client.get("/api/v1/system/status", headers={"X-Request-Id": custom})
 
     assert r.status_code == 200
 
@@ -654,4 +456,3 @@ def test_request_id_propagated(
     # Envelope meta also carries it
 
     assert r.json()["meta"]["request_id"] == custom
-

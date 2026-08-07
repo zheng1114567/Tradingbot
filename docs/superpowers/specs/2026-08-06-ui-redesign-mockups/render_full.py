@@ -1,4 +1,5 @@
 """Render full-page screenshots for mockup-2 (the long conversation flow)."""
+
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -10,14 +11,18 @@ with sync_playwright() as p:
     # Full-page render of mockup-2 at tall viewport to show complete conversation
     src = HERE / "mockup-2-roundtable.html"
     out = HERE / "mockup-2-roundtable-full.png"
-    page = browser.new_page(viewport={"width": 1280, "height": 1700}, device_scale_factor=2)
+    page = browser.new_page(
+        viewport={"width": 1280, "height": 1700}, device_scale_factor=2
+    )
     page.goto(src.resolve().as_uri(), wait_until="networkidle")
     # Inject CSS to let body expand naturally (override flex:1 / overflow)
-    page.add_style_tag(content="""
+    page.add_style_tag(
+        content="""
       html, body { height: auto !important; overflow: visible !important; }
       .chat { overflow: visible !important; }
       .composer { position: relative !important; }
-    """)
+    """
+    )
     page.evaluate("document.querySelectorAll('.mockup-tag').forEach(e=>e.remove())")
     page.screenshot(path=str(out), full_page=True, omit_background=False)
     page.close()
@@ -30,7 +35,9 @@ with sync_playwright() as p:
     ]:
         src = HERE / src_name
         out = HERE / out_name
-        page = browser.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=2)
+        page = browser.new_page(
+            viewport={"width": 1280, "height": 800}, device_scale_factor=2
+        )
         page.goto(src.resolve().as_uri(), wait_until="networkidle")
         page.evaluate("document.querySelectorAll('.mockup-tag').forEach(e=>e.remove())")
         page.screenshot(path=str(out), full_page=True, omit_background=False)

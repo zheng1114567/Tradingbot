@@ -1,7 +1,12 @@
 """Tests for agent contract utilities."""
+
 from __future__ import annotations
 
-from advanced_trading_agent.agents.contract import basic_self_check, build_agent_update, build_node_audit_update
+from advanced_trading_agent.agents.contract import (
+    basic_self_check,
+    build_agent_update,
+    build_node_audit_update,
+)
 
 
 class TestBuildAgentUpdate:
@@ -50,7 +55,9 @@ class TestBuildAgentUpdate:
 
     def test_with_self_check(self):
         state = {}
-        sc = basic_self_check(evidence=["ev1"], passed_rules=["rule1"], confidence="high")
+        sc = basic_self_check(
+            evidence=["ev1"], passed_rules=["rule1"], confidence="high"
+        )
         result = build_agent_update(
             state,
             sender="Backtest Agent",
@@ -70,7 +77,9 @@ class TestBuildNodeAuditUpdate:
             sender="Risk Check 1",
             risk_check_1={"verdict": "PASS"},
             evidence=["e1"],
-            self_check=basic_self_check(evidence=["e1"], passed_rules=["r1"], confidence="PASS"),
+            self_check=basic_self_check(
+                evidence=["e1"], passed_rules=["r1"], confidence="PASS"
+            ),
         )
         assert "sender" in result
         assert result["risk_check_1"] == {"verdict": "PASS"}

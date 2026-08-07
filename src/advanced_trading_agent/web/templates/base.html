@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>钱盾 · 圆桌</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c75f3c'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' fill='%23faf6ed' font-family='Georgia,serif'%3E盾%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/app.css?v=6.6.0">
+  <link rel="stylesheet" href="/static/app.css?v=6.8.1">
 </head>
 <body data-state="idle" data-flow-empty="true">
   <!-- ErrorBoundary banner -->
@@ -47,7 +47,7 @@
       <div class="topbar-actions">
         <span class="data-pill" id="dataPill" title="数据采集状态">
           <span class="dot"></span>
-          <span id="dataDate">2026-08-06</span>
+          <span id="dataDate">—</span>
         </span>
         <button class="icon-btn" type="button" id="themeToggleBtn" aria-label="暗色" aria-pressed="false" title="切换暗色">
           <span class="theme-icon-moon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 0 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></span>
@@ -55,6 +55,19 @@
         </button>
       </div>
     </header>
+
+    <!-- 左侧会话历史侧边栏 -->
+    <aside class="sidebar" id="sidebar" aria-label="会话历史">
+      <div class="sidebar-head">
+        <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-expanded="true" title="折叠侧边栏">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span class="sidebar-label">历史</span>
+        </button>
+      </div>
+      <div class="sidebar-body" id="sidebarPane">
+        <div class="pane-loading">加载中…</div>
+      </div>
+    </aside>
 
     <!-- 主聊天区 (chat-first v6.6) -->
     <main class="chat" id="chatScroll" role="main">
@@ -101,12 +114,26 @@
           <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="13" width="3" height="7"/><rect x="11" y="9" width="3" height="11"/><rect x="16" y="5" width="3" height="15"/></svg></span>
           数据采集
         </div>
+        <div class="drawer-tab" data-tab="system" role="tab" tabindex="0">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
+          系统
+        </div>
+        <div class="drawer-tab" data-tab="memory" role="tab" tabindex="0">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7z"/><line x1="9" y1="21" x2="15" y2="21"/></svg></span>
+          记忆
+        </div>
       </nav>
       <div class="drawer-body">
         <div class="drawer-pane is-active" data-pane="llm" id="llmPane" role="tabpanel">
           <div class="pane-loading">加载中…</div>
         </div>
         <div class="drawer-pane" data-pane="data" id="dataPane" role="tabpanel">
+          <div class="pane-loading">加载中…</div>
+        </div>
+        <div class="drawer-pane" data-pane="system" id="systemPane" role="tabpanel">
+          <div class="pane-loading">加载中…</div>
+        </div>
+        <div class="drawer-pane" data-pane="memory" id="memoryPane" role="tabpanel">
           <div class="pane-loading">加载中…</div>
         </div>
       </div>
@@ -118,6 +145,6 @@
   </div>
 
   <!-- 入口: 6 个 ES 模块 (chat-first v6.6) -->
-  <script type="module" src="/static/main.js?v=6.6.0"></script>
+  <script type="module" src="/static/main.js?v=6.8.1"></script>
 </body>
 </html>

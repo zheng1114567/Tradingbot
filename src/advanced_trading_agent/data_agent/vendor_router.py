@@ -55,7 +55,11 @@ def _is_transient_error(exc: BaseException) -> bool:
     if isinstance(exc, (ConnectionError, TimeoutError)):
         return True
     # http.client
-    if exc.__class__.__name__ in {"RemoteDisconnected", "BadStatusLine", "IncompleteRead"}:
+    if exc.__class__.__name__ in {
+        "RemoteDisconnected",
+        "BadStatusLine",
+        "IncompleteRead",
+    }:
         return True
     # requests
     mod = getattr(exc.__class__, "__module__", "") or ""
@@ -370,9 +374,7 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
             attempt_count = attempt_idx + 1
             try:
                 start = time.perf_counter()
-                result = call_with_vendor_guard(
-                    vendor, lambda: impl(*args, **kwargs)
-                )
+                result = call_with_vendor_guard(vendor, lambda: impl(*args, **kwargs))
                 elapsed_ms += (time.perf_counter() - start) * 1000
                 # 数据访问契约: 校验+归一化 (必填字段缺失/字段漂移 → schema_fail,
                 # 视为该供应商失败, fall through 下一家)。
@@ -503,7 +505,11 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
                     )
                     logger.warning(
                         "Vendor %s transient error (attempt %d/%d, backoff %.1fs): %s",
-                        vendor, attempt_count, 1 + _RETRY_MAX, backoff, e,
+                        vendor,
+                        attempt_count,
+                        1 + _RETRY_MAX,
+                        backoff,
+                        e,
                     )
                     last_transient_error = e
                     time.sleep(backoff)
@@ -527,7 +533,9 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
         if last_transient_error is not None and vendor_outcome != "success":
             logger.warning(
                 "Vendor %s exhausted %d transient retries, falling through: %s",
-                vendor, attempt_count, last_transient_error,
+                vendor,
+                attempt_count,
+                last_transient_error,
             )
             if first_error is None:
                 first_error = last_transient_error

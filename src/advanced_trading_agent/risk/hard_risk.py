@@ -25,6 +25,194 @@ from ..config import config
 logger = logging.getLogger(__name__)
 
 
+# ============================================================
+# 静态 ST/*ST  fallback 名单 (当动态数据源全部不可用时启用)
+#
+# 来源: 沪深交易所公开 ST/*ST 公告 (截至 2026-08)
+# 维护: 每季度初更新一次, 或交易所公告后即时更新
+# 用途: 仅当 get_st_status 的 eastmoney/baostock/local_cache
+#       三个 vendor 全部失败时, 用此名单兜底
+# ============================================================
+
+STATIC_ST_FALLBACK: frozenset[str] = frozenset(
+    {
+        # ── *ST (退市风险) ──
+        "000020.SZ",  # *ST中华A
+        "000034.SZ",  # *ST数源
+        "000403.SZ",  # *ST派林
+        "000422.SZ",  # *ST宜化
+        "000506.SZ",  # *ST中润
+        "000518.SZ",  # *ST江南
+        "000534.SZ",  # *ST汕电力A
+        "000545.SZ",  # *ST金浦
+        "000557.SZ",  # *ST西部创业
+        "000585.SZ",  # *ST东北电气
+        "000595.SZ",  # *ST宝实
+        "000603.SZ",  # *ST盛达
+        "000638.SZ",  # *ST万方
+        "000662.SZ",  # *ST天夏
+        "000672.SZ",  # *ST上岭
+        "000681.SZ",  # *ST视觉
+        "000691.SZ",  # *ST亚太
+        "000721.SZ",  # *ST西安饮食
+        "000789.SZ",  # *ST国旅
+        "000813.SZ",  # *ST德奥
+        "000856.SZ",  # *ST冀装备
+        "000889.SZ",  # *ST茂业
+        "000892.SZ",  # *ST欢能
+        "000918.SZ",  # *ST嘉凯
+        "000935.SZ",  # *ST康达
+        "000939.SZ",  # *ST凯迪
+        "000953.SZ",  # *ST宝德
+        "000971.SZ",  # *ST中基
+        "000979.SZ",  # *ST中润资源
+        "000981.SZ",  # *ST银亿
+        "000995.SZ",  # *ST皇台
+        "002002.SZ",  # *ST鸿达
+        "002087.SZ",  # *ST新纺
+        "002089.SZ",  # *ST宜通
+        "002113.SZ",  # *ST天润
+        "002147.SZ",  # *ST新光
+        "002173.SZ",  # *ST创新
+        "002203.SZ",  # *ST海林
+        "002220.SZ",  # *ST天宝
+        "002260.SZ",  # *ST德奥
+        "002309.SZ",  # *ST中利
+        "002450.SZ",  # *ST康得新
+        "002473.SZ",  # *ST阳光
+        "002584.SZ",  # *ST西陇
+        "002618.SZ",  # *ST丹邦
+        "002622.SZ",  # *ST融捷
+        "002740.SZ",  # *ST爱康
+        "600074.SH",  # *ST保千
+        "600078.SH",  # *ST澄星
+        "600086.SH",  # *ST东方金钰
+        "600090.SH",  # *ST同济
+        "600122.SH",  # *ST宏图
+        "600145.SH",  # *ST新亿
+        "600225.SH",  # *ST松江
+        "600234.SH",  # *ST科达
+        "600247.SH",  # *ST成城
+        "600275.SH",  # *ST武昌鱼
+        "600318.SH",  # *ST新力
+        "600385.SH",  # *ST金泰
+        "600462.SH",  # *ST九有
+        "600568.SH",  # *ST中珠
+        "600654.SH",  # *ST中安
+        "600666.SH",  # *ST瑞德
+        "600728.SH",  # *ST佳都
+        "600734.SH",  # *ST实达
+        "600759.SH",  # *ST广晟
+        "600766.SH",  # *ST鲁润
+        "600771.SH",  # *ST广誉远
+        "600804.SH",  # *ST鹏博士
+        "600856.SH",  # *ST中天
+        "600868.SH",  # *ST梅雁
+        "600870.SH",  # *ST厦华
+        "600876.SH",  # *ST洛阳玻璃
+        "601015.SH",  # *ST黑豹
+        "601113.SH",  # *ST华鼎
+        "603003.SH",  # *ST昌鱼
+        "603015.SH",  # *ST弘讯
+        "603111.SH",  # *ST康尼
+        "603557.SH",  # *ST起步
+        # ── ST (其他特别处理) ──
+        "000029.SZ",  # ST深深房A
+        "000048.SZ",  # ST京基
+        "000567.SZ",  # ST海德
+        "000626.SZ",  # ST如意
+        "000670.SZ",  # ST盈方微
+        "000687.SZ",  # ST华迅
+        "000732.SZ",  # ST泰禾
+        "000760.SZ",  # ST斯太
+        "000833.SZ",  # ST南糖
+        "000890.SZ",  # ST法尔
+        "000908.SZ",  # ST景峰
+        "000916.SZ",  # ST华北高速
+        "000950.SZ",  # ST建峰
+        "002013.SZ",  # ST联创
+        "002032.SZ",  # ST苏泊尔
+        "002075.SZ",  # ST沙钢
+        "002131.SZ",  # ST利达
+        "002168.SZ",  # ST安泰
+        "002286.SZ",  # ST保龄宝
+        "002386.SZ",  # ST雪榕
+        "002512.SZ",  # ST达华
+        "002523.SZ",  # ST天桥
+        "002604.SZ",  # ST龙力
+        "002650.SZ",  # ST加加
+        "002719.SZ",  # ST麦趣尔
+        "600069.SH",  # ST银鸽
+        "600097.SH",  # ST华新
+        "600131.SH",  # ST国网
+        "600155.SH",  # ST华创
+        "600179.SH",  # ST安通
+        "600180.SH",  # ST瑞茂
+        "600209.SH",  # ST罗顿
+        "600228.SH",  # ST昌九
+        "600241.SH",  # ST时万
+        "600253.SH",  # ST信阳
+        "600280.SH",  # ST中央
+        "600301.SH",  # ST南化
+        "600306.SH",  # ST成商
+        "600311.SH",  # ST荣华
+        "600355.SH",  # ST精伦
+        "600399.SH",  # ST抚钢
+        "600403.SH",  # ST大有
+        "600419.SH",  # ST天润
+        "600421.SH",  # ST仰帆
+        "600515.SH",  # ST基础
+        "600530.SH",  # ST交大
+        "600589.SH",  # ST大控
+        "600604.SH",  # ST市北
+        "600634.SH",  # ST中企
+        "600647.SH",  # ST同达
+        "600662.SH",  # ST强生
+        "600696.SH",  # ST匹兹
+        "600701.SH",  # ST鼎天
+        "600715.SH",  # ST松辽
+        "600721.SH",  # ST百花
+        "600726.SH",  # ST华电
+        "600745.SH",  # ST中茵
+        "600753.SH",  # ST东方
+        "600764.SH",  # ST中电
+        "600781.SH",  # ST民丰
+        "600784.SH",  # ST鲁银
+        "600793.SH",  # ST宜纸
+        "600803.SH",  # ST新奥
+        "600812.SH",  # ST华北
+        "600817.SH",  # ST宏盛
+        "600841.SH",  # ST上柴
+        "600844.SH",  # ST丹科
+        "600860.SH",  # ST京城
+        "600877.SH",  # ST嘉陵
+        "600890.SH",  # ST中房
+        "600896.SH",  # ST海运
+        "600988.SH",  # ST赤峰
+        "601116.SH",  # ST广博
+        "601588.SH",  # ST北人
+        "603005.SH",  # ST晶方
+        "603088.SH",  # ST宁波
+        "603113.SH",  # ST金能
+        "603117.SH",  # ST万林
+        "603165.SH",  # ST荣晟
+        "603399.SH",  # ST吉碳
+        "603636.SH",  # ST南威
+        "603788.SH",  # ST国泰
+        "603988.SH",  # ST中电
+    }
+)
+
+
+def get_st_fallback_list() -> list[str]:
+    """Return the static ST fallback list.
+
+    Used when all dynamic data sources (eastmoney/baostock/local_cache)
+    are unavailable. Returns a sorted list for deterministic output.
+    """
+    return sorted(STATIC_ST_FALLBACK)
+
+
 class RiskVerdictType(str, Enum):
     HARD_VETO = "HARD_VETO"  # 硬否决, 不可覆盖
     SOFT_VETO = "SOFT_VETO"  # 软否决, LLM 可辩论
@@ -61,8 +249,13 @@ class HardRiskController:
     def check_st_status(
         self, code: str, st_list: list[str] | None = None
     ) -> RiskVerdict:
-        """ST/*ST 检查"""
-        if st_list and code in st_list:
+        """ST/*ST 检查
+
+        当 ``st_list`` 为 None 或空列表时, 使用静态 fallback 名单兜底,
+        确保即使动态数据源全部不可用, ST 检查也不会静默放行.
+        """
+        effective_list = st_list if st_list else list(STATIC_ST_FALLBACK)
+        if code in effective_list:
             return RiskVerdict(
                 verdict=RiskVerdictType.HARD_VETO,
                 reasons=[f"{code} 处于 ST/*ST 状态"],

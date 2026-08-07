@@ -4,6 +4,7 @@
 借鉴 TradingAgents 的 rating.py 集中式设计,
 所有绩效指标统一管理和计算。
 """
+
 from __future__ import annotations
 
 import logging
@@ -75,8 +76,9 @@ class PerformanceMetrics:
         return float(np.min(dd)) if dd else 0.0
 
     @staticmethod
-    def sharpe_ratio(results: list[BacktestResult], days: int = 5,
-                     risk_free_rate: float = 0.02) -> float:
+    def sharpe_ratio(
+        results: list[BacktestResult], days: int = 5, risk_free_rate: float = 0.02
+    ) -> float:
         """年化夏普比"""
         valid = PerformanceMetrics._valid_returns(results, days)
         if len(valid) < 5:
@@ -96,7 +98,9 @@ class PerformanceMetrics:
         return sum(1 for r in results if r.tradable) / len(results)
 
     @staticmethod
-    def decision_differentiation(results: list[BacktestResult], days: int = 5) -> dict[str, float]:
+    def decision_differentiation(
+        results: list[BacktestResult], days: int = 5
+    ) -> dict[str, float]:
         """推荐/观察/拒绝 三类决策的后验表现差异"""
         groups = {}
         for r in results:
@@ -144,15 +148,17 @@ class PerformanceMetrics:
         ]
         for d in [1, 3, 5, 10]:
             lines.append(f"  {d}日: {s[f'avg_return_{d}d']:+.2%}")
-        lines.extend([
-            "",
-            f"5日胜率: {s['win_rate_5d']:.1%}",
-            f"盈亏比: {s['profit_loss_ratio']:.2f}",
-            f"最大回撤: {s['max_drawdown']:.1%}",
-            f"夏普比: {s['sharpe_ratio']:.2f}",
-            "",
-            "### 决策分化",
-        ])
+        lines.extend(
+            [
+                "",
+                f"5日胜率: {s['win_rate_5d']:.1%}",
+                f"盈亏比: {s['profit_loss_ratio']:.2f}",
+                f"最大回撤: {s['max_drawdown']:.1%}",
+                f"夏普比: {s['sharpe_ratio']:.2f}",
+                "",
+                "### 决策分化",
+            ]
+        )
         for dec, info in s.get("decision_diff", {}).items():
             lines.append(
                 f"  {dec}: {info['count']}次, "

@@ -101,10 +101,9 @@ def start_daemon(args: argparse.Namespace) -> dict[str, Any]:
         "stderr": stderr,
     }
     if os.name == "nt":
-        popen_kwargs["creationflags"] = (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "DETACHED_PROCESS", 0)
-        )
+        popen_kwargs["creationflags"] = getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        ) | getattr(subprocess, "DETACHED_PROCESS", 0)
     else:
         popen_kwargs["start_new_session"] = True
 
@@ -129,7 +128,11 @@ def stop_daemon() -> dict[str, Any]:
     state = load_pid_state() or {}
     pid = int(state.get("pid") or 0)
     if not process_alive(pid):
-        return {"running": False, "pid": None, "message": "hourly-debug daemon is not running"}
+        return {
+            "running": False,
+            "pid": None,
+            "message": "hourly-debug daemon is not running",
+        }
     if os.name == "nt":
         subprocess.run(
             ["taskkill", "/PID", str(pid), "/T", "/F"],
@@ -139,20 +142,38 @@ def stop_daemon() -> dict[str, Any]:
         )
     else:
         os.kill(pid, signal.SIGTERM)
-    return {"running": False, "pid": pid, "message": "hourly-debug daemon stop requested"}
+    return {
+        "running": False,
+        "pid": pid,
+        "message": "hourly-debug daemon stop requested",
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Start/status/stop the hourly-debug background loop.")
+    parser = argparse.ArgumentParser(
+        description="Start/status/stop the hourly-debug background loop."
+    )
     sub = parser.add_subparsers(dest="action", required=True)
 
     start = sub.add_parser("start", help="Start hourly-debug as a background process")
-    start.add_argument("--date", dest="trade_date", help="Trade date YYYY-MM-DD; omit to resolve each pass")
-    start.add_argument("--output-dir", help="Results/cache root; default uses configured results_dir")
+    start.add_argument(
+        "--date",
+        dest="trade_date",
+        help="Trade date YYYY-MM-DD; omit to resolve each pass",
+    )
+    start.add_argument(
+        "--output-dir", help="Results/cache root; default uses configured results_dir"
+    )
     start.add_argument("--interval-seconds", type=int, default=3600)
     start.add_argument("--scan-top-n", type=int, default=8)
-    start.add_argument("--no-pull", action="store_true", help="Do not refresh missing local cache")
-    start.add_argument("--cache-only", action="store_true", help="Disable live vendor fallback during scan")
+    start.add_argument(
+        "--no-pull", action="store_true", help="Do not refresh missing local cache"
+    )
+    start.add_argument(
+        "--cache-only",
+        action="store_true",
+        help="Disable live vendor fallback during scan",
+    )
     start.add_argument(
         "--no-require-news-cache",
         action="store_true",

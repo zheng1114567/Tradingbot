@@ -431,9 +431,13 @@ class DataAgent:
     def _make_run_dir(self, request: DataAgentRequest) -> Path:
         ticker = _safe_path_part(request.ticker.replace(".", "_"), "unknown_ticker")
         trade_date = _safe_path_part(request.normalized_trade_date(), "unknown_date")
+        # 同秒并发 run 会碰撞 (mkdir exist_ok 共享目录 + 覆盖写); 加短 uuid 保证唯一
+        import uuid
+
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        run_id = f"{timestamp}_{uuid.uuid4().hex[:8]}"
         run_dir = (
-            self._results_dir / "data_agent_runs" / f"{trade_date}_{ticker}_{timestamp}"
+            self._results_dir / "data_agent_runs" / f"{trade_date}_{ticker}_{run_id}"
         )
         run_dir.mkdir(parents=True, exist_ok=True)
         return run_dir

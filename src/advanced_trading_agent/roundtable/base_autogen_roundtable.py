@@ -696,9 +696,7 @@ class BaseAutoGenRoundtable(ABC):
             return raw_messages, f"autogen_stream_error: {type(exc).__name__}: {exc}"
         return raw_messages, None
 
-    def _parse_output_or_raise(
-        self, raw_messages, *, reason_prefix: str, **kwargs
-    ):
+    def _parse_output_or_raise(self, raw_messages, *, reason_prefix: str, **kwargs):
         """Parse output; on failure raise :class:`RoundtableRunError` (red line 2).
 
         ADR-0019: 解析失败不再返回 fallback result, 直接抛异常 — 调用方

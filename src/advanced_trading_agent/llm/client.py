@@ -485,7 +485,10 @@ class LLMClient:
                 from anthropic import Anthropic
             except ImportError:
                 raise ImportError("anthropic provider requires `pip install anthropic`")
-            api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+            # 2026-08-08: per-thread key 优先 (web 每请求 key 隔离), 不再只读 env
+            api_key = get_thread_api_key("ANTHROPIC_API_KEY") or os.environ.get(
+                "ANTHROPIC_API_KEY", ""
+            )
             self._client = Anthropic(api_key=api_key)
             return self._client
 

@@ -3,7 +3,7 @@
 Each test verifies a single endpoint that the new modules (chat/timeline/popover/drawer)
 call. These are the contracts main.js depends on.
 """
-import pytest
+
 from fastapi.testclient import TestClient
 
 from advanced_trading_agent.web.console import app
@@ -81,7 +81,13 @@ def test_data_health():
     assert "data" in body, f"missing 'data' key, body={body}"
     d = body["data"]
     assert "overall_status" in d, f"missing overall_status, data={d}"
-    assert d["overall_status"] in ("ok", "degraded", "insufficient", "checking", "fetching"), f"unexpected state {d['overall_status']}"
+    assert d["overall_status"] in (
+        "ok",
+        "degraded",
+        "insufficient",
+        "checking",
+        "fetching",
+    ), f"unexpected state {d['overall_status']}"
     assert "trade_date" in d, f"missing trade_date, data={d}"
 
 
@@ -93,26 +99,36 @@ def test_roundtable_run_accepts_minimal():
     # 200/202 means it accepted the request
 
 
+# === System error reporting (used by main.js showError) ===
+def test_report_error_accepts_frontend_payload():
+    """Contract for main.js showError best-effort report.
+
+    Regression: the endpoint did not exist → frontend fetch got 404 on every
+    browser-side JS error (silently swallowed).
+    """
+    r = client.post(
+        "/api/v1/system/report-error",
+        json={
+            "message": "TypeError: x is not a function",
+            "source": "chat.js:123",
+            "count": 3,
+            "ts": "2026-08-08T10:00:00Z",
+        },
+    )
+    assert r.status_code == 200, f"missing endpoint, status={r.status_code}"
+    assert r.json().get("ok") is True
+    # oversized message must not 500 (Pydantic max_length clamps to 400/422)
+    r2 = client.post(
+        "/api/v1/system/report-error",
+        json={"message": "x" * 2000, "source": "s", "count": 1, "ts": "t"},
+    )
+    assert r2.status_code in (200, 400, 422)
+
+
 def test_roundtable_stream_endpoint_exists():
     """The SSE endpoint must exist (SSE is GET). main.js uses connectSSE on this URL."""
     r = client.get("/api/v1/roundtable/stream?conversation_id=test")
     # SSE returns text/event-stream; TestClient may return 200 or 204
-    assert r.status_code in (200, 204, 404, 405, 415), f"endpoint missing or wrong method, got {r.status_code}"
-
-
-# === Backward-compat (legacy 5-tab UI endpoints — kept for scripts/replay) ===
-# These are NOT used by the new chat-first frontend, but the audit showed they're defined.
-# Mark as xfail/optional so we notice if they break.
-
-@pytest.mark.xfail(strict=False, reason="legacy 5-tab UI endpoint, kept for scripts")
-def test_legacy_portfolio_account():
-    r = client.get("/api/v1/portfolio/account")
-    if r.status_code == 200:
-        assert "data" in r.json()
-
-
-@pytest.mark.xfail(strict=False, reason="legacy 5-tab UI endpoint")
-def test_legacy_risk_current():
-    r = client.get("/api/v1/risk/current")
-    if r.status_code == 200:
-        assert "data" in r.json()
+    assert r.status_code in (200, 204, 404, 405, 415), (
+        f"endpoint missing or wrong method, got {r.status_code}"
+    )

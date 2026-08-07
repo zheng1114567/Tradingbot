@@ -75,20 +75,40 @@ def build_data_collection_summary(
         elif key == "factors":
             data = raw_payload.get("factors")
             if data is None:
-                categories[key] = {"label": label, "status": "computed", "count": 0, "vendor": "FactorCalculator"}
+                categories[key] = {
+                    "label": label,
+                    "status": "computed",
+                    "count": 0,
+                    "vendor": "FactorCalculator",
+                }
                 continue
         elif key.startswith("risk_"):
             risk = raw_payload.get("risk", {})
-            sub_key = {"risk_st": "st_status", "risk_suspended": "suspended", "risk_delisting": "delisting"}.get(key, key)
+            sub_key = {
+                "risk_st": "st_status",
+                "risk_suspended": "suspended",
+                "risk_delisting": "delisting",
+            }.get(key, key)
             data = risk.get(sub_key) if isinstance(risk, dict) else None
         else:
             data = raw_payload.get(key)
         if data is None:
-            categories[key] = {"label": label, "status": "not_requested", "count": 0, "vendor": None}
+            categories[key] = {
+                "label": label,
+                "status": "not_requested",
+                "count": 0,
+                "vendor": None,
+            }
             continue
 
         if isinstance(data, dict) and "error" in data:
-            categories[key] = {"label": label, "status": "error", "count": 0, "vendor": data.get("vendor"), "error": data.get("error")}
+            categories[key] = {
+                "label": label,
+                "status": "error",
+                "count": 0,
+                "vendor": data.get("vendor"),
+                "error": data.get("error"),
+            }
             continue
 
         if isinstance(data, list):
@@ -99,7 +119,12 @@ def build_data_collection_summary(
             count = 1 if data else 0
 
         vendor = _find_vendor_for_method(route_trace, key)
-        categories[key] = {"label": label, "status": "ok" if count > 0 else "empty", "count": count, "vendor": vendor}
+        categories[key] = {
+            "label": label,
+            "status": "ok" if count > 0 else "empty",
+            "count": count,
+            "vendor": vendor,
+        }
 
     with_data = sum(1 for c in categories.values() if c["status"] == "ok")
     computed = sum(1 for c in categories.values() if c["status"] == "computed")
@@ -110,8 +135,12 @@ def build_data_collection_summary(
         "total_categories": len(categories),
         "categories_with_data": with_data,
         "categories_computed": computed,
-        "categories_failed": sum(1 for c in categories.values() if c["status"] == "error"),
-        "categories_empty": sum(1 for c in categories.values() if c["status"] == "empty"),
+        "categories_failed": sum(
+            1 for c in categories.values() if c["status"] == "error"
+        ),
+        "categories_empty": sum(
+            1 for c in categories.values() if c["status"] == "empty"
+        ),
     }
 
 
@@ -128,14 +157,22 @@ def format_data_collection_summary(summary: dict[str, Any]) -> str:
         "|----------|--------|---------|--------|",
     ]
     for key, cat in summary.get("categories", {}).items():
-        status_icon = {"ok": "OK", "empty": "EMPTY", "error": "ERROR", "not_requested": "SKIPPED", "computed": "COMPUTED"}.get(cat["status"], "?")
+        status_icon = {
+            "ok": "OK",
+            "empty": "EMPTY",
+            "error": "ERROR",
+            "not_requested": "SKIPPED",
+            "computed": "COMPUTED",
+        }.get(cat["status"], "?")
         vendor = cat.get("vendor") or "-"
         lines.append(f"| {cat['label']} | {status_icon} | {cat['count']} | {vendor} |")
 
     return "\n".join(lines)
 
 
-def _find_vendor_for_method(route_trace: list[dict[str, Any]], method: str) -> str | None:
+def _find_vendor_for_method(
+    route_trace: list[dict[str, Any]], method: str
+) -> str | None:
     for entry in route_trace:
         if entry.get("method") == method and entry.get("status") in {"ok", "success"}:
             return entry.get("vendor")
@@ -185,7 +222,9 @@ def format_roundtable_visualization(round2_state: dict[str, Any]) -> str:
                 pressure = stance.get("pressure", "neutral")
                 confidence = stance.get("confidence", 0)
                 reasoning = (stance.get("reasoning", "") or "")[:200]
-                lines.append(f"- **{agent}**: pressure={pressure}, conf={confidence:.1f}")
+                lines.append(
+                    f"- **{agent}**: pressure={pressure}, conf={confidence:.1f}"
+                )
                 if reasoning:
                     lines.append(f"  - {reasoning}")
             for message in messages:
@@ -200,10 +239,14 @@ def format_roundtable_visualization(round2_state: dict[str, Any]) -> str:
                 for turn in turns:
                     agent_name = turn.get("agent_name", "?")
                     stance = turn.get("stance", {})
-                    reasoning = (stance.get("reasoning", "") or "")[:200].replace("\n", " ")
+                    reasoning = (stance.get("reasoning", "") or "")[:200].replace(
+                        "\n", " "
+                    )
                     evidence = ", ".join(stance.get("evidence_ids", []) or [])
                     impact = str(stance.get("pressure", "neutral")).upper()
-                    lines.append(f"| **{agent_name}** | {reasoning} | {evidence or '-'} | {impact} |")
+                    lines.append(
+                        f"| **{agent_name}** | {reasoning} | {evidence or '-'} | {impact} |"
+                    )
                 lines.append("")
 
     questions = round2_state.get("questions", [])
@@ -218,7 +261,9 @@ def format_roundtable_visualization(round2_state: dict[str, Any]) -> str:
                 answer_text = answer.get("answer", "")[:200].replace("\n", " ")
                 evidence = (answer.get("evidence", "") or "")[:100].replace("\n", " ")
                 impact = _extract_impact(answer_text)
-                lines.append(f"| **{agent_name}** | {answer_text} | {evidence or '-'} | {impact} |")
+                lines.append(
+                    f"| **{agent_name}** | {answer_text} | {evidence or '-'} | {impact} |"
+                )
         lines.append("")
 
     summary = round2_state.get("summary", "")
@@ -233,7 +278,9 @@ def format_roundtable_visualization(round2_state: dict[str, Any]) -> str:
     if final_pressure:
         lines.append(f"- **Final pressure on decision**: **{final_pressure}**")
     if unresolved:
-        lines.append(f"- **Unresolved conflicts**: {len(unresolved) if isinstance(unresolved, list) else 1}")
+        lines.append(
+            f"- **Unresolved conflicts**: {len(unresolved) if isinstance(unresolved, list) else 1}"
+        )
     lines.append("")
 
     return "\n".join(lines)

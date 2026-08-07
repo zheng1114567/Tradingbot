@@ -14,8 +14,16 @@ from typing import Any
 def clean_sector_context(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     cleaned: list[dict[str, Any]] = []
     for idx, record in enumerate(records, start=1):
-        sector_name = _first_present(record, ["sector_name", "板块名称", "行业", "name", "名称"]) or ""
-        change_pct = _parse_number(_first_present(record, ["change_pct", "涨跌幅", "涨跌幅%", "change"])) or 0
+        sector_name = (
+            _first_present(record, ["sector_name", "板块名称", "行业", "name", "名称"])
+            or ""
+        )
+        change_pct = (
+            _parse_number(
+                _first_present(record, ["change_pct", "涨跌幅", "涨跌幅%", "change"])
+            )
+            or 0
+        )
         strength_score = _parse_number(record.get("strength_score"))
         if strength_score is None:
             strength_score = change_pct
@@ -23,14 +31,16 @@ def clean_sector_context(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             rank = int(record.get("rank", idx))
         except (TypeError, ValueError):
             rank = idx
-        cleaned.append({
-            "rank": rank,
-            "sector_name": str(sector_name),
-            "change_pct": change_pct,
-            "strength_score": strength_score,
-            "source": record.get("data_source", record.get("source", "")),
-            "raw": record,
-        })
+        cleaned.append(
+            {
+                "rank": rank,
+                "sector_name": str(sector_name),
+                "change_pct": change_pct,
+                "strength_score": strength_score,
+                "source": record.get("data_source", record.get("source", "")),
+                "raw": record,
+            }
+        )
     return cleaned
 
 
@@ -82,7 +92,10 @@ def summarize_sector_context(
     if stock_boards:
         direct_supported = True
         board_set = {b.strip().lower() for b in stock_boards if b.strip()}
-        board_set.update(b.replace("板块", "").replace("概念", "").strip().lower() for b in stock_boards)
+        board_set.update(
+            b.replace("板块", "").replace("概念", "").strip().lower()
+            for b in stock_boards
+        )
         for item in ranked:
             sector_name = str(item.get("sector_name") or "").strip().lower()
             if not sector_name:
@@ -130,7 +143,13 @@ def summarize_sector_context(
                 confidence = 0.70
                 break
         if matched is None:
-            matched = {"sector_name": first_board, "change_pct": 0, "strength_score": 0, "rank": 99, "source": "efinance_direct"}
+            matched = {
+                "sector_name": first_board,
+                "change_pct": 0,
+                "strength_score": 0,
+                "rank": 99,
+                "source": "efinance_direct",
+            }
             strategy = "direct_board_unranked"
             confidence = 0.60
 
@@ -139,7 +158,9 @@ def summarize_sector_context(
         matched = ranked[0]
 
     return {
-        "status": "matched" if strategy != "top_rank_fallback" else "fallback_top_sector",
+        "status": "matched"
+        if strategy != "top_rank_fallback"
+        else "fallback_top_sector",
         "matched_sector": matched.get("sector_name"),
         "match_confidence": confidence,
         "match_strategy": strategy,
@@ -147,7 +168,8 @@ def summarize_sector_context(
         "top_sectors": top_sectors,
         "records": ranked[:sector_top_n],
         "reason": (
-            "Direct board lookup via efinance get_belong_board." if direct_supported
+            "Direct board lookup via efinance get_belong_board."
+            if direct_supported
             else "Sector context is built from market-wide sector rankings. "
             "Without a paid/stock-membership endpoint, ticker-to-sector matching is heuristic."
         ),

@@ -1,4 +1,5 @@
 """Smoke tests for chat/timeline/popover/drawer modules — uses dynamic import()."""
+
 import subprocess
 from pathlib import Path
 
@@ -9,8 +10,12 @@ STATIC = REPO / "src/advanced_trading_agent/web/static"
 def _run(file, js):
     url = (STATIC / file).as_uri()
     full = f"import('{url}').then(m => {{ {js} }}).catch(e => {{ console.error(e.message); process.exit(2); }})"
-    return subprocess.run(["node", "--input-type=module", "-e", full],
-                          capture_output=True, text=True, timeout=15)
+    return subprocess.run(
+        ["node", "--input-type=module", "-e", full],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
 
 
 # === chat.js ===
@@ -20,7 +25,7 @@ def test_render_user_message():
     if (!html.includes('hello') || !html.includes('msg user')) process.exit(1);
     console.log('ok');
     """
-    assert _run('chat.js', js).stdout.strip() == "ok"
+    assert _run("chat.js", js).stdout.strip() == "ok"
 
 
 def test_render_assistant_placeholder():
@@ -29,7 +34,7 @@ def test_render_assistant_placeholder():
     if (!html.includes('msg-1') || !html.includes('bot')) process.exit(1);
     console.log('ok');
     """
-    assert _run('chat.js', js).stdout.strip() == "ok"
+    assert _run("chat.js", js).stdout.strip() == "ok"
 
 
 # === timeline.js ===
@@ -41,7 +46,7 @@ def test_render_role_node():
     if (!html.includes('0.82')) process.exit(1);
     console.log('ok');
     """
-    assert _run('timeline.js', js).stdout.strip() == "ok"
+    assert _run("timeline.js", js).stdout.strip() == "ok"
 
 
 def test_render_round_divider():
@@ -49,7 +54,7 @@ def test_render_round_divider():
     if (!m.renderRoundDivider(2).includes('ROUND 2')) process.exit(1);
     console.log('ok');
     """
-    assert _run('timeline.js', js).stdout.strip() == "ok"
+    assert _run("timeline.js", js).stdout.strip() == "ok"
 
 
 def test_render_verdict_card():
@@ -63,7 +68,7 @@ def test_render_verdict_card():
     if (!html.includes('RECOMMEND') || !html.includes('0.78')) process.exit(1);
     console.log('ok');
     """
-    assert _run('timeline.js', js).stdout.strip() == "ok"
+    assert _run("timeline.js", js).stdout.strip() == "ok"
 
 
 def test_render_callout():
@@ -72,7 +77,7 @@ def test_render_callout():
     if (!html.includes('point') || !html.includes('关键')) process.exit(1);
     console.log('ok');
     """
-    assert _run('timeline.js', js).stdout.strip() == "ok"
+    assert _run("timeline.js", js).stdout.strip() == "ok"
 
 
 def test_render_final_reply():
@@ -83,7 +88,7 @@ def test_render_final_reply():
     if (!html.includes('明日建仓')) process.exit(1);
     console.log('ok');
     """
-    assert _run('timeline.js', js).stdout.strip() == "ok"
+    assert _run("timeline.js", js).stdout.strip() == "ok"
 
 
 # === popover.js ===
@@ -95,7 +100,7 @@ def test_render_progress_step():
     if (!active.includes('active')) process.exit(1);
     console.log('ok');
     """
-    assert _run('popover.js', js).stdout.strip() == "ok"
+    assert _run("popover.js", js).stdout.strip() == "ok"
 
 
 def test_render_failure_pill():
@@ -104,7 +109,7 @@ def test_render_failure_pill():
     if (!html.includes('akshare') || !html.includes('新闻限流')) process.exit(1);
     console.log('ok');
     """
-    assert _run('popover.js', js).stdout.strip() == "ok"
+    assert _run("popover.js", js).stdout.strip() == "ok"
 
 
 def test_render_popover():
@@ -118,7 +123,7 @@ def test_render_popover():
     if (!html.includes('数据准备') || !html.includes('ready')) process.exit(1);
     console.log('ok');
     """
-    assert _run('popover.js', js).stdout.strip() == "ok"
+    assert _run("popover.js", js).stdout.strip() == "ok"
 
 
 # === drawer.js ===
@@ -130,7 +135,7 @@ def test_render_provider_chip():
     if (!inactive.includes('OpenAI') || inactive.includes('active')) process.exit(1);
     console.log('ok');
     """
-    assert _run('drawer.js', js).stdout.strip() == "ok"
+    assert _run("drawer.js", js).stdout.strip() == "ok"
 
 
 def test_render_api_key_section():
@@ -143,4 +148,4 @@ def test_render_api_key_section():
     if (!html.includes('测试连接')) process.exit(1);
     console.log('ok');
     """
-    assert _run('drawer.js', js).stdout.strip() == "ok"
+    assert _run("drawer.js", js).stdout.strip() == "ok"

@@ -1,4 +1,5 @@
 """Data access contract 单元测试。"""
+
 from __future__ import annotations
 
 import pytest
@@ -12,7 +13,12 @@ from advanced_trading_agent.data_agent.contracts import (
 
 def test_akshare_daily_passthrough_normalized():
     rows = [
-        {"trade_date": "2026-08-05", "code": "600519.SH", "close": "10.5", "volume": 100}
+        {
+            "trade_date": "2026-08-05",
+            "code": "600519.SH",
+            "close": "10.5",
+            "volume": 100,
+        }
     ]
     out = validate_and_normalize("get_daily", "akshare", rows)
     assert out[0]["trade_date"] == "2026-08-05"
@@ -20,9 +26,7 @@ def test_akshare_daily_passthrough_normalized():
 
 
 def test_baostock_alias_and_string_normalized():
-    rows = [
-        {"date": "2026-08-05", "code": "600519.SH", "pctChg": "2.5", "turn": "1.2"}
-    ]
+    rows = [{"date": "2026-08-05", "code": "600519.SH", "pctChg": "2.5", "turn": "1.2"}]
     out = validate_and_normalize("get_daily", "baostock", rows)
     assert out[0]["trade_date"] == "2026-08-05"
     assert out[0]["pct_chg"] == 2.5

@@ -1,4 +1,5 @@
 """DailyStore 单元测试 — SQLite 日线存储, 无网络。"""
+
 from __future__ import annotations
 
 import threading
@@ -23,8 +24,15 @@ def _bar(td, close=10.0, **kw):
 # ── normalize_record ─────────────────────────────────────────────
 def test_normalize_baostock_shape():
     rec = normalize_record(
-        {"date": "2026-08-05", "code": "600519.SH", "pctChg": "2.5",
-         "turn": "1.2", "preclose": "9.75", "close": "10.0"}, "600519.SH"
+        {
+            "date": "2026-08-05",
+            "code": "600519.SH",
+            "pctChg": "2.5",
+            "turn": "1.2",
+            "preclose": "9.75",
+            "close": "10.0",
+        },
+        "600519.SH",
     )
     assert rec["trade_date"] == "2026-08-05"
     assert rec["pct_chg"] == 2.5
@@ -68,7 +76,9 @@ def test_upsert_same_date_replaces(store):
 
 
 def test_read_range_filters(store):
-    store.upsert("600519.SH", [_bar("2026-08-03"), _bar("2026-08-04"), _bar("2026-08-05")])
+    store.upsert(
+        "600519.SH", [_bar("2026-08-03"), _bar("2026-08-04"), _bar("2026-08-05")]
+    )
     df = store.read_range("600519.SH", "2026-08-04", "2026-08-05")
     assert len(df) == 2
     assert df["trade_date"].dt.date.tolist() == [
@@ -114,8 +124,12 @@ def test_concurrent_merge_no_row_loss(store):
         try:
             rows = []
             for i in range(30):
-                td = (base.toordinal() + offset * 30 + i)
-                rows.append(_bar(pd.Timestamp.fromordinal(td).date().isoformat(), close=float(i)))
+                td = base.toordinal() + offset * 30 + i
+                rows.append(
+                    _bar(
+                        pd.Timestamp.fromordinal(td).date().isoformat(), close=float(i)
+                    )
+                )
             store.merge_and_upsert("600519.SH", rows)
         except Exception as exc:  # pragma: no cover
             errors.append(exc)
@@ -139,10 +153,24 @@ def test_ensure_migrated_from_parquet(store, tmp_path):
     parquet_dir.mkdir()
     df = pd.DataFrame(
         [
-            {"date": "2026-08-04", "code": "600519.SH", "close": 10.0,
-             "pctChg": "1.0", "open": 9.9, "high": 10.1, "low": 9.8},
-            {"date": "2026-08-05", "code": "600519.SH", "close": 10.5,
-             "pctChg": "5.0", "open": 10.2, "high": 10.6, "low": 10.0},
+            {
+                "date": "2026-08-04",
+                "code": "600519.SH",
+                "close": 10.0,
+                "pctChg": "1.0",
+                "open": 9.9,
+                "high": 10.1,
+                "low": 9.8,
+            },
+            {
+                "date": "2026-08-05",
+                "code": "600519.SH",
+                "close": 10.5,
+                "pctChg": "5.0",
+                "open": 10.2,
+                "high": 10.6,
+                "low": 10.0,
+            },
         ]
     )
     df.to_parquet(parquet_dir / "600519_SH.parquet", index=False)
@@ -161,9 +189,7 @@ def test_ensure_all_migrated_backfills_universe(store, tmp_path):
     parquet_dir = tmp_path / "daily"
     parquet_dir.mkdir()
     for ticker in ("600519.SH", "000001.SZ"):
-        df = pd.DataFrame(
-            [{"date": "2026-08-05", "code": ticker, "close": 10.0}]
-        )
+        df = pd.DataFrame([{"date": "2026-08-05", "code": ticker, "close": 10.0}])
         df.to_parquet(parquet_dir / f"{ticker.replace('.', '_')}.parquet", index=False)
 
     assert store.ensure_all_migrated() == 2

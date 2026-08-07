@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from advanced_trading_agent.data_agent.data_health import build_daily_health_report
-from advanced_trading_agent.data_agent.data_health import refresh_etf_cache, run_data_source_health
+from advanced_trading_agent.data_agent.data_health import (
+    refresh_etf_cache,
+    run_data_source_health,
+)
 
 
 def test_daily_health_report_flags_duplicate_dates():
@@ -10,7 +13,9 @@ def test_daily_health_report_flags_duplicate_dates():
         {"trade_date": "2026-07-10", "open": 10, "high": 11, "low": 9, "close": 10.6},
     ]
 
-    report = build_daily_health_report(records, start_date="20260710", end_date="20260710")
+    report = build_daily_health_report(
+        records, start_date="20260710", end_date="20260710"
+    )
 
     assert report["status"] == "warning"
     assert any(issue["code"] == "duplicate_dates" for issue in report["issues"])
@@ -30,7 +35,9 @@ def test_daily_health_report_includes_cache_entry():
 def test_data_source_health_reports_required_probe_statuses():
     def fake_route(method, _route_trace=None, **kwargs):
         if _route_trace is not None:
-            _route_trace.append({"method": method, "vendor": "fake", "status": "success"})
+            _route_trace.append(
+                {"method": method, "vendor": "fake", "status": "success"}
+            )
         if method == "get_daily":
             return [{"code": kwargs["code"], "close": 10}]
         if method == "get_sector":
@@ -61,7 +68,9 @@ def test_refresh_etf_cache_selects_liquid_etfs_and_fetches_daily():
     def fake_route(method, _route_trace=None, **kwargs):
         calls.append((method, kwargs))
         if _route_trace is not None:
-            _route_trace.append({"method": method, "vendor": "fake", "status": "success"})
+            _route_trace.append(
+                {"method": method, "vendor": "fake", "status": "success"}
+            )
         if method == "get_etf_spot":
             return [
                 {"code": "512480.SH", "amount": 50_000_000},

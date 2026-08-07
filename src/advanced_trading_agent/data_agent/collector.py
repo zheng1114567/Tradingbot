@@ -1733,22 +1733,6 @@ def get_factors_computed(code: str = "", sector: str = "") -> list[dict[str, Any
         return []
 
 
-def check_crowding_stub(sector: str = "") -> dict[str, Any]:
-    return {"is_crowded": False, "warnings": [], "data_source": "deterministic_stub"}
-
-
-def find_similar_stub(
-    sentiment: str = "", sector: str = "", event_type: str = ""
-) -> dict[str, Any]:
-    return {
-        "sample_size": 0,
-        "win_rate": 0,
-        "avg_excess_return": 0,
-        "confidence": "low",
-        "data_source": "deterministic_stub",
-    }
-
-
 # ------------------------------------------------------------------
 # efinance-based adapters (fallback when eastmoney push2 endpoints are blocked)
 # ------------------------------------------------------------------

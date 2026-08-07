@@ -18,10 +18,6 @@ from advanced_trading_agent.roundtable.base_autogen_roundtable import (
     RoundtableRunError,
     TEAM_SIZE,
 )
-from advanced_trading_agent.roundtable.etf_watchlist_autogen import (
-    ETFWatchlistAutoGenResult,
-    ETFWatchlistAutoGenRoundtable,
-)
 
 
 class _MinimalRoundtable(BaseAutoGenRoundtable):
@@ -56,50 +52,11 @@ class _MinimalRoundtable(BaseAutoGenRoundtable):
 # ------------------------------------------------------------------
 # Test 1 — ETF watchlist legacy tests still pass via _to_result
 # ------------------------------------------------------------------
-def test_etf_watchlist_legacy_to_result_still_passes():
-    """The legacy static ``_to_result`` path is the contract the existing
-    ``test_etf_watchlist_autogen.py`` tests rely on. Verify it still returns
-    a result with the expected fields.
-    """
-    from advanced_trading_agent.data_agent.etf_watchlist import (
-        SectorCandidatePayload,
-        WatchlistETFCandidate,
-    )
-
-    candidate = SectorCandidatePayload(
-        sector_name="半导体",
-        pre_score=9.0,
-        raw_etf_candidates=[
-            WatchlistETFCandidate(code="512480.SH", name="半导体ETF", total_score=9.5)
-        ],
-    )
-    result = ETFWatchlistAutoGenRoundtable._to_result(
-        [
-            {"source": "Market_Agent", "content": "半导体动量支持，但注意宽度。"},
-            {"source": "Risk_Agent", "content": "风险：流动性可接受，不允许自动交易。"},
-            {
-                "source": "System_Moderator",
-                "content": "最终保留半导体，首选 512480.SH。TERMINATE",
-            },
-        ],
-        candidates=[candidate],
-    )
-    assert isinstance(result, ETFWatchlistAutoGenResult)
-    payload = result.to_summary_dict()
-    assert payload["provider"] == "autogen"
-    assert len(payload["dialogue_records"]) == 3
-    assert {item["agent"] for item in payload["agent_outputs"]} == {"Market", "Risk"}
-
-
-# ------------------------------------------------------------------
-# Test 2 — Sector Q&A's fake factory still works (subclass compatibility)
-# ------------------------------------------------------------------
 def test_sector_qa_subclass_returns_base_result():
     """``ETFWatchlistAutoGenRoundtable`` must remain a subclass of
     :class:`BaseAutoGenRoundtable` so that cross-path ``isinstance`` checks
     succeed.
     """
-    assert issubclass(ETFWatchlistAutoGenRoundtable, BaseAutoGenRoundtable)
     assert issubclass(_MinimalRoundtable, BaseAutoGenRoundtable)
 
 
@@ -135,7 +92,7 @@ def test_event_serialize_contract_shared_by_subclasses():
     """The same ``_serialize_event`` signature must be present on both
     subclasses and produce ``{ts, model, latency_ms}`` consistently.
     """
-    for cls in (ETFWatchlistAutoGenRoundtable, _MinimalRoundtable):
+    for cls in (_MinimalRoundtable,):
         rt = cls()
         event = types.SimpleNamespace(source="Market_Agent", content="hi")
         team = [

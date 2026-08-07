@@ -8,10 +8,10 @@ from advanced_trading_agent.data_agent.scanner import ScanResult
 
 
 class FakeBundle:
-    results = [
-        ScanResult("300750.SZ", "宁德时代", "hot_sector", "新能源", 8.0, "test")
-    ]
-    ticker_data = {"300750.SZ": {"daily": [{"close": 1}], "capital_flow": [], "news": []}}
+    results = [ScanResult("300750.SZ", "宁德时代", "hot_sector", "新能源", 8.0, "test")]
+    ticker_data = {
+        "300750.SZ": {"daily": [{"close": 1}], "capital_flow": [], "news": []}
+    }
     route_trace = [
         {"method": "get_sector", "vendor": "local_cache", "status": "no_data"},
         {"method": "get_sector", "vendor": "akshare", "status": "success"},
@@ -95,7 +95,10 @@ def test_hourly_debug_once_refreshes_missing_cache_and_uses_live_fallback(
     assert payload["adjustments"][0]["title"] == "已自动补齐当日缓存"
     report_path = Path(payload["report_path"])
     assert report_path.exists()
-    assert json.loads(report_path.read_text("utf-8"))["schema_version"] == "hourly_debug.v1"
+    assert (
+        json.loads(report_path.read_text("utf-8"))["schema_version"]
+        == "hourly_debug.v1"
+    )
 
 
 def test_hourly_debug_requires_news_cache_and_forces_news_when_only_attempted(
@@ -196,8 +199,7 @@ def test_hourly_debug_reports_local_cache_miss_fallback_without_refresh(
     assert payload["refreshed_cache"] is False
     assert refresh_calls == []
     assert any(
-        item["title"] == "本地缓存未命中已触发降级"
-        for item in payload["adjustments"]
+        item["title"] == "本地缓存未命中已触发降级" for item in payload["adjustments"]
     )
 
 
@@ -210,7 +212,9 @@ def test_hourly_debug_loop_can_run_bounded_without_sleep(monkeypatch, tmp_path):
         return {"trade_date": trade_date, "report_path": str(tmp_path / "x.json")}
 
     monkeypatch.setattr(hourly_debug, "run_hourly_debug_once", fake_once)
-    monkeypatch.setattr(hourly_debug.time, "sleep", lambda seconds: sleep_calls.append(seconds))
+    monkeypatch.setattr(
+        hourly_debug.time, "sleep", lambda seconds: sleep_calls.append(seconds)
+    )
 
     payloads = hourly_debug.run_hourly_debug_loop(
         "2026-07-15",

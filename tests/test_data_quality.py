@@ -1,9 +1,13 @@
 """Tests for data quality checker."""
+
 from __future__ import annotations
 
 from datetime import date
 
-from advanced_trading_agent.core.data_quality import DataQualityChecker, DataQualityReport
+from advanced_trading_agent.core.data_quality import (
+    DataQualityChecker,
+    DataQualityReport,
+)
 
 
 class TestDataQualityReport:

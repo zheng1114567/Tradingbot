@@ -23,7 +23,6 @@ def test_sector_qa_fallback_gives_bad_sector_reasons():
         sector_name="半导体",
         trade_date="2026-07-15",
         selector=FakeSelector(),
-        use_autogen=False,
     )
 
     assert payload["provider"] == "deterministic"

@@ -815,7 +815,11 @@ def get_cached_market_breadth(trade_date: str | None = None) -> dict[str, Any]:
                 pct = float(row["pct_chg"])
             except (TypeError, ValueError):
                 pct = None
-        if pct is None and pd.notna(row.get("pre_close")) and pd.notna(row.get("close")):
+        if (
+            pct is None
+            and pd.notna(row.get("pre_close"))
+            and pd.notna(row.get("close"))
+        ):
             try:
                 pre = float(row["pre_close"])
                 if pre:
@@ -1191,7 +1195,13 @@ def save_cached_etf_daily(etf_code: str, records: list[dict[str, Any]]) -> str:
 
 
 def get_cached_northbound_top10(trade_date: str | None = None) -> list[dict[str, Any]]:
-    """Read cached northbound top-10 turnover data."""
+    """Read cached northbound top-10 turnover data.
+
+    Fallback: 如果当日缓存不存在, 向前查找最近 5 天的缓存文件,
+    返回时附带 ``_fallback_date`` 标记以便上层区分新鲜/陈旧数据。
+    """
+    from datetime import datetime as _dt, timedelta as _td
+
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
     candidates = [
@@ -1207,6 +1217,40 @@ def get_cached_northbound_top10(trade_date: str | None = None) -> list[dict[str,
                 rows = data.get("top10") or data.get("records") or data.get("data")
                 if isinstance(rows, list):
                     return rows
+
+    # ── Fallback: 向前查找最近 5 天 ──
+    try:
+        base = _dt.fromisoformat(td).date()
+    except ValueError:
+        return []
+    for offset in range(1, 6):
+        prev = (base - _td(days=offset)).isoformat()
+        for prefix in ("northbound_top10_", "northbound_"):
+            prev_path = cache.cache_dir / f"{prefix}{prev}.json"
+            if prev_path.exists():
+                try:
+                    data = json.loads(prev_path.read_text("utf-8"))
+                    rows: list[dict[str, Any]] | None = None
+                    if isinstance(data, list):
+                        rows = data
+                    elif isinstance(data, dict):
+                        rows = (
+                            data.get("top10") or data.get("records") or data.get("data")
+                        )
+                    if isinstance(rows, list) and rows:
+                        logger.info(
+                            "get_cached_northbound_top10: %s 缺失, 回退到 %s (%d 条)",
+                            td,
+                            prev,
+                            len(rows),
+                        )
+                        # 标记为回退数据, 供上层审计
+                        for item in rows:
+                            if isinstance(item, dict):
+                                item["_fallback_date"] = prev
+                        return rows
+                except Exception:
+                    continue
     return []
 
 

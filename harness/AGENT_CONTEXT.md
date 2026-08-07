@@ -11,7 +11,7 @@
 
 ## 1. 项目一句话
 
-A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，多智能体（12 Agent + 圆桌 7 角色）盘后生成观察池，三层硬风控不可覆盖，单租户、不接实盘、研究辅助性质。
+A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，多智能体（11 Agent + 圆桌 5 角色）盘后生成观察池，三层硬风控不可覆盖，单租户、不接实盘、研究辅助性质。
 
 **唯一对外入口**：`python -m advanced_trading_agent.web.console`（Web console）。CLI / REPL 已于 2026-07-31 全删。
 
@@ -26,7 +26,8 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
              │
 数据层     data_agent/data_agent.py (6 阶段: input→raw→cleaned→analysis→payload→final)
              │
-决策层     graph/workflow.py (LangGraph 15 节点) + roundtable/ (AutoGen 4 类圆桌)
+决策层     roundtable/ (AutoGen GraphFlow 圆桌 5 角色: market/event/analysis/risk/moderator)
+           graph/sector_etf_workflow.py (sector ETF 批处理链路)
              │
 风控层     risk/hard_risk.py (代码层) + risk/soft_risk.py (LLM 软风控)
              │
@@ -92,6 +93,13 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 
 ## 6. 当前状态（最近 3 次重要改动）
 
+### 2026-08-08 · 接口缺陷修复 (两轮 15 项)
+- **硬风控接入 market_hotspot 主路径**：`_collect_market_hotspot_data` 用 cache-only scanner 采 ST/停牌/退市列表, 圆桌推荐 emit 前对每个 ETF 执行 `hard_risk.check_all`, HARD_VETO 剔除并进 warnings (AGENTS.md §3.1)
+- **圆桌失败兜底删除** (ADR-0019 对齐)：异常/FAILED 不再产假推荐, 只发 SSE error
+- **`check_data_health` 缺参修复** (白名单工具复活)；**`POST /api/v1/system/report-error` 补齐** (前端 404)
+- **Moderator 终裁 final_decision/pressure 透传** verdict 卡；`_scan_market_hotspots` 假参数/假字段修复
+- **死代码清理 (Task 3 部分)**：删 `simulator/`、`backtest/sector_backtest.py`、`data_agent/baostock_guard.py` + 连带测试
+
 ### 2026-08-06 · UI 重构 · chat-first 单视图 (spec 2026-08-06)
 - **单视图架构**：删 5 tab 导航 → 1 chat 视图 + 右抽屉 2 tab（LLM Key + 数据采集）
 - **console.js 拆 6 模块**（5671 → 6）：chat / timeline / popover / drawer / sse / utils
@@ -121,7 +129,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 - **§5 改写为双平台命令表**：与 `AGENTS.md` v1.1 对齐（PowerShell / bash 双列）
 
 ### 2026-07-31 · 上线前整改 (Layer 0 + 1 + 2)
-- **12 Agent spec 全部升级 v2 6 段**：`specs.py` 加 9 字段，12 agent 全部 v2.0.0（含 4 个新增 system / memory / report / approval）
+- **11 Agent spec 全部升级 v2 6 段**：`specs.py` 加 9 字段，11 agent 全部 v2.0.0（含 4 个新增 system / memory / report / approval；2026-08-08 口径修正：实际注册 11 key，非 12）
 - **删 CLI**：`src/advanced_trading_agent/cli/` (11 文件) + `interactive_cli.py` 物理删除；`main.py` 改成薄壳 re-export；业务函数迁到 `core/cli_helpers.py`
 - **Web 可观测**：`/healthz` `/readyz` `/api/v1/system/metrics` + `X-Request-Id` 中间件 + `web/metrics.py` 模块
 - **LLM 加固**：`retry_with_backoff`（指数退避 + jitter）+ `CircuitBreaker`（closed/open/half_open）
@@ -147,6 +155,9 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 ### 7.1 硬风控
 - `risk/hard_risk.py` 是**单一事实源**，LLM 不可覆写
 - 改硬风控逻辑**必须**写 ADR（参见 `docs/ADR/`）
+- **2026-08-08**：market_hotspot 主路径（web 直连 roundtable）已接入 `hard_risk.check_all` ——
+  `_collect_market_hotspot_data` 经 cache-only scanner 采 ST/停牌/退市列表, 推荐 emit 前逐 ETF
+  过滤 HARD_VETO。LangGraph 路径（risk_nodes/system_agent）仍各自执行 check_all
 
 ### 7.2 LLM
 - LLM api_key 永不入 git；`ATA_LLM_CIRCUIT_*` 走 env
@@ -163,6 +174,8 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 - 引用证据必须用 `[ev_xxxxx]` ID；裸字符串引用 → 拒答
 - Risk Manager 只能输出 `neutral / downgrade / veto`
 - **ADR-0018（2026-08-06）**：AutoGen 圆桌 = GraphFlow 双轮 Plan-then-Execute（`_build_graph_flow`），**RoundRobin 单轮已删**；Moderator 终裁 JSON 必须含 `final_decision + pressure`（`_is_moderator_final_json` 终止判定）；失败 → **抛 `RoundtableRunError`**（ADR-0019：直接报错，不静默降级，不再返回 fallback result）
+- **2026-08-07（chat-first 审计）**：市场热点数据准备段**不再停在 `confirmation_requested`** — 前端无确认按钮，数据就绪自动续流圆桌；`insufficient` 直接报 error。`session_token` 机制保留（API 调用方仍可两段式），但 Web 主链路自动续流
+- **2026-08-07（chat-first 审计）**：聊天主链路 = 两步契约 —— `POST /api/v1/roundtable/run` 返回 JSON accepted（conversation_id），`GET /api/v1/roundtable/stream` 以 SSE 流式执行并翻译成前端事件词汇（conversation_started / agent_evidence / verdict / final_reply / error，见 `_adapt_frontend_events`）
 - 5 个 skill 文件在 `roundtable/skills/`（market/event/analysis/risk/moderator，moderator 用 integrate/question/finalize 三模板）
 
 ### 7.5 状态
@@ -229,6 +242,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 | P0 | Layer 2-F+C UI 拆 5 tab + scan 实时进度 | E 完成后启动 |
 | P2 | 清理项目遗留 ruff 错（autogen F821 / E701 一行多 if）| ✅ 2026-07-31 完成（0 errors） |
 | P2 | docs/API.md 文档化所有端点 | E 完成后 |
+| P2 | **死代码清理 (2026-08-08 完成)**：幽灵 spec (hot_money/policy/unlock/system/report/approval/industry_quality/etf_microstructure) + workflow.py 死图 + cli_helpers 链 + backtest 非 engine 模块 + 死工具全部删除; 剩余 `account/` 包 (纸面账户, 仅测试引用, 需产品确认放弃后删) | ✅ 已删 |
 | P2 | 北向资金接付费源 | 不在本轮 |
 
 ---

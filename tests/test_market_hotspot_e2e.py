@@ -1,11 +1,13 @@
-"""End-to-end live test for market hotspot roundtable.
+"""End-to-end live test for market hotspot roundtable (chat-first contract).
 
-Sends a real SSE POST to the running console (port 8771), captures events,
-and asserts:
-  1. >= 4 agent_speak events (from Market/Analysis/Auditor/Risk)
-  2. exactly 1 etf_recommendation event
-  3. the recommendation includes a code matching 5XXXXX.SH or 1XXXXX.SZ
-  4. the verdict text contains "不构成交易建议"
+Sends a real two-step request to the running console (port 8771):
+  POST /api/v1/roundtable/run  (JSON accept) -> conversation_id
+  GET  /api/v1/roundtable/stream?conversation_id=...  (SSE)
+and asserts the front-end SSE contract:
+  1. >= 4 agent_evidence events covering market / analysis / risk roles
+  2. a verdict event whose sources include a 5XXXXX.SH or 1XXXXX.SZ code
+  3. verdict reasoning contains "不构成交易建议"
+  4. a final_reply event
   5. total elapsed < 300s
 """
 
@@ -14,6 +16,7 @@ import os
 import re
 import sys
 import time
+import uuid
 from urllib import request
 from urllib.error import HTTPError
 
@@ -27,107 +30,102 @@ if not DEEPSEEK_API_KEY:
         "DEEPSEEK_API_KEY not set; live E2E test skipped", allow_module_level=True
     )
 
-URL = "http://127.0.0.1:8771/api/rt"
-PAYLOAD = {
-    "q": "市场热点",
-    "trade_date": "2026-07-30",
-    "live_confirmed": True,
-    "provider": "deepseek",
-    "model": "deepseek-chat",
-    "api_key": DEEPSEEK_API_KEY,
-}
+BASE = "http://127.0.0.1:8771/api/v1/roundtable"
+
+
+def _sse_events(url: str, headers: dict, timeout: int) -> list[dict]:
+    events: list[dict] = []
+    _t0 = time.monotonic()
+    req = request.Request(url, method="GET", headers=headers)
+    with request.urlopen(req, timeout=timeout) as resp:
+        buf = b""
+        while True:
+            chunk = resp.read(4096)
+            if not chunk:
+                break
+            buf += chunk
+            while True:
+                sep = buf.find(b"\n\n")
+                if sep < 0:
+                    break
+                block = buf[: sep + 2].decode("utf-8", errors="replace")
+                buf = buf[sep + 2 :]
+                for line in block.splitlines():
+                    if not line.startswith("data: "):
+                        continue
+                    try:
+                        ev = json.loads(line[6:])
+                    except json.JSONDecodeError:
+                        continue
+                    events.append(ev)
+                    print(
+                        f"[{time.monotonic() - _t0:6.1f}] {ev.get('type', '?'):<22}",
+                        flush=True,
+                    )
+    return events
 
 
 def main() -> int:
     started = time.time()
-    body = json.dumps(PAYLOAD).encode("utf-8")
-    req = request.Request(
-        URL,
-        data=body,
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    events: list[dict] = []
+    cid = f"conv-e2e-{uuid.uuid4().hex[:8]}"
+    body = json.dumps(
+        {
+            "message": "市场热点",
+            "trade_date": "2026-07-30",
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "conversation_id": cid,
+        }
+    ).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "X-LLM-API-Key": DEEPSEEK_API_KEY,
+    }
     try:
-        with request.urlopen(req, timeout=300) as resp:
-            buf = b""
-            while True:
-                chunk = resp.read(4096)
-                if not chunk:
-                    break
-                buf += chunk
-                while True:
-                    sep = buf.find(b"\n\n")
-                    if sep < 0:
-                        break
-                    block = buf[: sep + 2].decode("utf-8", errors="replace")
-                    buf = buf[sep + 2 :]
-                    for line in block.splitlines():
-                        if not line.startswith("data: "):
-                            continue
-                        try:
-                            ev = json.loads(line[6:])
-                        except json.JSONDecodeError:
-                            continue
-                        events.append(ev)
-                        elapsed = time.time() - started
-                        print(
-                            f"[{elapsed:6.1f}s] {ev.get('type', '?'):<28} "
-                            f"agent={ev.get('agent', '')[:24]:<24} "
-                            f"len={len(str(ev.get('text', '')))}",
-                            flush=True,
-                        )
+        req = request.Request(f"{BASE}/run", data=body, method="POST", headers=headers)
+        with request.urlopen(req, timeout=30) as resp:
+            accept = json.loads(resp.read().decode("utf-8"))
     except HTTPError as e:
-        print(f"HTTP {e.code}: {e.reason}", file=sys.stderr)
-        body = e.read().decode("utf-8", errors="replace")
-        print(body, file=sys.stderr)
+        print(f"POST {e.code}: {e.reason}", file=sys.stderr)
+        print(e.read().decode("utf-8", errors="replace"), file=sys.stderr)
         return 2
+    cid = accept.get("data", {}).get("conversation_id") or cid
+    print(f"accepted conversation_id={cid}", flush=True)
+    events = _sse_events(f"{BASE}/stream?conversation_id={cid}", {}, 300)
 
     elapsed = time.time() - started
     print(f"\n=== total {elapsed:.1f}s, {len(events)} events ===", flush=True)
 
-    # 1. 4+ agent_speak events
-    agent_speaks = [e for e in events if e.get("type") == "agent_speak"]
-    sources = {e.get("agent", "") for e in agent_speaks}
-    print(f"agent_speak count: {len(agent_speaks)}; distinct agents: {sources}")
-    assert len(agent_speaks) >= 4, f"expected >=4 agent_speak, got {len(agent_speaks)}"
-    expected_agents = {"Market Agent", "Analysis Agent", "Auditor Agent", "Risk Agent"}
-    missing = expected_agents - sources
-    assert not missing, f"missing agents: {missing}"
+    # 1. 4+ agent_evidence events with expected roles
+    evidences = [e for e in events if e.get("type") == "agent_evidence"]
+    roles = {e.get("role", "") for e in evidences}
+    print(f"agent_evidence count: {len(evidences)}; roles: {roles}")
+    assert len(evidences) >= 4, f"expected >=4 agent_evidence, got {len(evidences)}"
+    for expected in ("market", "analysis", "risk"):
+        assert expected in roles, f"missing role {expected} in {roles}"
 
-    # 2. etf_recommendation event present
-    etf_events = [e for e in events if e.get("type") == "etf_recommendation"]
-    print(f"etf_recommendation events: {len(etf_events)}")
-    assert len(etf_events) == 1, f"expected 1 etf_recommendation, got {len(etf_events)}"
-    etf_ev = etf_events[0]
-    items = etf_ev.get("items") or []
-    print(f"  items: {len(items)}; codes: {[i.get('code') for i in items]}")
-    print(f"  disclaimer: {etf_ev.get('disclaimer', '')!r}")
+    # 2. verdict with at least one valid ETF source code
+    verdicts = [e for e in events if e.get("type") == "verdict"]
+    assert verdicts, "no verdict event"
+    v = verdicts[0]
+    sources = v.get("sources") or []
+    codes = [s.get("text", "") for s in sources if isinstance(s, dict)]
+    valid = any(re.match(r"^(5\d{5}\.SH|1\d{5}\.SZ)", c) for c in codes)
+    print(f"verdict sources: {len(sources)}")
+    assert valid, f"no valid ETF code in verdict sources: {sources}"
 
-    # 3. at least one valid ETF code
-    valid = [
-        i
-        for i in items
-        if re.match(r"^5\d{5}\.SH$", str(i.get("code", "")))
-        or re.match(r"^1\d{5}\.SZ$", str(i.get("code", "")))
-    ]
-    assert valid, f"no valid ETF code in {items}"
-    print(f"  valid codes: {[i.get('code') for i in valid]}")
+    # 3. disclaimer lives in the verdict reasoning
+    assert "不构成交易建议" in (v.get("reasoning") or ""), v.get("reasoning", "")[:200]
 
-    # 4. disclaimer
-    disclaimer_text = etf_ev.get("disclaimer", "")
-    assert "不构成交易建议" in disclaimer_text, disclaimer_text
-    verdict_events = [e for e in events if e.get("type") == "verdict"]
-    assert verdict_events, "no verdict event"
-    verdict_text = verdict_events[0].get("text", "")
-    assert "不构成交易建议" in verdict_text, verdict_text
-    print("verdict disclaimer: OK")
+    # 4. final_reply present
+    finals = [e for e in events if e.get("type") == "final_reply"]
+    assert finals, "no final_reply event"
+    print(f"final_reply summary: {(finals[0].get('summary') or '')[:80]}")
 
     # 5. elapsed
     assert elapsed < 300, f"elapsed {elapsed:.1f}s exceeds 300s"
     print(f"elapsed: {elapsed:.1f}s")
 
-    # Save full SSE stream for inspection
     with open("tmp_market_hotspot_e2e.jsonl", "w", encoding="utf-8") as f:
         for e in events:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")

@@ -244,6 +244,7 @@ def test_parse_failure_raises() -> None:
     assert exc_info.value.error_code == "moderator_parse_error"
     assert "schema fail" in str(exc_info.value)
 
+
 # ── ADR-0019: 失败路径改为直接报错 (不再返回 fallback result) ──
 
 

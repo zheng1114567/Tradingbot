@@ -34,21 +34,25 @@ def timed_vendor_call(
     except Exception as exc:
         elapsed_ms = (time.perf_counter() - start) * 1000
         if route_trace is not None and effective_route_fn is not route_to_vendor:
-            route_trace.append({
-                "method": method,
-                "vendor": "custom_route_fn",
-                "status": "error",
-                "error": str(exc),
-            })
+            route_trace.append(
+                {
+                    "method": method,
+                    "vendor": "custom_route_fn",
+                    "status": "error",
+                    "error": str(exc),
+                }
+            )
         raise
 
     elapsed_ms = (time.perf_counter() - start) * 1000
     if route_trace is not None and effective_route_fn is not route_to_vendor:
-        route_trace.append({
-            "method": method,
-            "vendor": "custom_route_fn",
-            "status": "success",
-            "elapsed_ms": round(elapsed_ms, 3),
-            "record_count": len(result) if isinstance(result, list) else None,
-        })
+        route_trace.append(
+            {
+                "method": method,
+                "vendor": "custom_route_fn",
+                "status": "success",
+                "elapsed_ms": round(elapsed_ms, 3),
+                "record_count": len(result) if isinstance(result, list) else None,
+            }
+        )
     return result, elapsed_ms

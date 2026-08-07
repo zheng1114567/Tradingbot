@@ -35,17 +35,47 @@ def test_sector_selector_maps_hot_sector_to_liquid_etf():
                 {"code": "510300.SH", "name": "沪深300ETF", "amount": 900_000_000},
             ]
         if method == "get_news":
-            return [{"title": "半导体国产替代事件"}] if kwargs.get("sector") == "半导体" else []
+            return (
+                [{"title": "半导体国产替代事件"}]
+                if kwargs.get("sector") == "半导体"
+                else []
+            )
         raise AssertionError(method)
 
     scan_results = [
-        ScanResult("688001.SH", "芯片A", "hot_sector+limit_up", "半导体", 9.0, "涨停池", extra={"all_sectors": ["半导体"]}),
-        ScanResult("688002.SH", "芯片B", "hot_sector", "半导体", 8.0, "热板", extra={"all_sectors": ["半导体"]}),
-        ScanResult("688003.SH", "芯片C", "short_term_signal", "半导体", 7.0, "趋势", extra={"all_sectors": ["半导体"]}),
+        ScanResult(
+            "688001.SH",
+            "芯片A",
+            "hot_sector+limit_up",
+            "半导体",
+            9.0,
+            "涨停池",
+            extra={"all_sectors": ["半导体"]},
+        ),
+        ScanResult(
+            "688002.SH",
+            "芯片B",
+            "hot_sector",
+            "半导体",
+            8.0,
+            "热板",
+            extra={"all_sectors": ["半导体"]},
+        ),
+        ScanResult(
+            "688003.SH",
+            "芯片C",
+            "short_term_signal",
+            "半导体",
+            7.0,
+            "趋势",
+            extra={"all_sectors": ["半导体"]},
+        ),
     ]
 
     selector = SectorETFSelector(route_fn=fake_route, top_sectors=3)
-    candidates = selector.select("2026-07-15", sector_query="半导体", scan_results=scan_results)
+    candidates = selector.select(
+        "2026-07-15", sector_query="半导体", scan_results=scan_results
+    )
 
     assert candidates[0].sector_name == "半导体"
     assert candidates[0].primary_etf is not None
@@ -57,7 +87,9 @@ def test_sector_selector_maps_hot_sector_to_liquid_etf():
 def test_sector_selector_explains_why_sector_is_not_good_without_etf_or_events():
     def fake_route(method, **kwargs):
         if method == "get_sector":
-            return [{"sector_name": "冷门主题", "change_pct": 0.1, "strength_score": 0.2}]
+            return [
+                {"sector_name": "冷门主题", "change_pct": 0.1, "strength_score": 0.2}
+            ]
         if method == "get_etf_spot":
             return [{"code": "510300.SH", "name": "沪深300ETF", "amount": 900_000_000}]
         if method == "get_news":

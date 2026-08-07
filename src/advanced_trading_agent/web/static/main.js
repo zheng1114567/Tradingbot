@@ -1,17 +1,130 @@
 // src/advanced_trading_agent/web/static/main.js
-// Entry point — orchestrates chat / timeline / popover / drawer modules.
+// Entry point — orchestrates chat / timeline / popover / drawer / scan / roundtable-flow modules.
 
 import { connectSSE } from './sse.js';
-import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome } from './chat.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat } from './chat.js';
 import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
-import { renderApiKeySection, initDrawer } from './drawer.js';
+import { renderApiKeySection, initDrawer, bindLlmPane } from './drawer.js';
+import { initSidebar, loadConversationList } from './sidebar.js';
+import { loadMemoryPane, loadSystemStatus, renderCacheRefreshButton, bindCacheRefresh } from './memory-panel.js';
+import { initScanProgress, renderScanProgress } from './scan-progress.js';
+import {
+  initPreview, renderAuditPanel, initAudit, bindAuditButton,
+  initConfirm, showConfirmInChat,
+} from './roundtable-flow.js';
+import { escapeHtml } from './utils.js';
 
 const CONV_ENDPOINT = '/api/v1/roundtable/run';
 const SSE_ENDPOINT = '/api/v1/roundtable/stream';
 
 let currentConvId = null;
 let sseHandle = null;
+
+// ═══════════════════════════════════════════════════════════════
+//  New conversation (新开对话窗口)
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * Start a fresh conversation: close any active SSE stream, reset the
+ * conversation id, clear the chat window and show the welcome block.
+ * Triggered by the “＋ 新建对话” button in the memory drawer.
+ */
+function newConversation() {
+  if (sseHandle) {
+    try { sseHandle.close(); } catch (_) { /* ignore */ }
+    sseHandle = null;
+  }
+  currentConvId = null;
+  // 会话编号 badge 重置
+  const badge = document.getElementById('conversationBadge');
+  if (badge) badge.textContent = '—';
+  resetChat();
+  // 同步侧边栏会话列表 (新会话 id 尚未产生, 仅刷新历史)
+  loadConversationList();
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  ErrorBoundary — global error capture
+// ═══════════════════════════════════════════════════════════════
+
+function initErrorBoundary() {
+  const banner = document.getElementById('errorBoundaryBanner');
+  const bannerText = document.getElementById('errorBoundaryText');
+  const bannerAction = document.getElementById('errorBoundaryAction');
+  const bannerDismiss = document.getElementById('errorBoundaryDismiss');
+
+  let errorCount = 0;
+
+  function showError(message, source) {
+    errorCount++;
+    if (!banner || !bannerText) return;
+    const safeMsg = escapeHtml(message || '未知错误');
+    const safeSrc = source ? ` (${escapeHtml(source)})` : '';
+    bannerText.textContent = `出错了: ${safeMsg}${safeSrc}`;
+    banner.removeAttribute('hidden');
+
+    // Also show a friendly message in the chat area
+    const chat = document.getElementById('chatScroll');
+    if (chat) {
+      chat.insertAdjacentHTML('beforeend', `
+        <div class="msg bot">
+          <div class="avatar bot">AI</div>
+          <div class="bubble">
+            <div class="callout warn">
+              <strong>⚠ 应用异常</strong>
+              <p>${safeMsg}</p>
+              <p style="font-size:11px;color:var(--ink-3);margin-top:4px;">请刷新页面重试。如持续出现，请联系开发团队。</p>
+            </div>
+          </div>
+        </div>`);
+      scrollToBottom();
+    }
+
+    // Best-effort: report to backend
+    try {
+      fetch('/api/v1/system/report-error', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: String(message || '').slice(0, 500),
+          source: String(source || '').slice(0, 200),
+          count: errorCount,
+          ts: new Date().toISOString(),
+        }),
+      }).catch(() => {}); // silently ignore
+    } catch (_) {}
+  }
+
+  // Global JS errors
+  window.onerror = function (message, source, lineno, colno, error) {
+    showError(String(message), String(source || '').split('/').pop());
+    return false; // let default handler also run
+  };
+
+  // Unhandled promise rejections
+  window.onunhandledrejection = function (event) {
+    const reason = event.reason;
+    const msg = reason instanceof Error ? reason.message : String(reason || 'Promise rejected');
+    showError(msg, 'async');
+  };
+
+  // Banner actions
+  if (bannerAction) {
+    bannerAction.addEventListener('click', () => {
+      window.location.reload();
+    });
+  }
+  if (bannerDismiss) {
+    bannerDismiss.addEventListener('click', () => {
+      banner.setAttribute('hidden', '');
+    });
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Roundtable SSE
+// ═══════════════════════════════════════════════════════════════
 
 async function sendMessage(text) {
   removeWelcome();
@@ -29,10 +142,24 @@ async function sendMessage(text) {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const json = await resp.json();
     currentConvId = json.conversation_id || currentConvId;
+    // 会话编号 badge: 显示当前会话 id (新建对话后首次发送即产生)
+    const badge = document.getElementById('conversationBadge');
+    if (badge && currentConvId) badge.textContent = String(currentConvId).slice(0, 24);
+
+    // If backend signals data insufficient, show confirm card
+    if (json.type === 'locked' || json.data_status === 'insufficient') {
+      removePlaceholder();
+      showConfirmInChat({
+        session_token: json.session_token || '',
+        message: json.message || '数据准备中，是否确认继续？',
+      });
+      return;
+    }
+
     if (sseHandle) sseHandle.close();
     sseHandle = subscribeToSSE();
   } catch (e) {
-    replacePlaceholder(currentConvId, `<div class="bubble">错误：${e.message}</div>`);
+    replacePlaceholder(currentConvId, `<div class="bubble">错误：${escapeHtml(e.message)}</div>`);
   }
 }
 
@@ -47,6 +174,22 @@ function onSSEEvent(ev) {
   switch (ev.type) {
     case 'conversation_started':
       container.insertAdjacentHTML('beforeend', renderThinkHeader(ev));
+      break;
+    case 'data_prep_progress':
+      // 数据未采集好: 在思考占位符下方显示“正在采集数据”进度
+      (() => {
+        const ph = container.querySelector('.placeholder');
+        if (ph) {
+          let line = ph.querySelector('.data-prep-line');
+          if (!line) {
+            line = document.createElement('div');
+            line.className = 'data-prep-line';
+            ph.appendChild(line);
+          }
+          line.textContent = ev.message || '正在采集数据…';
+        }
+        scrollToBottom();
+      })();
       break;
     case 'agent_evidence':
       container.insertAdjacentHTML('beforeend', renderRoleNode(ev));
@@ -64,17 +207,30 @@ function onSSEEvent(ev) {
       container.insertAdjacentHTML('beforeend', renderVerdictCard(ev));
       scrollToBottom();
       break;
+    case 'data_insufficient':
+      // Show confirm card when roundtable signals data insufficient
+      showConfirmInChat({
+        session_token: ev.session_token || '',
+        message: ev.message || '数据不足，是否确认继续？',
+      });
+      break;
     case 'final_reply':
       container.insertAdjacentHTML('beforeend', renderFinalReply(ev));
       scrollToBottom();
       removePlaceholder();
+      closeSSE(); // 流已终结, 关闭连接, 防止 EventSource 重连重跑圆桌
       break;
     case 'error':
-      container.insertAdjacentHTML('beforeend', `<div class="callout warn">⚠ ${ev.message || 'Unknown error'}</div>`);
+      container.insertAdjacentHTML('beforeend', `<div class="callout warn">⚠ ${escapeHtml(ev.message || 'Unknown error')}</div>`);
       scrollToBottom();
       removePlaceholder();
+      closeSSE();
       break;
   }
+}
+
+function closeSSE() {
+  if (sseHandle) { sseHandle.close(); sseHandle = null; }
 }
 
 function renderThinkHeader(ev) {
@@ -102,8 +258,11 @@ function replacePlaceholder(id, html) {
   if (el) el.outerHTML = html;
 }
 
+// ═══════════════════════════════════════════════════════════════
+//  Theme
+// ═══════════════════════════════════════════════════════════════
+
 function initTheme() {
-  // v6.6: theme toggle (light/dark) with localStorage persistence
   const STORAGE_KEY = 'qiandun-theme';
   const btn = document.getElementById('themeToggleBtn');
   if (!btn) return;
@@ -123,19 +282,24 @@ function initTheme() {
   });
 }
 
+// ═══════════════════════════════════════════════════════════════
+//  Drawer content
+// ═══════════════════════════════════════════════════════════════
+
 function loadDrawerContent() {
   // Fetch LLM config
-  // Backend response shape: { data: { active_provider, api_key_masked, base_url, model, providers: [{id, name, default_model}] } }
   fetch('/api/v1/system/llm-config')
     .then(r => r.ok ? r.json() : { data: null })
     .then(json => {
       const cfg = json && json.data ? json.data : {};
-      // Use backend's provider list if present, else fallback to hardcoded
       const fallback = [
         { id: 'minimax',   name: 'MiniMax' },
         { id: 'openai',    name: 'OpenAI' },
         { id: 'anthropic', name: 'Anthropic' },
         { id: 'deepseek',  name: 'DeepSeek' },
+        { id: 'qwen',      name: '通义千问' },
+        { id: 'kimi',      name: 'Kimi' },
+        { id: 'glm',       name: '智谱 GLM' },
       ];
       const backendProviders = cfg.providers || fallback;
       const byId = Object.fromEntries(backendProviders.map(p => [p.id, p]));
@@ -155,18 +319,23 @@ function loadDrawerContent() {
           apiKey: cfg.api_key_masked || '',
           baseUrl: cfg.base_url || '',
         });
+        bindLlmPane();
       }
     }).catch(() => {
       const llmPane = document.getElementById('llmPane');
       if (llmPane) llmPane.innerHTML = '<div class="card">无法加载 LLM 配置</div>';
     });
 
-  // Fetch data collection status
-  // Backend response shape: { data: { trade_date, overall_status, coverage, probes, ... } }
+  // Fetch data collection status + scan progress + audit panel
   fetch('/api/v1/data/health')
     .then(r => r.ok ? r.json() : { data: null })
     .then(json => {
       const data = json && json.data ? json.data : { overall_status: 'unknown' };
+      // topbar 日期与数据面板保持一致 (data/health 的 trade_date 是有效数据日)
+      if (data.trade_date) {
+        const dateEl = document.getElementById('dataDate');
+        if (dateEl) dateEl.textContent = data.trade_date;
+      }
       const dataPane = document.getElementById('dataPane');
       if (dataPane) {
         dataPane.innerHTML = renderPopover({
@@ -175,18 +344,76 @@ function loadDrawerContent() {
           steps: data.steps || [],
           failures: data.failures || [],
           state: data.overall_status || 'unknown',
-        });
+        }) + '<div id="scanProgressContainer"></div>'
+          + renderAuditPanel('auditResultContainer')
+          + renderCacheRefreshButton();
+        bindCacheRefresh();
+        // Init scan progress controller and auto-start SSE
+        const scanCtrl = initScanProgress('scanProgressContainer');
+        scanCtrl.start();
+        // Init audit controller and bind button
+        const auditCtrl = initAudit('auditResultContainer');
+        bindAuditButton(auditCtrl);
       }
     }).catch(() => {
       const dataPane = document.getElementById('dataPane');
-      if (dataPane) dataPane.innerHTML = '<div class="card">无法加载数据状态</div>';
+      if (dataPane) {
+        // Fallback: use trade_date from topbar or system status
+        const fallbackDate = document.getElementById('dataDate')?.textContent || '';
+        dataPane.innerHTML = renderPopover({
+          date: fallbackDate,
+          topN: 10,
+          steps: [],
+          failures: [],
+          state: 'unknown',
+        }) + '<div id="scanProgressContainer"></div>'
+          + renderAuditPanel('auditResultContainer')
+          + renderCacheRefreshButton();
+        bindCacheRefresh();
+        const scanCtrl = initScanProgress('scanProgressContainer');
+        scanCtrl.start();
+        const auditCtrl = initAudit('auditResultContainer');
+        bindAuditButton(auditCtrl);
+      }
     });
+
+  // Load system status
+  loadSystemStatus();
+
+  // Load memory pane
+  loadMemoryPane();
 }
 
+// ═══════════════════════════════════════════════════════════════
+//  Bootstrap
+// ═══════════════════════════════════════════════════════════════
+
 document.addEventListener('DOMContentLoaded', () => {
+  // ErrorBoundary first
+  initErrorBoundary();
+
+  // Core UI
   initComposer(sendMessage);
   initDrawer(loadDrawerContent);
   initPopover();
+  initSidebar();
   injectWelcome();
   initTheme();
+  // 页面加载即同步 topbar 日期 (system/status 的 trade_date) — 不依赖打开抽屉
+  loadSystemStatus();
+  // 「＋ 新建对话」按钮 (memory 抽屉 / 顶栏) → 新开对话窗口
+  window.addEventListener('ata:new-conversation', () => newConversation());
+
+  // Roundtable preview on composer textarea
+  const textarea = document.getElementById('composerTextarea');
+  const previewHost = document.querySelector('.composer');
+  if (textarea && previewHost) {
+    const previewContainer = document.createElement('div');
+    previewContainer.id = 'previewContainer';
+    previewHost.insertBefore(previewContainer, previewHost.firstChild);
+    initPreview(textarea, previewContainer);
+  }
+
+  // Confirm flow (delegated click handler)
+  initConfirm('chatScroll');
 });

@@ -1,4 +1,5 @@
 """Smoke tests for web/static/utils.js — uses dynamic import()."""
+
 import subprocess
 from pathlib import Path
 
@@ -12,8 +13,12 @@ URL = UTILS.as_uri()
 def _run(js):
     """Run js that dynamically imports the module via import()."""
     full = f"import('{URL}').then(m => {{ {js} }}).catch(e => {{ console.error(e.message); process.exit(2); }})"
-    return subprocess.run(["node", "--input-type=module", "-e", full],
-                          capture_output=True, text=True, timeout=15)
+    return subprocess.run(
+        ["node", "--input-type=module", "-e", full],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
 
 
 def test_role_color():

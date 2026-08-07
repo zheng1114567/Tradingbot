@@ -74,16 +74,21 @@ def create_sector_etf_workflow(
         explanation = selector.explain_sector(sector, trade_date)
         return {
             "sector_evidence": explanation,
-            "errors": [] if explanation.get("status") != "not_found" else list(state.get("errors", [])) + ["sector_not_found"],
+            "errors": []
+            if explanation.get("status") != "not_found"
+            else list(state.get("errors", [])) + ["sector_not_found"],
         }
 
     def recall_memory_node(state: SectorETFState) -> dict[str, Any]:
-        context = memory_store.recall_conversation(state.get("sector_name", ""), limit=5)
+        context = memory_store.recall_conversation(
+            state.get("sector_name", ""), limit=5
+        )
         return {"memory_context": context}
 
     def roundtable_node(state: SectorETFState) -> dict[str, Any]:
         result = roundtable_fn(
-            state.get("question") or f"{state.get('sector_name', '')}板块是否适合买ETF？",
+            state.get("question")
+            or f"{state.get('sector_name', '')}板块是否适合买ETF？",
             sector_name=state.get("sector_name", ""),
             trade_date=state.get("trade_date") or date.today().isoformat(),
             selector=selector,
@@ -128,16 +133,18 @@ def create_sector_etf_workflow(
             lines.append(f"**评分**: {evidence.get('score')}")
         if primary:
             lines.append(f"**首选ETF**: {primary.get('code')} {primary.get('name')}")
-        lines.extend([
-            f"**圆桌引擎**: {result.get('provider', 'unknown')}",
-            "",
-            "## 圆桌结论",
-            "",
-            str(result.get("answer", "")).strip() or "无圆桌输出。",
-            "",
-            "## 证据摘要",
-            "",
-        ])
+        lines.extend(
+            [
+                f"**圆桌引擎**: {result.get('provider', 'unknown')}",
+                "",
+                "## 圆桌结论",
+                "",
+                str(result.get("answer", "")).strip() or "无圆桌输出。",
+                "",
+                "## 证据摘要",
+                "",
+            ]
+        )
         for reason in evidence.get("reasons", [])[:8]:
             lines.append(f"- {reason}")
         risks = evidence.get("risks", [])
@@ -226,7 +233,9 @@ def create_sector_etf_watchlist_workflow(
         trade_date = state.get("trade_date") or date.today().isoformat()
         selection = selector.select_with_exclusions(
             trade_date,
-            max_roundtable_sectors=state.get("max_roundtable_sectors", limits.max_roundtable_sectors),
+            max_roundtable_sectors=state.get(
+                "max_roundtable_sectors", limits.max_roundtable_sectors
+            ),
         )
         timings = dict(state.get("timings", {}) or {})
         timings["select_and_process_seconds"] = round(time.perf_counter() - started, 3)
@@ -237,7 +246,10 @@ def create_sector_etf_watchlist_workflow(
     def roundtable_json_node(state: SectorETFWatchlistState) -> dict[str, Any]:
         started = time.perf_counter()
         selection_raw = state.get("selection", {}) or {}
-        from ..data_agent.etf_watchlist import ExcludedSectorCandidate, SectorCandidatePayload
+        from ..data_agent.etf_watchlist import (
+            ExcludedSectorCandidate,
+            SectorCandidatePayload,
+        )
 
         candidates = [
             SectorCandidatePayload(**item)
@@ -255,7 +267,9 @@ def create_sector_etf_watchlist_workflow(
             excluded=excluded,
             limits=limits,
         )
-        timings = dict(selection_raw.get("timings", {}) or state.get("timings", {}) or {})
+        timings = dict(
+            selection_raw.get("timings", {}) or state.get("timings", {}) or {}
+        )
         timings["roundtable_seconds"] = round(time.perf_counter() - started, 3)
         timings["total_pre_render_seconds"] = round(sum(timings.values()), 3)
         payload = report.model_dump(mode="json")
@@ -267,8 +281,7 @@ def create_sector_etf_watchlist_workflow(
             return {}
         report = DailyETFWatchlistReport(**(state.get("watchlist_report") or {}))
         summary = ", ".join(
-            f"{d.sector}:{d.status}:{d.primary_etf.code}"
-            for d in report.decisions[:8]
+            f"{d.sector}:{d.status}:{d.primary_etf.code}" for d in report.decisions[:8]
         )
         memory_store.store_conversation(
             question="每日板块 ETF 观察池",
@@ -332,7 +345,8 @@ class SectorETFWatchlistSystem:
         init_state: SectorETFWatchlistState = {
             "messages": [("human", f"生成 {td} A股板块 ETF 观察池")],
             "trade_date": td,
-            "max_roundtable_sectors": max_roundtable_sectors or self.limits.max_roundtable_sectors,
+            "max_roundtable_sectors": max_roundtable_sectors
+            or self.limits.max_roundtable_sectors,
             "store_memory": store_memory,
             "timings": {},
             "errors": [],

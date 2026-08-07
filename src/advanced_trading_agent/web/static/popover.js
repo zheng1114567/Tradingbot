@@ -25,7 +25,7 @@ export function renderFailurePill(vendor, message, fallback) {
 export function renderPopover({ date, topN, steps = [], failures = [], state = 'ready' }) {
   const stepsHtml = steps.map(s => renderProgressStep(s)).join('');
   const failsHtml = failures.map(f => renderFailurePill(f.vendor, f.message, f.fallback)).join('');
-  const badge = state === 'ready' ? 'ready' : state === 'degraded' ? 'degraded' : 'insufficient';
+  const badge = (state === 'ready' || state === 'ok') ? 'ready' : state === 'degraded' ? 'degraded' : 'insufficient';
   return `
     <div class="popover" role="dialog" aria-label="数据准备">
       <div class="pop-head">
@@ -46,7 +46,7 @@ export function renderPopover({ date, topN, steps = [], failures = [], state = '
         <button class="pop-btn primary">↻ 重新采集</button>
         <button class="pop-btn ghost">⤓ 导出</button>
       </div>
-      <div class="pop-section-title">采集进度 <span class="elapsed">⏱ ${steps.length - 1}/5</span></div>
+      <div class="pop-section-title">采集进度 <span class="elapsed">⏱ ${Math.max(0, steps.length - 1)}/5</span></div>
       <div class="progress">${stepsHtml}</div>
       ${failsHtml ? `
         <div class="pop-section-title">失败 / 降级 <span class="elapsed">${failures.length} 项</span></div>
@@ -63,10 +63,45 @@ export function togglePopover() {
 
 export function initPopover() {
   const trigger = document.getElementById('dataPill');
-  const closeBtn = document.querySelector('#dataPopover .pop-close');
+  const pop = document.getElementById('dataPopover');
+  const closeBtn = pop ? pop.querySelector('.pop-close') : null;
   if (trigger) trigger.addEventListener('click', togglePopover);
   if (closeBtn) closeBtn.addEventListener('click', () => {
-    const pop = document.getElementById('dataPopover');
     if (pop) pop.classList.remove('is-open');
   });
+
+  // Bind "重新采集" button inside the popover
+  if (pop) {
+    pop.addEventListener('click', async (e) => {
+      const btn = e.target.closest('.pop-btn.primary');
+      if (!btn) return;
+      btn.disabled = true;
+      const origText = btn.textContent;
+      btn.textContent = '采集中…';
+      try {
+        const resp = await fetch('/api/v1/data/cache/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ live_confirmed: true }),
+        });
+        const json = await resp.json();
+        if (json.type === 'ok') {
+          btn.textContent = '✓ 完成';
+        } else if (json.type === 'non_trading_day') {
+          btn.textContent = '非交易日';
+        } else if (json.type === 'locked') {
+          btn.textContent = '需确认';
+        } else {
+          btn.textContent = '失败';
+        }
+      } catch (_) {
+        btn.textContent = '错误';
+      } finally {
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }, 2500);
+      }
+    });
+  }
 }

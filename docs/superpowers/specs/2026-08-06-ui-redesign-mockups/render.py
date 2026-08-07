@@ -3,6 +3,7 @@
 Run with the miniconda python that has playwright + chromium-1223 installed:
   C:/Users/Administrator/miniconda3/python.exe render.py
 """
+
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -22,7 +23,9 @@ with sync_playwright() as p:
     for src_name, out_name, w, h in MOCKUPS:
         src = HERE / src_name
         out = HERE / out_name
-        page = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=2)
+        page = browser.new_page(
+            viewport={"width": w, "height": h}, device_scale_factor=2
+        )
         page.goto(src.resolve().as_uri(), wait_until="networkidle")
         # Wait for any entrance animations to complete (cover HTML has ~5.5s delays)
         if "cover" in src_name:

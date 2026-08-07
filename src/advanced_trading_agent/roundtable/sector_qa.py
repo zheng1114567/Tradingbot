@@ -34,17 +34,12 @@ def answer_sector_question_with_roundtable(
     selector: SectorETFSelector | None = None,
     explanation: dict[str, Any] | None = None,
     memory_context: str = "",
-    use_autogen: bool = True,
 ) -> dict[str, Any]:
-    """Compatibility wrapper for the legacy AutoGen single-sector roundtable
-    entry point.
+    """Deterministic sector evidence entry point.
 
-    The AutoGen single-sector roundtable has been removed. The current
-    implementation always falls back to the deterministic evidence-based
-    answer; ``use_autogen`` is accepted (and ignored) for API stability
-    with the previous tests/scripts.
+    The legacy AutoGen single-sector roundtable has been removed.
+    This function now directly delegates to :func:`answer_sector_question`.
     """
-    del use_autogen  # AutoGen single-sector path is gone; always deterministic
     return answer_sector_question(
         question,
         sector_name=sector_name,

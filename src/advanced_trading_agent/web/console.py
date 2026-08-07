@@ -3636,11 +3636,13 @@ def _frontend_role(name: str) -> str:
         return "market"
     if "risk" in n:
         return "risk"
-    if "moderator" in n:
+    # market_hotspot 圆桌用 Auditor_Agent 承担 Moderator (roundtable 内部
+    # speaker remap 只改 dialogue record, agent_speak 事件仍带 Auditor 标签)
+    if "moderator" in n or "auditor" in n:
         return "moderator"
     if "event" in n:
         return "event"
-    # analysis / backtest / decision / sector / etf / auditor all land here
+    # analysis / backtest / decision / sector / etf all land here
     return "analysis"
 
 

@@ -36,18 +36,41 @@ def build_react_agent(
 def run_react_agent(
     agent: Any | None,
     user_content: str,
+    max_retries: int = 2,
 ) -> tuple[Any | None, list[dict[str, Any]]]:
-    """Run a prebuilt agent and extract tool traces, or fall back cleanly."""
+    """Run a prebuilt agent and extract tool traces, or fall back cleanly.
+
+    重试语义 (2026-08-08): MiniMax 等 provider 走 ``json_object`` + prompt 内嵌
+    schema 的兼容路径, 偶发返回 200 但 ``structured_response`` 为 None (LLM 没
+    按 schema 输出纯文本)。这不是异常, 不会触发 ``retry_with_backoff``, 因此
+    在这里对 None 做显式重试 (LLM 偶发, 重试大概率成功)。工具调用轨迹跨次
+    累积, 保留审计完整性。
+    """
     if agent is None:
         return None, []
-    try:
-        result = agent.invoke({"messages": [HumanMessage(content=user_content)]})
-    except Exception as exc:
-        logger.warning("Prebuilt agent failed, falling back: %s", exc)
-        return None, []
-    return result.get("structured_response"), extract_react_tool_calls(
-        result.get("messages", [])
-    )
+    trace: list[dict[str, Any]] = []
+    for attempt in range(max_retries + 1):
+        try:
+            result = agent.invoke({"messages": [HumanMessage(content=user_content)]})
+        except Exception as exc:
+            logger.warning(
+                "Prebuilt agent failed (attempt %d/%d), falling back: %s",
+                attempt + 1,
+                max_retries + 1,
+                exc,
+            )
+            return None, trace
+        trace.extend(extract_react_tool_calls(result.get("messages", [])))
+        structured = result.get("structured_response")
+        if structured is not None:
+            return structured, trace
+        if attempt < max_retries:
+            logger.warning(
+                "Structured response missing (attempt %d/%d), retrying...",
+                attempt + 1,
+                max_retries + 1,
+            )
+    return None, trace
 
 
 def extract_react_tool_calls(messages: list[Any]) -> list[dict[str, Any]]:

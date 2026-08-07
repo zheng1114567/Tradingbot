@@ -6,6 +6,7 @@ from advanced_trading_agent.agents.contract import (
     basic_self_check,
     build_agent_update,
     build_node_audit_update,
+    run_react_agent,
 )
 
 
@@ -137,3 +138,65 @@ class TestBasicSelfCheck:
         assert sc["passed_rules"] == []
         assert sc["warnings"] == []
         assert sc["confidence"] is None
+
+
+class TestRunReactAgent:
+    """run_react_agent 对 structured_response=None 的显式重试 (2026-08-08)."""
+
+    def _fake_result(self, structured, tool_call=False):
+        msgs = []
+        if tool_call:
+            class _Msg:
+                type = "ai"
+                tool_calls = [{"name": "check_cache_readiness", "args": {}, "id": "x1"}]
+                content = ""
+            msgs.append(_Msg())
+        return {"structured_response": structured, "messages": msgs}
+
+    def test_success_first_try_no_retry(self, monkeypatch):
+        calls = []
+        agent = type(
+            "Agent", (), {"invoke": lambda self, inp: (calls.append(1) or self._fake_result({"status": "ready"}))}
+        )()
+        agent._fake_result = self._fake_result
+        result, trace = run_react_agent(agent, "q")
+        assert result == {"status": "ready"}
+        assert len(calls) == 1
+
+    def test_none_then_success_retries(self, monkeypatch):
+        calls = []
+
+        class _Agent:
+            def invoke(self, inp):
+                calls.append(1)
+                if len(calls) == 1:
+                    return self._fake_result(None, tool_call=True)
+                return self._fake_result({"status": "ready"})
+
+            def _fake_result(self, s, tool_call=False):
+                return {"structured_response": s, "messages": []}
+
+        result, trace = run_react_agent(_Agent(), "q")
+        assert result == {"status": "ready"}
+        assert len(calls) == 2, f"expected 1 retry, got {len(calls)}"
+
+    def test_all_none_returns_none(self, monkeypatch):
+        calls = []
+
+        class _Agent:
+            def invoke(self, inp):
+                calls.append(1)
+                return {"structured_response": None, "messages": []}
+
+        result, trace = run_react_agent(_Agent(), "q")
+        assert result is None
+        assert len(calls) == 3, f"expected max_retries+1=3 attempts, got {len(calls)}"
+
+    def test_exception_falls_back_immediately(self, monkeypatch):
+        def boom(inp):
+            raise RuntimeError("llm down")
+
+        agent = type("Agent", (), {"invoke": boom})()
+        result, trace = run_react_agent(agent, "q")
+        assert result is None
+        assert trace == []

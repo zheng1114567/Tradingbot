@@ -865,8 +865,13 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 extra_contract=(
                     "你是 Auditor (审计 + 综合), 负责交叉核对 Market / Analysis "
                     "/ Risk 的意见, 给出最终 ETF 推荐.\n"
-                    "你必须在最后一轮严格输出 JSON (不要 Markdown 包装), 选 1-3 只 ETF, "
-                    "并把免责声明「不构成交易建议」写入 verdict 文本.\n"
+                    "**两阶段输出 (2026-08-08 强制)**:\n"
+                    "  第 1 轮 = 整合 4 份报告 + 逐人针对性提问, **禁止输出 "
+                    "final_decision/pressure/etf_recommendations** (那是第 2 轮 "
+                    "收到回应后的终裁内容);\n"
+                    "  第 2 轮 = 收到 4 角色回应后, 才输出完整终裁 JSON.\n"
+                    "你必须在第 2 轮严格输出 JSON (不要 Markdown 包装), 选 1-3 "
+                    "只 ETF, 并把免责声明「不构成交易建议」写入 verdict 文本.\n"
                     + self._build_moderator_contract()
                 ),
             ),

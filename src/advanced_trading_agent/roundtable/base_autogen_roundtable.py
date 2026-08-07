@@ -508,7 +508,16 @@ class BaseAutoGenRoundtable(ABC):
         all_agents = specialists + [moderator, end_agent]
 
         def _is_moderator_final(msg: Any) -> bool:
-            """边条件: 消息是否已是 Moderator 最终裁定 (含 final_decision+pressure)."""
+            """边条件: 消息是否已是 Moderator 最终裁定 (含 final_decision+pressure).
+
+            2026-08-08 修复: 必须确认消息来自 Moderator 本身 — 工具化后
+            角色工具结果 (FunctionExecutionResultMessage) 也可能携带含
+            'final_decision' 的 JSON 片段, 不加 source 检查会误触发 →
+            System_End 提前终止 (实测圆桌只 1 条 moderator evidence)。
+            """
+            src = str(getattr(msg, "source", "") or "")
+            if src and "moderator" not in src.lower() and "auditor" not in src.lower():
+                return False
             content = getattr(msg, "content", "") or ""
             if not isinstance(content, str):
                 return False

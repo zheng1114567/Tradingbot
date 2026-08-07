@@ -49,6 +49,13 @@
   - **17 处 emoji → SVG** (Lucide/Tabler 风格线条 + currentColor) 已落地 mockup + 实际 web
 
 ### Fixed
+- **refactor(cleanup): 第三轮死代码清除 (2026-08-08)** —
+  ① `graph/sector_etf_workflow.py` + `roundtable/sector_qa.py` (板块分支已改圆桌后无引用)
+  ② `account/` (纸面账户 store/paper_broker/models) + `execution/matcher.py` (0 生产引用, 仅测试)
+  ③ `core/cache_manager.py` + `core/data_quality.py` (仅 __init__ re-export);
+     point_in_time 保留 (test_data_service 依赖)
+  ④ `data_agent/planner.py` (use_react_planner 生产恒 False 死路径) + data_agent.py 分支清理
+  ⑤ console.py 删 `_create_sector_etf_trading_system` 死函数; 连带删 6 个死测试 + 用例
 - **refactor(cleanup): 幽灵 Agent 与死代码全面清除 (2026-08-08)** —
   ① specs.py 删 9 个幽灵条目 (hot_money/policy/unlock/system/report/approval/industry_quality/etf_microstructure/risk),
   只保留真实生产的 data_prep/memory; 圆桌 5 角色由 RoundtableSkill 体系管理 (不重复注册)

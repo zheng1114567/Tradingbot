@@ -38,7 +38,6 @@ from .news_filter import (
     filter_news_deterministically,
 )
 from .news_text import select_evidence_text
-from .planner import DataAgentPlanner
 from .raw_collection import RawDataAdopter
 from .request import DataAgentRequest
 from .scan_cleaning import clean_news, first_present
@@ -148,13 +147,11 @@ class DataAgent:
         *,
         route_fn: RouteFn = route_to_vendor,
         results_dir: str | None = None,
-        planner: DataAgentPlanner | None = None,
         llm_client: Any | None = None,
         profile_resolver: StockProfileResolver | None = None,
     ) -> None:
         self._route_fn = route_fn
         self._results_dir = Path(results_dir or config.get("results_dir"))
-        self._planner = planner or DataAgentPlanner()
         self._llm_client = llm_client
         self._profile_resolver = profile_resolver or StockProfileResolver()
 
@@ -227,18 +224,6 @@ class DataAgent:
         )
 
         plan_payload: dict[str, Any] | None = None
-        if request.use_react_planner:
-            request, plan = self._planner.plan(request)
-            plan_payload = plan.to_dict()
-            artifacts["planner"] = self._write_json(
-                run_dir / "00_planner" / "plan.json",
-                {
-                    "stage": "planner",
-                    "created_at": _utc_now(),
-                    "plan": plan_payload,
-                },
-            )
-
         input_payload = {
             "stage": "input",
             "created_at": _utc_now(),

@@ -1,18 +1,12 @@
 """
-核心层初始化
+核心层初始化 — 2026-08-08: cache_manager / data_quality 无生产引用已删,
+point_in_time (数据时效校验) 保留 (test_data_service 依赖)。
 """
 
 from .point_in_time import PointInTime, PointInTimeManifest, check_field_availability
-from .cache_manager import CacheManager, Tier1Data, Tier2Data
-from .data_quality import DataQualityChecker, DataQualityReport
 
 __all__ = [
     "PointInTime",
     "PointInTimeManifest",
     "check_field_availability",
-    "CacheManager",
-    "Tier1Data",
-    "Tier2Data",
-    "DataQualityChecker",
-    "DataQualityReport",
 ]

@@ -8,7 +8,6 @@ from advanced_trading_agent.data_agent.etf_watchlist import (
 )
 from advanced_trading_agent.data_agent.scanner import ScanResult
 from advanced_trading_agent.data_agent.sector_etf import SectorETFSelector
-from advanced_trading_agent.graph.sector_etf_workflow import SectorETFWatchlistSystem
 
 
 def test_selector_returns_roundtable_candidates_and_exclusions():
@@ -203,81 +202,6 @@ def test_watchlist_report_applies_autogen_final_decisions():
     assert report.roundtable_summary["decision_count"] == 1
 
 
-def test_batch_watchlist_workflow_outputs_json_contract(tmp_path):
-    class FakeSelector:
-        def select_with_exclusions(
-            self, trade_date, max_roundtable_sectors=8, **kwargs
-        ):
-            selector = SectorETFSelector(
-                route_fn=fake_route, top_sectors=2, top_etfs_per_sector=3
-            )
-            return selector.select_with_exclusions(
-                trade_date,
-                max_roundtable_sectors=max_roundtable_sectors,
-                scan_results=[
-                    ScanResult(
-                        "688001.SH",
-                        "芯片A",
-                        "hot_sector",
-                        "半导体",
-                        8.0,
-                        "热板",
-                        extra={"all_sectors": ["半导体"]},
-                    ),
-                    ScanResult(
-                        "688002.SH",
-                        "芯片B",
-                        "limit_up",
-                        "半导体",
-                        7.0,
-                        "涨停",
-                        extra={"all_sectors": ["半导体"]},
-                    ),
-                    ScanResult(
-                        "688003.SH",
-                        "芯片C",
-                        "short_term_signal",
-                        "半导体",
-                        6.0,
-                        "趋势",
-                        extra={"all_sectors": ["半导体"]},
-                    ),
-                ],
-            )
-
-    def fake_route(method, **kwargs):
-        if method == "get_sector":
-            return [{"sector_name": "半导体", "change_pct": 3.2, "strength_score": 4.0}]
-        if method == "get_etf_spot":
-            return [{"code": "512480.SH", "name": "半导体ETF", "amount": 800_000_000}]
-        if method == "get_news":
-            return [{"title": "半导体国产替代事件"}]
-        raise AssertionError(method)
-
-    from advanced_trading_agent.agents.memory_agent import MemoryStore
-
-    system = SectorETFWatchlistSystem(
-        selector=FakeSelector(),
-        memory_store=MemoryStore(path=str(tmp_path / "memory.jsonl")),
-    )
-    state, markdown = system.analyze(trade_date="2026-07-15", store_memory=True)
-
-    report = state["watchlist_report"]
-    assert report["scope"] == "a_share_sector_etf_watchlist"
-    assert report["decisions"][0]["primary_etf"]["code"] == "512480.SH"
-    assert "支持理由" in markdown
-    assert "圆桌输出" in markdown
-    assert "圆桌对话记录" in markdown
-    assert report["roundtable_summary"]["backtest_used"] is False
-    assert len(report["roundtable_summary"]["agent_outputs"]) == 4
-    assert len(report["roundtable_summary"]["dialogue_records"]) >= 6
-    assert report["roundtable_summary"]["round_history"][0]["sector"] == "半导体"
-    # timings is only populated by analyze_sector_etf_watchlist (CLI helper),
-    # not by SectorETFWatchlistSystem.analyze() — accept either path.
-    timings = report["roundtable_summary"].get("timings") or {}
-    assert timings.get("autogen_roundtable_seconds", 0) >= 0
-
-
 def _watchlist_candidate(
     sector: str, code: str, score: float
 ) -> SectorCandidatePayload:
@@ -329,6 +253,7 @@ def _blocked_candidate(sector: str, code: str) -> SectorCandidatePayload:
             )
         ],
     )
+
 
 
 def test_apply_roundtable_honors_producer_action_contract():

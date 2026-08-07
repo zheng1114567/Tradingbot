@@ -54,6 +54,30 @@ def _vendor_jitter(min_seconds: float = 0.8, max_seconds: float = 2.0) -> None:
     time.sleep(random.uniform(min_seconds, max_seconds))
 
 
+# 2026-08-08: board index probe 并发抓取. efinance session 是 requests.Session
+# (线程安全 + 连接池), get_belong_board 可安全并发. 串行版 89 只 × jitter 1.4s
+# ≈ 2 分钟; 并发 8 线程 < 20 秒. 反爬风险用总并发上限 + 失败重试兑底。
+_BOARD_WORKERS = 8
+
+
+# 板块成分股探针: 分散覆盖各行业龙头的稳定样本 (89 只)
+_BOARD_PROBE_CODES: list[str] = [
+    "000001", "000002", "000858", "002415", "300750", "600519", "601398",
+    "600036", "000333", "002594", "300059", "600030", "601857", "688981",
+    "000725", "002230", "600276", "601318", "000651", "603259", "600900",
+    "300124", "601012", "600104", "000568", "002475", "300433", "600809",
+    "002714", "300498", "600585", "000063", "688111", "601899", "600050",
+    "002352", "300015", "600887", "601088", "600028", "000792", "600941",
+    "600000", "600016", "600031", "600048", "600085", "600111", "600150",
+    "600196", "600309", "600406", "600436", "600438", "600570", "600588",
+    "600690", "600703", "600745", "600837", "600893", "601006", "601111",
+    "601166", "601328", "601668", "601939", "603160", "603288", "603501",
+    "603986", "688008", "688012", "688036", "688126", "688169", "688187",
+    "000066", "000876", "000895", "002007", "002049", "002142", "002241",
+    "002271", "002304", "002460", "300003", "300347", "300760",
+]
+
+
 def build(
     trade_date: str | None = None,
     output_dir: str | None = None,
@@ -677,7 +701,11 @@ def ensure_candidate_daily_cache(
 
 
 def _cache_board_index(cache_dir: Path) -> dict[str, list[dict[str, str]]]:
-    """Build and save board→stocks reverse index from efinance."""
+    """Build and save board→stocks reverse index from efinance (concurrent).
+
+    efinance session 是 requests.Session (线程安全 + 连接池), get_belong_board
+    可安全并发。89 只 probe 串行 + jitter ≈ 2 分钟 → 并发 8 线程 < 20 秒。
+    """
     path = cache_dir / "board_index.json"
 
     try:
@@ -686,123 +714,55 @@ def _cache_board_index(cache_dir: Path) -> dict[str, list[dict[str, str]]]:
         logger.warning("efinance not installed, skipping board index")
         return {}
 
-    # Probe stocks — diverse set across sectors
-    codes = [
-        "000001",
-        "000002",
-        "000858",
-        "002415",
-        "300750",
-        "600519",
-        "601398",
-        "600036",
-        "000333",
-        "002594",
-        "300059",
-        "600030",
-        "601857",
-        "688981",
-        "000725",
-        "002230",
-        "600276",
-        "601318",
-        "000651",
-        "603259",
-        "600900",
-        "300124",
-        "601012",
-        "600104",
-        "000568",
-        "002475",
-        "300433",
-        "600809",
-        "002714",
-        "300498",
-        "600585",
-        "000063",
-        "688111",
-        "601899",
-        "600050",
-        "002352",
-        "300015",
-        "600887",
-        "601088",
-        "600028",
-        "000792",
-        "600941",
-        "600000",
-        "600016",
-        "600031",
-        "600048",
-        "600085",
-        "600111",
-        "600150",
-        "600196",
-        "600309",
-        "600406",
-        "600436",
-        "600438",
-        "600570",
-        "600588",
-        "600690",
-        "600703",
-        "600745",
-        "600837",
-        "600893",
-        "601006",
-        "601111",
-        "601166",
-        "601328",
-        "601668",
-        "601939",
-        "603160",
-        "603288",
-        "603501",
-        "603986",
-        "688008",
-        "688012",
-        "688036",
-        "688126",
-        "688169",
-        "688187",
-        "000066",
-        "000876",
-        "000895",
-        "002007",
-        "002049",
-        "002142",
-        "002241",
-        "002271",
-        "002304",
-        "002460",
-        "300003",
-        "300347",
-        "300760",
-    ]
-    codes = list(dict.fromkeys(codes))
+    codes = list(dict.fromkeys(_BOARD_PROBE_CODES))
 
     board_index: dict[str, list[dict[str, str]]] = defaultdict(list)
+    lock = _threading.Lock()
     done = 0
-    for code in codes:
-        try:
-            df = ef.stock.get_belong_board(code)
-            if df is None or df.empty:
-                continue
-            name = str(df.iloc[0].get("股票名称", "")) if len(df) > 0 else ""
-            for _, row in df.iterrows():
-                board_name = str(row.get("板块名称", ""))
-                if board_name:
-                    board_index[board_name].append(
-                        {
-                            "code": code,
-                            "name": name,
-                            "sector": board_name,
-                        }
-                    )
-            done += 1
-        except Exception:
-            continue
-        _vendor_jitter()
+
+    def _fetch_one(code: str) -> None:
+        nonlocal done
+        # 质量保障: 瞬时网络抖动/限流时重试 1 次, 避免丢板块数据
+        for attempt in range(2):
+            try:
+                df = ef.stock.get_belong_board(code)
+                if df is None or df.empty:
+                    if attempt == 0:
+                        _vendor_jitter(0.2, 0.5)
+                        continue
+                    return
+                name = str(df.iloc[0].get("股票名称", "")) if len(df) > 0 else ""
+                rows: list[dict[str, str]] = []
+                for _, row in df.iterrows():
+                    board_name = str(row.get("板块名称", ""))
+                    if board_name:
+                        rows.append(
+                            {
+                                "code": code,
+                                "name": name,
+                                "sector": board_name,
+                            }
+                        )
+                with lock:
+                    for item in rows:
+                        board_index[item["sector"]].append(item)
+                    done += 1
+                return
+            except Exception:
+                if attempt == 0:
+                    _vendor_jitter(0.2, 0.5)
+                    continue
+                return
+
+    # 反爬保护: 分批并发 (每批 8 只), 批间轻量 jitter 0.2-0.5s.
+    # 2026-08-03 东财 push2 曾被整段 ban; 全无节流并发有触发限流风险.
+    batch_size = _BOARD_WORKERS
+    for i in range(0, len(codes), batch_size):
+        batch = codes[i : i + batch_size]
+        with ThreadPoolExecutor(max_workers=batch_size) as executor:
+            list(executor.map(_fetch_one, batch))
+        if i + batch_size < len(codes):
+            _vendor_jitter(0.2, 0.5)
 
     # Convert to regular dict for JSON
     result = {k: v for k, v in board_index.items()}
@@ -837,22 +797,45 @@ def _cache_sector_ranking(
     )[:60]
 
     board_changes: dict[str, list[float]] = defaultdict(list)
-    for code in probe_codes:
-        try:
-            df = ef.stock.get_belong_board(code)
-            if df is None or df.empty:
-                continue
-            for _, row in df.iterrows():
-                board_name = str(row.get("板块名称", ""))
-                chg = row.get("板块涨幅", None)
-                if board_name and chg is not None:
-                    try:
-                        board_changes[board_name].append(float(chg))
-                    except (TypeError, ValueError):
-                        pass
-        except Exception:
-            continue
-        _vendor_jitter()
+    lock = _threading.Lock()
+
+    def _fetch_one(code: str) -> None:
+        # 质量保障: 瞬时失败重试 1 次
+        for attempt in range(2):
+            try:
+                df = ef.stock.get_belong_board(code)
+                if df is None or df.empty:
+                    if attempt == 0:
+                        _vendor_jitter(0.2, 0.5)
+                        continue
+                    return
+                rows: list[tuple[str, float]] = []
+                for _, row in df.iterrows():
+                    board_name = str(row.get("板块名称", ""))
+                    chg = row.get("板块涨幅", None)
+                    if board_name and chg is not None:
+                        try:
+                            rows.append((board_name, float(chg)))
+                        except (TypeError, ValueError):
+                            pass
+                with lock:
+                    for board_name, chg in rows:
+                        board_changes[board_name].append(chg)
+                return
+            except Exception:
+                if attempt == 0:
+                    _vendor_jitter(0.2, 0.5)
+                    continue
+                return
+
+    # 反爬保护: 分批并发 + 批间轻量 jitter (与 _cache_board_index 一致)
+    batch_size = _BOARD_WORKERS
+    for i in range(0, len(probe_codes), batch_size):
+        batch = probe_codes[i : i + batch_size]
+        with ThreadPoolExecutor(max_workers=batch_size) as executor:
+            list(executor.map(_fetch_one, batch))
+        if i + batch_size < len(probe_codes):
+            _vendor_jitter(0.2, 0.5)
 
     rankings: list[dict[str, Any]] = []
     for name, changes in board_changes.items():
@@ -951,14 +934,26 @@ def _cache_daily_snapshot(
     # For a specific historical trade date, Eastmoney kline HTTP is the
     # primary source (concurrent, ~0.3-2s/ticker). baostock (serialized
     # single-socket, 2-6s/ticker) and mootdx remain as fallbacks.
+    #
+    # 注意: 东财可能部分成功 (反爬/断连)。不能因 cached > 0 就短路 ——
+    # 失败 ticker 必须继续降级 baostock/mootdx, 否则当日覆盖会留缺口。
     cached = _cache_via_eastmoney(tickers, daily_dir, trade_date, days_back=days_back)
-    if cached > 0:
-        logger.info("Daily data (eastmoney): %d stocks cached", cached)
-        return cached
+    logger.info("Daily data (eastmoney): %d stocks cached", cached)
 
-    cached = _cache_via_baostock(tickers, daily_dir, trade_date, days_back=days_back)
+    remaining = [
+        t
+        for t in tickers
+        if not _daily_file_covers(
+            daily_dir / f"{t.replace('.', '_')}.parquet", trade_date
+        )
+    ]
+    if remaining:
+        cached += _cache_via_baostock(
+            remaining, daily_dir, trade_date, days_back=days_back
+        )
+        logger.info("Daily data (baostock fallback): %d more stocks cached", cached)
+
     if cached > 0:
-        logger.info("Daily data (baostock): %d stocks cached", cached)
         return cached
 
     try:

@@ -2,24 +2,52 @@
 
 Regression (2026-08-08): build 主路径 _cache_daily_snapshot 直连
 _cache_via_baostock（单 socket 串行 500 只 = 16-50 分钟）。东财 kline
-HTTP 是主源（并发 ~0.3s/只），baostock 降级。
+HTTP 是主源（并发 ~0.3s/只），baostock 降级。东财部分成功时剩余
+ticker 必须继续降级 baostock，防止当日覆盖留缺口。
 """
 
 from __future__ import annotations
 
+import datetime as dt
 
-def test_snapshot_prefers_eastmoney_over_baostock(tmp_path, monkeypatch):
-    """_cache_daily_snapshot 应优先调 _cache_via_eastmoney，成功则不碰 baostock."""
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+
+def _write_daily_parquet(daily_dir, tickers: list[str]) -> None:
+    """写入覆盖 trade_date 的 parquet, 模拟已缓存 ticker."""
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    for ticker in tickers:
+        pq.write_table(
+            pa.table(
+                {
+                    "ticker": [ticker],
+                    "trade_date": [dt.date(2026, 8, 7)],
+                    "open": [1.0],
+                    "high": [1.1],
+                    "low": [0.9],
+                    "close": [1.05],
+                    "volume": [1000],
+                    "amount": [10000.0],
+                }
+            ),
+            daily_dir / f"{ticker.replace('.', '_')}.parquet",
+        )
+
+
+def test_snapshot_eastmoney_full_success_no_fallback(tmp_path, monkeypatch):
+    """东财全部成功（所有 ticker 已覆盖）→ 不碰 baostock."""
     from advanced_trading_agent.data_agent import build_cache as bc
 
+    tickers = ["600000.SH", "600001.SH", "000001.SZ"]
     board_index = {
-        "板块A": [{"code": "600000.SH"}, {"code": "600001.SH"}],
-        "板块B": [{"code": "000001.SZ"}],
+        "板块A": [{"code": t} for t in tickers],
     }
+    _write_daily_parquet(tmp_path / "daily", tickers)
     calls: list[str] = []
 
     monkeypatch.setattr(
-        bc, "_cache_via_eastmoney", lambda *a, **k: calls.append("eastmoney") or 2
+        bc, "_cache_via_eastmoney", lambda *a, **k: calls.append("eastmoney") or len(tickers)
     )
     monkeypatch.setattr(
         bc, "_cache_via_baostock", lambda *a, **k: calls.append("baostock") or 0
@@ -29,17 +57,41 @@ def test_snapshot_prefers_eastmoney_over_baostock(tmp_path, monkeypatch):
     )
 
     cached = bc._cache_daily_snapshot(tmp_path, board_index, "2026-08-07")
-    assert cached == 2
-    assert calls == ["eastmoney"], f"expected eastmoney first, got {calls}"
+    assert cached == len(tickers)
+    assert calls == ["eastmoney"], f"expected no fallback, got {calls}"
 
 
-def test_snapshot_falls_back_to_baostock_when_eastmoney_empty(tmp_path, monkeypatch):
-    """东财全 0 时降级 baostock（不静默返回 0）."""
+def test_snapshot_partial_eastmoney_falls_back_for_missing(tmp_path, monkeypatch):
+    """东财部分成功 → 剩余未覆盖 ticker 必须降级 baostock."""
     from advanced_trading_agent.data_agent import build_cache as bc
 
-    board_index = {
-        "板块A": [{"code": "600000.SH"}],
-    }
+    all_tickers = ["600000.SH", "600001.SH", "600002.SH"]
+    board_index = {"板块A": [{"code": t} for t in all_tickers]}
+    # eastmoney 只成功 600000（写盘）；600001/600002 留缺口
+    _write_daily_parquet(tmp_path / "daily", ["600000.SH"])
+    calls: list[str] = []
+
+    monkeypatch.setattr(
+        bc, "_cache_via_eastmoney", lambda *a, **k: calls.append("eastmoney") or 1
+    )
+    monkeypatch.setattr(
+        bc, "_cache_via_baostock", lambda *a, **k: calls.append("baostock") or 2
+    )
+    monkeypatch.setattr(
+        bc, "_cache_via_mootdx", lambda *a, **k: calls.append("mootdx") or 0
+    )
+
+    cached = bc._cache_daily_snapshot(tmp_path, board_index, "2026-08-07")
+    assert cached == 3
+    assert calls == ["eastmoney", "baostock"], f"expected partial fallback, got {calls}"
+
+
+def test_snapshot_eastmoney_empty_falls_back_to_baostock(tmp_path, monkeypatch):
+    """东财全失败 → 全部降级 baostock（不静默返回 0）."""
+    from advanced_trading_agent.data_agent import build_cache as bc
+
+    tickers = ["600000.SH"]
+    board_index = {"板块A": [{"code": t} for t in tickers]}
     calls: list[str] = []
 
     monkeypatch.setattr(

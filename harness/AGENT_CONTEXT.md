@@ -27,13 +27,10 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 数据层     data_agent/data_agent.py (6 阶段: input→raw→cleaned→analysis→payload→final)
              │
 决策层     roundtable/ (AutoGen GraphFlow 圆桌 5 角色: market/event/analysis/risk/moderator)
-           graph/sector_etf_workflow.py (sector ETF 批处理链路)
              │
 风控层     risk/hard_risk.py (代码层) + risk/soft_risk.py (LLM 软风控)
              │
-账户层     account/ (paper account) + execution/ (matcher) + backtest/
-             │
-记忆层     agents/memory_agent.py (JSONL 延迟反思)
+记忆层     agents/memory_agent.py (JSONL 对话/决策存储)
 ```
 
 **关键不变量**：数据采集/清洗/因子必须确定性执行；LLM 只在 tier1/tier2 已就绪后才介入。
@@ -63,8 +60,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 | LLM | `src/advanced_trading_agent/llm/client.py`（重试+熔断+多 provider）+ `provider_registry.py` |
 | Web 后端 | `src/advanced_trading_agent/web/console.py`（主入口）+ `metrics.py`（prometheus）+ `security.py`（鉴权+限流）|
 | Web 前端 | `src/advanced_trading_agent/web/templates/base.html` + `static/app.css` + `static/console.js`（单页 SPA，Layer 2-F 会拆 5 tab）|
-| 纸面账户 | `src/advanced_trading_agent/account/store.py`（in-memory + JSONL）+ `paper_broker.py` + `execution/matcher.py` |
-| 回测 | `src/advanced_trading_agent/backtest/engine.py` + `portfolio.py` + `sector_backtest.py` |
+| 回测 | `src/advanced_trading_agent/backtest/engine.py` + `metrics.py` |
 
 **修改某个模块前，先 grep 一下"谁 import 它"** — 改 spec.py / hard_risk.py / web/console.py 这种核心文件会触发大面积更新。
 
@@ -242,7 +238,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 | P0 | Layer 2-F+C UI 拆 5 tab + scan 实时进度 | E 完成后启动 |
 | P2 | 清理项目遗留 ruff 错（autogen F821 / E701 一行多 if）| ✅ 2026-07-31 完成（0 errors） |
 | P2 | docs/API.md 文档化所有端点 | E 完成后 |
-| P2 | **死代码清理 (2026-08-08 完成)**：幽灵 spec (hot_money/policy/unlock/system/report/approval/industry_quality/etf_microstructure) + workflow.py 死图 + cli_helpers 链 + backtest 非 engine 模块 + 死工具全部删除; 剩余 `account/` 包 (纸面账户, 仅测试引用, 需产品确认放弃后删) | ✅ 已删 |
+| P2 | **死代码清理 (2026-08-08 完成)**：幽灵 spec + workflow 死图 + cli_helpers 链 + backtest 非 engine + 死工具 + sector_etf_workflow/sector_qa + account/execution 包 + core cache_manager/data_quality + planner 全部删除 | ✅ 全部删完 |
 | P2 | 北向资金接付费源 | 不在本轮 |
 
 ---

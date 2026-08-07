@@ -3486,17 +3486,6 @@ def _collect_data(question: str, td: str) -> tuple[str, list[dict]]:
 # ═══════════════════════════════════════════════════════════════
 
 
-def _create_sector_etf_trading_system(*args: Any, **kwargs: Any) -> Any:
-    """Factory hook for sector-ETF roundtable. Returns a TradingSystem-like object."""
-    try:
-        from ..graph.sector_etf_workflow import SectorETFTradingSystem
-
-        return SectorETFTradingSystem(*args, **kwargs)
-    except Exception as exc:  # pragma: no cover - production runtime
-        logger.warning("sector ETF system unavailable: %s", exc)
-        return None
-
-
 # ═══════════════════════════════════════════════════════════════
 #  HTTP endpoints
 # ═══════════════════════════════════════════════════════════════

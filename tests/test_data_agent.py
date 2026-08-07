@@ -3,7 +3,6 @@
 import json
 
 from advanced_trading_agent.data_agent.data_agent import DataAgent, DataAgentRequest
-from advanced_trading_agent.data_agent.planner import DataAgentPlanner
 from advanced_trading_agent.data_agent.scanner import MarketScanner, ScanDataPackage
 
 
@@ -316,100 +315,6 @@ def test_data_agent_auto_resolves_stock_profile_keywords(tmp_path):
         "sector_keyword",
     ]
     assert final_payload["analysis"]["sector"]["matched_sector"] == "银行"
-
-
-def test_data_agent_react_planner_persists_plan(tmp_path):
-    calls = []
-
-    def fake_route(method, **kwargs):
-        calls.append((method, kwargs))
-        if method == "get_daily":
-            return [
-                {
-                    "ts_code": kwargs["code"],
-                    "trade_date": "20260710",
-                    "open": 10.0,
-                    "high": 10.5,
-                    "low": 9.9,
-                    "close": 10.2,
-                    "pre_close": 10.0,
-                    "pct_chg": 2.0,
-                    "vol": 1000,
-                    "amount": 10200,
-                }
-            ]
-        if method in {"get_st_status", "get_suspended", "get_delisting"}:
-            return []
-        if method == "get_news":
-            return []
-        if method == "get_sector":
-            return [
-                {
-                    "sector_name": "银行",
-                    "change_pct": 1.2,
-                    "rank": 1,
-                    "data_source": "test",
-                }
-            ]
-        raise AssertionError(f"unexpected method: {method}")
-
-    result = DataAgent(route_fn=fake_route, results_dir=str(tmp_path)).run(
-        DataAgentRequest(
-            ticker="000001.SZ",
-            trade_date="2026-07-10",
-            include_capital_flow=False,
-            include_factors=False,
-            use_react_planner=True,
-        )
-    )
-
-    assert "planner" in result.artifacts
-    assert result.plan is not None
-    assert result.plan["required_methods"] == [
-        "get_daily",
-        "get_daily:index",
-        "get_sector",
-        "get_news",
-        "filter_news:llm",
-        "get_st_status",
-        "get_suspended",
-        "get_delisting",
-    ]
-    assert result.request["end_date"] == "20260710"
-    assert calls[0][0] == "get_daily"
-
-    final_payload = json.loads(open(result.response_path, encoding="utf-8").read())
-    assert final_payload["planner"]["trace"][0]["action"] == "inspect_request"
-    assert final_payload["planner"]["trace"][0]["reason"]
-    assert "thought" not in final_payload["planner"]["trace"][0]
-    assert final_payload["planner"]["next_actions"][0]["name"] == "collect_daily_bars"
-    assert final_payload["planner"]["decision_summary"]
-    assert final_payload["planner"]["clarification_questions"] == []
-    assert (
-        final_payload["agent_payload"]["tier2_data"]["sector_context"]["matched_sector"]
-        == "银行"
-    )
-    assert final_payload["input"]["planner"]["skipped_methods"] == [
-        "get_capital_flow",
-        "compute_factors",
-    ]
-
-
-def test_data_agent_planner_returns_user_clarification_questions():
-    request = DataAgentRequest(
-        ticker="",
-        trade_date=None,
-        include_news=True,
-        news_keyword=None,
-    )
-
-    questions = DataAgentPlanner.clarification_questions(request)
-
-    assert questions[0]["id"] == "ticker"
-    assert questions[0]["required"] is True
-    assert "哪只股票" in questions[0]["question"]
-    assert any(item["id"] == "trade_date" for item in questions)
-    assert any(item["id"] == "news_keyword" for item in questions)
 
 
 def test_data_agent_marks_risk_errors_unavailable(tmp_path):

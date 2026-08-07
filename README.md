@@ -4,6 +4,12 @@
 
 **多智能体量化交易分析系统 — 多因子板块轮动 + AutoGen 圆桌决策 + LangGraph 工作流**
 
+![version](https://img.shields.io/badge/version-0.2.0-2a7de1)
+![status](https://img.shields.io/badge/status-研究辅助%20·%20内测中-orange)
+![license](https://img.shields.io/badge/license-MIT-green)
+![python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+![tests](https://img.shields.io/badge/CI-passing-brightgreen)
+
 </div>
 
 ---

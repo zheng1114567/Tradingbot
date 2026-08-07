@@ -1509,7 +1509,11 @@ def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
     bundle = scanner.scan_and_collect(trade_date, live_news=True)
     # ScanBundle 无 ``scan_context`` 字段 (曾误读恒空 dict); shared_raw
     # 即扫描共享上下文 (market / sector_context / risk / breadth)。
-    context = getattr(bundle, "shared_raw", {}) or {}
+    context = dict(getattr(bundle, "shared_raw", {}) or {})
+    # 附带扫描器上下文 (hot_sectors 等), 供同一请求内 _collect_market_hotspot_data
+    # 与 SectorETFSelector.select 复用, 消除重复全量扫描 (批次 1)。
+    scan_ctx = getattr(scanner, "_last_scan_context", {}) or {}
+    context["scan_context"] = dict(scan_ctx) if isinstance(scan_ctx, dict) else {}
     return bundle, context
 
 
@@ -1758,8 +1762,15 @@ def _run_market_hotspot_roundtable_with_events(
     provider: str | None,
     model: str | None,
     api_key: str | None,
+    *,
+    scan_bundle: Any = None,
+    scan_context: dict[str, Any] | None = None,
 ) -> Generator[dict, None, None]:
-    """跑 market_hotspot 圆桌并产出 SSE 事件 (verdict 落库 + 异常转 error)."""
+    """跑 market_hotspot 圆桌并产出 SSE 事件 (verdict 落库 + 异常转 error).
+
+    批次 1: *scan_bundle* / *scan_context* 透传给 ``_run_market_hotspot_roundtable``,
+    复用请求内已完成的扫描结果, 避免重复全量扫描。
+    """
     try:
         persisted_verdict = False
         for ev in _run_market_hotspot_roundtable(
@@ -1770,6 +1781,8 @@ def _run_market_hotspot_roundtable_with_events(
             provider=provider,
             model=model,
             api_key=api_key,
+            scan_bundle=scan_bundle,
+            scan_context=scan_context,
         ):
             if ev.get("type") == "verdict" and not persisted_verdict:
                 _persist_conversation_history(
@@ -2052,6 +2065,8 @@ def run_roundtable(
                 # (which will be a cache hit if build finished, or trigger
                 # a second build if it didn't, both idempotent).
                 logger.warning("build_cache progress stream failed: %s", exc)
+            bundle: Any = None
+            context: dict[str, Any] = {}
             try:
                 bundle, context = _scan_market_hotspots(td)
                 snapshot = _market_data_quality_snapshot(bundle, context)
@@ -2130,6 +2145,9 @@ def run_roundtable(
                 "type": "confirmation_accepted",
                 "session_token": token,
             }
+            # 批次 1 (消除重复扫描): 把请求内已扫的 bundle / scan_context 传给
+            # 圆桌段, 避免 _collect_market_hotspot_data 与 SectorETFSelector
+            # 内部再全量扫描 2 次。
             yield from _run_market_hotspot_roundtable_with_events(
                 q,
                 td,
@@ -2139,6 +2157,8 @@ def run_roundtable(
                 provider,
                 model,
                 api_key,
+                scan_bundle=bundle,
+                scan_context=context.get("scan_context") or {},
             )
             return
 
@@ -2265,6 +2285,10 @@ def _ticker_change_pct(ticker: str, trade_date: str) -> float | None:
 
 def _collect_market_hotspot_data(
     trade_date: str,
+    *,
+    scan_results: list[Any] | None = None,
+    scan_context: dict[str, Any] | None = None,
+    risk_lists: dict[str, list[str]] | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -2281,6 +2305,12 @@ def _collect_market_hotspot_data(
         scan path (data_agent layer, no network). Used by the web layer to
         run hard-risk ``check_all`` on the roundtable's ETF picks.
 
+    Reuse params (batch 1, 消除重复扫描): 调用方 (market_hotspot 请求内
+    ``_scan_market_hotspots``) 已扫过一次全市场, 把可复用部分传进来, 本函数
+    不再创建 scanner 重新全量扫描, 也把 ``scan_results``/``scan_context`` 传给
+    ``SectorETFSelector.select`` 跳过其内部 fallback scan。三者默认 None,
+    保持旧行为 (自建 scanner 扫描 + collect_shared_data) 向后兼容。
+
     Fails soft: any exception → empty list for the affected group, never raises.
     The 5-agent roundtable is allowed to run with empty context (the agents
     just degrade gracefully), and the fallback inside
@@ -2293,25 +2323,28 @@ def _collect_market_hotspot_data(
     # ── MarketScanner (no auto-refresh, no cache-only: trust the existing
     #    behaviour of MarketScanner and let the user-facing slow data
     #    collection take its course). ──
+    # 批次 1: 传入 scan_results 时跳过重建 scanner / 重复 4 通道全量扫描。
     scanner: Any = None
-    try:
-        from ..data_agent.scanner import MarketScanner
+    if scan_results is None:
+        try:
+            from ..data_agent.scanner import MarketScanner
 
-        scanner = MarketScanner(top_sectors=5, top_n=20, auto_refresh_cache=False)
-        scan_results = scanner.scan(trade_date) or []
-    except Exception as exc:  # pragma: no cover - depends on data availability
-        logger.warning("scanner.scan failed: %s", exc)
-        scan_results = []
+            scanner = MarketScanner(top_sectors=5, top_n=20, auto_refresh_cache=False)
+            scan_results = scanner.scan(trade_date) or []
+        except Exception as exc:  # pragma: no cover - depends on data availability
+            logger.warning("scanner.scan failed: %s", exc)
+            scan_results = []
+        if scan_context is None:
+            scan_context = getattr(scanner, "_last_scan_context", {}) or {}
 
     # Real sector 涨跌幅 comes from the scan's own context: the scanner keeps
     # sector_ranking's change_pct on ``ctx["hot_sectors"]`` but never carries
     # it on ``ScanResult.extra``, so reading ``extra.get("change_pct")`` used
     # to return None → every sector showed 0.0%. Look it up from the context
     # instead so the roundtable sees the true sector move.
-    scan_ctx = getattr(scanner, "_last_scan_context", {}) or {}
     sector_change_map = {
         str(s.get("sector_name") or "").strip(): float(s.get("change_pct") or 0)
-        for s in (scan_ctx.get("hot_sectors") or [])
+        for s in (scan_context or {}).get("hot_sectors") or []
         if str(s.get("sector_name") or "").strip()
     }
 
@@ -2355,7 +2388,8 @@ def _collect_market_hotspot_data(
     flat_members.sort(key=lambda m: m.get("change_pct") or 0, reverse=True)
     gainers = flat_members[:10]
 
-    # ETF candidates via SectorETFSelector
+    # ETF candidates via SectorETFSelector — 传入 scan_results/scan_context,
+    # select() 内部不再 fallback 全量扫描 (批次 1)。
     try:
         from ..data_agent.sector_etf import SectorETFSelector
 
@@ -2364,7 +2398,14 @@ def _collect_market_hotspot_data(
             top_etfs_per_sector=2,
             auto_refresh_cache=False,
         )
-        candidates = selector.select(trade_date) or []
+        candidates = (
+            selector.select(
+                trade_date,
+                scan_results=scan_results,
+                scan_context=scan_context,
+            )
+            or []
+        )
         for cand in candidates:
             for etf in cand.etfs or []:
                 code = (etf.code or "").upper()
@@ -2386,14 +2427,16 @@ def _collect_market_hotspot_data(
     # Hard-risk lists (ST/停牌/退市) from the cache-only scan path — the web
     # layer later runs ``HardRiskController.check_all`` on the ETF picks so
     # code-level hard risk (AGENTS.md §3.1) covers the market-hotspot path.
-    risk_lists: dict[str, list[str]] = {}
-    if scanner is not None:
-        try:
-            shared = scanner.collect_shared_data(trade_date)
-            risk_lists = shared.get("risk", {}) if isinstance(shared, dict) else {}
-        except Exception as exc:  # pragma: no cover - data unavailable
-            logger.warning("risk list collection failed: %s", exc)
-            risk_lists = {}
+    # 批次 1: 复用请求内已采集的 risk_lists 时不再重复 collect_shared_data。
+    if risk_lists is None:
+        risk_lists = {}
+        if scanner is not None:
+            try:
+                shared = scanner.collect_shared_data(trade_date)
+                risk_lists = shared.get("risk", {}) if isinstance(shared, dict) else {}
+            except Exception as exc:  # pragma: no cover - data unavailable
+                logger.warning("risk list collection failed: %s", exc)
+                risk_lists = {}
 
     return top_sectors, gainers, etf_pool, risk_lists
 
@@ -2408,6 +2451,8 @@ def _run_market_hotspot_roundtable(
     model: str | None = None,
     api_key: str | None = None,
     etf_override: dict[str, Any] | None = None,
+    scan_bundle: Any = None,
+    scan_context: dict[str, Any] | None = None,
 ) -> Generator[dict, None, None]:
     """Real AutoGen 4-agent roundtable for market hotspot + ETF recommendations.
 
@@ -2462,8 +2507,23 @@ def _run_market_hotspot_roundtable(
         ]
         risk_lists: dict[str, list[str]] = {}
     else:
+        # 批次 1 (消除重复扫描): market_hotspot 请求内 _scan_market_hotspots
+        # 已扫过一次, 把 scan_results / risk_lists / scan_context 传下去,
+        # 避免 _collect_market_hotspot_data 与 SectorETFSelector 内部重复
+        # 4 通道全量扫描。无 bundle (如 session_token 续流段) 时保持旧行为。
+        reuse_results: list[Any] | None = None
+        reuse_risk: dict[str, list[str]] | None = None
+        if scan_bundle is not None:
+            _results = list(getattr(scan_bundle, "results", []) or [])
+            reuse_results = _results if _results else None
+            _shared = getattr(scan_bundle, "shared_raw", {}) or {}
+            _risk = _shared.get("risk")
+            reuse_risk = _risk if isinstance(_risk, dict) else None
         top_sectors, gainers, etf_pool, risk_lists = _collect_market_hotspot_data(
-            trade_date
+            trade_date,
+            scan_results=reuse_results,
+            scan_context=scan_context,
+            risk_lists=reuse_risk,
         )
     _t_data_ms = int((_time.monotonic() - _t0_data) * 1000)
     yield {
@@ -3031,7 +3091,11 @@ def _run_single_etf_evaluation(
     try:
         from ..data_agent.sector_etf import SectorETFSelector
 
-        trend = float(SectorETFSelector._etf_trend_quality(etf_code) or 0.0)
+        # 批次 1: 本流程上方已 route_to_vendor 拉过 ETF 日线, 直接传入,
+        # 避免 _etf_trend_quality 再走 sina 拉一次全历史。
+        trend = float(
+            SectorETFSelector._etf_trend_quality(etf_code, daily_rows=daily_rows) or 0.0
+        )
     except Exception:
         trend = 0.5
 

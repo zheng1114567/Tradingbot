@@ -2024,7 +2024,7 @@ def test_market_hotspot_hard_risk_vetoes_blocked_picks(monkeypatch):
     # 冻结数据准备: 返回含退市列表的 risk_lists
     monkeypatch.setattr(
         "advanced_trading_agent.web.console._collect_market_hotspot_data",
-        lambda td: (
+        lambda td, **kwargs: (
             [],
             [],
             [{"code": blocked_code, "name": "科创芯片", "sector": "半导体"}],
@@ -2605,3 +2605,290 @@ def test_roundtable_session_meta_event_carries_memory_summary(
     assert "conversation_entries" in session["memory"]
     assert isinstance(session["memory"]["conversation_entries"], int)
     assert session["memory"]["conversation_entries"] >= 0
+
+
+# ── 数据层性能优化 · 批次 1: 消除重复扫描 ──────────────────────
+# 目标: 同一 market_hotspot 请求内 scanner.scan 只跑 1 次;
+# _etf_trend_quality 缓存优先, 单 ETF 评估路径不再二次拉 ETF 日线。
+
+
+def test_collect_market_hotspot_data_reuses_scan_results(monkeypatch):
+    """传入 scan_results/scan_context/risk_lists 时不再创建 scanner 全量扫描."""
+    import advanced_trading_agent.data_agent.scanner as _scanner_mod
+    import advanced_trading_agent.data_agent.sector_etf as _sector_etf_mod
+
+    scan_calls: list[str] = []
+
+    class _FrozenScanner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def scan(self, trade_date):
+            scan_calls.append(trade_date)
+            raise AssertionError(
+                "scanner.scan must be skipped with reused scan_results"
+            )
+
+        def collect_shared_data(self, trade_date):
+            raise AssertionError(
+                "collect_shared_data must be skipped with provided risk_lists"
+            )
+
+    select_calls: list[tuple] = []
+
+    class _FakeSelector:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def select(self, trade_date, **kwargs):
+            select_calls.append((trade_date, kwargs))
+            return []
+
+    monkeypatch.setattr(_scanner_mod, "MarketScanner", _FrozenScanner)
+    monkeypatch.setattr(_sector_etf_mod, "SectorETFSelector", _FakeSelector)
+
+    scan_results = [
+        ScanResult(
+            "688001.SH",
+            "芯片A",
+            "hot_sector",
+            "半导体",
+            9.0,
+            "热板",
+            extra={"all_sectors": ["半导体"]},
+        ),
+    ]
+    scan_context = {"hot_sectors": [{"sector_name": "半导体", "change_pct": 3.2}]}
+    risk_lists = {"st_status": [], "suspended": [], "delisting": []}
+
+    top_sectors, gainers, etf_pool, out_risk = console._collect_market_hotspot_data(
+        "2026-07-15",
+        scan_results=scan_results,
+        scan_context=scan_context,
+        risk_lists=risk_lists,
+    )
+
+    assert scan_calls == []
+    assert out_risk == risk_lists
+    assert select_calls[0][0] == "2026-07-15"
+    assert select_calls[0][1]["scan_results"] is scan_results
+    assert select_calls[0][1]["scan_context"] == scan_context
+    # 聚合仍基于复用的 scan_results (同一份扫描结果), 不重新扫描
+    assert top_sectors[0]["sector"] == "半导体"
+    assert top_sectors[0]["change_pct"] == 3.2
+
+
+def test_collect_market_hotspot_data_scans_when_no_reuse(monkeypatch):
+    """不传 scan_results → 保持旧行为: 自建 scanner 全量扫描 (向后兼容)."""
+    import advanced_trading_agent.data_agent.scanner as _scanner_mod
+    import advanced_trading_agent.data_agent.sector_etf as _sector_etf_mod
+
+    scan_calls: list[str] = []
+
+    class _FakeScanner:
+        def __init__(self, *args, **kwargs):
+            self._last_scan_context = {
+                "hot_sectors": [{"sector_name": "半导体", "change_pct": 1.0}]
+            }
+
+        def scan(self, trade_date):
+            scan_calls.append(trade_date)
+            return [
+                ScanResult(
+                    "688001.SH",
+                    "芯片A",
+                    "hot_sector",
+                    "半导体",
+                    9.0,
+                    "热板",
+                    extra={"all_sectors": ["半导体"]},
+                )
+            ]
+
+        def collect_shared_data(self, trade_date):
+            return {"risk": {"st_status": [], "suspended": [], "delisting": []}}
+
+    class _FakeSelector:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def select(self, trade_date, **kwargs):
+            return []
+
+    monkeypatch.setattr(_scanner_mod, "MarketScanner", _FakeScanner)
+    monkeypatch.setattr(_sector_etf_mod, "SectorETFSelector", _FakeSelector)
+
+    top_sectors, gainers, etf_pool, risk_lists = console._collect_market_hotspot_data(
+        "2026-07-15"
+    )
+
+    assert scan_calls == ["2026-07-15"]
+    assert risk_lists == {"st_status": [], "suspended": [], "delisting": []}
+    assert top_sectors[0]["sector"] == "半导体"
+
+
+def test_run_market_hotspot_with_events_forwards_scan_inputs(monkeypatch):
+    """with_events 入口把 scan_bundle / scan_context 透传给 _run_market_hotspot_roundtable."""
+    calls: list[tuple] = []
+
+    def fake_rt(q, **kwargs):
+        calls.append((q, kwargs))
+        yield {"type": "agent_done", "agent": "Market_Agent", "phase": "discussion"}
+
+    monkeypatch.setattr(console, "_run_market_hotspot_roundtable", fake_rt)
+
+    bundle = object()
+    scan_context = {"hot_sectors": [{"sector_name": "半导体"}]}
+    events = list(
+        console._run_market_hotspot_roundtable_with_events(
+            "q",
+            "2026-07-15",
+            "ctx",
+            [],
+            "conv-1",
+            None,
+            None,
+            None,
+            scan_bundle=bundle,
+            scan_context=scan_context,
+        )
+    )
+    assert events, "fake roundtable events should flow through"
+    assert calls[0][0] == "q"
+    assert calls[0][1]["scan_bundle"] is bundle
+    assert calls[0][1]["scan_context"] == scan_context
+
+
+def test_run_market_hotspot_roundtable_forwards_scan_inputs(monkeypatch):
+    """_run_market_hotspot_roundtable 把 scan_bundle 拆成 scan_results/risk_lists 传给 collector."""
+
+    class _FakeRoundtable:
+        def run_stream(self, **_kwargs):
+            async def _gen():
+                yield ("status", {"status": "completed"})
+                yield (
+                    "result",
+                    SimpleNamespace(
+                        etf_recommendations=[],
+                        verdict="ok",
+                        summary="ok",
+                        disclaimer="d",
+                        warnings=[],
+                        llm_provider="p",
+                        model="m",
+                        mode="market_hotspot_roundtable",
+                        status=RoundtableStatus.COMPLETED,
+                        raw_messages=[],
+                        agent_outputs=[],
+                        error_code="",
+                        termination_reason="converged",
+                        risk_veto_alternatives=[],
+                        final_decision="RECOMMEND",
+                        pressure="upgrade",
+                    ),
+                )
+
+            return _gen()
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.roundtable.market_hotspot_autogen."
+        "MarketHotspotAutogenRoundtable",
+        lambda: _FakeRoundtable(),
+    )
+
+    collected: dict = {}
+
+    def fake_collect(td, **kwargs):
+        collected["td"] = td
+        collected.update(kwargs)
+        return [], [], [], {"st_status": [], "suspended": [], "delisting": []}
+
+    monkeypatch.setattr(console, "_collect_market_hotspot_data", fake_collect)
+
+    bundle = SimpleNamespace(
+        results=[
+            ScanResult(
+                "688001.SH",
+                "芯片A",
+                "hot_sector",
+                "半导体",
+                9.0,
+                "热板",
+                extra={"all_sectors": ["半导体"]},
+            )
+        ],
+        shared_raw={
+            "risk": {"st_status": [], "suspended": [], "delisting": ["588000.SH"]}
+        },
+    )
+    scan_context = {"hot_sectors": [{"sector_name": "半导体", "change_pct": 3.2}]}
+
+    events = list(
+        console._run_market_hotspot_roundtable(
+            "市场热点",
+            trade_date="2026-07-15",
+            data_context="ctx",
+            data_items=[],
+            scan_bundle=bundle,
+            scan_context=scan_context,
+        )
+    )
+
+    assert collected["td"] == "2026-07-15"
+    assert collected["scan_results"] == bundle.results
+    assert collected["scan_context"] == scan_context
+    assert collected["risk_lists"] == bundle.shared_raw["risk"]
+    assert any(e["type"] == "verdict" for e in events)
+
+
+def test_run_single_etf_evaluation_reuses_daily_rows_for_trend(monkeypatch):
+    """单 ETF 评估: 已拉取的 ETF 日线直接传给 _etf_trend_quality, 不再二次 vendor 调用."""
+    import advanced_trading_agent.data_agent.vendor_router as _vr
+
+    from advanced_trading_agent.data_agent.sector_etf import SectorETFSelector
+
+    n = 40
+    daily_rows = [
+        {
+            "trade_date": f"2026-06-{i % 28 + 1:02d}",
+            "open": 1.0 + i * 0.1,
+            "high": 1.05 + i * 0.1,
+            "low": 0.95 + i * 0.1,
+            "close": 1.0 + i * 0.1,
+            "amount": 100_000_000.0 + i,
+        }
+        for i in range(n)
+    ]
+
+    def fake_route(method, **kwargs):
+        if method == "get_etf_daily":
+            return daily_rows
+        if method in ("get_etf_spot", "get_etf_info"):
+            return []
+        raise AssertionError(method)
+
+    monkeypatch.setattr(_vr, "route_to_vendor", fake_route)
+
+    trend_calls: list[dict] = []
+
+    def fake_trend(code, daily_rows=None):
+        trend_calls.append({"code": code, "daily_rows": daily_rows})
+        return 0.9
+
+    monkeypatch.setattr(SectorETFSelector, "_etf_trend_quality", fake_trend)
+
+    roundtable_calls: list[dict] = []
+
+    def fake_roundtable(q, **kwargs):
+        roundtable_calls.append(kwargs)
+        yield {"type": "verdict", "text": "评估完成", "metadata": {}}
+
+    monkeypatch.setattr(console, "_run_market_hotspot_roundtable", fake_roundtable)
+
+    events = list(
+        console._run_single_etf_evaluation("512480.SH", "评估 512480.SH", "2026-07-15")
+    )
+
+    assert trend_calls == [{"code": "512480.SH", "daily_rows": daily_rows}]
+    assert roundtable_calls[0]["etf_override"]["evidence"]["trend_score"] == 0.9
+    assert any(e["type"] == "verdict" for e in events)

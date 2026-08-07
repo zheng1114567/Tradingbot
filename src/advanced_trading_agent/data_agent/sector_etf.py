@@ -228,6 +228,7 @@ class SectorETFSelector:
         *,
         sector_query: str | None = None,
         scan_results: list[ScanResult] | None = None,
+        scan_context: dict[str, Any] | None = None,
     ) -> list[SectorCandidate]:
         """Return ranked sector candidates with ETF matches and rotation metadata.
 
@@ -239,10 +240,19 @@ class SectorETFSelector:
 
         If *sector_query* is provided, candidates are filtered to matching
         sectors but still retain the same scoring/risk logic.
+
+        *scan_results* / *scan_context* (optional) let the caller reuse an
+        already-completed market scan for this request — passing them skips
+        the internal full re-scan and reuses the caller's scan context
+        (``hot_sectors`` etc.). Both default to None, keeping the previous
+        behaviour (self-scan + ``_last_scan_context``) for other callers.
         """
         td = resolve_market_trade_date(trade_date)
         results = scan_results if scan_results is not None else self.scanner.scan(td)
-        context = getattr(self.scanner, "_last_scan_context", {}) or {}
+        if scan_context is not None:
+            context = scan_context
+        else:
+            context = getattr(self.scanner, "_last_scan_context", {}) or {}
         sector_rows = self._sector_rows(td, context)
         if sector_query and not any(
             self._matches(str(row.get("sector_name") or ""), sector_query)
@@ -390,6 +400,7 @@ class SectorETFSelector:
         *,
         sector_query: str | None = None,
         scan_results: list[ScanResult] | None = None,
+        scan_context: dict[str, Any] | None = None,
         max_roundtable_sectors: int = 8,
     ) -> SectorETFSelection:
         """Return candidates allowed into the batch roundtable plus excluded sectors.
@@ -400,7 +411,10 @@ class SectorETFSelector:
         """
         td = resolve_market_trade_date(trade_date)
         raw_candidates = self.select(
-            td, sector_query=sector_query, scan_results=scan_results
+            td,
+            sector_query=sector_query,
+            scan_results=scan_results,
+            scan_context=scan_context,
         )
         candidates: list[SectorCandidate] = []
         excluded: list[ExcludedSectorCandidate] = []
@@ -738,12 +752,20 @@ class SectorETFSelector:
         return reasons
 
     @staticmethod
-    def _etf_trend_quality(etf_code: str) -> float:
+    def _etf_trend_quality(
+        etf_code: str, daily_rows: list[dict[str, Any]] | None = None
+    ) -> float:
         """Validate sector momentum against actual ETF price trend.
 
-        Fetches ETF daily data via sina (fast, free) and computes a
-        multi-timeframe trend score (0–1).  Returns 1.0 when the ETF
-        trend confirms the sector signal; < 0.3 flags contradiction.
+        Computes a multi-timeframe trend score (0–1) from ETF daily rows.
+        Source priority (避免重复拉取):
+          1. *daily_rows* — caller already fetched for this request
+             (single-ETF evaluation path); 直接使用, 不联网.
+          2. local parquet cache (``get_cached_etf_daily``) — 命中即不联网.
+          3. sina vendor full history (fast, free) — 缓存 miss 兜底.
+
+        Returns 1.0 when the ETF trend confirms the sector signal; < 0.3
+        flags contradiction. 0.5 = neutral (无数据/失败时, 不虚构).
 
         Used as a multiplier on the sector composite score.
         """
@@ -751,13 +773,20 @@ class SectorETFSelector:
             return 0.5
 
         try:
-            from ..data_agent.vendor_router import get_vendor_impl
+            data = daily_rows
+            if not isinstance(data, list) or len(data) < 20:
+                # 缓存优先: 命中即不联网
+                from ..data_agent.local_cache import get_cached_etf_daily
 
-            impl = get_vendor_impl("get_etf_daily", "sina")
-            if impl is None:
-                return 0.5
+                data = get_cached_etf_daily(etf_code)
+            if not isinstance(data, list) or len(data) < 20:
+                # 缓存 miss → vendor 兜底 (sina 全历史, 带限流)
+                from ..data_agent.vendor_router import get_vendor_impl
 
-            data = impl(code=etf_code)
+                impl = get_vendor_impl("get_etf_daily", "sina")
+                if impl is None:
+                    return 0.5
+                data = impl(code=etf_code)
             if not isinstance(data, list) or len(data) < 20:
                 return 0.5
 

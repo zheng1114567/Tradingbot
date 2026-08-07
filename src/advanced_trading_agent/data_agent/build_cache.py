@@ -28,6 +28,7 @@ from ..config import config
 from ..core.atomic_write import atomic_write_text
 from .daily_store import DailyStore
 from .news_text import is_noise_news_record
+from .trading_calendar import resolve_market_trade_date
 from .vendor_router import ensure_default_vendor_registration, get_vendor_impl
 
 logger = logging.getLogger(__name__)
@@ -164,7 +165,10 @@ def build(
     force_news: bool = False,
 ) -> Path:
     """Build complete local cache. Returns path to cache directory."""
-    td = trade_date or date.today().isoformat()
+    # 2026-08-08: 交易日归一 — 非交易日 (周末/节假日) 调 build 时, 供应商返回
+    # 的是最近交易日数据, 若按传入日期写文件名会生成"日期错位"的重复文件
+    # (实测 sector_ranking_2026-08-02.json 与 07-31 hash 相同 → 轮动历史污染)。
+    td = resolve_market_trade_date(trade_date)
     cache_dir = Path(output_dir or config.get("results_dir")) / "local_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
 

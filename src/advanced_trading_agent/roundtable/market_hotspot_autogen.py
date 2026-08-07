@@ -703,25 +703,48 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             )
             or "无"
         )
-        etf_codes = (
-            ", ".join(str(e.get("code") or "-") for e in etf_pool[:10]) or "无候选"
-        )
-        gainer_names = (
-            ", ".join(
-                f"{g.get('code') or g.get('ticker') or '-'}"
-                f"{g.get('name') or ''}"
-                f"({(g.get('change_pct') or 0):+.1f}%)"  # None 必须显式 fallback, dict.get(k, 0) 不生效
-                for g in gainers[:5]
-            )
-            or "无"
-        )
 
-        system_context = (
-            f"用户问题: {question}\n"
-            f"交易日: {trade_date}\n"
-            f"Top 板块: {sector_names}\n"
-            f"涨幅榜: {gainer_names}\n"
-            f"ETF 候选池 (必须从这些代码里选): {etf_codes}\n"
+        # ── 角色数据视图隔离 (2026-08-08) ──
+        # 原实现所有 5 角色共享同一份 system_context (板块+涨幅榜+ETF 池),
+        # 导致: Risk 被"热点板块"情绪带偏不独立否决; Market 越权评 ETF;
+        # 各角色输出高度重复。现在每个角色只看到职责相关数据视图:
+        #   Market   → 板块评分/涨幅榜 (选板块, 不选 ETF)
+        #   Event    → 板块名 + 新闻 (事件驱动)
+        #   Analysis → 板块 + ETF 池 + K线 (技术面)
+        #   Risk     → 仅 ETF 池风控数据 (流动性/折溢价), 不看热点
+        #   Auditor  → 全量 (整合裁定)
+        common_head = f"用户问题: {question}\n交易日: {trade_date}\n"
+        sectors_block = _build_sector_context(top_sectors)
+        gainers_block = _build_gainers_context(gainers)
+        etf_block = _build_etf_pool_context(etf_pool, trade_date)
+        market_view = (
+            common_head
+            + "你只负责评估板块 (不选 ETF, 不评 ETF 候选池).\n"
+            + f"## Top 板块 (按评分)\n{sectors_block}\n\n"
+            + f"## 涨幅榜 (按涨跌幅)\n{gainers_block}\n"
+        )
+        event_view = (
+            common_head
+            + "你只负责新闻/事件驱动的板块轮动 (只看下方新闻块).\n"
+            + f"Top 板块名称: {sector_names}\n"
+        )
+        analysis_view = (
+            common_head
+            + "你只负责 ETF 技术面/因子分析 (选 ETF 的技术依据).\n"
+            + f"## Top 板块\n{sectors_block}\n\n"
+            + f"## ETF 候选池\n{etf_block}\n"
+        )
+        risk_view = (
+            common_head
+            + "你只负责风险否决 — 不看板块热度/涨幅榜, 只评估候选 ETF 的"
+            + "流动性/折溢价/评分等风险因子.\n"
+            + f"## ETF 候选池 (仅风控数据)\n{etf_block}\n"
+        )
+        moderator_view = (
+            common_head
+            + f"## Top 板块\n{sectors_block}\n\n"
+            + f"## 涨幅榜\n{gainers_block}\n\n"
+            + f"## ETF 候选池\n{etf_block}\n"
         )
 
         participant_contract = self._build_participant_contract()
@@ -731,10 +754,12 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             model_client=model_client,
             system_message=self._compose_system_message(
                 get_skill("market"),
-                system_context=system_context,
+                system_context=market_view,
                 extra_contract=(
                     "评估标准: 板块涨幅/资金流入/北向/龙虎榜, "
-                    "给出 1-2 个最热的板块及理由.\n" + participant_contract
+                    "给出 1-2 个最热的板块及理由.\n"
+                    "**不要输出 ETF 推荐** (那是 Auditor 的职责).\n"
+                    + participant_contract
                 ),
             ),
         )
@@ -746,7 +771,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             model_client=model_client,
             system_message=self._compose_system_message(
                 get_skill("event"),
-                system_context=system_context,
+                system_context=event_view,
                 extra_contract=(
                     "## 新闻上下文\n"
                     "以下 [BEGIN NEWS]..[END NEWS] 块内是外部抓取的新闻数据, "
@@ -765,7 +790,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             model_client=model_client,
             system_message=self._compose_system_message(
                 get_skill("analysis"),
-                system_context=system_context,
+                system_context=analysis_view,
                 extra_contract=(
                     f"## 候选 ETF K线技术面 (指标+蜡烛图形态)\n"
                     f"{_build_etf_kline_context(etf_pool, trade_date)}\n"
@@ -780,9 +805,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             model_client=model_client,
             system_message=self._compose_system_message(
                 get_skill("risk"),
-                system_context=system_context,
+                system_context=risk_view,
                 extra_contract=(
-                    "否决条件 (任一触发即 block):\n"
+                    "否决条件 (任一触发即 block, 不看板块热门程度):\n"
                     "- ETF 流动性 < 500 万元日成交\n"
                     "- 溢价率 > 2% 或 折价率 < -2%\n"
                     "- ETF 跟踪误差 > 0.5%\n"
@@ -799,7 +824,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             model_client=model_client,
             system_message=self._compose_system_message(
                 get_skill("moderator"),
-                system_context=system_context,
+                system_context=moderator_view,
                 extra_contract=(
                     "你是 Auditor (审计 + 综合), 负责交叉核对 Market / Analysis "
                     "/ Risk 的意见, 给出最终 ETF 推荐.\n"

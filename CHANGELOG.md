@@ -5,6 +5,22 @@
 
 ## [Unreleased]
 
+### Fixed
+- **fix(data): 日 K 主源 baostock → 东财 kline HTTP + 缓存覆盖判定收紧 (2026-08-08, ADR-0021)** —
+  ① 新增 `get_daily_eastmoney` (东财 push2his kline, 单只 ~0.3-2s) 并注册为 get_daily 主源,
+  `config.data_vendors.market_data` 链改为 `local_cache,eastmoney,mootdx,akshare,baostock,tushare`;
+  baostock 保留为降级 (东财有反爬波动)
+  ② `LocalCache.ensure_daily_data` 在线修复改为 `_fetch_daily_primary` (东财优先 → baostock 降级)
+  ③ build 主路径 `_cache_daily_snapshot` 优先东财: 新增并发版 `_cache_via_eastmoney` (8 线程),
+  daily 抓取从 ~17 分钟 (baostock 串行) 降到 ~35 秒; 全量 build 一次跑完
+  ④ `_daily_cache_covers_trade_date` 收紧为 `DAILY_COVERAGE_MIN=30` 个 parquet 覆盖才算 ready
+  (修: 603 只仅 29 只覆盖当日时 build 误判 ready 跳过补齐 → 每次请求逐票实时抓 baostock)
+  ⑤ `MarketScanner` cache_only 模式不再偷偷在线修复: get_daily/get_capital_flow 传
+  `allow_online_repair=not self._cache_only`; `get_capital_flow_local` 增加透传参数
+  ⑥ 修 `trigger_data_collection` bool bug: `list(True)` 抛 'bool' object is not iterable
+  → `refreshed` 输出 bool + `errors` 防御; LLM 触发采集恢复可用
+  → 效果: 单次扫描 11.8s → 1.4s; 当日覆盖 29 → 363 只; `Cache gaps: none`
+
 ### Added
 - **feat(roundtable): 板块 ETF 分析接入圆桌 5 角色 (2026-08-08)** —
   ① 单 ETF 问询 (`_run_single_etf_evaluation`): 确定性 evidence (流动性/折溢价/趋势/回测/评分)

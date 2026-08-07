@@ -1,136 +1,91 @@
 # 上线前整改 · 落地 Checklist
 
-> 配套：[launch-readiness-2026-07-31.md](./launch-readiness-2026-07-31.md) · [AGENTS.md](../AGENTS.md) · [LAUNCH.md](../docs/LAUNCH.md)
+> 配套：[launch-readiness-2026-07-31.md](./research/launch-readiness-2026-07-31.md) · [AGENTS.md](../AGENTS.md) · [LAUNCH.md](../docs/LAUNCH.md)
 > 用法：每完成一项打钩，PR 描述里 link 到本文件
+> **2026-08-08 同步**：大部分 Phase 1-4 已落地（见各勾），剩余真缺口集中在
+> "发布流程 / 外部工程文件 / 前端体验细节 / 正式上线灰度"。
 
-## Phase 1 · 第 1 周 · 基础工程化
+## Phase 1 · 基础工程化
 
 ### Harness
-- [x] `AGENTS.md`（已写）
-- [x] `docs/LAUNCH.md`（已写）
+- [x] `AGENTS.md`（v1.4）
+- [x] `docs/LAUNCH.md`
 - [x] `docs/RUNBOOK.md`
-- [ ] `docs/API.md`
+- [x] `docs/API.md`
 - [x] `CHANGELOG.md`
-- [x] `harness/contracts/agent_spec.template.py`
-- [x] `harness/contracts/prompt_checklist.md`
-- [x] `harness/contracts/api_design_checklist.md`
-- [x] `harness/workflows/new_agent.md`
-- [x] `harness/workflows/new_endpoint.md`
-- [x] `harness/workflows/new_prompt.md`
+- [x] `harness/contracts/`（agent_spec.template.py / prompt_checklist.md / api_design_checklist.md）
+- [x] `harness/workflows/`（new_agent / new_endpoint / new_prompt / new_adr / new_release / handoff）
 
-### CLI 清理
-- [x] `cli/` 目录物理删除
-- [x] `interactive_cli.py` 物理删除
-- [x] `tests/test_main_cli.py` 物理删除
-- [x] `main.py` 改成薄壳 re-export（业务函数搬到 `core/cli_helpers.py`）
-- [x] `pyproject.toml` 删 `trading-agent` script
-- [x] README / AGENTS / LAUNCH 文档已 web-only
+### CLI 清理（2026-07-31 完成）
+- [x] `cli/` 目录 + `interactive_cli.py` + `test_main_cli.py` 物理删除
+- [x] `main.py` 薄壳 re-export；`pyproject.toml` 删 `trading-agent` script
+- [x] README / AGENTS / LAUNCH 文档 web-only
 - [x] 主报告 § 12 加决策记录
 
 ### 可观测
-- [ ] `/healthz` 端点
-- [ ] `/readyz` 端点（检查 memory/cache/llm）
-- [ ] `/api/v1/system/metrics`（prometheus 格式）
-- [ ] `request_id` 中间件
-- [ ] 结构化日志格式（JSON）
+- [x] `/healthz` + `/readyz` + `/api/v1/system/metrics`
+- [x] `request_id` 中间件（X-Request-Id）
+- [x] 结构化日志（JSON，`core/_common.py`）
 
 ### 部署
-- [ ] `Dockerfile`（多阶段）
-- [ ] `docker-compose.yml`
-- [ ] `.dockerignore`
-- [ ] `.env.example` 完善（分组 + 注释）
+- [x] `Dockerfile`（多阶段 + 非 root）+ `docker-compose.yml` + `.dockerignore`
+- [x] `.env.example` 完善（分组 + 注释）
+- [x] `requirements.lock`（Docker 锁版本）
 
 ### 工程闸口
-- [ ] `.pre-commit-config.yaml`（ruff + ruff-format + check-yaml + check-toml + detect-private-key）
-- [ ] `.github/PULL_REQUEST_TEMPLATE.md`
-- [ ] `.github/ISSUE_TEMPLATE/bug.md`
-- [ ] `.github/ISSUE_TEMPLATE/feature.md`
+- [x] `.pre-commit-config.yaml`（ruff + format + yaml/toml + detect-private-key + 行尾）
+- [x] `.github/PULL_REQUEST_TEMPLATE.md`
+- [x] `.github/ISSUE_TEMPLATE/bug.md` + `feature.md`
+- [x] CI：`ci.yml`（ruff + pytest + build wheel + gitleaks secret-scan）
+- [ ] **外部工程文件**：`LICENSE`（2026-08-08 补 MIT）+ `CONTRIBUTING.md`（补）→ 已补
+- [ ] `README.md` 加"最新版本" + "状态"徽章 → 2026-08-08 已补
 
-### 入口收敛
-- [x] **CLI/REPL 已删（2026-07-31）** —— 物理删除 `src/advanced_trading_agent/cli/` 整目录与 `interactive_cli.py`，只留 web console —— 见 `launch-readiness-2026-07-31.md` § 12
-- [x] **`trading-agent` console script 已删** —— `pyproject.toml` 不再注册该入口，仅保留 `console` 指向 `web.console:main`
-- [x] **`main.py` 已瘦身为 re-export 薄壳**（< 100 行）—— 业务函数已迁至 `core/cli_helpers.py`，原 `cli/_common.py` 迁至 `core/_common.py`
-- [x] **`test_main_cli.py` 已删** —— 改测 `core/cli_helpers._infer_sector_from_question`（后续如需保留可重建）
-- [x] **文档同步** —— `README.md` / `AGENTS.md` / `LAUNCH.md` / `CHECKLIST-launch-readiness.md` 全部切到 web-only
+## Phase 2 · Agent prompt 升级
 
-### 文档
-- [ ] `README.md` 加 "最新版本" + "状态" 徽章
-- [ ] ADR 模板 `docs/ADR/0000-template.md`
+### Spec 改造（2026-07-31 完成）
+- [x] `AgentSkillSpec` v2 6 段（version / role_contract / input_contract / output_contract / boundary_rules / failure_modes / reject_phrases / few_shot_examples）
+- [x] 11 个 Agent spec 全部 v2（system / market / event / analysis / memory / report / approval / hot_money / policy / unlock / risk + data_prep 2026-08-06）
+- [x] `tests/test_specs_v2.py`：断言所有 Agent 6 段齐全
+- [x] `tests/test_roundtable_rules.py`：圆桌越界发言被拒
+- [x] prompt 检查表 16 项（`harness/contracts/prompt_checklist.md`）
+- [ ] `tests/test_prompt_regression.py`：100 条历史决策 A/B（可推迟到数据积累后）
 
-## Phase 2 · 第 2 周 · Agent prompt 升级
+## Phase 3 · API/UI 改造
 
-### Spec 改造
-- [ ] 改 `AgentSkillSpec` dataclass（加 version / role_contract / input_contract / output_contract / boundary_rules / failure_modes / reject_phrases / few_shot_examples）
-- [ ] `agents/prompts/v2/` 目录结构
-- [ ] 迁移 12 个 Agent spec：
-  - [ ] system
-  - [ ] market
-  - [ ] event
-  - [ ] analysis
-  - [ ] backtest
-  - [ ] memory
-  - [ ] report
-  - [ ] approval
-  - [ ] hot_money
-  - [ ] policy
-  - [ ] unlock
-  - [ ] risk
+### API（2026-07-31 完成）
+- [x] OpenAPI（`docs_url="/api/docs"`）
+- [x] `/api/v1/` 路由 + 旧路径 301 redirect
+- [x] 统一响应格式 `{ok, data, meta}` + 12 种错误码
+- [x] 幂等键（`web/idempotency.py`）
+- [x] 中间件链（request_id → security → auth → rate-limit → format → metrics）
+- [x] `docs/API.md` 与端点同步（`scripts/audit_frontend_backend_contract.py` + 契约测试纳入 CI）
 
-### 圆桌规则
-- [ ] 扩展 `ROUNDTABLE_RULES` 加 5 条
-- [ ] `roundtable/base_autogen_roundtable.py` 注入通用规则
-- [ ] 加 token 预算硬限制
-
-### 测试
-- [ ] `tests/test_specs_v2.py`：断言所有 12 Agent 6 段齐全
-- [ ] `tests/test_prompt_regression.py`：用 100 条历史决策做 A/B
-- [ ] `tests/test_roundtable_rules.py`：圆桌越界发言被拒
-
-### 文档
-- [ ] `agents/prompts/v2/README.md` 写迁移指南
-- [ ] 更新 [AGENTS.md](../AGENTS.md) § 3.3
-
-## Phase 3 · 第 3 周 · API/UI 改造
-
-### API
-- [ ] 启 OpenAPI（`docs_url="/api/docs"`，生产可关）
-- [ ] 加 `/api/v1/` 路由（保留旧路径 6 个月，301 redirect）
-- [ ] 统一响应格式中间件（`{ok, data, meta}` / `{ok, error, meta}`）
-- [ ] 错误码体系（`ErrorCode` 枚举）
-- [ ] 幂等键（POST 加 `Idempotency-Key` header）
-- [ ] 通用中间件链（request_id → security → auth → rate-limit → format → metrics）
-- [ ] `docs/API.md` 与新端点同步
-
-### UI
-- [ ] 拆 5 tab + URL 路由（History API）
-- [ ] Loading 骨架屏
+### UI（2026-08-06 chat-first 重构；原 5-tab 计划被单视图取代，legacy 保留在 git 历史）
+- [x] chat-first 单视图 + 右抽屉（LLM Key / 数据采集）
+- [x] SSE 流式事件（conversation_started / agent_evidence / verdict / final_reply / error）
+- [x] 前端契约审计脚本 + 契约测试（missing == 0 为 CI 门）
 - [ ] ErrorBoundary（LLM 断流不白屏）
 - [ ] 移动端响应式（768 / 480 断点）
 - [ ] 快捷键（`r` / `n` / `/`）
-- [ ] 设计 token 扩展（font / space / radius / animation）
 
-## Phase 4 · 第 4 周 · 可观测 + 烟测
+## Phase 4 · 可观测 + 烟测
 
 ### 观测
-- [ ] prometheus 指标收集（qps / latency / llm_cost / rate_limit / risk_veto / cache_hit）
-- [ ] LLM 客户端加重试（指数退避 + jitter）
-- [ ] LLM 客户端加熔断器
-- [ ] Grafana 面板模板（可选）
+- [x] prometheus 指标（`web/metrics.py`）
+- [x] LLM 客户端重试（指数退避 + jitter）+ 熔断器（CircuitBreaker）
+- [ ] Grafana 面板模板（可选，低优先）
 
 ### 烟测
-- [ ] `scripts/smoke.sh`：CLI `--date` 跑通
-- [ ] `scripts/smoke.sh`：web console 健康端点
-- [ ] `scripts/smoke.sh`：端到端 1 个圆桌流
-- [ ] `.github/workflows/smoke.yml`：每日跑
+- [x] `scripts/smoke.sh` / `smoke.ps1`：健康端点 + 端到端 1 个圆桌流
+- [x] `.github/workflows/smoke.yml`：每个交易日自动跑
+- [x] `.github/workflows/daily-cache.yml`：每日数据缓存
 
 ### 决策
-- [ ] `docs/ADR/0000-template.md`
-- [ ] `docs/ADR/0001-agent-spec-v2.md`
-- [ ] `docs/ADR/0002-api-versioning.md`
-- [ ] `docs/ADR/0003-ui-multitab.md`
+- [x] ADR 模板 + 21 份 ADR（含 0018 GraphFlow 双轮 / 0019 fail-fast / 0020 硬风控接线 / 0021 东财主源）
 
 ## Phase 5 · 上线（每完成上面一项，灰度比例可上调）
 
+- [ ] **发布流程**：`harness/workflows/new_release.md`（2026-08-08 补）——首次真实发版时走一遍
 - [ ] Phase 1-2 完成 → 内测
 - [ ] Phase 3 完成 → 小流量 5%
 - [ ] Phase 4 完成 → 半量 50%
@@ -140,6 +95,7 @@
 
 ## 进度
 
-- **2026-07-31** v1.0 报告 + AGENTS.md + LAUNCH.md + 思维导图已落地
-- **TBD** Phase 1 其余文件
-- **TBD** Phase 2-4
+- **2026-07-31** v1.0 报告 + AGENTS.md + LAUNCH.md + 思维导图已落地；API v1 + 可观测 + 部署 + 烟测完成
+- **2026-08-06** chat-first UI 重构；DataPrep ReAct Agent + 确认 Gate（ADR-0019）
+- **2026-08-08** 接口缺陷修复两轮 15 项；死代码清理完成；ADR-0020/0021；harness 补 3 个工作流；LICENSE / CONTRIBUTING / README 徽章补齐
+- **剩余缺口**：test_prompt_regression（数据积累后）、前端 ErrorBoundary / 移动端 / 快捷键、Grafana 面板、首次真实发版走 new_release 流程、Phase 5 灰度

@@ -153,7 +153,9 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 - 改硬风控逻辑**必须**写 ADR（参见 `docs/ADR/`）
 - **2026-08-08**：market_hotspot 主路径（web 直连 roundtable）已接入 `hard_risk.check_all` ——
   `_collect_market_hotspot_data` 经 cache-only scanner 采 ST/停牌/退市列表, 推荐 emit 前逐 ETF
-  过滤 HARD_VETO。LangGraph 路径（risk_nodes/system_agent）仍各自执行 check_all
+  过滤 HARD_VETO。（2026-08-08 死代码清理后 `graph/` 目录仅剩 `__init__.py`，
+  原 risk_nodes/system_agent 等 LangGraph 节点已删除；生产调用点仅 `web/console.py` 一处，
+  其余为测试。）
 
 ### 7.2 LLM
 - LLM api_key 永不入 git；`ATA_LLM_CIRCUIT_*` 走 env
@@ -243,4 +245,4 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 
 ---
 
-**最后更新**：2026-08-06（§4 圆桌文件表去掉已删的 single_ticker_autogen；§7.4 加 ADR-0018 GraphFlow 双轮）· 维护人：Mavis + author
+**最后更新**：2026-08-08（§6 加接口缺陷修复/死代码清理；§7.4 加 GraphFlow 双轮与 chat-first 审计口径）· 维护人：Mavis + author

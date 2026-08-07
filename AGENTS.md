@@ -16,7 +16,7 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 | 2 | [量化交易方案设计.md](量化交易方案设计.md) | 设计文档（52k，权威） |
 | 3 | [进度报告.md](进度报告.md) | 已实现 / 待解决 |
 | 4 | [docs/LAUNCH.md](docs/LAUNCH.md) | 上线手册 |
-| 5 | [docs/API.md](docs/API.md) | API 文档（待写） |
+| 5 | [docs/API.md](docs/API.md) | API 文档（2026-08 已落地；与端点同步靠 `scripts/audit_frontend_backend_contract.py` + `tests/test_frontend_backend_contract.py`）|
 | 6 | [docs/research/launch-readiness-2026-07-31.md](docs/research/launch-readiness-2026-07-31.md) | 上线前整改方案 |
 
 ## 2. 架构速记
@@ -112,7 +112,7 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 - 包含 `Co-Authored-By: Mavis <noreply@minimax.io>` 当且仅当改动来自 Mavis
 
 ### 6.2 PR
-- 走 `.github/PULL_REQUEST_TEMPLATE.md`（待补）
+- 走 `.github/PULL_REQUEST_TEMPLATE.md`（已写，2026-07-31）
 - 标题：`<type>(<scope>): <subject>`，与 commit 一致
 - 描述：为什么 / 改了什么 / 怎么测 / 风险
 
@@ -188,17 +188,17 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 
 ## 10. 紧急联系 / 升级路径
 
-- 线上事故：看 `docs/RUNBOOK.md`（待写）
+- 线上事故：看 `docs/RUNBOOK.md`（已写，2026-08-07）
 - 数据异常：看 `docs/research/launch-readiness-2026-07-31.md` § 8
 - LLM 失败：自动降级到中性结论 + 标记 `needs_review=True`
 
 ## 11. 版本
 
-- 本规约版本：**v1.3**
+- 本规约版本：**v1.4**
 - 创建日期：2026-07-31
-- 最近更新：**2026-08-06**
-  - §12 新增：**Sub-agent 工作流**（钱盾 coding team，4 角色 + 触发词 + handoff 契约）
-  - §3.4 引用 ADR-0011 NEUTRAL 触发规则（v1.2）
+- 最近更新：**2026-08-08**
+  - §12 修订：**5 角色**（补 verifier）+ 触发词 + handoff 契约（v1.4）
+  - §12.1 引用 ADR-0011 NEUTRAL 触发规则（v1.2）
   - §3.5 加 pre_roundtable_evidence 工具白名单说明（v1.2）
 - 下次评审：Phase 1 完成后
 
@@ -210,19 +210,20 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 > 不是软建议。sub-agent prompt 的完整定义在 `~/.pi/agent/agents/`（全局），
 > 本节只讲"怎么用、何时用、不该用什么"。
 
-### 12.1 四个角色
+### 12.1 五个角色
 
 | Agent         | 中文触发词                                                  | 何时调用                                                   |
 |---------------|-------------------------------------------------------------|------------------------------------------------------------|
 | `scout`       | 定位 / 找 / 查 / 扫一遍 / 在哪 / 看哪里 / 搜一下           | 动手前需要知道代码长什么样、文件在哪、依赖关系             |
 | `architect`   | 设计 / 规划 / 方案 / 怎么改 / 拆解 / 想一下 / 架构 / 思路    | 多文件改动、新 API 设计、触发 ADR 的事项                   |
 | `implementer` | 写 / 改 / 实现 / 修 / 加 / 补 / 跑通它 / 落地 / 搞定        | 执行 architect 的 plan；也接受小 ad-hoc 任务（≤ 2 行改动） |
+| `verifier`    | 验证 / 跑一下 / 复现 / 为什么报错 / 挂了 / 没通过 / 确认修复 / debug | 跑测试/build、复现 bug、根因分析、确认修复真的生效      |
 | `reviewer`    | 审 / 检查 / 看看有没有问题 / 对一下 / 对齐 / PR review       | PR 前 / 实现完成后；审查设计文档也算                        |
 
 完整 prompt 定义：
 
-- `~/.pi/agent/agents/_shared.md` — 6 条共享价值观（每个 agent 都引用）
-- `~/.pi/agent/agents/scout.md` / `architect.md` / `implementer.md` / `reviewer.md`
+- `~/.pi/agent/agents/_shared.md` — 6 条共享价值观 + 项目进场规约（每个 agent 都引用）
+- `~/.pi/agent/agents/scout.md` / `architect.md` / `implementer.md` / `verifier.md` / `reviewer.md`
 
 ### 12.2 推荐工作流
 
@@ -234,20 +235,28 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
             ┌────────────┼────────────┐
             ▼            ▼            ▼
         ┌───────┐   ┌──────────┐  ┌──────────┐
-        │ scout │ → │ architect│→ │implementer│ → reviewer
-        └───────┘   └──────────┘  └──────────┘
+        │ scout │ → │ architect│→ │implementer│
+        └───────┘   └──────────┘  └────┬─────┘
+                                        ▼
+                                 ┌──────────┐   ┌──────────┐
+                                 │ verifier │ → │ reviewer │
+                                 └──────────┘   └──────────┘
 ```
 
 - **小改动**（typo / 1–2 行 / 纯 doc 改）：**直接调 `implementer`**，跳过 architect
-- **多文件 / API 设计 / 触发 ADR**：**必须**走 scout → architect → implementer → reviewer 全链
+- **多文件 / API 设计 / 触发 ADR**：**必须**走 scout → architect → implementer → verifier → reviewer 全链（最后两步不可省 —— 验证 + 审查过的代码才能算完成）
 - **Code review**：调 `reviewer`；两轴审查（Spec 轴 vs Quality 轴）
+- **跑测试 / 复现 bug**：调 `verifier`（动态验证）；修复后由 verifier 再验一次（debug 链 verifier → implementer → verifier）
 
 ### 12.3 Handoff 契约（每个 agent 的输出是严格 schema）
 
 - `scout` → Files Retrieved / Key Code / Architecture / Gotchas / Start Here / Open Questions
 - `architect` → Goal / Deep-Module Decisions / Plan / Verification Plan / Open Questions
 - `implementer` → Completed / Files Changed / Commits / **Verification Run（带命令输出，不是"通过"二字）** / Handoff to reviewer
+- `verifier` → Reproduction / Verdict（PASS / FAIL / COULD NOT REPRODUCE）/ Root Cause / Token Usage
 - `reviewer` → Summary / Spec Compliance / Findings（带 severity）/ Verdict（APPROVE / REQUEST CHANGES / BLOCK）
+
+完整 schema 见各 agent prompt（`~/.pi/agent/agents/*.md`）；缺字段 = handoff 失败，不是"差不多就行"。
 
 **关键纪律**：
 - 不要让下游 agent 看不到 handoff

@@ -802,8 +802,17 @@ class BaseAutoGenRoundtable(ABC):
                 return ("done_speaking", payload)
             return None
 
+        # 只转发圆桌 roster 内的业务 agent; HumanMessage(任务 prompt)/System/
+        # Tool 等非业务成员不转发 (2026-08-08 修复: task 被当作第一条
+        # agent_evidence 泄漏给 UI, role 落 analysis)。
+        team_names = {str(a.name).lower() for a in agents}
+
         def _should_forward_agent(source: str) -> bool:
-            return bool(source) and source != _END_SENTINEL
+            return (
+                bool(source)
+                and source != _END_SENTINEL
+                and str(source).lower() in team_names
+            )
 
         try:
             async with asyncio.timeout(self.timeout_seconds):

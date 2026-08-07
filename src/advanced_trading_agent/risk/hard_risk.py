@@ -264,6 +264,10 @@ class HardRiskController:
             ("ST/退市检查", lambda: self.check_st_status(code, st_list)),
             ("停牌检查", lambda: self.check_suspension(code, suspended_list)),
             (
+                "退市风险检查",
+                lambda: self.check_delisting_risk(code, delisting_list),
+            ),
+            (
                 "涨跌停检查",
                 lambda: self.check_limit_up_down(is_limit_up, is_limit_down, direction),
             ),

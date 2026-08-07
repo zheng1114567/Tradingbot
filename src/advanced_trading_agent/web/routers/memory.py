@@ -10,6 +10,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
+from ..errors import APIError, ErrorCode
+
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
 
 
@@ -28,6 +30,67 @@ async def api_memory_conversations():
     from ...agents.memory_agent import MemoryStore
 
     return JSONResponse(content={"items": MemoryStore().list_conversations()})
+
+
+@router.get("/summaries")
+async def api_memory_summaries():
+    """Return generated memory summaries."""
+    from ...agents.memory_summarizer import list_summaries
+
+    items = list_summaries()
+    return JSONResponse(content={"items": items, "count": len(items)})
+
+
+@router.post("/summarize")
+async def api_memory_summarize(
+    max_groups: int = Query(10, ge=1, le=50),
+    use_llm: bool = Query(
+        True,
+        description="True requires configured LLM; false writes deterministic summary.",
+    ),
+):
+    """Generate full-text memory summaries and append them to memory JSONL.
+
+    默认要求 LLM: 如果没有 API key / LLM 调用失败, 直接返回错误, 不静默
+    降级为 deterministic summary。CI / smoke 如需离线路径, 必须显式传
+    ``use_llm=false``。
+    """
+    from ...agents.memory_summarizer import MemorySummaryLLMError, summarize_recent
+
+    llm = None
+    provider = None
+    if use_llm:
+        try:
+            from ...config import config
+            from ...llm.client import LLMClient, MissingAPIKeyError, require_llm_api_key
+
+            provider = str(config.get("llm_provider", "qwen") or "qwen")
+            require_llm_api_key(provider)
+            llm = LLMClient(provider=provider)
+        except MissingAPIKeyError as exc:
+            raise APIError(
+                ErrorCode.E_SERVICE_UNAVAILABLE,
+                f"LLM 未配置, 无法生成记忆全文总结: {exc}",
+                status=503,
+                details={"provider": provider},
+            ) from exc
+
+    try:
+        items = summarize_recent(llm, max_groups=max_groups, require_llm=use_llm)
+    except MemorySummaryLLMError as exc:
+        raise APIError(
+            ErrorCode.E_SERVICE_UNAVAILABLE,
+            f"LLM 记忆总结失败: {exc}",
+            status=503,
+            details={"provider": provider},
+        ) from exc
+    return JSONResponse(
+        content={
+            "items": items,
+            "count": len(items),
+            "used_llm": bool(use_llm),
+        }
+    )
 
 
 @router.delete("/clear")

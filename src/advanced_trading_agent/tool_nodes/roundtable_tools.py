@@ -66,9 +66,7 @@ def web_search(query: str = "", limit: int = 5) -> dict[str, Any]:
             "Referer": "https://cn.bing.com/",
         }
         params = {"q": q, "count": str(limit), "setlang": "zh-hans"}
-        r = requests.get(
-            _BING_SEARCH_URL, params=params, headers=headers, timeout=10
-        )
+        r = requests.get(_BING_SEARCH_URL, params=params, headers=headers, timeout=10)
         r.raise_for_status()
         soup = BeautifulSoup(r.text, "html.parser")
         out: list[dict[str, Any]] = []
@@ -90,9 +88,19 @@ def web_search(query: str = "", limit: int = 5) -> dict[str, Any]:
         records = call_with_vendor_guard("free_http", _fetch)
     except Exception as exc:  # noqa: BLE001 - 工具容错
         logger.debug("web_search(%s) failed: %s", q, exc)
-        return {"ok": False, "query": q, "records": [], "error": f"搜索失败: {str(exc)[:120]}"}
+        return {
+            "ok": False,
+            "query": q,
+            "records": [],
+            "error": f"搜索失败: {str(exc)[:120]}",
+        }
     if not records:
-        return {"ok": False, "query": q, "records": [], "error": "无结果 (可能被反爬或关键词无结果)"}
+        return {
+            "ok": False,
+            "query": q,
+            "records": [],
+            "error": "无结果 (可能被反爬或关键词无结果)",
+        }
     return {"ok": True, "query": q, "count": len(records), "records": records}
 
 
@@ -121,7 +129,9 @@ def _search_em_news(keyword: str, limit: int) -> list[dict[str, Any]]:
             ),
         }
         # referer 必须 latin-1 可编码 → keyword URL 编码 (中文直接进 header 会崩)
-        headers = {"referer": f"https://so.eastmoney.com/news/s?keyword={quote(keyword)}"}
+        headers = {
+            "referer": f"https://so.eastmoney.com/news/s?keyword={quote(keyword)}"
+        }
         r = requests.get(_EM_SEARCH_URL, params=params, headers=headers, timeout=8)
         r.raise_for_status()
         text = r.text.strip()
@@ -221,12 +231,20 @@ def search_news(
         out.append(
             {
                 "title": str(r.get("title") or r.get("content") or "")[:120],
-                "time": str(r.get("time") or r.get("publish_time") or r.get("date") or ""),
+                "time": str(
+                    r.get("time") or r.get("publish_time") or r.get("date") or ""
+                ),
                 "source": str(r.get("source") or r.get("data_source") or ""),
                 "summary": str(r.get("summary") or r.get("content") or "")[:300],
             }
         )
-    return {"ok": True, "keyword": kw, "trade_date": td, "count": len(out), "records": out}
+    return {
+        "ok": True,
+        "keyword": kw,
+        "trade_date": td,
+        "count": len(out),
+        "records": out,
+    }
 
 
 def get_sector_rank(trade_date: str = "", top_n: int = 10) -> dict[str, Any]:
@@ -293,7 +311,10 @@ def get_etf_spot_detail(
     for r in spot:
         if not isinstance(r, dict):
             continue
-        if str(r.get("code") or "") == code_key or str(r.get("raw_code") or "") == code_key:
+        if (
+            str(r.get("code") or "") == code_key
+            or str(r.get("raw_code") or "") == code_key
+        ):
             hit = r
             break
     if hit is None:
@@ -368,4 +389,277 @@ def get_daily_bars(
                 "pct_chg": r.get("pct_chg"),
             }
         )
-    return {"ok": True, "code": code_key, "days": days, "count": len(out), "records": out}
+    return {
+        "ok": True,
+        "code": code_key,
+        "days": days,
+        "count": len(out),
+        "records": out,
+    }
+
+
+def get_capital_flow(
+    trade_date: str = "",
+    top_n: int = 10,
+) -> dict[str, Any]:
+    """读资金流缓存 (北向资金 Top 10 + 板块主力净流入 Top N), 只读不联网.
+
+    整合进 Market Agent 的"资金面"分析 (Step 2 主力净流入 + 北向资金)。
+    数据源:
+    - local_cache/northbound_top10_{date}.json — 北向资金 Top 10 成交活跃
+    - local_cache/sector_ranking_{date}.json — 已含板块涨跌幅,可作为资金代理
+
+    参数:
+        trade_date: 交易日 (YYYY-MM-DD, 默认今天)
+        top_n: 板块资金流 Top N (默认 10, 上限 30)
+
+    返回: {"ok", "trade_date", "northbound": [...], "sector_flow": [...], "summary": str}
+    数据不足 → ok=False + 明确 error (不抛异常, 圆桌容错)。
+    """
+    from ..data_agent.local_cache import get_cached_northbound_top10
+    from ..data_agent.trading_calendar import resolve_market_trade_date
+
+    td = resolve_market_trade_date(trade_date or _today_iso())
+    top_n = max(1, min(int(top_n or 10), 30))
+
+    out: dict[str, Any] = {
+        "ok": True,
+        "trade_date": td,
+        "northbound": [],
+        "sector_flow": [],
+        "summary": "",
+    }
+
+    # 1) 北向资金 Top 10
+    try:
+        nb_rows = get_cached_northbound_top10(td)
+        for r in nb_rows[:top_n]:
+            if not isinstance(r, dict):
+                continue
+            out["northbound"].append(
+                {
+                    "code": str(r.get("code") or ""),
+                    "name": str(r.get("name") or ""),
+                    "net_buy": r.get("net_buy") or r.get("net_buy_amount"),
+                    "turnover": r.get("turnover") or r.get("amount"),
+                    "change_pct": r.get("change_pct") or r.get("pct_chg"),
+                }
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("get_cached_northbound_top10(%s) failed: %s", td, exc)
+        out["northbound_error"] = f"北向缓存缺失/异常: {str(exc)[:120]}"
+
+    # 2) 板块资金代理: 用 sector_ranking 的涨跌幅作为资金关注度代理
+    #    (没有真正的"主力净流入"分位数据时, 用涨幅排序作为代理)
+    try:
+        from ..data_agent.local_cache import LocalCache
+
+        cache_dir = LocalCache().cache_dir
+        path = cache_dir / f"sector_ranking_{td}.json"
+        if path.exists():
+            rows = json.loads(path.read_text("utf-8"))
+            for r in rows[:top_n]:
+                if not isinstance(r, dict):
+                    continue
+                out["sector_flow"].append(
+                    {
+                        "sector": str(r.get("sector_name") or r.get("name") or "-"),
+                        "change_pct": r.get("change_pct"),
+                        "strength_score": r.get("strength_score"),
+                        "rank": r.get("rank"),
+                    }
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("get_capital_flow sector ranking failed: %s", exc)
+        out["sector_flow_error"] = f"板块资金流缓存缺失: {str(exc)[:120]}"
+
+    if not out["northbound"] and not out["sector_flow"]:
+        return {
+            "ok": False,
+            "trade_date": td,
+            "error": "资金流数据全部缺失 (北向 + 板块)",
+        }
+
+    # 3) 摘要 (供 LLM 快速读取)
+    nb_count = len(out["northbound"])
+    sec_count = len(out["sector_flow"])
+    top_sector = out["sector_flow"][0] if out["sector_flow"] else None
+    top_nb = out["northbound"][0] if out["northbound"] else None
+    parts = [f"北向 Top {nb_count} 条" if nb_count else "北向缺失"]
+    if top_nb:
+        parts.append(
+            f"北向首位={top_nb.get('name') or top_nb.get('code') or '-'} "
+            f"(净买 {top_nb.get('net_buy', 'N/A')})"
+        )
+    parts.append(f"板块 {sec_count} 条" if sec_count else "板块缺失")
+    if top_sector:
+        parts.append(
+            f"板块首位={top_sector.get('sector', '-')} "
+            f"({top_sector.get('change_pct', 'N/A')}%)"
+        )
+    out["summary"] = " | ".join(parts)
+    return out
+
+
+def get_sector_rotation(
+    trade_date: str = "",
+    lookback_days: int = 5,
+    top_n: int = 10,
+) -> dict[str, Any]:
+    """读近 N 日板块排名缓存, 计算板块轮动 (Market Agent Step 3 专属).
+
+    板块轮动 = 同一板块在 1/3/5 日的连续领涨/领跌天数 + 累计涨跌幅。
+    帮助识别:
+    - 持续主线 (5 日累计 +X%, 3 日仍在 Top 10)
+    - 新晋主线 (1 日新进 Top 10, 5 日未在)
+    - 退潮 (前几日 Top 10, 当日跌出)
+
+    数据源: local_cache/sector_ranking_{date}.json, 离线只读。
+
+    参数:
+        trade_date: 截止交易日 (默认今天, 取近 N 日)
+        lookback_days: 回溯天数 (默认 5, 上限 20)
+        top_n: 每天取 Top N (默认 10, 上限 30)
+
+    返回: {
+        "ok", "trade_date", "days_covered", "leaders": [
+            {sector, days_in_top, total_change_pct, is_new, is_exiting}
+        ],
+        "summary": str
+    }
+    """
+    from ..data_agent.local_cache import LocalCache
+    from ..data_agent.trading_calendar import resolve_market_trade_date
+    from datetime import date as _date, timedelta as _td
+
+    td = resolve_market_trade_date(trade_date or _today_iso())
+    lookback = max(2, min(int(lookback_days or 5), 20))
+    top_n = max(3, min(int(top_n or 10), 30))
+
+    cache_dir = LocalCache().cache_dir
+
+    # 加载近 N 日板块排名 (容错: 缺失日跳过)
+    daily: list[tuple[str, list[str]]] = []
+    missing_dates: list[str] = []
+    base = _date.fromisoformat(td)
+    for offset in range(lookback):
+        day = (base - _td(days=offset)).isoformat()
+        path = cache_dir / f"sector_ranking_{day}.json"
+        if not path.exists():
+            missing_dates.append(day)
+            continue
+        try:
+            rows = json.loads(path.read_text("utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            missing_dates.append(day)
+            logger.debug("sector_ranking parse failed for %s: %s", day, exc)
+            continue
+        if not isinstance(rows, list):
+            missing_dates.append(day)
+            continue
+        top_sectors = [
+            str(r.get("sector_name") or r.get("name") or "").strip()
+            for r in rows[:top_n]
+            if isinstance(r, dict) and (r.get("sector_name") or r.get("name"))
+        ]
+        if top_sectors:
+            daily.append((day, top_sectors))
+
+    if len(daily) < 2:
+        return {
+            "ok": False,
+            "trade_date": td,
+            "days_covered": len(daily),
+            "error": f"板块轮动数据不足: 仅 {len(daily)} 日有缓存, 至少需要 2 日",
+            "missing_dates": missing_dates,
+        }
+
+    # 累加每个板块的累计涨跌幅 (基于 sector_ranking 的 change_pct 字段)
+    cumulative: dict[str, float] = {}
+    days_in_top: dict[str, int] = {}
+    last_seen_idx: dict[str, int] = {}
+    for i, (_day, sectors) in enumerate(daily):
+        # 倒序遍历 (最近的在最前), 但累计从最早开始算
+        for rank, sec in enumerate(sectors):
+            if not sec or sec == "-":
+                continue
+            days_in_top[sec] = days_in_top.get(sec, 0) + 1
+            if sec not in last_seen_idx:
+                last_seen_idx[sec] = i
+
+    # 累计涨跌幅: 用 sector_ranking 的 change_pct 加总
+    for _day, _sectors in daily:
+        path = cache_dir / f"sector_ranking_{_day}.json"
+        try:
+            rows = json.loads(path.read_text("utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            sec = str(r.get("sector_name") or r.get("name") or "").strip()
+            if not sec or sec not in days_in_top:
+                continue
+            try:
+                cumulative[sec] = cumulative.get(sec, 0.0) + float(
+                    r.get("change_pct") or 0
+                )
+            except (TypeError, ValueError):
+                pass
+
+    # 最新一天的 Top N (用于识别主线/新晋/退潮)
+    latest_top = set(daily[0][1]) if daily else set()
+    prior_top = set()
+    for _day, sectors in daily[1:]:
+        prior_top.update(sectors)
+    all_sectors = set(days_in_top.keys())
+
+    leaders: list[dict[str, Any]] = []
+    for sec in all_sectors:
+        if not sec or sec == "-":
+            continue
+        leaders.append(
+            {
+                "sector": sec,
+                "days_in_top": days_in_top[sec],
+                "total_change_pct": round(cumulative.get(sec, 0.0), 2),
+                "is_new": sec in latest_top and sec not in prior_top,
+                "is_exiting": sec in prior_top and sec not in latest_top,
+            }
+        )
+
+    # 排序: 连续领涨天数降序 → 累计涨跌幅降序
+    leaders.sort(key=lambda x: (-x["days_in_top"], -x["total_change_pct"]))
+    leaders = leaders[:top_n]
+
+    # 摘要
+    persistent = [item for item in leaders if item["days_in_top"] >= 3]
+    newcomers = [item for item in leaders if item["is_new"]]
+    exiters = [item for item in leaders if item["is_exiting"]]
+    summary_parts = [
+        f"覆盖 {len(daily)} 日 (缺 {len(missing_dates)} 日)",
+        f"主线 {len(persistent)} 个 (≥3 日连涨)",
+    ]
+    if newcomers:
+        summary_parts.append(
+            f"新晋: {','.join(item['sector'] for item in newcomers[:3])}"
+        )
+    if exiters:
+        summary_parts.append(
+            f"退潮: {','.join(item['sector'] for item in exiters[:3])}"
+        )
+    if leaders:
+        top1 = leaders[0]
+        summary_parts.append(
+            f"Top1 {top1['sector']} 累计 {top1['total_change_pct']:+.2f}% "
+            f"连涨 {top1['days_in_top']} 日"
+        )
+
+    return {
+        "ok": True,
+        "trade_date": td,
+        "days_covered": len(daily),
+        "missing_dates": missing_dates,
+        "leaders": leaders,
+        "summary": " | ".join(summary_parts),
+    }

@@ -159,14 +159,17 @@ class Config:
                 "fundamental_data": "local_cache,baostock,tushare",
                 # baostock 无 get_news/get_hot_news 实现, 移除避免惰性条目
                 "news_data": "local_cache,eastmoney,akshare,eastmoney_global,sina,cls",
-                # baostock 无 get_capital_flow 实现
-                "capital_flow": "local_cache",
+                # 2026-08-08: 资金流补多源 (eastmoney 实时 + akshare 兜底)
+                # - 之前单源 local_cache, baostock 挂了无兜底 → 离线场景就挂
+                # - eastmoney 提供实时资金流 (push2.eastmoney.com), akshare 兜底
+                "capital_flow": "local_cache,eastmoney,akshare",
                 # baostock 无 get_sector/get_limit_up_tiers/get_northbound_* 实现
                 "a_share_specific": "local_cache,efinance,akshare,eastmoney",
                 # baostock 无 get_etf_* 实现
                 "etf_data": "local_cache,akshare,sina,eastmoney,tushare",
                 "analysis": "baostock",
-                "risk_data": "local_cache,baostock",
+                # 2026-08-08: risk_data 补 eastern/sina 兜底 (baostock 挂了不至于挂)
+                "risk_data": "local_cache,baostock,eastmoney,sina",
             },
             # 风控
             "risk_config": {

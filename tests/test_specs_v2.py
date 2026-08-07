@@ -2,12 +2,11 @@
 
 2026-08-08: 幽灵 spec 清理 — 删除 hot_money/policy/unlock/system/report/
 approval/industry_quality/etf_microstructure (无生产实现或挂在已删的
-workflow.py 死图上)。registry 现在只保留真实运行且有实现的 agent:
+workflow.py 死图上)。registry 现在保留: 2 个生产 agent + 5 圆桌角色薄壳:
   - data_prep  (DataPrep ReAct agent, web 数据准备链路)
   - memory     (MemoryStore 存储 + 延迟反思)
-圆桌 5 角色 (Market/Event/Analysis/Risk/Moderator) 由 roundtable/skills/
-RoundtableSkill 体系管理 (AutoGen GroupChat), 不在此 registry (见
-roundtable/skills/base.py docstring)。
+  - market/event/analysis/risk/moderator (圆桌 5 角色薄壳 spec,
+    业务 prompt 取自 roundtable/skills/ RoundtableSkill)
 """
 
 from __future__ import annotations
@@ -30,7 +29,15 @@ from advanced_trading_agent.agents.specs import (
 # 1. Registry integrity (2026-08-08: 只剩真实生产的 2 个)
 # ============================================================
 
-EXPECTED_AGENT_KEYS = {"data_prep", "memory"}
+EXPECTED_AGENT_KEYS = {
+    "data_prep",
+    "memory",
+    "market",
+    "event",
+    "analysis",
+    "risk",
+    "moderator",
+}
 
 
 def test_registry_matches_production_agents() -> None:
@@ -38,7 +45,7 @@ def test_registry_matches_production_agents() -> None:
     assert set(AGENT_SKILLS.keys()) == EXPECTED_AGENT_KEYS, (
         f"expected {EXPECTED_AGENT_KEYS}, got {set(AGENT_SKILLS.keys())}"
     )
-    assert len(AGENT_SKILLS) == 2
+    assert len(AGENT_SKILLS) == 7
 
 
 def test_agent_keys_are_unique() -> None:
@@ -54,7 +61,15 @@ def test_list_agent_keys_returns_production_set() -> None:
 # 2. v2 6-section coverage for LLM agents
 # ============================================================
 
-LLM_AGENT_KEYS = {"data_prep", "memory"}
+LLM_AGENT_KEYS = {
+    "data_prep",
+    "memory",
+    "market",
+    "event",
+    "analysis",
+    "risk",
+    "moderator",
+}
 VERSION_2_PLUS_KEYS = {"memory"}  # data_prep 新增, 从 1.0.0 起
 NON_LLM_AGENT_KEYS: set[str] = set()
 

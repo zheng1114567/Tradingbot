@@ -1651,9 +1651,12 @@ def test_scan_stream_uses_data_rate_limit(monkeypatch):
 def test_data_health_uses_data_rate_limit(monkeypatch):
     """Regression: data health probes upstream vendors and must be limited."""
 
+    async def _fake_async_health(trade_date=None):
+        return {"overall_status": "ok", "coverage": {}}
+
     monkeypatch.setattr(
         "advanced_trading_agent.data_agent.data_health._run_data_source_health_async",
-        lambda trade_date=None: {"overall_status": "ok", "coverage": {}},
+        _fake_async_health,
     )
     monkeypatch.setattr(
         "advanced_trading_agent.data_agent.trading_calendar.session_state",

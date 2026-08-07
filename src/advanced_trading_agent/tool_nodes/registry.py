@@ -19,9 +19,11 @@ from .data_prep_tools import (
     trigger_data_collection,
 )
 from .roundtable_tools import (
+    get_capital_flow,
     get_daily_bars,
     get_etf_spot_detail,
     get_sector_rank,
+    get_sector_rotation,
     search_news,
     web_search,
 )
@@ -32,10 +34,12 @@ _TOOLS_BY_NAME: dict[str, Any] = {
     "check_data_health": check_data_health,
     "trigger_data_collection": trigger_data_collection,
     "get_coverage_report": get_coverage_report,
-    # 圆桌角色工具 (ADR-XXXX, 免费源)
+    # 圆桌角色工具 (ADR-0022, 免费源)
     "search_news": search_news,
     "web_search": web_search,  # 通用 web 搜索 (cn.bing.com, 不限 A 股域)
     "get_sector_rank": get_sector_rank,
+    "get_sector_rotation": get_sector_rotation,  # 板块轮动 (Market Agent Step 3)
+    "get_capital_flow": get_capital_flow,  # 资金流 (Market Agent Step 2)
     "get_etf_spot_detail": get_etf_spot_detail,
     "get_daily_bars": get_daily_bars,
 }
@@ -49,7 +53,14 @@ AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
         "get_coverage_report",
     ),
     # 圆桌角色 (market_hotspot_autogen._build_agents 绑 FunctionTool)
-    "market": ("get_sector_rank", "search_news", "web_search"),
+    # Market Agent: 板块轮动 + 资金流 + 板块排名 (5 步思考模板的 Step 1-3 全覆盖)
+    "market": (
+        "get_sector_rotation",
+        "get_capital_flow",
+        "get_sector_rank",
+        "search_news",
+        "web_search",
+    ),
     "event": ("search_news", "web_search"),
     "analysis": ("get_daily_bars", "web_search"),
     "risk": ("get_etf_spot_detail", "web_search"),

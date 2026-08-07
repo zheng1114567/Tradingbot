@@ -250,6 +250,7 @@ def test_to_dict_contains_all_fields() -> None:
         "reject_phrases",
         "few_shot_examples",
         "thinking_template",
+        "tool_workflow",
         "report_template",
         "respond_template",
         "moderator_question_style",
@@ -270,18 +271,36 @@ def test_to_dict_contains_all_fields() -> None:
 
 
 def test_skills_independent_from_agents_specs() -> None:
-    """roundtable/skills/ 与 agents/specs.py 独立 (本 ADR §5).
+    """roundtable/skills/ 与 agents/specs.py 的 dataclass 不同 (RoundtableSkill vs AgentSkillSpec).
 
-    RoundtableSkill 与 AgentSkillSpec 字段集不同, 不应共享 registry.
-    2026-08-08: 幽灵 spec 清理后两个 registry 完全不相交 (risk 只属于
-    roundtable/skills, specs.py 只剩 data_prep/memory)。
+    2026-08-08 用户决策: 5 圆桌角色在两个 registry 同时存在 (薄壳 spec + 厚 skill)
+    — specs.py 提供审计/文档展示, skills/ 提供实际业务逻辑。
+    字段集不同 (RoundtableSkill 多 tool_workflow / report_template / 等);
+    同名 key 是有意为之, 不算"未隔离"。
+
+    这里只验证: (a) 两个 registry key 集合一致 (薄壳覆盖厚);
+    (b) 调用 get_agent_skill() 不抛 KeyError (已注册)。
     """
-    from advanced_trading_agent.agents.specs import AGENT_SKILLS
+    from advanced_trading_agent.agents.specs import AGENT_SKILLS, get_agent_skill
 
     roundtable_keys = set(SKILLS.keys())
     agent_keys = set(AGENT_SKILLS.keys())
+    # (a) key 集合一致 (5 圆桌角色在两边都注册)
+    assert roundtable_keys <= agent_keys, (
+        f"skills/ 里的 key 必须在 specs.py 也有薄壳: "
+        f"missing={roundtable_keys - agent_keys}"
+    )
+    # (b) get_agent_skill 不抛 KeyError
+    for k in roundtable_keys:
+        get_agent_skill(k)  # 不会 KeyError
+    # (c) 字段差异保证: RoundtableSkill 有 tool_workflow, AgentSkillSpec 没有
+    from advanced_trading_agent.roundtable.skills.base import RoundtableSkill
+    from advanced_trading_agent.agents.specs import AgentSkillSpec
 
-    # 没有 key 同时出现在两个 registry
-    overlap = roundtable_keys & agent_keys
-    assert not overlap, f"两个 registry 不应有重叠 key: {overlap}"
-    # 独立性由 RoundtableSkill vs AgentSkillSpec dataclass 字段差异保证
+    skill_fields = {f.name for f in RoundtableSkill.__dataclass_fields__.values()}
+    spec_fields = {f.name for f in AgentSkillSpec.__dataclass_fields__.values()}
+    skill_only = skill_fields - spec_fields
+    assert "tool_workflow" in skill_only, (
+        f"RoundtableSkill 必须含 tool_workflow 字段以承载工具规范; "
+        f"差异字段: {skill_only}"
+    )

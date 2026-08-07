@@ -17,7 +17,9 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -221,6 +223,7 @@ class MarketScanner:
         cache_only: bool = True,
         auto_refresh_cache: bool = False,
         live_news_fallback: bool = False,
+        collect_workers: int | None = None,
     ):
         self.top_sectors = top_sectors
         self.top_n = top_n
@@ -229,6 +232,11 @@ class MarketScanner:
         self._cache_only = cache_only
         self._auto_refresh_cache = auto_refresh_cache
         self._live_news_fallback = live_news_fallback
+        # 批次 2: ticker 级并发抓取 worker 数 (受 vendor_throttle 全局限流保护,
+        # 并发只重叠网络等待, 不绕过供应商 min_interval)。默认 4, env 可调。
+        self._collect_workers = collect_workers or int(
+            os.environ.get("ATA_SCAN_COLLECT_WORKERS", "4")
+        )
         self._route_fn = route_fn or (
             route_to_local_cache_only if cache_only else route_to_vendor
         )
@@ -1611,17 +1619,52 @@ class MarketScanner:
         shared = self.collect_shared_data(td, route_trace)
 
         # Phase 3: collect per-ticker data for top candidates
+        # 批次 2: 串行 → 并发 (ThreadPoolExecutor)。vendor 调用都经
+        # ``call_with_vendor_guard`` / ``throttle_vendor``, 限流是进程级
+        # 全局状态 (last_call_at 推进), 并发只重叠网络等待, 不破坏供应商
+        # min_interval 保护。``route_trace`` 是共享 list, append 在 GIL 下
+        # 原子, 顺序不做保证 (audit 只看 vendor/status/record_count)。
         ticker_data: dict[str, ScanTickerRaw] = {}
-        for r in results[:limit]:
-            logger.info("Collecting data for %s %s", r.ticker, r.name)
-            ticker_data[r.ticker] = self.collect_ticker_data(
-                r.ticker,
-                td,
-                news_keyword,
-                route_trace,
-                fetch_news_full_text,
-                allow_live_news=live_news,
-            )
+        targets = list(results[:limit])
+        workers = max(1, min(len(targets), self._collect_workers))
+        if workers <= 1:
+            for r in targets:
+                logger.info("Collecting data for %s %s", r.ticker, r.name)
+                ticker_data[r.ticker] = self.collect_ticker_data(
+                    r.ticker,
+                    td,
+                    news_keyword,
+                    route_trace,
+                    fetch_news_full_text,
+                    allow_live_news=live_news,
+                )
+        else:
+            with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="scan-collect"
+            ) as pool:
+                futures = {
+                    pool.submit(
+                        self.collect_ticker_data,
+                        r.ticker,
+                        td,
+                        news_keyword,
+                        route_trace,
+                        fetch_news_full_text,
+                        allow_live_news=live_news,
+                    ): r
+                    for r in targets
+                }
+                for fut in as_completed(futures):
+                    r = futures[fut]
+                    try:
+                        ticker_data[r.ticker] = fut.result()
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "Collecting data for %s %s failed: %s",
+                            r.ticker,
+                            r.name,
+                            exc,
+                        )
 
         return ScanBundle(
             trade_date=td,

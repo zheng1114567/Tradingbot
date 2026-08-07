@@ -79,6 +79,34 @@ def _parse_financial_value(value: Any) -> float | None:
         return None
 
 
+_FINANCIAL_FIELD_COLUMNS = (
+    "net_profit",
+    "roe",
+    "revenue",
+    "eps",
+    "total_share",
+    "gross_margin",
+    "net_margin",
+    "profit_growth",
+    "revenue_growth",
+)
+
+
+def _apply_financial_fields(daily_df: pd.DataFrame, fields: dict[str, Any]) -> None:
+    """Apply computed financial scalar fields onto ``daily_df`` columns.
+
+    与 ``_enrich_daily_with_financials`` 原语义一致: 标量广播到整列;
+    ``pe`` 由 ``eps`` + ``close`` 逐行派生, 不缓存 (避免陈旧)。
+    """
+    for col in _FINANCIAL_FIELD_COLUMNS:
+        value = fields.get(col)
+        if value is not None:
+            daily_df[col] = value
+    eps = fields.get("eps")
+    if eps and eps > 0 and "close" in daily_df.columns:
+        daily_df["pe"] = pd.to_numeric(daily_df["close"], errors="coerce") / eps
+
+
 def _records_from_frame(
     df: pd.DataFrame, limit: int | None = None
 ) -> list[dict[str, Any]]:
@@ -1030,10 +1058,17 @@ class DataAgent:
         *,
         as_of_date: str | None = None,
     ) -> pd.DataFrame:
-        """Merge latest quarterly financial data into OHLCV for FactorCalculator."""
+        """Merge latest quarterly financial data into OHLCV for FactorCalculator.
+
+        批次 3: 缓存优先 — 同季度已算过的字段直接从 ``financial/*.json``
+        (``get_cached_financial``) 读取, 不再每次走 baostock socket (单次 2-6s);
+        miss 才查 baostock, 且包 ``_serialized_baostock()`` 串行保护 (与
+        collector 其余 baostock 调用一致, 防单 socket 会话交错), 算完写回缓存。
+        """
         try:
-            from .collector import _ensure_baostock_session
             from datetime import date as dt_date
+
+            from .local_cache import get_cached_financial, save_cached_financial
 
             parts = ticker.split(".")
             code = f"{parts[1].lower()}.{parts[0]}" if len(parts) == 2 else ticker
@@ -1042,14 +1077,30 @@ class DataAgent:
                 int(raw_as_of[:4]), int(raw_as_of[4:6]), int(raw_as_of[6:8])
             )
             y, q = as_of.year, (as_of.month - 1) // 3 + 1
+            quarter_key = f"{y}Q{q}"
+
+            # ── 缓存优先: 同季度已算过 → 直接填列, 不联网 ──
+            cached = get_cached_financial(ticker)
+            if (
+                cached
+                and isinstance(cached[0], dict)
+                and cached[0].get("_enriched_financial")
+            ):
+                entry = cached[0]
+                if entry.get("quarter") == quarter_key:
+                    _apply_financial_fields(daily_df, entry)
+                    return daily_df
+
+            from .collector import _ensure_baostock_session, _serialized_baostock
 
             bs = _ensure_baostock_session()
             # Try quarters from current back to find latest available
             profit_rows, growth_rows = [], []
             for _ in range(3):
-                rs = bs.query_profit_data(code=code, year=y, quarter=q)
-                while rs.error_code == "0" and rs.next():
-                    profit_rows.append(dict(zip(rs.fields, rs.get_row_data())))
+                with _serialized_baostock():
+                    rs = bs.query_profit_data(code=code, year=y, quarter=q)
+                    while rs.error_code == "0" and rs.next():
+                        profit_rows.append(dict(zip(rs.fields, rs.get_row_data())))
                 if profit_rows:
                     break
                 q -= 1
@@ -1064,9 +1115,10 @@ class DataAgent:
                     sy, sq = int(stat_date[:4]), (int(stat_date[5:7]) - 1) // 3 + 1
                 else:
                     sy, sq = y, q
-                rs2 = bs.query_growth_data(code=code, year=sy, quarter=sq)
-                while rs2.error_code == "0" and rs2.next():
-                    growth_rows.append(dict(zip(rs2.fields, rs2.get_row_data())))
+                with _serialized_baostock():
+                    rs2 = bs.query_growth_data(code=code, year=sy, quarter=sq)
+                    while rs2.error_code == "0" and rs2.next():
+                        growth_rows.append(dict(zip(rs2.fields, rs2.get_row_data())))
 
             if not profit_rows:
                 return daily_df
@@ -1088,30 +1140,30 @@ class DataAgent:
             if np_margin and np_margin > 0 and net_profit and not revenue_raw:
                 revenue_raw = net_profit / np_margin
 
-            if net_profit is not None:
-                daily_df["net_profit"] = net_profit
-            if roe is not None:
-                daily_df["roe"] = roe
-            if revenue_raw is not None:
-                daily_df["revenue"] = revenue_raw
-            if eps is not None:
-                daily_df["eps"] = eps
-            if total_share is not None:
-                daily_df["total_share"] = total_share
-            if gp_margin is not None:
-                daily_df["gross_margin"] = gp_margin
-            if np_margin is not None:
-                daily_df["net_margin"] = np_margin
-            if eps and eps > 0 and "close" in daily_df.columns:
-                daily_df["pe"] = pd.to_numeric(daily_df["close"], errors="coerce") / eps
-
-            # Official YoY growth from baostock
+            # 官方 YoY growth from baostock
             yoy_ni = _parse_financial_value(growth.get("YOYNI")) if growth else None
-            if yoy_ni is not None:
-                daily_df["profit_growth"] = yoy_ni
-                daily_df["revenue_growth"] = (
-                    yoy_ni  # proxy: no direct revenue growth in growth_data
-                )
+
+            fields: dict[str, Any] = {
+                "_enriched_financial": True,
+                "quarter": quarter_key,
+                "cached_at": dt_date.today().isoformat(),
+                "net_profit": net_profit,
+                "roe": roe,
+                "revenue": revenue_raw,
+                "eps": eps,
+                "total_share": total_share,
+                "gross_margin": gp_margin,
+                "net_margin": np_margin,
+                "profit_growth": yoy_ni,
+                "revenue_growth": yoy_ni,  # proxy: no direct revenue growth
+            }
+
+            _apply_financial_fields(daily_df, fields)
+            # 写回缓存 (尽力而为; 缓存失败不影响本次结果)
+            try:
+                save_cached_financial(ticker, [fields])
+            except Exception:
+                pass
 
         except Exception as exc:
             logger.debug(

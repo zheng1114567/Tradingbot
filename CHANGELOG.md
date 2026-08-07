@@ -129,6 +129,9 @@
 - **docs: `web/routers/memory.py` 过期 docstring 更新** (portfolio 端点已删); ADR-0018 §2.6 修订为 ADR-0019 直接报错语义; AGENT_CONTEXT/AGENTS.md 口径 12→11 Agent
 
 ### Changed
+- **chore(roundtable): Risk skill 文本清理 (v1.1.0 → v1.1.1, 2026-08-08)** —
+  input_contract 里嵌入的 2026-08-08 工具名删除说明改为纯契约文案（LLM 不再读到
+  changelog 注释式文本）; 工具名清理本身已在 v1.1.0 落地
 - 5 tab 路由 (`#roundtable` `#portfolio` `#risk` `#data` `#account`) 完全从生产 web 删除
 - API 路径 `/api/v1/*` 保持不变; `/api/v1/system/llm-config` 为新增
 - main.js 字段名对齐后端实际响应: `data.trade_date` / `data.overall_status` (原用 `data.date` / `data.state` 误读)

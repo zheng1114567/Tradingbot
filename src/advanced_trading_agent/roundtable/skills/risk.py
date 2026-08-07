@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.1.0",
+    version="1.1.1",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -25,9 +25,6 @@ RISK_SKILL = RoundtableSkill(
         "- tier2.valuation_percentile: 估值分位 (PE/PB, 中证/申万)\n"
         "- tier2.policy_risk: 政策反向风险标记\n"
         "- 注意: 本角色不调用外部工具; 以上数据由圆桌中心注入 context。"
-        " (2026-08-08: 删除不存在的工具名 get_liquidity / "
-        "get_valuation_percentile / check_policy_reverse_risk / run_hard_risk_check,"
-        " 与 tool_nodes/registry.py 白名单对齐)"
     ),
     output_contract=(
         "Markdown 报告 3 步结构:\n"

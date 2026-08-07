@@ -411,3 +411,21 @@ def test_home_page_includes_chat_first_layout(client: TestClient) -> None:
     assert "fonts.gstatic.com" not in body
     assert "fonts.googleapis.com" not in csp
     assert "fonts.gstatic.com" not in csp
+
+
+def test_sidebar_toggle_stays_visible_when_collapsed():
+    """sidebar 收起后 toggle 按钮必须可见 (可再次展开).
+
+    Regression (2026-08-08): app.css 通用折叠规则
+    ``.is-collapsed > *:not(...)`` 把 .sidebar-head (含 toggle 按钮) 一起
+    display:none → 收起后按钮消失, 历史记录拉不回来。
+    """
+    css = (STATIC_DIR / "app.css").read_text(encoding="utf-8")
+    # 通用折叠规则必须排除 .sidebar-head
+    rule_idx = css.find(".is-collapsed > *:not(")
+    assert rule_idx != -1, "通用折叠规则缺失"
+    rule_end = css.find("{", rule_idx)
+    rule = css[rule_idx:rule_end]
+    assert ".sidebar-head" in rule, f".sidebar-head 不在折叠白名单: {rule}"
+    # sidebar 收起规则仍在
+    assert ".sidebar.is-collapsed {\n  width: 44px;" in css

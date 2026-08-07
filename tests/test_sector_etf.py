@@ -187,25 +187,24 @@ def test_etf_trend_quality_cache_hit_skips_vendor(monkeypatch):
 
 
 def test_etf_trend_quality_cache_miss_falls_back_to_vendor(monkeypatch):
-    """缓存 miss → sina vendor 兜底 (保持原语义)."""
+    """缓存 miss → route_to_vendor 兜底 (local_cache 优先 + 自愈写缓存)."""
     rows = _trend_rows(30)
-    vendor_calls: list[tuple] = []
+    route_calls: list[tuple] = []
     monkeypatch.setattr(
         "advanced_trading_agent.data_agent.local_cache.get_cached_etf_daily",
         lambda *args, **kwargs: [],
     )
 
-    def fake_vendor_impl(method, vendor):
-        vendor_calls.append((method, vendor))
-        assert (method, vendor) == ("get_etf_daily", "sina")
-        return lambda **kwargs: rows
+    def fake_route(method, **kwargs):
+        route_calls.append((method, kwargs.get("code")))
+        return rows
 
     monkeypatch.setattr(
-        "advanced_trading_agent.data_agent.vendor_router.get_vendor_impl",
-        fake_vendor_impl,
+        "advanced_trading_agent.data_agent.vendor_router.route_to_vendor",
+        fake_route,
     )
     score = SectorETFSelector._etf_trend_quality("512480.SH")
-    assert vendor_calls == [("get_etf_daily", "sina")]
+    assert route_calls == [("get_etf_daily", "512480.SH")]
     assert score > 0.5
 
 

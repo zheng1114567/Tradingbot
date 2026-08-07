@@ -780,13 +780,27 @@ class SectorETFSelector:
 
                 data = get_cached_etf_daily(etf_code)
             if not isinstance(data, list) or len(data) < 20:
-                # 缓存 miss → vendor 兜底 (sina 全历史, 带限流)
-                from ..data_agent.vendor_router import get_vendor_impl
+                # 缓存 miss → route_to_vendor (local_cache 优先 + 在线补全 +
+                # 写回缓存自愈, 带供应商限流保护)。2026-08-08 修复前直连
+                # get_vendor_impl('get_etf_daily','sina') 绕过 local_cache, 且
+                # get_etf_daily 路由曾因 local_cache schema 失败整链断裂。
+                from ..data_agent.vendor_router import route_to_vendor
 
-                impl = get_vendor_impl("get_etf_daily", "sina")
-                if impl is None:
-                    return 0.5
-                data = impl(code=etf_code)
+                try:
+                    data = route_to_vendor(
+                        "get_etf_daily",
+                        code=etf_code,
+                        start_date="",
+                        end_date="",
+                    )
+                except Exception as exc:
+                    # 无模块级 logger (sector_etf 是纯函数模块), 失败按无数据处理
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).debug(
+                        "ETF daily route failed for %s: %s", etf_code, exc
+                    )
+                    data = []
             if not isinstance(data, list) or len(data) < 20:
                 return 0.5
 

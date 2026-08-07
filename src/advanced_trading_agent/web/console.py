@@ -3644,12 +3644,36 @@ def _frontend_role(name: str) -> str:
     return "analysis"
 
 
+def _clean_agent_text(text: Any) -> str:
+    """净化 agent 输出: 去推理块 (<think>) 与裸 JSON 片段, 保留 markdown.
+
+    UI 展示给用户的是结论, 不是 LLM 内部推理/结构:
+    - ``<think>...</think>`` / ``<thinking>...</thinking>``: 推理模型 (MiniMax
+      M2.7 / DeepSeek-reasoner) 的思考过程, 不应展示给用户
+    - 裸 JSON 对象/数组片段: agent 内部结构化输出泄漏 (stance 卡等)
+    """
+    if text is None:
+        return ""
+    s = str(text)
+    if not s.strip():
+        return ""
+    # 1) 推理块 (跨行非贪婪)
+    s = re.sub(r"<think[^>]*>.*?</think>", "", s, flags=re.S)
+    s = re.sub(r"<thinking[^>]*>.*?</thinking>", "", s, flags=re.S)
+    # 2) 裸 JSON 对象/数组片段 (站内结构泄漏, 非用户内容)
+    s = re.sub(r"\{\s*[\"'][a-zA-Z_][\w]*[\"']\s*:.*?\}", "", s, flags=re.S)
+    s = re.sub(r"\[\s*\{\s*[\"'][a-zA-Z_][\w]*[\"']\s*:.*?\}\]", "", s, flags=re.S)
+    # 3) 压缩行尾空白
+    s = re.sub(r"[ \t]+\n", "\n", s)
+    return s.strip()
+
+
 def _frontend_agent_evidence(ev: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "agent_evidence",
         "role": _frontend_role(str(ev.get("role") or ev.get("agent") or "")),
         "stance": "NEUTRAL",
-        "summary": str(ev.get("text") or ev.get("summary") or ""),
+        "summary": _clean_agent_text(ev.get("text") or ev.get("summary") or ""),
         "sources": [],
         "ts": str(ev.get("ts") or ""),
         "round": 1,
@@ -3665,7 +3689,7 @@ def _frontend_verdict_card(
     risk_veto_alts: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Build the verdict card shape timeline.js.renderVerdictCard consumes."""
-    text = str(ev.get("text") or ev.get("summary") or "")
+    text = _clean_agent_text(ev.get("text") or ev.get("summary") or "")
     metadata = ev.get("metadata") or {}
     veto = risk_veto or bool(metadata.get("risk_veto"))
     # ADR-0018: 优先用 Moderator 终裁 JSON 的真实 decision/pressure;
@@ -3741,7 +3765,7 @@ def _frontend_final_reply(
     etf_warnings: list[str],
 ) -> dict[str, Any]:
     """Build the 3-callout final reply shape timeline.js.renderFinalReply consumes."""
-    text = str(ev.get("text") or ev.get("summary") or "")
+    text = _clean_agent_text(ev.get("text") or ev.get("summary") or "")
     summary = re.sub(r"(?m)^#+\s*", "", text).strip() or "圆桌分析完成"
     recs = [
         f"{item.get('name', '')}（{item.get('code', '')}）"

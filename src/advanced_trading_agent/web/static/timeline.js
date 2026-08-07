@@ -1,6 +1,8 @@
 // src/advanced_trading_agent/web/static/timeline.js
 // Deep thinking timeline + VERDICT climax card + final reply callouts.
 
+import { md, escapeHtml } from './utils.js';
+
 const ROLE_ICONS = {
   market: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="13" width="3" height="7"/><rect x="11" y="9" width="3" height="11"/><rect x="16" y="5" width="3" height="15"/></svg>',
   event: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><line x1="6" y1="9" x2="18" y2="9"/><line x1="6" y1="13" x2="18" y2="13"/><line x1="6" y1="17" x2="12" y2="17"/></svg>',
@@ -26,7 +28,7 @@ export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, 
     DOWNGRADE: { bg: 'rgba(168,80,70,0.12)', color: '#a85046', border: 'rgba(168,80,70,0.35)', mark: '↓' },
     VETO:      { bg: 'rgba(168,80,70,0.12)', color: '#a85046', border: 'rgba(168,80,70,0.35)', mark: '✕' },
   }[stance] || { bg: 'rgba(108,117,125,0.10)', color: '#6b5d4d', border: 'rgba(108,117,125,0.25)', mark: '—' };
-  const sourcesHtml = sources.slice(0, 4).map(s => `<span class="tl-source">${s}</span>`).join('');
+  const sourcesHtml = sources.slice(0, 4).map(s => `<span class="tl-source">${escapeHtml(s)}</span>`).join('');
   const confBar = conf != null ? `<span class="tl-confidence">置信度 <span class="conf-bar" data-c="${conf}"></span> ${conf.toFixed(2)}</span>` : '';
   const roundTag = round > 1 ? `<span class="round-tag">${round === 2 ? '2nd' : round}</span>` : '';
   return `
@@ -36,7 +38,7 @@ export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, 
         <span class="stance ${stanceKey}" style="background:${stanceStyle.bg};color:${stanceStyle.color};border:1px solid ${stanceStyle.border}">${stanceStyle.mark} ${stance || 'neutral'}</span>
         <span class="tl-time">${ts || ''}</span>
       </div>
-      <div class="tl-sum">${summary || ''}</div>
+      <div class="tl-sum">${md(summary)}</div>
       <div class="tl-meta-row">${sourcesHtml}${confBar}</div>
     </div>`;
 }
@@ -54,7 +56,7 @@ export function renderModeratorQuestion(text, ts) {
         <span style="font-size:10.5px;background:rgba(180,129,66,0.12);color:#b48142;padding:2px 8px;border-radius:4px;font-weight:700">❓ 追问</span>
         <span class="tl-time">${ts || ''}</span>
       </div>
-      <div class="tl-sum" style="font-style:italic;color:var(--ink-2)">${text || ''}</div>
+      <div class="tl-sum" style="font-style:italic;color:var(--ink-2)">${md(text)}</div>
     </div>`;
 }
 
@@ -62,7 +64,7 @@ export function renderVerdictCard({ decision, pressure, confidence, votes = {}, 
   const arrow = pressure === 'upgrade' ? '↑' : pressure === 'downgrade' ? '↓' : '→';
   const arrowColor = pressure === 'upgrade' ? 'var(--green)' : pressure === 'downgrade' ? 'var(--red)' : 'var(--ink-2)';
   const sourcesHtml = sources.map(s =>
-    `<span class="src ${s.up ? 'up' : 'down'}">${s.text}</span>`
+    `<span class="src ${s.up ? 'up' : 'down'}">${escapeHtml(s.text)}</span>`
   ).join('');
   const total = (votes.recommend || 0) + (votes.watch || 0) + (votes.neutral || 0);
   const tallies = total > 0 ? `${votes.recommend || 0} REC · ${votes.watch || 0} WAT · ${votes.neutral || 0} NEU` : '';
@@ -92,7 +94,7 @@ export function renderVerdictCard({ decision, pressure, confidence, votes = {}, 
       </div>
       <div class="verdict-callout">
         <div class="head">Moderator 推理</div>
-        <div>${reasoning || ''}</div>
+        <div>${md(reasoning)}</div>
       </div>
       <div class="pressure-row">
         <span class="arrow-up" style="color:${arrowColor}">${arrow}</span>
@@ -108,7 +110,7 @@ export function renderCallout(type, title, body, iconHtml) {
       <span class="ico">${iconHtml || ''}</span>
       <div class="body">
         <strong>${title || ''}</strong><br>
-        ${body || ''}
+        ${md(body)}
       </div>
     </div>`;
 }

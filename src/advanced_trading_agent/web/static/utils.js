@@ -49,6 +49,82 @@ export function escapeHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
+// 轻量 markdown 渲染 (v6.9): agent 输出是 markdown (标题/粗体/列表/代码块),
+// 不能裸插 innerHTML。先 HTML-escape 再应用 markdown 规则 → 防 XSS 且离线可用。
+export function md(src) {
+  if (src == null) return '';
+  const text = String(src);
+  if (!text.trim()) return '';
+
+  // 1) 代码块先剥离保护 (内容不再走行级规则)
+  const codeBlocks = [];
+  let s = text.replace(/```([\s\S]*?)```/g, (_, c) => {
+    codeBlocks.push(escapeHtml(c));
+    return `\u0000CODE${codeBlocks.length - 1}\u0000`;
+  });
+
+  // 2) escape 全部 HTML
+  s = escapeHtml(s);
+
+  // 3) 行内代码
+  s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+
+  // 4) 标题 (escape 后 # 不变)
+  s = s.replace(/^######\s+(.+)$/gm, '<h6>$1</h6>');
+  s = s.replace(/^#####\s+(.+)$/gm, '<h5>$1</h5>');
+  s = s.replace(/^####\s+(.+)$/gm, '<h4>$1</h4>');
+  s = s.replace(/^###\s+(.+)$/gm, '<h3>$1</h3>');
+  s = s.replace(/^##\s+(.+)$/gm, '<h2>$1</h2>');
+  s = s.replace(/^#\s+(.+)$/gm, '<h1>$1</h1>');
+
+  // 5) 引用 (escape 后 > 变 &gt;)
+  s = s.replace(/^&gt;\s*(.+)$/gm, '<blockquote>$1</blockquote>');
+
+  // 6) 粗体 / 斜体
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+
+  // 7) 无序列表: 连续 -/* 行包 <ul>
+  s = s.replace(
+    /(?:^|\n)((?:[ \t]*[-*+][ \t]+[^\n]*(?:\n|$))+)/g,
+    (m, block) => {
+      const items = block
+        .trim()
+        .split('\n')
+        .map(l => l.replace(/^\s*[-*+]\s+/, '').trim())
+        .filter(Boolean)
+        .map(i => `<li>${i}</li>`)
+        .join('');
+      return items ? `\n<ul>${items}</ul>\n` : m;
+    }
+  );
+  // 8) 有序列表: 连续 1. 2. 行包 <ol>
+  s = s.replace(
+    /(?:^|\n)((?:[ \t]*\d+[.)][ \t]+[^\n]*(?:\n|$))+)/g,
+    (m, block) => {
+      const items = block
+        .trim()
+        .split('\n')
+        .map(l => l.replace(/^\s*\d+[.)]\s+/, '').trim())
+        .filter(Boolean)
+        .map(i => `<li>${i}</li>`)
+        .join('');
+      return items ? `\n<ol>${items}</ol>\n` : m;
+    }
+  );
+
+  // 9) 段落与换行
+  s = s.replace(/\n{2,}/g, '</p><p>');
+  s = s.replace(/\n/g, '<br>');
+
+  // 10) 还原代码块
+  s = s.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => {
+    return `<pre><code>${codeBlocks[Number(i)] || ''}</code></pre>`;
+  });
+
+  return s;
+}
+
 export function fmtNum(n, digits = 3) {
   if (n == null || isNaN(n)) return '—';
   return Number(n).toFixed(digits);

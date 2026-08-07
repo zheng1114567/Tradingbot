@@ -2292,7 +2292,14 @@ def _normalize_etf_spot_frame(df: pd.DataFrame, source: str) -> list[dict[str, A
                 "amount": _float_or_none(_first_present(row, ["成交额", "amount"])),
                 "premium_discount": _float_or_none(
                     _first_present(
-                        row, ["折价率", "溢价率", "折溢价率", "premium_discount"]
+                        row,
+                        [
+                            "基金折价率",  # akshare fund_etf_spot_em 实际列名
+                            "折价率",
+                            "溢价率",
+                            "折溢价率",
+                            "premium_discount",
+                        ],
                     )
                 ),
                 "data_source": source,

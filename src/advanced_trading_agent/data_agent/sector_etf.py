@@ -696,7 +696,16 @@ class SectorETFSelector:
                     blocked_reasons=blocked,
                 )
             )
-        candidates.sort(key=lambda item: item.total_score, reverse=True)
+        # 2026-08-08: 同分时按成交额降序 (tie-breaker) — 修复前只按 total_score
+        # 排序, 同分 (10.0) 保持 spot 原顺序 → 111 亿的 513120 被 5.1 亿的
+        # 516080 挤出 top2, 候选池遗漏高流动性 ETF, 推荐理由"成交额最高"失真。
+        candidates.sort(
+            key=lambda item: (
+                item.total_score,
+                _float(item.raw.get("amount") or item.raw.get("成交额") or 0),
+            ),
+            reverse=True,
+        )
         for idx, candidate in enumerate(candidates, start=1):
             candidate.pre_rank = idx
         return candidates

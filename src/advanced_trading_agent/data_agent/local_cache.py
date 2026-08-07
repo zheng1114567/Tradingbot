@@ -119,10 +119,9 @@ class LocalCache:
                     status="stale_cache_used",
                     notes=[str(exc)],
                 )
-                return self._records_with_cache_status(
-                    self._filter_daily_frame(existing, start, end),
-                    "stale_cache_used",
-                )
+            # 2026-08-08 (宁缺毋滥): 当日数据拿不到时不再静默降级返回旧缓存。
+            # 旧缓存只覆盖请求区间一部分 (完整覆盖已走上方 cache_hit), 返回
+            # 部分旧数据会让上层误以为当日数据可用 → 分析基于过时行情。
             return []
 
         if fetched.empty:
@@ -134,10 +133,6 @@ class LocalCache:
                     existing,
                     status="cache_partial",
                     notes=["vendor_fetch_returned_empty"],
-                )
-                return self._records_with_cache_status(
-                    self._filter_daily_frame(existing, start, end),
-                    "cache_partial",
                 )
             return []
 
@@ -1212,7 +1207,16 @@ def get_cached_etf_daily(
                 end = pd.to_datetime(_normalize_date(end_date)).date()
                 dates = frame[date_col].dt.date
                 frame = frame[(dates >= start) & (dates <= end)]
-        return frame.to_dict("records") if not frame.empty else []
+        if frame.empty:
+            return []
+        # 2026-08-08: 与 ``_records_with_cache_status`` 一致, datetime 列转 ISO
+        # 字符串 — DailyBarRecord.trade_date: str schema 要求, 否则 vendor_router
+        # 的 get_etf_daily/local_cache 校验失败 → VendorFatalError 断整条路由链。
+        frame = frame.copy()
+        for col in frame.columns:
+            if pd.api.types.is_datetime64_any_dtype(frame[col]):
+                frame[col] = frame[col].dt.strftime("%Y-%m-%d")
+        return frame.to_dict("records")
     except Exception as exc:
         logger.warning("Failed to read ETF daily cache for %s: %s", etf_code, exc)
         return []

@@ -52,3 +52,13 @@ scout ──报告──▶ architect ──plan──▶ implementer ──hand
 - 数据采集 / 实时账户撮合（走 `data_agent/` / `account/` + `execution/`）
 
 > 核心原则：子 agent 只做研究和工程实现，不参与生产决策路径。
+
+## 6. 派单前自检（checklist）
+
+- [ ] 任务书含：工作目录 / 必读清单 / 步骤化任务 / 不要做 / 要求按 Output Schema 输出
+- [ ] 必读清单第一项是 `harness/AGENT_CONTEXT.md`
+- [ ] 挑了最低委派档（能自己做的不派；小改动直派 implementer）
+- [ ] 并行写作的 agent 文件集互斥
+- [ ] 提醒了 agent 按仓库规约激活 venv（Windows）
+- [ ] 收结果时要求引用实际命令输出，缺证据打回一次
+- [ ] 记账每个 agent 的 `~Xk in / ~Yk out`，收尾给用户看总成本

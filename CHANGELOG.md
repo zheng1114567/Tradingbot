@@ -6,6 +6,17 @@
 ## [Unreleased]
 
 ### Fixed
+- **fix(web): sidebar 收起后 toggle 按钮被通用折叠规则隐藏 (2026-08-08)** —
+  app.css 通用折叠规则 `.is-collapsed > *:not(...)` 把 `.sidebar-head` (含折叠按钮)
+  一起 display:none → 收起后按钮消失、历史记录拉不回来; 白名单补 `.sidebar-head`
+- **fix(web): 前端契约审计漏报修复 + 纳入 CI (2026-08-08)** —
+  `scripts/audit_frontend_backend_contract.py` 支持 `fetch/apiFetch(CONSTANT)`、
+  `fetch(\`${VAR}/...\`)` 模板串、connectSSE(CONSTANT)、查询串剥离、路径参数前缀匹配;
+  修复前 JS 端点只扫出 3 个 (漏报 audit/confirm 等 11 个), 修复后全部匹配 →
+  `Missing: 0`; `test_frontend_backend_contract.py` 新增审计断言 (missing == 0, CI 门)
+- **fix(data): Series.pct_change 显式 fill_method=None (2026-08-08)** —
+  pandas 3.0 默认 pad 已弃用 (FutureWarning); `short_term_signals.py` / `factors.py`
+  显式指定, 行为等价; 新增 momentum_accel 测试 (含警告捕获)
 - **fix(agents): run_react_agent 对 structured_response=None 显式重试 (2026-08-08)** —
   MiniMax 走 json_object + prompt 内嵌 schema 兼容路径, 偶发 200 OK 但结构化输出为 None
   (非异常, retry_with_backoff 不触发) → DataPrep agent 报 "未产出结构化报告" 中断圆桌;

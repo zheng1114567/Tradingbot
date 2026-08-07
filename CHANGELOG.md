@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### Changed
+- **refactor(code-hygiene): 清理屎山死代码 −553 行 (2026-08-08)** —
+  ① 删零引用函数: `specs.build_roundtable_system_message` (GraphFlow 圆桌替代),
+  `memory_agent` 延迟反思子系统 (`resolve_pending`/`recall_conversation`/`_build_reflection`
+  等 8 项, 从未接线), `build_cache.cache_news_for_ticker/cache_news_for_sector/
+  ensure_candidate_daily_cache/_fetch_candidate_daily/_daily_record_count`,
+  `cleaner.filter_suspended_st/align_time`, `cache_readiness._entry_covers_trade_date/
+  _resolve_manifest_path`, `metrics.format_summary`
+  ② 删死参数/死属性/死包装: `_insufficient(category)`, `_find_prev_rank(current_date)`,
+  `config.get_config/set_config`, `engine.min_sample_size`; 连带清理冗余 `# type:` 注释
+  ③ 修复失效 entry point: 删除 `dataagent` (指向已删的 `data_agent/cli.py`, 安装会产生坏命令)
+  行为不变; 全仓测试 726 passed (3 个 pre-existing 失败与本次无关); 详见 `review-report.md`
+
 ### Fixed
 - **fix(web): sidebar 收起后 toggle 按钮被通用折叠规则隐藏 (2026-08-08)** —
   app.css 通用折叠规则 `.is-collapsed > *:not(...)` 把 `.sidebar-head` (含折叠按钮)
@@ -38,6 +51,19 @@
   → 效果: 单次扫描 11.8s → 1.4s; 当日覆盖 29 → 363 只; `Cache gaps: none`
 
 ### Added
+- **feat(web): 全局快捷键 + SSE 连接状态可视化 + 移动端修复 (v6.10, 2026-08-08)** —
+  ① 新模块 `static/shortcuts.js`: `/` 聚焦输入框 · `n` 新建对话 · `r` 重发上一条 · `Esc` 关闭抽屉/移动导航
+  (依赖注入可测, tests/test_console_js_shortcuts.py 6 用例)
+  ② `sse.js` connectSSE 新增 onStatus 回调 (connecting/open/retrying/closed) → 顶栏状态点实时反映
+  LLM 断流 (SSE 重连中…/已断开), 不再"白屏+绿点"误导; tests 补 2 用例
+  ③ 移动端: ≤768px 侧边栏改为左侧覆盖层 + 顶栏历史按钮 + 遮罩 (原 display:none 导致移动端看不了历史);
+  ≤480px 抽屉 100vw (修复 375px 屏 420px 溢出)、聊天/输入区收紧、顶栏隐藏 session-id/data-pill
+- **feat(roundtable): reject_phrases 补齐典型越界 (2026-08-08, prompt_checklist 对齐)** —
+  analysis v1.0.0→1.1.0 / event v1.0.0→1.1.0 / risk v1.1.1→1.2.0 补 建议买入/目标价/满仓/抄底/突破;
+  四个证据 agent 现在都覆盖 prompt_checklist 要求的典型 5 条越界短语
+- **test(prompt-regression): 历史决策 A/B 骨架 (2026-08-08)** — tests/test_prompt_regression.py:
+  离线断言历史 conversation 样本不触发 reject_phrases (样本 <20 自动 skip, 数据积累后自动启用);
+  静态断言每个 skill 覆盖 ≥3 条典型越界; 在线 A/B 标 @network 待数据+key 就绪手动跑
 - **feat(roundtable): 板块 ETF 分析接入圆桌 5 角色 (2026-08-08)** —
   ① 单 ETF 问询 (`_run_single_etf_evaluation`): 确定性 evidence (流动性/折溢价/趋势/回测/评分)
   注入圆桌 question → 5 角色辩论 → Moderator 终裁 (替代原单轮 LLM 综合, 圆桌失败回落单轮)

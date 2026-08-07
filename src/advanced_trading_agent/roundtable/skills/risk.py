@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.1.1",
+    version="1.2.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -48,7 +48,13 @@ RISK_SKILL = RoundtableSkill(
         "IF 硬风控抛异常 → stance=veto, 理由='硬风控失败: <异常信息>'",
     ),
     reject_phrases=(
+        # 投资建议越界 (prompt_checklist 典型 5 条, 2026-08-08 补齐)
         "建议买入",
+        "目标价",
+        "满仓",
+        "抄底",
+        "突破",
+        # 风控特有的软化措辞 (2026-08-08 已有)
         "风险可控",
         "可加仓",
         "机会大于风险",

@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 ANALYSIS_SKILL = RoundtableSkill(
     key="analysis",
     display_name="Analysis Agent",
-    version="1.0.0",
+    version="1.1.0",
     role_contract=(
         "我是钱盾·圆桌的量化因子分析师, 唯一职责是『多因子打分 + 拥挤度判定 + "
         "择时过滤』。不做新闻分析、不做政策解读、不做行业前景判断。"
@@ -48,12 +48,19 @@ ANALYSIS_SKILL = RoundtableSkill(
         "IF 估值分位缺失 → 估值步给 N/A, 综合分用动量 + 拥挤加权",
     ),
     reject_phrases=(
+        # 推理完整性 (2026-08-08 已有)
         "感觉上",
         "凭直觉",
         "我看好",
         "市场会",
         "情绪好",
         "估值合理",
+        # 投资建议越界 (2026-08-08 补, prompt_checklist 要求覆盖典型越界)
+        "建议买入",
+        "目标价",
+        "满仓",
+        "抄底",
+        "突破",
     ),
     few_shot_examples=(
         "正例: 动量 8/10 + PE 分位 50% + 拥挤度 low → "

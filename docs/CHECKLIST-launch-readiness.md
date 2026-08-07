@@ -48,7 +48,9 @@
 - [x] `tests/test_specs_v2.py`：断言所有 Agent 6 段齐全
 - [x] `tests/test_roundtable_rules.py`：圆桌越界发言被拒
 - [x] prompt 检查表 16 项（`harness/contracts/prompt_checklist.md`）
-- [ ] `tests/test_prompt_regression.py`：100 条历史决策 A/B（可推迟到数据积累后）
+- [x] `tests/test_prompt_regression.py`：历史决策 A/B 骨架（2026-08-08 落地——离线断言
+  样本不触发 reject_phrases，样本 <20 自动 skip，数据积累后自动启用；在线 A/B 标
+  @network 待数据+key 就绪手动跑）
 
 ## Phase 3 · API/UI 改造
 
@@ -64,9 +66,13 @@
 - [x] chat-first 单视图 + 右抽屉（LLM Key / 数据采集）
 - [x] SSE 流式事件（conversation_started / agent_evidence / verdict / final_reply / error）
 - [x] 前端契约审计脚本 + 契约测试（missing == 0 为 CI 门）
-- [ ] ErrorBoundary（LLM 断流不白屏）
-- [ ] 移动端响应式（768 / 480 断点）
-- [ ] 快捷键（`r` / `n` / `/`）
+- [x] **ErrorBoundary（LLM 断流不白屏, 2026-08-08）**：全局错误横幅 + window.onerror/unhandledrejection
+  + 后端上报 + SSE 重试卡片；v6.10 补 connectSSE onStatus → 顶栏状态点实时显示
+  连接/重连中/断开
+- [x] **移动端响应式（768 / 480, 2026-08-08 v6.10）**：≤768px 侧边栏→左侧覆盖层+历史按钮+遮罩；
+  ≤480px 抽屉 100vw（修 375px 屏溢出）+ 聊天/输入区收紧 + 顶栏降噪
+- [x] **快捷键（2026-08-08 v6.10）**：`/` 聚焦输入 · `n` 新建对话 · `r` 重发上一条 · `Esc` 关抽屉
+  （static/shortcuts.js, 依赖注入可测）
 
 ## Phase 4 · 可观测 + 烟测
 
@@ -98,4 +104,5 @@
 - **2026-07-31** v1.0 报告 + AGENTS.md + LAUNCH.md + 思维导图已落地；API v1 + 可观测 + 部署 + 烟测完成
 - **2026-08-06** chat-first UI 重构；DataPrep ReAct Agent + 确认 Gate（ADR-0019）
 - **2026-08-08** 接口缺陷修复两轮 15 项；死代码清理完成；ADR-0020/0021；harness 补 3 个工作流；LICENSE / CONTRIBUTING / README 徽章补齐
-- **剩余缺口**：test_prompt_regression（数据积累后）、前端 ErrorBoundary / 移动端 / 快捷键、Grafana 面板、首次真实发版走 new_release 流程、Phase 5 灰度
+- **剩余缺口**：test_prompt_regression 在线 A/B（等样本 ≥20 + LLM key）、Grafana 面板（可选）、
+  首次真实发版走 new_release 流程、Phase 5 灰度

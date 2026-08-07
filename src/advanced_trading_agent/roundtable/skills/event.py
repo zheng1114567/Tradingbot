@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 EVENT_SKILL = RoundtableSkill(
     key="event",
     display_name="Event Agent",
-    version="1.0.0",
+    version="1.1.0",
     role_contract=(
         "我是钱盾·圆桌的事件分析师, 唯一职责是按反伪链条规则评估事件的交易价值。"
         "只关心『实体映射 / 收入暴露 / 传导长度 / 已定价 / 证据等级』5 个维度,"
@@ -50,8 +50,13 @@ EVENT_SKILL = RoundtableSkill(
         "IF 收入暴露数据缺失 → 在 Step 2 明说, event_score 扣 2 分",
     ),
     reject_phrases=(
+        # 投资建议越界 (prompt_checklist 典型 5 条, 2026-08-08 补齐)
         "建议买入",
         "目标价",
+        "满仓",
+        "抄底",
+        "突破",
+        # 事件驱动特有越界 (2026-08-08 已有)
         "短期翻倍",
         "确定性利好",
         "无脑买入",

@@ -6,6 +6,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **fix(agents): run_react_agent 对 structured_response=None 显式重试 (2026-08-08)** —
+  MiniMax 走 json_object + prompt 内嵌 schema 兼容路径, 偶发 200 OK 但结构化输出为 None
+  (非异常, retry_with_backoff 不触发) → DataPrep agent 报 "未产出结构化报告" 中断圆桌;
+  `run_react_agent` 加 `max_retries=2` (默认): None 时重试, 工具轨迹跨次累积, 异常仍立即
+  fallback; 新增 4 测试
 - **fix(data): 日 K 主源 baostock → 东财 kline HTTP + 缓存覆盖判定收紧 (2026-08-08, ADR-0021)** —
   ① 新增 `get_daily_eastmoney` (东财 push2his kline, 单只 ~0.3-2s) 并注册为 get_daily 主源,
   `config.data_vendors.market_data` 链改为 `local_cache,eastmoney,mootdx,akshare,baostock,tushare`;

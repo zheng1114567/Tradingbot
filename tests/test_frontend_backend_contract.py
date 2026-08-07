@@ -132,3 +132,28 @@ def test_roundtable_stream_endpoint_exists():
     assert r.status_code in (200, 204, 404, 405, 415), (
         f"endpoint missing or wrong method, got {r.status_code}"
     )
+
+
+def test_frontend_backend_contract_audit_clean():
+    """前端调用端点必须全部在后端有定义 (audit 脚本 missing == 0).
+
+    Regression (2026-08-08): 审计脚本只认 fetch('literal'), 漏报
+    fetch(CONSTANT) / apiFetch(`${VAR}/...`) 形式 → audit/confirm 端点
+    被误报 unused, 契约形同虚设。修复后 missing 必须为 0。
+    """
+    import subprocess
+    import sys
+
+    from pathlib import Path
+
+    script = (
+        Path(__file__).resolve().parents[1] / "scripts" / "audit_frontend_backend_contract.py"
+    )
+    proc = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=60
+    )
+    out = proc.stdout + proc.stderr
+    assert "Missing in backend: 0" in out, (
+        f"契约审计未通过:\n{out}\n"
+        "前端有端点在后端未定义 — 新端点必须先在 web/routers 落地再接入前端。"
+    )

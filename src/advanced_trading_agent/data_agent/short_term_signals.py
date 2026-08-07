@@ -515,9 +515,11 @@ class ShortTermSignalEngine:
             return None
 
         c = close
-        mom5 = c.pct_change(5).iloc[-1]
-        mom10 = c.pct_change(10).iloc[-1]
-        mom20 = c.pct_change(20).iloc[-1]
+        # pandas 3.0: pct_change 默认 fill_method='pad' 已弃用, 显式 None
+        # (不 pad 前导 NA, 与旧行为等价 — 下方 pd.isna 检查兜底)
+        mom5 = c.pct_change(5, fill_method=None).iloc[-1]
+        mom10 = c.pct_change(10, fill_method=None).iloc[-1]
+        mom20 = c.pct_change(20, fill_method=None).iloc[-1]
 
         if any(pd.isna(x) for x in [mom5, mom10, mom20]):
             return None

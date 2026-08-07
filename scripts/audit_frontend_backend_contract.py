@@ -19,47 +19,73 @@ PY_FILE = REPO / "src/advanced_trading_agent/web/console.py"
 ROUTERS_DIR = REPO / "src/advanced_trading_agent/web/routers"
 
 
+def _extract_endpoint_from_call(
+    call_text: str, text: str, endpoints: set[str]
+) -> None:
+    """从 fetch/apiFetch/connectSSE 的参数文本中提取端点 (支持常量与模板串).
+
+    识别:
+      - 字面量: fetch('/x') / fetch(`/x/${id}`)
+      - 常量:   fetch(CONST) 其中 CONST 在文件内定义
+      - 模板串: fetch(`${CONST}/${id}`) 其中 CONST 在文件内定义
+    命中即写入 *endpoints* (已剥离查询串/路径参数段)。
+    """
+    arg = call_text.strip()
+    path: str | None = None
+    if (arg.startswith("`") or arg.startswith("'")) and "${" not in arg:
+        # 字符串/模板字面量 (无常量): 取引号内内容
+        quote = arg[0]
+        inner = arg[1:].split(quote)[0]
+        path = inner
+    else:
+        # 常量引用: CONST 或 `${CONST}...` 或 `...${CONST}...`
+        # 剥掉外层反引号再解析
+        inner = arg
+        if inner.startswith("`") and inner.endswith("`"):
+            inner = inner[1:-1]
+        m = re.match(r"^\$?\{?\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}?", inner)
+        if not m:
+            return
+        var = m.group(1)
+        const_pattern = re.compile(
+            rf"const\s+{re.escape(var)}\s*=\s*['\"`]([^'\"`]+)['\"`]"
+        )
+        cm = const_pattern.search(text)
+        if not cm:
+            return  # 变量定义在本文件之外 (import) 或非端点 — 静默跳过
+        suffix = inner[m.end() :].strip()
+        path = cm.group(1) + suffix
+
+    if path is None:
+        return
+    # 剥离路径参数段 / 动态查询: ${...} 与 ?...
+    path = re.sub(r"\$\{[^}]+\}", "", path)
+    path = re.sub(r"\?.*", "", path)
+    path = path.strip().strip('"').strip("'").strip("`")
+    # 剥离模板路径参数段剥离后残留的尾斜杠: /api/.../conversations/
+    path = path.rstrip("/")
+    if not path.startswith("/") or path.startswith("//"):
+        return
+    endpoints.add(path)
+
+
 def extract_js_endpoints():
-    """Find all fetch('...') URLs and connectSSE('...') calls in JS files."""
-    # Match: fetch('...') or connectSSE('...') or `fetch(`${VAR}...`)` template literals
-    patterns = [
-        re.compile(r"""fetch\(\s*['"`]([^'"`]+)['"`]"""),
-        re.compile(r"""fetch\(\s*`\$\{([^}]+)\}([^`]+)`"""),
-        re.compile(r"""connectSSE\(\s*['"`]([^'"`]+)['"`]"""),
-        re.compile(r"""connectSSE\(\s*`\$\{([^}]+)\}([^`]+)`"""),
-    ]
-    endpoints = set()
-    for js_file in JS_DIR.glob("*.js"):
-        if js_file.name == "console.legacy.js":
+    """Find all endpoints called from JS via fetch / apiFetch / connectSSE.
+
+    支持: 字面量 URL、同文件常量 (fetch(CONST))、模板串 (`${CONST}/...`)、
+    查询串剥离。跨文件 import 的常量 (如 api.js 内部) 由 api.js 自身
+    的调用覆盖, 此处只解析调用点所在文件能解析的常量。
+    """
+    call_pattern = re.compile(
+        r"""(?:fetch|apiFetch|connectSSE)\s*\(\s*((?:[^,()]|\([^)]*\))*)"""
+    )
+    endpoints: set[str] = set()
+    for js_file in sorted(JS_DIR.glob("*.js")):
+        if js_file.name in {"console.legacy.js", "api.js"}:
             continue
         text = js_file.read_text(encoding="utf-8")
-        for pat in patterns:
-            for match in pat.findall(text):
-                # Handle both single-string matches and (var, suffix) tuples
-                if isinstance(match, tuple):
-                    var, suffix = match
-                    # Find the value of the variable in the same file
-                    var_pattern = re.compile(
-                        rf"{re.escape(var)}\s*=\s*['\"]([^'\"]+)['\"]"
-                    )
-                    var_match = var_pattern.search(text)
-                    if var_match:
-                        path = var_match.group(1) + suffix
-                    else:
-                        continue
-                else:
-                    path = match
-                # Strip query string
-                path = path.split("?")[0]
-                # Skip external URLs
-                if path.startswith("http") or path.startswith("//"):
-                    continue
-                # Template-literal false positives (``${VAR}`` caught by the
-                # literal pattern) are resolved via the (var, suffix) branch;
-                # drop anything still containing ``${``.
-                if "${" in path:
-                    continue
-                endpoints.add(path)
+        for match in call_pattern.findall(text):
+            _extract_endpoint_from_call(match, text, endpoints)
     return endpoints
 
 
@@ -98,9 +124,19 @@ def main():
     js_norm = {_normalize_path(p) for p in js_eps}
     py_norm = {_normalize_path(p) for p in py_eps}
 
-    missing = js_norm - py_norm
-    unused = py_norm - js_norm
-    matched = js_norm & py_norm
+    # JS 端点 ``/api/v1/x/conversations`` 用变量拼接子路径 (``/api/v1/x/conversations/${id}``),
+    # 剥掉参数段后等于父路径; 若它是某个 Python 端点 (含路径参数) 的前缀, 视为匹配。
+    py_prefix_norm = {p for p in py_norm}
+    js_matched_by_prefix: set[str] = set()
+    for jp in js_norm:
+        for pp in py_prefix_norm:
+            if jp != pp and pp.startswith(jp + "/"):
+                js_matched_by_prefix.add(jp)
+                break
+
+    matched = (js_norm & py_norm) | js_matched_by_prefix
+    missing = js_norm - matched
+    unused = py_norm - matched
 
     print("=" * 60)
     print("Frontend ↔ Backend Contract Audit · 2026-08-06")

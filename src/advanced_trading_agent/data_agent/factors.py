@@ -59,7 +59,9 @@ class FactorCalculator:
         if "revenue_growth" in df.columns:
             return df
         if "revenue" in df.columns and len(df) > periods:
-            df["revenue_growth"] = df["revenue"].pct_change(periods=periods)
+            df["revenue_growth"] = df["revenue"].pct_change(
+                periods=periods, fill_method=None
+            )
         else:
             logger.debug("Factor 'revenue_growth' skipped: missing 'revenue' column")
         return df
@@ -70,7 +72,9 @@ class FactorCalculator:
         if "profit_growth" in df.columns:
             return df
         if "net_profit" in df.columns and len(df) > periods:
-            df["profit_growth"] = df["net_profit"].pct_change(periods=periods)
+            df["profit_growth"] = df["net_profit"].pct_change(
+                periods=periods, fill_method=None
+            )
         else:
             logger.debug("Factor 'profit_growth' skipped: missing 'net_profit' column")
         return df
@@ -112,7 +116,7 @@ class FactorCalculator:
             return df
         for p in periods:
             if len(df) > p:
-                df[f"momentum_{p}d"] = df["close"].pct_change(p)
+                df[f"momentum_{p}d"] = df["close"].pct_change(p, fill_method=None)
         return df
 
     @staticmethod

@@ -7,9 +7,7 @@ LLM 直接调 vendor 层 (akshare/baostock/mootdx) = 违规, 由 registry 白名
 
 from __future__ import annotations
 
-import json
 import logging
-from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -33,35 +31,43 @@ def check_cache_readiness(trade_date: str = "") -> dict[str, Any]:
 
 
 def check_data_health(domain: str = "") -> dict[str, Any]:
-    """返回指定数据域的健康快照 (可用/降级/失败). 只读.
+    """返回日线 (daily) 数据质量健康快照 (可用/降级/失败). 只读.
 
-    ``build_daily_health_report`` 需要日线 records; 这里从本地缓存 manifest
-    读取当日线记录 (不触发任何 vendor 网络调用), 无缓存时返回
-    ``unavailable`` 快照。``domain`` 可过滤到指定 ticker 子串, 空值 = 全局日线。
+    注意: 本工具只检查**日线 OHLCV 数据质量** (null/重复/异常涨跌),
+    不检查板块/新闻/北向等非日线域 — 那些域的覆盖请用 check_cache_readiness
+    / get_coverage_report。``domain`` 空或 "daily"/"etf_daily" 时返回日线
+    全量质量快照; 传入 ticker 代码 (如 "600519") 时只统计该 ticker 的日线。
+    不要传板块/新闻/北向域名 (board_index/news/northbound 等) — 它们不是
+    日线, 会返回空。
     """
     from ..data_agent import data_health
     from ..data_agent.cache_manifest import CacheManifest
-    from ..data_agent.local_cache import LocalCache
+    from ..data_agent.local_cache import LocalCache, get_cached_daily
 
     domain_key = (domain or "").strip().lower()
+    # domain 语义 (2026-08-08 修复): LLM 按"数据域"理解参数 (domain=daily /
+    # etf_daily / 空) — 这些域名时返回日线全量健康, 不过滤 ticker;
+    # 其余值按旧语义当 ticker 子串过滤 (domain="600519" 查单票)。
+    _daily_domains = {"", "daily", "etf_daily", "daily_manifest"}
+    is_domain_mode = domain_key in _daily_domains
     try:
         manifest = CacheManifest(LocalCache().cache_dir)
         records: list[dict[str, Any]] = []
+        # daily 缓存主存是 SQLite (daily.db) + parquet 双写, manifest 的 daily
+        # 条目指向 per-ticker parquet (二进制) — 不能按旧 JSON 格式 read_text,
+        # 走 get_cached_daily 只读路径 (SQLite 主读 + parquet 惰性迁移兜底,
+        # 不触发任何 vendor 网络调用)。汇总所有匹配的 daily 条目记录。
         for entry in manifest.entries.values():
             if entry.kind != "daily":
                 continue
-            if domain_key and domain_key not in entry.ticker.lower():
+            if not is_domain_mode and domain_key not in entry.ticker.lower():
                 continue
-            path = Path(entry.path)
-            if not path.is_file():
+            try:
+                rows = get_cached_daily(entry.ticker, allow_online_repair=False)
+            except Exception:  # pragma: no cover - 单 ticker 失败不阻塞全局
                 continue
-            rows = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(rows, list):
                 records.extend(rows)
-            elif isinstance(rows, dict):
-                records.extend(rows.get("records") or rows.get("data") or [])
-            if records:
-                break
         report = data_health.build_daily_health_report(
             records, cache_entry={"domain": domain_key or "daily"}
         )

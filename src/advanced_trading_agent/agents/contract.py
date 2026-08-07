@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -11,6 +12,34 @@ from langchain_core.messages import HumanMessage
 logger = logging.getLogger(__name__)
 
 
+def _parse_json_content(content: Any, response_format: type) -> Any | None:
+    """Extract a Pydantic instance from an LLM JSON payload (best effort).
+
+    与 ``LLMClient._parse_structured`` 同策略: 剥离推理模型 (MiniMax M2.7 /
+    DeepSeek-reasoner) 的 ``<think>...</think>`` 块和 markdown 代码围栏后再
+    ``json.loads`` + ``model_validate``。解析失败返回 None (由调用方重试)。
+    """
+    text = str(content or "").strip()
+    if not text:
+        return None
+    if text.startswith("<think>"):
+        end = text.find("</think>")
+        if end != -1:
+            text = text[end + len("</think>") :].strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    try:
+        return response_format.model_validate(parsed)
+    except Exception:
+        return None
+
+
 def build_react_agent(
     *,
     llm: Any,
@@ -18,7 +47,13 @@ def build_react_agent(
     system_prompt: str,
     response_format: type,
 ) -> Any | None:
-    """Build a LangGraph prebuilt ReAct agent."""
+    """Build a LangGraph prebuilt ReAct agent.
+
+    ``create_agent(response_format=...)`` 在 LangChain 1.x 下对 schema 走
+    ToolStrategy (结构化输出工具 + tool_choice), MiniMax 等推理模型实测可用
+    (2026-08-08 验证: structured_response 正常返回); 偶发 None 由
+    ``run_react_agent`` 的显式重试 + JSON 兜底解析处理。
+    """
     if not hasattr(llm, "as_langchain_chat_model"):
         return None
     try:
@@ -37,6 +72,7 @@ def run_react_agent(
     agent: Any | None,
     user_content: str,
     max_retries: int = 2,
+    response_format: type | None = None,
 ) -> tuple[Any | None, list[dict[str, Any]]]:
     """Run a prebuilt agent and extract tool traces, or fall back cleanly.
 
@@ -45,6 +81,10 @@ def run_react_agent(
     按 schema 输出纯文本)。这不是异常, 不会触发 ``retry_with_backoff``, 因此
     在这里对 None 做显式重试 (LLM 偶发, 重试大概率成功)。工具调用轨迹跨次
     累积, 保留审计完整性。
+
+    *response_format* (2026-08-08 批次 1 配套): non-native-json-schema
+    provider 的 agent 不带 LangChain structured output, 在此从最后 AI 消息
+    content 提取 JSON 兜底解析。
     """
     if agent is None:
         return None, []
@@ -64,6 +104,15 @@ def run_react_agent(
         structured = result.get("structured_response")
         if structured is not None:
             return structured, trace
+        if response_format is not None:
+            last_content = None
+            for msg in reversed(result.get("messages", [])):
+                if getattr(msg, "type", None) == "ai" and msg.content:
+                    last_content = msg.content
+                    break
+            parsed = _parse_json_content(last_content, response_format)
+            if parsed is not None:
+                return parsed, trace
         if attempt < max_retries:
             logger.warning(
                 "Structured response missing (attempt %d/%d), retrying...",

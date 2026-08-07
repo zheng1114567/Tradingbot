@@ -65,7 +65,11 @@ def build_daily_health_report(
         )
     frame = frame.dropna(subset=[date_col]).sort_values(date_col)
 
-    duplicate_count = int(frame.duplicated(subset=[date_col]).sum())
+    # 2026-08-08 修复: 多 ticker 汇总时 (check_data_health 合并全部候选逐票日线)
+    # 不同 ticker 的同一天不算重复 — 按 (ticker, date) 分组查重; 无 ticker 列
+    # 时回退到原单列判定。
+    dup_cols = [date_col, "ticker"] if "ticker" in frame.columns else [date_col]
+    duplicate_count = int(frame.duplicated(subset=dup_cols).sum())
     if duplicate_count:
         issues.append(
             {

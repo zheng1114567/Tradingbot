@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from ..config import config
-from .cache_manifest import manifest_lock
 from .trading_calendar import resolve_market_trade_date
 
 
@@ -172,41 +171,42 @@ def _directory_check(id_: str, label: str, path: Path, *, required: bool) -> Cac
 def _daily_manifest_check(
     cache_dir: Path, trade_date: str, *, min_daily_files: int
 ) -> CacheCheck:
-    manifest_path = cache_dir / "cache_manifest.json"
-    if not manifest_path.exists():
+    """候选逐票日线: 统计 daily 目录里覆盖 *trade_date* 的 parquet 数量。
+
+    2026-08-08 修复: 原实现只统计 cache_manifest.json 的 daily 条目 (build 写入
+    的子集, 104/603), 与真实缓存 (512/603 覆盖当日) 严重不符 → build 判 ready
+    但 readiness 判 warn → DataPrep 永远 insufficient, 圆桌无法触发。
+    现与 build ``_cache_ready`` (``_daily_cache_covers_trade_date``) 用同一
+    数据源 (daily/*.parquet 全量) 统计覆盖数。
+    """
+    from .build_cache import _daily_file_covers
+
+    daily_dir = cache_dir / "daily"
+    if not daily_dir.exists():
         return CacheCheck(
             "daily_manifest",
             "候选逐票日线",
             "missing",
             True,
-            path=str(manifest_path),
-            detail="cache_manifest.json 不存在",
+            path=str(daily_dir),
+            detail="daily 目录不存在",
         )
     try:
-        with manifest_lock:
-            payload = json.loads(manifest_path.read_text("utf-8"))
-    except (json.JSONDecodeError, OSError):
-        # OSError: 读取与并发 os.replace 竞争时可能短暂 PermissionError,
-        # 按"无法解析"处理 (与 CacheManifest._load 一致), 不扩散异常。
+        covered = 0
+        total = 0
+        for path in daily_dir.glob("*.parquet"):
+            total += 1
+            if _daily_file_covers(path, trade_date):
+                covered += 1
+    except OSError:
         return CacheCheck(
             "daily_manifest",
             "候选逐票日线",
             "missing",
             True,
-            path=str(manifest_path),
-            detail="cache_manifest.json 无法解析",
+            path=str(daily_dir),
+            detail="daily 目录读取失败",
         )
-
-    entries = payload.get("entries", {}) if isinstance(payload, dict) else {}
-    covered = 0
-    total = 0
-    if isinstance(entries, dict):
-        for raw in entries.values():
-            if not isinstance(raw, dict) or raw.get("kind") != "daily":
-                continue
-            total += 1
-            if _entry_covers_trade_date(raw, trade_date, cache_dir):
-                covered += 1
     if covered >= min_daily_files:
         status = "ok"
     elif covered:
@@ -219,7 +219,7 @@ def _daily_manifest_check(
         status,
         True,
         count=covered,
-        path=str(manifest_path),
+        path=str(daily_dir),
         detail=f"{covered}/{total} 个日线缓存覆盖 {trade_date}，目标至少 {min_daily_files} 个",
     )
 

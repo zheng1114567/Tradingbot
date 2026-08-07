@@ -77,17 +77,27 @@ def test_check_data_health_reads_cached_daily_records(monkeypatch, tmp_path):
 
     cache_dir = tmp_path / "local_cache"
     cache_dir.mkdir()
-    daily_path = cache_dir / "daily_600000.json"
-    daily_path.write_text(
-        json.dumps(
-            [
-                {"date": "2026-08-04", "close": 10.0, "volume": 1000},
-                {"date": "2026-08-05", "close": 10.5, "volume": 1200},
-                {"date": "2026-08-06", "close": 10.8, "volume": 1300},
-            ]
-        ),
-        encoding="utf-8",
-    )
+    # 2026-08-08: check_data_health 改走 get_cached_daily (SQLite 主读 +
+    # parquet 惰性迁移), 不再读旧 JSON daily 文件 — 构造有效 parquet。
+    import pandas as pd
+
+    daily_dir = cache_dir / "daily"
+    daily_dir.mkdir(exist_ok=True)
+    daily_path = daily_dir / "600000.parquet"
+    pd.DataFrame(
+        {
+            "ticker": "600000",
+            "trade_date": pd.to_datetime(
+                ["2026-08-04", "2026-08-05", "2026-08-06"]
+            ),
+            "open": [10.0, 10.2, 10.5],
+            "high": [10.5, 10.8, 10.9],
+            "low": [9.8, 10.0, 10.3],
+            "close": [10.0, 10.5, 10.8],
+            "volume": [1000.0, 1200.0, 1300.0],
+            "amount": [10000.0, 12000.0, 13000.0],
+        }
+    ).to_parquet(daily_path, index=False)
     manifest = {
         "schema_version": "1",
         "entries": {
@@ -114,7 +124,10 @@ def test_check_data_health_reads_cached_daily_records(monkeypatch, tmp_path):
     )
 
     class _FakeLocalCache:
-        pass
+        @staticmethod
+        def _records_with_cache_status(df, status):
+            """get_cached_daily 内部依赖的装饰方法 (记录转 dict + 状态标记)."""
+            return df.to_dict("records")
 
     _FakeLocalCache.cache_dir = cache_dir  # noqa: N806
 

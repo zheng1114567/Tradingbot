@@ -146,17 +146,25 @@ class TestRunReactAgent:
     def _fake_result(self, structured, tool_call=False):
         msgs = []
         if tool_call:
+
             class _Msg:
                 type = "ai"
                 tool_calls = [{"name": "check_cache_readiness", "args": {}, "id": "x1"}]
                 content = ""
+
             msgs.append(_Msg())
         return {"structured_response": structured, "messages": msgs}
 
     def test_success_first_try_no_retry(self, monkeypatch):
         calls = []
         agent = type(
-            "Agent", (), {"invoke": lambda self, inp: (calls.append(1) or self._fake_result({"status": "ready"}))}
+            "Agent",
+            (),
+            {
+                "invoke": lambda self, inp: (
+                    calls.append(1) or self._fake_result({"status": "ready"})
+                )
+            },
         )()
         agent._fake_result = self._fake_result
         result, trace = run_react_agent(agent, "q")

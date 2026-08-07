@@ -84,7 +84,7 @@ class DataPrepReactAgent:
             "最后输出 DataPrepReport。数据不足时 status 必须为 insufficient, "
             "gaps 列明缺失域, 不得编造数据。"
         )
-        report, trace = run_react_agent(agent, task)
+        report, trace = run_react_agent(agent, task, response_format=DataPrepReport)
         if report is None:
             raise RuntimeError("DataPrep React agent 未产出结构化报告 (LLM 失败)")
         return report, trace
@@ -97,9 +97,13 @@ _DATA_PREP_SYSTEM_PROMPT = """\
 硬边界:
 1. 只用白名单工具 (check_cache_readiness / check_data_health /
    trigger_data_collection / get_coverage_report), 绝不直接调用数据供应商。
-2. 数据不足必须输出 status=insufficient + gaps 列明缺失域, 禁止编造数字。
-3. 采集后复查覆盖再定稿报告; 多次采集仍不足 → insufficient。
-4. 不参与圆桌投票, 只服务数据准备段。
+2. 覆盖检查以 check_cache_readiness / get_coverage_report 为准 (它们返回
+   板块/新闻/北向等全部数据域的 items 状态); check_data_health 只查**日线
+   数据质量** (null/重复/异常涨跌), 不要给它传 board_index/news/northbound
+   等非日线域名 (会返回空)。
+3. 数据不足必须输出 status=insufficient + gaps 列明缺失域, 禁止编造数字。
+4. 采集后复查覆盖再定稿报告; 多次采集仍不足 → insufficient。
+5. 不参与圆桌投票, 只服务数据准备段。
 失败兆底:
 - LLM 未产出报告 → 上层直接报错 (ADR-0019)
 - 多次采集仍不足 → insufficient

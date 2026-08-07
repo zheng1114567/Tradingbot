@@ -23,29 +23,29 @@ def test_local_cache_readiness_reports_ready_when_required_files_exist(tmp_path)
     ]:
         (cache_dir / name).write_text(json.dumps([{"ok": True}]), encoding="utf-8")
 
+    # 2026-08-08: daily_manifest 改为统计 daily/*.parquet 真实覆盖 (不再读
+    # manifest 子集), 测试需写有效 parquet (含覆盖目标日的 trade_date)。
+    import pandas as pd
+
+    def _write_daily(path, dates):
+        df = pd.DataFrame(
+            {
+                "ticker": "000001.SZ",
+                "trade_date": pd.to_datetime(dates),
+                "open": [10.0] * len(dates),
+                "high": [10.5] * len(dates),
+                "low": [9.5] * len(dates),
+                "close": [10.0] * len(dates),
+                "volume": [1000.0] * len(dates),
+                "amount": [10000.0] * len(dates),
+            }
+        )
+        df.to_parquet(path, index=False)
+
     daily_a = daily_dir / "000001_SZ.parquet"
     daily_b = daily_dir / "300750_SZ.parquet"
-    daily_a.write_bytes(b"placeholder")
-    daily_b.write_bytes(b"placeholder")
-    manifest = {
-        "entries": {
-            "daily:000001.SZ:1d": {
-                "kind": "daily",
-                "path": str(daily_a),
-                "start_date": "2026-07-01",
-                "end_date": "2026-07-10",
-            },
-            "daily:300750.SZ:1d": {
-                "kind": "daily",
-                "path": str(daily_b),
-                "start_date": "2026-07-10",
-                "end_date": "2026-07-10",
-            },
-        }
-    }
-    (cache_dir / "cache_manifest.json").write_text(
-        json.dumps(manifest), encoding="utf-8"
-    )
+    _write_daily(daily_a, ["2026-07-01", "2026-07-10"])
+    _write_daily(daily_b, ["2026-07-09", "2026-07-10"])
 
     result = build_local_cache_readiness(
         "2026-07-10", output_dir=tmp_path, min_daily_files=2
@@ -134,6 +134,23 @@ def test_local_cache_readiness_counts_project_relative_manifest_paths(
         (cache_dir / name).write_text(json.dumps([{"ok": True}]), encoding="utf-8")
 
     (daily_dir / "000001_SZ.parquet").write_bytes(b"placeholder")
+    # 2026-08-08: daily_manifest 统计 daily/*.parquet 真实覆盖 (不再读
+    # manifest 子集), 需写有效 parquet (含覆盖目标日的 trade_date)。
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            "ticker": "000001.SZ",
+            "trade_date": pd.to_datetime(["2026-07-09", "2026-07-10"]),
+            "open": [10.0, 10.0],
+            "high": [10.5, 10.5],
+            "low": [9.5, 9.5],
+            "close": [10.0, 10.0],
+            "volume": [1000.0, 1000.0],
+            "amount": [10000.0, 10000.0],
+        }
+    )
+    df.to_parquet(daily_dir / "000001_SZ.parquet", index=False)
     manifest = {
         "entries": {
             "daily:000001.SZ:1d": {

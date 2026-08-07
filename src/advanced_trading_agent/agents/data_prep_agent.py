@@ -103,7 +103,10 @@ _DATA_PREP_SYSTEM_PROMPT = """\
    等非日线域名 (会返回空)。
 3. 数据不足必须输出 status=insufficient + gaps 列明缺失域, 禁止编造数字。
 4. 采集后复查覆盖再定稿报告; 多次采集仍不足 → insufficient。
-5. 不参与圆桌投票, 只服务数据准备段。
+5. **最后一步必须调用 DataPrepReport 工具输出结构化报告** — 不要以纯文本
+   结束对话 (结构化输出工具是唯一的定稿出口, 调用后返回 status/gaps/
+   summary 字段)。
+6. 不参与圆桌投票, 只服务数据准备段。
 失败兆底:
 - LLM 未产出报告 → 上层直接报错 (ADR-0019)
 - 多次采集仍不足 → insufficient

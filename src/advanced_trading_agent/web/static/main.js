@@ -14,12 +14,14 @@ import {
   initConfirm, showConfirmInChat,
 } from './roundtable-flow.js';
 import { escapeHtml } from './utils.js';
+import { apiFetch } from './api.js';
 
 const CONV_ENDPOINT = '/api/v1/roundtable/run';
 const SSE_ENDPOINT = '/api/v1/roundtable/stream';
 
 let currentConvId = null;
 let sseHandle = null;
+let lastMessage = ''; // 最近一次提问 — 供错误重试卡片复用
 
 // ═══════════════════════════════════════════════════════════════
 //  New conversation (新开对话窗口)
@@ -132,15 +134,14 @@ async function sendMessage(text) {
   const placeholderId = `conv-${Date.now()}`;
   appendAssistantPlaceholder(placeholderId);
   currentConvId = placeholderId;
+  lastMessage = text;
 
   try {
-    const resp = await fetch(CONV_ENDPOINT, {
+    // apiFetch 自动解包 {ok,data,meta} 信封并注入 X-LLM-* 头
+    const json = await apiFetch(CONV_ENDPOINT, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, conversation_id: currentConvId }),
+      body: { message: text, conversation_id: currentConvId },
     });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const json = await resp.json();
     currentConvId = json.conversation_id || currentConvId;
     // 会话编号 badge: 显示当前会话 id (新建对话后首次发送即产生)
     const badge = document.getElementById('conversationBadge');
@@ -221,12 +222,27 @@ function onSSEEvent(ev) {
       closeSSE(); // 流已终结, 关闭连接, 防止 EventSource 重连重跑圆桌
       break;
     case 'error':
-      container.insertAdjacentHTML('beforeend', `<div class="callout warn">⚠ ${escapeHtml(ev.message || 'Unknown error')}</div>`);
+      container.insertAdjacentHTML('beforeend', `
+        <div class="callout warn retry-callout">⚠ ${escapeHtml(ev.message || 'Unknown error')}
+          <button class="retry-btn" type="button" data-action="retry">重试</button>
+        </div>`);
       scrollToBottom();
       removePlaceholder();
       closeSSE();
       break;
   }
+}
+
+/** 绑定聊天区错误重试按钮 (SSE error / 请求失败后重新发送上一条消息). */
+function initRetry() {
+  const chat = document.getElementById('chatScroll');
+  if (!chat) return;
+  chat.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="retry"]');
+    if (!btn || !lastMessage) return;
+    btn.closest('.retry-callout')?.remove();
+    sendMessage(lastMessage);
+  });
 }
 
 function closeSSE() {
@@ -287,11 +303,15 @@ function initTheme() {
 // ═══════════════════════════════════════════════════════════════
 
 function loadDrawerContent() {
-  // Fetch LLM config
-  fetch('/api/v1/system/llm-config')
-    .then(r => r.ok ? r.json() : { data: null })
+  // 幂等: 首次打开已加载所有 pane, 后续 tab 切换不重复 fetch/渲染
+  const drawerEl = document.getElementById('drawer');
+  if (drawerEl && drawerEl.dataset.loaded === 'true') return;
+  if (drawerEl) drawerEl.dataset.loaded = 'true';
+
+  // Fetch LLM config (apiFetch 解包信封 → cfg 即 data 内层)
+  apiFetch('/api/v1/system/llm-config')
     .then(json => {
-      const cfg = json && json.data ? json.data : {};
+      const cfg = json || {};
       const fallback = [
         { id: 'minimax',   name: 'MiniMax' },
         { id: 'openai',    name: 'OpenAI' },
@@ -318,6 +338,7 @@ function loadDrawerContent() {
           providers,
           apiKey: cfg.api_key_masked || '',
           baseUrl: cfg.base_url || '',
+          model: cfg.model || '',
         });
         bindLlmPane();
       }
@@ -327,10 +348,9 @@ function loadDrawerContent() {
     });
 
   // Fetch data collection status + scan progress + audit panel
-  fetch('/api/v1/data/health')
-    .then(r => r.ok ? r.json() : { data: null })
+  apiFetch('/api/v1/data/health')
     .then(json => {
-      const data = json && json.data ? json.data : { overall_status: 'unknown' };
+      const data = json || { overall_status: 'unknown' };
       // topbar 日期与数据面板保持一致 (data/health 的 trade_date 是有效数据日)
       if (data.trade_date) {
         const dateEl = document.getElementById('dataDate');
@@ -416,4 +436,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Confirm flow (delegated click handler)
   initConfirm('chatScroll');
+
+  // Error retry (重试卡片)
+  initRetry();
 });

@@ -1,6 +1,8 @@
 // src/advanced_trading_agent/web/static/drawer.js
 // Right-side drawer — only 2 tabs: LLM API Key + 数据采集.
 
+import { getLlmSettings, saveLlmSettings, clearLlmSettings } from './api.js';
+
 const PROVIDERS = [
   { id: 'minimax',   name: 'MiniMax',   meta: 'Text-01', bg: 'linear-gradient(135deg,#ff6b35,#f7931e)' },
   { id: 'openai',    name: 'OpenAI',    meta: 'GPT-4o',  bg: '#10a37f' },
@@ -23,28 +25,42 @@ export function renderProviderChip({ id, name, meta, active }) {
     </div>`;
 }
 
-export function renderApiKeySection({ providers = [], apiKey, baseUrl }) {
-  const chipsHtml = providers.map(p => renderProviderChip(p)).join('');
+export function renderApiKeySection({ providers = [], apiKey, baseUrl, model }) {
+  const saved = getLlmSettings();
+  // 本地已保存配置优先高亮; 否则用服务端 active provider
+  const activeId = saved.provider || (providers.find(p => p.active) || {}).id || '';
+  const chipsHtml = providers
+    .map(p => renderProviderChip({ ...p, active: p.id === activeId }))
+    .join('');
+  const overridden = Boolean(saved.provider || saved.apiKey || saved.model);
   return `
     <div class="card">
       <div class="card-title">
         <span>PROVIDER 选择</span>
-        <span class="status-ok">已激活</span>
+        <span class="${overridden ? 'status-warn' : 'status-ok'}" id="llmStatusBadge">${overridden ? '本地覆盖已启用' : '服务端配置'}</span>
       </div>
       <div class="provider-grid">${chipsHtml}</div>
     </div>
     <div class="card">
-      <div class="card-title">API Key</div>
+      <div class="card-title">API Key <span class="card-hint">仅存本浏览器，随请求下发，服务端不落盘</span></div>
       <div class="field-icon-wrap" style="margin-bottom:8px">
         <span class="field-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3M15 8l3 3"/></svg>
         </span>
-        <input class="field-input with-icon" type="password" value="${apiKey || ''}" readonly />
+        <input class="field-input with-icon" id="llmApiKeyInput" type="password" autocomplete="off"
+          placeholder="${apiKey ? `服务端已配置 (${apiKey})` : '粘贴 API Key…'}" value="" />
       </div>
       <div class="field-row" style="margin-bottom:8px">
-        <input class="field-input" value="${baseUrl || ''}" readonly />
-        <button style="flex:0 0 auto;padding:7px 10px;border-radius:6px;background:var(--bg-3);color:var(--ink-1);border:1px solid var(--line);font-size:12px;font-weight:500;cursor:pointer">编辑</button>
+        <input class="field-input" id="llmModelInput" placeholder="模型，默认 ${model || '服务端配置'}" value="" />
       </div>
+      <div class="field-row" style="margin-bottom:8px">
+        <input class="field-input" value="${baseUrl || ''}" readonly title="服务端 base_url" />
+      </div>
+      <div class="field-row llm-save-row">
+        <button class="llm-save-btn" id="llmSaveBtn" type="button">保存配置</button>
+        <button class="llm-reset-btn" id="llmResetBtn" type="button" ${overridden ? '' : 'disabled'}>恢复服务端配置</button>
+      </div>
+      <div id="llmSaveResult" class="llm-save-result" hidden></div>
       <button class="test-btn" id="testConnectionBtn">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
         测试连接
@@ -71,7 +87,16 @@ export function initDrawer(onTabSwitch) {
   const toggle = document.getElementById('drawerToggle');
   const close = document.getElementById('drawerClose');
   const scrim = document.getElementById('drawerScrim');
-  if (toggle) toggle.addEventListener('click', openDrawer);
+  if (toggle) {
+    toggle.addEventListener('click', () => {
+      openDrawer();
+      // 首次打开: 触发当前 active tab 的内容加载 (否则 pane 永远"加载中")
+      if (onTabSwitch) {
+        const activeTab = document.querySelector('.drawer-tab.is-active');
+        if (activeTab && activeTab.dataset.tab) onTabSwitch(activeTab.dataset.tab);
+      }
+    });
+  }
   if (close) close.addEventListener('click', closeDrawer);
   if (scrim) scrim.addEventListener('click', closeDrawer);
   document.querySelectorAll('.drawer-tab').forEach(tab => {
@@ -86,23 +111,92 @@ export function initDrawer(onTabSwitch) {
 
 /**
  * Bind interactive elements inside the LLM pane after it has been rendered.
- * - Provider chip selection (visual only — no backend write endpoint yet)
+ * - Provider chip selection → 写入本地配置 (与保存按钮联动)
+ * - 保存/恢复按钮 → localStorage 持久化, api.js 随请求注入 X-LLM-* 头
  * - Test connection button → calls /readyz to verify LLM config
  */
 export function bindLlmPane() {
-  // Provider chip selection
   const llmPane = document.getElementById('llmPane');
   if (!llmPane) return;
 
+  const saved = getLlmSettings();
+  const keyInput = llmPane.querySelector('#llmApiKeyInput');
+  const modelInput = llmPane.querySelector('#llmModelInput');
+  const saveBtn = llmPane.querySelector('#llmSaveBtn');
+  const resetBtn = llmPane.querySelector('#llmResetBtn');
+  const saveResult = llmPane.querySelector('#llmSaveResult');
+  const badge = llmPane.querySelector('#llmStatusBadge');
+
+  // 回填已保存的非敏感字段 (api key 不回显, 避免明文驻留 DOM)
+  if (modelInput && saved.model) modelInput.value = saved.model;
+
+  function refreshBadge() {
+    const cfg = getLlmSettings();
+    const overridden = Boolean(cfg.provider || cfg.apiKey || cfg.model);
+    if (badge) {
+      badge.textContent = overridden ? '本地覆盖已启用' : '服务端配置';
+      badge.className = overridden ? 'status-warn' : 'status-ok';
+    }
+    if (resetBtn) resetBtn.disabled = !overridden;
+  }
+
+  function flashSaveResult(text, ok = true) {
+    if (!saveResult) return;
+    saveResult.textContent = text;
+    saveResult.className = `llm-save-result ${ok ? 'ok' : 'error'}`;
+    saveResult.removeAttribute('hidden');
+    clearTimeout(flashSaveResult._t);
+    flashSaveResult._t = setTimeout(() => saveResult.setAttribute('hidden', ''), 4000);
+  }
+
+  // Provider chip selection → 记住选中的 provider (保存时落盘)
+  let selectedProvider = saved.provider || '';
   llmPane.querySelectorAll('.provider-chip').forEach(chip => {
     chip.addEventListener('click', () => {
       llmPane.querySelectorAll('.provider-chip').forEach(c => c.classList.remove('active'));
       chip.classList.add('active');
-      // Update the status badge
-      const badge = llmPane.querySelector('.status-ok');
-      if (badge) badge.textContent = chip.querySelector('span:nth-child(2)')?.textContent || '已激活';
+      selectedProvider = chip.dataset.provider || '';
+      const name = chip.querySelector('span:nth-child(2)')?.textContent || '';
+      flashSaveResult(`已选择 ${name} — 点“保存配置”生效`);
     });
   });
+
+  // 保存 → localStorage (api.js 下次请求自动注入 X-LLM-* 头)
+  if (saveBtn) {
+    saveBtn.addEventListener('click', () => {
+      const cfg = {};
+      if (selectedProvider) cfg.provider = selectedProvider;
+      if (keyInput && keyInput.value.trim()) cfg.apiKey = keyInput.value.trim();
+      if (modelInput && modelInput.value.trim()) cfg.model = modelInput.value.trim();
+      if (!cfg.provider && !cfg.apiKey && !cfg.model) {
+        flashSaveResult('没有可保存的内容 — 请选择 provider 或填写 Key/模型', false);
+        return;
+      }
+      if (cfg.apiKey && !cfg.provider) {
+        flashSaveResult('填写 API Key 时需同时选择 provider', false);
+        return;
+      }
+      saveLlmSettings(cfg);
+      if (keyInput) keyInput.value = '';
+      refreshBadge();
+      flashSaveResult('✓ 已保存 — 后续圆桌请求将使用该配置');
+    });
+  }
+
+  // 恢复服务端配置
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      clearLlmSettings();
+      selectedProvider = '';
+      if (keyInput) keyInput.value = '';
+      if (modelInput) modelInput.value = '';
+      llmPane.querySelectorAll('.provider-chip').forEach(c => c.classList.remove('active'));
+      refreshBadge();
+      flashSaveResult('已恢复为服务端配置');
+    });
+  }
+
+  refreshBadge();
 
   // Test connection button
   const testBtn = document.getElementById('testConnectionBtn');

@@ -255,7 +255,6 @@ def _blocked_candidate(sector: str, code: str) -> SectorCandidatePayload:
     )
 
 
-
 def test_apply_roundtable_honors_producer_action_contract():
     # producer (etf_watchlist_autogen) 输出 action/primary_etf_code/reason
     candidates = [

@@ -47,7 +47,9 @@ def test_snapshot_eastmoney_full_success_no_fallback(tmp_path, monkeypatch):
     calls: list[str] = []
 
     monkeypatch.setattr(
-        bc, "_cache_via_eastmoney", lambda *a, **k: calls.append("eastmoney") or len(tickers)
+        bc,
+        "_cache_via_eastmoney",
+        lambda *a, **k: calls.append("eastmoney") or len(tickers),
     )
     monkeypatch.setattr(
         bc, "_cache_via_baostock", lambda *a, **k: calls.append("baostock") or 0

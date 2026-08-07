@@ -43,9 +43,7 @@ def test_cache_board_index_concurrent(monkeypatch, tmp_path):
             with call_lock:
                 active -= 1
 
-    monkeypatch.setattr(
-        "efinance.stock.get_belong_board", fake_get_belong_board
-    )
+    monkeypatch.setattr("efinance.stock.get_belong_board", fake_get_belong_board)
     monkeypatch.setattr(bc, "_vendor_jitter", lambda *a, **k: None)
 
     result = bc._cache_board_index(tmp_path)
@@ -60,9 +58,7 @@ def test_cache_sector_ranking_concurrent(monkeypatch, tmp_path):
     """_cache_sector_ranking 并发调 get_belong_board, ranking 正常."""
     from advanced_trading_agent.data_agent import build_cache as bc
 
-    board_index = {
-        f"板块{i}": [{"code": f"600{i:03d}"}] for i in range(20)
-    }
+    board_index = {f"板块{i}": [{"code": f"600{i:03d}"}] for i in range(20)}
     call_lock = threading.Lock()
     active = 0
     max_concurrent = 0
@@ -83,9 +79,7 @@ def test_cache_sector_ranking_concurrent(monkeypatch, tmp_path):
             with call_lock:
                 active -= 1
 
-    monkeypatch.setattr(
-        "efinance.stock.get_belong_board", fake_get_belong_board
-    )
+    monkeypatch.setattr("efinance.stock.get_belong_board", fake_get_belong_board)
     monkeypatch.setattr(bc, "_vendor_jitter", lambda *a, **k: None)
 
     rankings = bc._cache_sector_ranking(tmp_path, board_index, "2026-08-07")

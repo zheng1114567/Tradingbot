@@ -30,6 +30,9 @@ htmlcov/
 data/cache/
 data/results/
 data/memory/
+data/tmp_bench_cache/
+# local_cache 下的 SQLite/parquet 运行时产物 (误提交回归保护)
+data/*/daily.db
 out/
 *.log
 out.txt

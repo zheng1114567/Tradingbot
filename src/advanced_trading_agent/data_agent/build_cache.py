@@ -227,6 +227,15 @@ def build(
     except Exception as exc:  # pragma: no cover - network dependent
         logger.warning("daily_snapshot failed (best-effort): %s", exc)
 
+    # 4.5 ETF spot + 活跃 ETF 日线预拉 (best-effort)
+    # 2026-08-08 (拿数据更全): 圆桌 SectorETFSelector 依赖 ETF spot (选池) 与
+    # ETF daily (趋势质量); build 前不预拉 → 每次圆桌实时拉 akshare 全市场
+    # spot + ETF 日线, 慢且限流。预拉后 local_cache 命中秒读。
+    try:
+        _cache_etf_data(cache_dir, td, days_back=days_back)
+    except Exception as exc:  # pragma: no cover - network dependent
+        logger.warning("etf_data failed (best-effort): %s", exc)
+
     # 5. Dragon-tiger via efinance
     try:
         _cache_dragon_tiger(cache_dir, td)
@@ -465,8 +474,10 @@ def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) 
         if t not in seen:
             seen.add(t)
             unique_tickers.append(t)
-    target_tickers = unique_tickers[:12]
-    hot_sector_names = hot_sector_names[:12]
+    # 2026-08-08 (拿数据更全): 原截断 12 → 信号 top 30 全保留 + 热点板块 20,
+    # 盘后批处理可接受 (单 ticker 新闻 ~5-10s, 增量 ~2-4 min)。
+    target_tickers = unique_tickers[:30]
+    hot_sector_names = hot_sector_names[:20]
 
     if not target_tickers and not hot_sector_names:
         logger.debug("No targets for batch news caching")
@@ -674,6 +685,81 @@ def cache_risk_snapshot(
         len(payload["delisting"]),
     )
     return path
+
+
+def _cache_etf_data(cache_dir: Path, trade_date: str, days_back: int = 60) -> None:
+    """预拉 ETF spot 快照 + 活跃 ETF 日线缓存 (best-effort).
+
+    圆桌的 SectorETFSelector 依赖 ETF spot (选池) 与 ETF daily (趋势质量);
+    build 前不预拉 → 每次圆桌实时拉 akshare 全市场 spot + ETF 日线, 慢且
+    限流。预拉后 local_cache 命中秒读。日线预拉数量 ATA_ETF_PRECACHE_N 可调
+    (默认 30, 按成交额降序)。
+    """
+    import os as _os
+
+    from .vendor_router import route_to_vendor
+
+    # 1. ETF spot (全市场快照): get_etf_spot_akshare 内部已 save_cached_etf_spot
+    spot: list[dict[str, Any]] = []
+    try:
+        spot = route_to_vendor("get_etf_spot", trade_date=trade_date) or []
+    except Exception as exc:
+        logger.warning("etf_spot failed (best-effort): %s", exc)
+    if not spot:
+        logger.warning("ETF spot empty; skip ETF daily precache")
+        return
+
+    # 2. 活跃 ETF 日线预拉 (按成交额 top N)
+    top_n = int(_os.environ.get("ATA_ETF_PRECACHE_N", "30"))
+    ranked = sorted(
+        (r for r in spot if isinstance(r, dict) and r.get("code")),
+        key=lambda r: _etf_amount(r),
+        reverse=True,
+    )[:top_n]
+    try:
+        start = (
+            date.fromisoformat(trade_date) - timedelta(days=days_back)
+        ).isoformat()
+    except (TypeError, ValueError):
+        start = ""
+    cached = 0
+    for idx, r in enumerate(ranked):
+        code = str(r.get("code") or "").strip()
+        if not code:
+            continue
+        try:
+            rows = route_to_vendor(
+                "get_etf_daily",
+                code=code,
+                start_date=start,
+                end_date=trade_date,
+            )
+            if isinstance(rows, list) and rows:
+                cached += 1
+        except Exception as exc:
+            logger.debug("ETF daily precache failed for %s: %s", code, exc)
+            continue
+        if (idx + 1) % 5 == 0:
+            logger.info("ETF daily precache: %d/%d", idx + 1, len(ranked))
+    logger.info(
+        "ETF data: %d spot rows, %d/%d daily precached",
+        len(spot),
+        cached,
+        len(ranked),
+    )
+
+
+def _etf_amount(record: dict[str, Any]) -> float:
+    """Spot 记录的成交额 (多种键名兼容), 拉取失败按 0."""
+    for key in ("amount", "成交额", "amt"):
+        value = record.get(key)
+        if value is None:
+            continue
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            continue
+    return 0.0
 
 
 def ensure_candidate_daily_cache(

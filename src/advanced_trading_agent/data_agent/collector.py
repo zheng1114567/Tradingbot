@@ -324,7 +324,12 @@ def _normalize_akshare_daily_frame(
         columns={k: v for k, v in rename.items() if k in frame.columns}
     )
     if "trade_date" in frame.columns:
-        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+        # 2026-08-08: to_dict 会把 datetime64 泄漏成 pandas Timestamp →
+        # vendor_router schema 校验 (trade_date: str) 失败 → 路由链断
+        # (实测 get_etf_daily/sina 因此降级失败)。统一转 ISO 字符串。
+        frame["trade_date"] = pd.to_datetime(
+            frame["trade_date"], errors="coerce"
+        ).dt.strftime("%Y-%m-%d")
     for column in [
         "open",
         "close",

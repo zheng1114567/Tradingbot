@@ -147,7 +147,9 @@ def test_frontend_backend_contract_audit_clean():
     from pathlib import Path
 
     script = (
-        Path(__file__).resolve().parents[1] / "scripts" / "audit_frontend_backend_contract.py"
+        Path(__file__).resolve().parents[1]
+        / "scripts"
+        / "audit_frontend_backend_contract.py"
     )
     proc = subprocess.run(
         [sys.executable, str(script)], capture_output=True, text=True, timeout=60

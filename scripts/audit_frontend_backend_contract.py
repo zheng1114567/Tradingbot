@@ -19,9 +19,7 @@ PY_FILE = REPO / "src/advanced_trading_agent/web/console.py"
 ROUTERS_DIR = REPO / "src/advanced_trading_agent/web/routers"
 
 
-def _extract_endpoint_from_call(
-    call_text: str, text: str, endpoints: set[str]
-) -> None:
+def _extract_endpoint_from_call(call_text: str, text: str, endpoints: set[str]) -> None:
     """从 fetch/apiFetch/connectSSE 的参数文本中提取端点 (支持常量与模板串).
 
     识别:

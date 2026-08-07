@@ -150,8 +150,10 @@ class Config:
             # v3.1: 2026-08-03 应急调整 — 东财 push2 整段 IP 被反爬 ban, akshare 接口 404, sina 403.
             # 处置: 把能用的放前面, 死掉的挪到 fallback 链最末位, 让 cache miss 时快速失败
             # 而不是耗在 timeout 上. 后续 vendor 恢复后再调回原顺序.
+            # 2026-08-08: 东财 push2his kline HTTP 恢复, 新增 get_daily_eastmoney 主源
+            # (单请求全量 ~0.3s vs baostock socket 串行 2-6s), 提到 baostock 前面.
             "data_vendors": {
-                "market_data": "local_cache,baostock,mootdx,akshare,tushare",
+                "market_data": "local_cache,eastmoney,mootdx,akshare,baostock,tushare",
                 "fundamental_data": "local_cache,baostock,tushare",
                 # baostock 无 get_news/get_hot_news 实现, 移除避免惰性条目
                 "news_data": "local_cache,eastmoney,akshare,eastmoney_global,sina,cls",

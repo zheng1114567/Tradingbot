@@ -6,6 +6,11 @@
 ## [Unreleased]
 
 ### Added
+- **feat(roundtable): 板块 ETF 分析接入圆桌 5 角色 (2026-08-08)** —
+  ① 单 ETF 问询 (`_run_single_etf_evaluation`): 确定性 evidence (流动性/折溢价/趋势/回测/评分)
+  注入圆桌 question → 5 角色辩论 → Moderator 终裁 (替代原单轮 LLM 综合, 圆桌失败回落单轮)
+  ② 板块问询 (sector intent): `_sector_etf_override` 选板块主 ETF → 同一圆桌链路
+  (替代原确定性 SectorETFTradingSystem); 两条路径均保留记忆落盘
 - **feat(memory): 「＋ 新建对话」按钮 = 新开对话窗口** — 记忆抽屉顶部加「新建对话」,
   点击关闭 SSE、重置会话 id、清空聊天区并回到欢迎页 (main.js newConversation + chat.js resetChat,
   CustomEvent 跨模块通信); 原「✍️ 新建记忆」表单改名「📝 手写笔记」避免语义混淆

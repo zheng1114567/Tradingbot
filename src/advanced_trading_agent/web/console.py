@@ -1937,7 +1937,8 @@ def run_roundtable(
                 "market_hotspot", reason="开放意图 → 今日板块 + ETF 推荐"
             )
 
-        # ── 1a. Sector ETF intent → dedicated ETF research path ──
+        # ── 1a. Sector ETF intent → 圆桌分析 (2026-08-08 接入) ──
+        # 板块问询: 选板块主 ETF → 注入圆桌 5 角色 (替代原确定性 SectorETFTradingSystem)
         if intent.get("intent") == "sector":
             yield {"type": "data_start", "data_scope": "sector_etf"}
             sector_items = [
@@ -1956,61 +1957,46 @@ def run_roundtable(
                 "type": "evidence_kpi",
                 "items": _evidence_kpi_from_data_items(sector_items),
             }
-            try:
-                system = _create_sector_etf_trading_system()
-                final_state, final_report = system.analyze(
-                    intent.get("sector") or "",
-                    question=q,
-                    trade_date=td,
-                    store_memory=False,
-                )
-            except Exception as exc:
-                logger.error("sector ETF analysis failed: %s", exc)
+            sector_name = str(intent.get("sector") or "")
+            etf_override = _sector_etf_override(sector_name, td)
+            if not etf_override:
                 yield {
                     "type": "error",
-                    "message": f"sector_etf failed: {safe_error_message(exc)}",
+                    "message": f"板块「{sector_name}」暂无可用 ETF 候选，无法分析。",
                 }
                 return
-            if final_report:
+            try:
+                _persisted_sector = False
+                for ev in _run_market_hotspot_roundtable(
+                    q,
+                    trade_date=td,
+                    etf_override=etf_override,
+                    provider=provider,
+                    model=model,
+                    api_key=api_key,
+                ):
+                    if ev.get("type") == "verdict":
+                        md = ev.setdefault("metadata", {})
+                        md["mode"] = "sector_etf"
+                        md["trade_date"] = td
+                        md["sector"] = sector_name
+                        md["roundtable"] = True
+                        if not _persisted_sector:
+                            _persist_conversation_history(
+                                q,
+                                str(ev.get("text") or ""),
+                                td,
+                                intent,
+                                conversation_id,
+                            )
+                            _persisted_sector = True
+                    yield ev
+            except Exception as exc:
+                logger.error("sector ETF roundtable failed: %s", exc)
                 yield {
-                    "type": "agent_speak",
-                    "agent": "Sector ETF Agent",
-                    "label": "板块ETF",
-                    "icon": "📦",
-                    "call_id": f"sector-etf-stub-{uuid.uuid4().hex[:8]}",
-                    "ts": datetime.utcnow().isoformat() + "Z",
-                    "text": str(final_report),
-                    "phase": "discussion",
-                    "role": "sector_etf",
-                    "seat_id": "sector_etf",
-                    "status": "speaking",
+                    "type": "error",
+                    "message": f"sector_etf 圆桌分析失败: {safe_error_message(exc)}",
                 }
-                yield {
-                    "type": "agent_done",
-                    "agent": "Sector ETF Agent",
-                    "phase": "discussion",
-                    "seat_id": "sector_etf",
-                }
-            _persist_conversation_history(
-                q,
-                str(
-                    final_report
-                    or (final_state or {}).get("final_report", "")
-                    or "未生成最终结论"
-                ),
-                td,
-                intent,
-                conversation_id,
-            )
-            yield {
-                "type": "verdict",
-                "text": str(
-                    final_report
-                    or (final_state or {}).get("final_report", "")
-                    or "未生成最终结论"
-                ),
-                "metadata": {"mode": "sector_etf", "trade_date": td},
-            }
             return
 
         # ── 1. Data collection ──
@@ -2194,6 +2180,41 @@ def run_roundtable(
 # ═══════════════════════════════════════════════════════════════
 #  Market-hotspot AutoGen 4-agent roundtable
 # ═══════════════════════════════════════════════════════════════
+
+
+def _sector_etf_override(sector_name: str, trade_date: str) -> dict[str, Any] | None:
+    """板块问询 → 构造单 ETF 圆桌注入上下文.
+
+    2026-08-08: 板块 ETF 分析接入圆桌。用 SectorETFSelector 选板块主 ETF,
+    把确定性板块证据 (verdict/reasons/risks/primary_etf) 打包成
+    ``etf_override`` 供 ``_run_market_hotspot_roundtable`` 使用。
+    """
+    try:
+        from ..data_agent.sector_etf import SectorETFSelector
+
+        explanation = SectorETFSelector().explain_sector(sector_name, trade_date)
+        primary = explanation.get("primary_etf") or {}
+        code = str(primary.get("code") or "")
+        if not code:
+            return None
+        candidate = explanation.get("candidate") or {}
+        return {
+            "code": code,
+            "name": str(primary.get("name") or ""),
+            "sector": sector_name,
+            "score": float(candidate.get("score") or 0),
+            "evidence": {
+                "sector": sector_name,
+                "verdict": str(explanation.get("verdict") or ""),
+                "reasons": list(explanation.get("reasons") or []),
+                "risks": list(explanation.get("risks") or []),
+                "primary_etf": primary,
+            },
+        }
+    except Exception as exc:  # pragma: no cover - data dependent
+        logger.warning("sector_etf_override failed: %s", exc)
+        return None
+
 
 _MARKET_HOTSPOT_AGENT_DISPLAY = {
     "Market_Agent": ("Market Agent", "市场分析", "📊", "discussion"),
@@ -2386,6 +2407,7 @@ def _run_market_hotspot_roundtable(
     provider: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
+    etf_override: dict[str, Any] | None = None,
 ) -> Generator[dict, None, None]:
     """Real AutoGen 4-agent roundtable for market hotspot + ETF recommendations.
 
@@ -2393,6 +2415,10 @@ def _run_market_hotspot_roundtable(
     ``data_start`` (already emitted by caller), ``agent_speak`` / ``agent_done``
     per AutoGen turn, ``etf_recommendation`` (single event with the ETF list
     + disclaimer), and finally ``verdict``.
+
+    2026-08-08: 单 ETF / 板块分析接入圆桌 — 传 ``etf_override`` 时跳过
+    ``_collect_market_hotspot_data`` (市场扫描), 用注入的单 ETF 上下文
+    (code/name/sector/score/evidence) 跑同一 5 角色圆桌。
 
     Hard red lines:
     * Uses the real ``MarketHotspotAutogenRoundtable`` (no fake templates).
@@ -2418,9 +2444,27 @@ def _run_market_hotspot_roundtable(
     }
 
     # ── A. Collect data context (top sectors / gainers / etf pool / risk lists) ──
-    top_sectors, gainers, etf_pool, risk_lists = _collect_market_hotspot_data(
-        trade_date
-    )
+    if etf_override:
+        # 单 ETF / 板块分析: 注入上下文, 不重新做市场扫描
+        _sector = str(etf_override.get("sector") or "")
+        _score = float(etf_override.get("score") or 0)
+        top_sectors = [
+            {"sector": _sector, "score": _score, "change_pct": 0.0, "members": []}
+        ]
+        gainers: list[dict[str, Any]] = []
+        etf_pool = [
+            {
+                "code": str(etf_override.get("code") or ""),
+                "name": str(etf_override.get("name") or ""),
+                "sector": _sector,
+                "score": _score,
+            }
+        ]
+        risk_lists: dict[str, list[str]] = {}
+    else:
+        top_sectors, gainers, etf_pool, risk_lists = _collect_market_hotspot_data(
+            trade_date
+        )
     _t_data_ms = int((_time.monotonic() - _t0_data) * 1000)
     yield {
         "type": "market_hotspot_data",
@@ -2445,6 +2489,13 @@ def _run_market_hotspot_roundtable(
     if model:
         roundtable_kwargs["model"] = model
     roundtable = MarketHotspotAutogenRoundtable(**roundtable_kwargs)
+    # 单 ETF 模式: 把确定性 evidence (流动性/折溢价/趋势/回测/评分) 拼进 question,
+    # 圆桌 5 角色基于硬数据辩论, 不臆测。
+    if etf_override and etf_override.get("evidence"):
+        question = (
+            f"{question}\n\n【确定性数据 (来自代码层计算, 圆桌须基于此分析)】\n"
+            + json.dumps(etf_override["evidence"], ensure_ascii=False, indent=2)
+        )
     _ev_queue: _queue.Queue = _queue.Queue()
     _DONE = object()
     _result_holder: list[Any] = [None]
@@ -3029,7 +3080,39 @@ def _run_single_etf_evaluation(
         "verdict": verdict_word,
     }
 
-    # ── LLM 综合 ──
+    # ── 圆桌综合 (2026-08-08: 单 ETF 分析接入圆桌 5 角色) ──
+    # 确定性 evidence 注入圆桌, 5 角色 (市场/事件/因子/风控/主持人) 辩论后终裁。
+    etf_override = {
+        "code": etf_code,
+        "name": str(info_row.get("name") or spot_row.get("name") or ""),
+        "sector": str(info_row.get("sector") or spot_row.get("sector") or ""),
+        "score": score,
+        "evidence": evidence,
+    }
+    try:
+        for ev in _run_market_hotspot_roundtable(
+            question,
+            trade_date=trade_date,
+            etf_override=etf_override,
+            provider=provider,
+            model=model,
+            api_key=api_key,
+        ):
+            if ev.get("type") == "verdict":
+                md = ev.setdefault("metadata", {})
+                md["mode"] = "etf_eval"
+                md["trade_date"] = trade_date
+                md["etf_code"] = etf_code
+                md["score"] = score
+                md["verdict"] = verdict_word
+                md["evidence"] = evidence
+                md["roundtable"] = True
+            yield ev
+        return
+    except Exception as exc:
+        logger.warning("etf roundtable failed, fallback to single-LLM: %s", exc)
+
+    # ── 兜底: 单轮 LLM 综合 (圆桌不可用时) ──
     from ..core._common import get_llm
 
     prompt = (
@@ -3038,7 +3121,7 @@ def _run_single_etf_evaluation(
         + json.dumps(evidence, ensure_ascii=False, indent=2)
         + "\n\n请用中文给出 ≤250 字结论, Markdown, 结构:\n"
         "## 结论: 合适 / 关注 / 不合适\n"
-        "**评分**: {score}/100\n"
+        f"**评分**: {score}/100\n"
         "**要点**: 3-5 条短句(流动性/折溢价/趋势/回测胜率/风险)\n"
         "**风险提示**: 1-2 条\n"
     )

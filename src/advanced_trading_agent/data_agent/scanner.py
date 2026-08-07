@@ -1103,6 +1103,7 @@ class MarketScanner:
             code="000001.SH",
             start_date=trade_date,
             end_date=trade_date,
+            allow_online_repair=not self._cache_only,
         )
         sector_context = self._safe_fetch(
             "get_sector", trace, stage="shared", top_n=20, trade_date=trade_date
@@ -1176,6 +1177,7 @@ class MarketScanner:
             code=ticker,
             start_date=start_date,
             end_date=trade_date,
+            allow_online_repair=not self._cache_only,
         )
         capital_flow = []
         if include_capital_flow:
@@ -1186,6 +1188,7 @@ class MarketScanner:
                 code=ticker,
                 start_date=start_date,
                 end_date=trade_date,
+                allow_online_repair=not self._cache_only,
             )
         from .local_cache import get_cached_news
 

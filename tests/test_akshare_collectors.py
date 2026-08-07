@@ -137,6 +137,50 @@ def test_get_etf_daily_eastmoney_normalizes_kline_and_writes_cache(monkeypatch):
     assert saved["code"] == "512480.SH"
 
 
+def test_get_daily_eastmoney_normalizes_kline_and_writes_cache(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "data": {
+                    "klines": [
+                        "2026-07-10,1.00,1.05,1.08,0.99,1000,10500,9.0,5.0,0.05,1.2"
+                    ]
+                }
+            }
+
+    calls: dict[str, object] = {}
+    saved: dict[str, object] = {}
+
+    def fake_get(url, **kwargs):
+        calls["url"] = url
+        calls["params"] = kwargs["params"]
+        return FakeResponse()
+
+    monkeypatch.setattr(collector, "_vendor_jitter", lambda *args, **kwargs: None)
+    monkeypatch.setattr(collector.requests, "get", fake_get)
+    monkeypatch.setattr(collector, "call_with_vendor_guard", lambda _vendor, fn: fn())
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.save_cached_daily",
+        lambda ticker, records: (
+            saved.update({"ticker": ticker, "records": records}) or "cached"
+        ),
+    )
+
+    rows = collector.get_daily_eastmoney(
+        "000001.SZ", start_date="2026-07-10", end_date="2026-07-10"
+    )
+
+    assert calls["params"]["secid"] == "0.000001"
+    assert rows[0]["code"] == "000001.SZ"
+    assert rows[0]["trade_date"] == "2026-07-10"
+    assert rows[0]["close"] == 1.05
+    assert rows[0]["data_source"] == "eastmoney"
+    assert saved["ticker"] == "000001.SZ"
+
+
 def test_get_etf_daily_sina_filters_dates_and_writes_cache(monkeypatch):
     class FakeAk:
         @staticmethod

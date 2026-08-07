@@ -138,7 +138,8 @@ def test_trigger_data_collection_returns_report(monkeypatch):
 
     class _FakeCoord:
         def refresh(self, trade_date=None, **kwargs):
-            return type("Report", (), {"errors": [], "refreshed": ["news"]})()
+            # 真实 RefreshReport.refreshed 是 bool, 不是 list
+            return type("Report", (), {"errors": [], "refreshed": True})()
 
     monkeypatch.setattr(
         "advanced_trading_agent.data_agent.data_coordinator.DataCoordinator",
@@ -146,7 +147,26 @@ def test_trigger_data_collection_returns_report(monkeypatch):
     )
     result = dpt.trigger_data_collection("2026-08-06")
     assert result["status"] == "ok"
-    assert result["refreshed"] == ["news"]
+    assert result["refreshed"] is True  # RefreshReport.refreshed 是 bool
+
+
+def test_trigger_data_collection_tolerates_bool_errors(monkeypatch):
+    """防御: report.errors 为 bool (非 iterable) 时不得抛异常."""
+    from advanced_trading_agent.tool_nodes import data_prep_tools as dpt
+
+    class _FakeCoord:
+        def refresh(self, trade_date=None, **kwargs):
+            # 真实 RefreshReport 无 errors 字段; 即使被塞成 bool 也不能崩
+            return type("Report", (), {"errors": True, "refreshed": False})()
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.data_coordinator.DataCoordinator",
+        lambda: _FakeCoord(),
+    )
+    result = dpt.trigger_data_collection("2026-08-06")
+    assert result["status"] == "degraded"
+    assert result["errors"] == []
+    assert result["refreshed"] is False
 
 
 def test_get_coverage_report_aggregates_gaps(monkeypatch):

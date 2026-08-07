@@ -40,6 +40,11 @@ def test_ensure_daily_data_repairs_missing_trade_date(tmp_path, monkeypatch):
             ]
         )
 
+    # 在线修复主源已切换为东财: 测试里让东财失败, 验证仍降级走 baostock.
+    def fake_eastmoney(ticker, start_date, end_date):
+        raise RuntimeError("eastmoney unavailable in test")
+
+    monkeypatch.setattr(cache, "_fetch_daily_eastmoney", fake_eastmoney)
     monkeypatch.setattr(cache, "_fetch_daily_baostock", fake_fetch)
 
     rows = cache.ensure_daily_data(
@@ -295,6 +300,11 @@ def test_ensure_daily_data_rebuilds_cache_on_scale_change(tmp_path, monkeypatch)
             ]
         )
 
+    # 东财不可用 → 降级 baostock (重建路径同样走 primary 降级).
+    def fake_eastmoney(ticker, start_date, end_date):
+        raise RuntimeError("eastmoney unavailable in test")
+
+    monkeypatch.setattr(cache, "_fetch_daily_eastmoney", fake_eastmoney)
     monkeypatch.setattr(cache, "_fetch_daily_baostock", fake_fetch)
     rows = cache.ensure_daily_data(
         "000001.SZ", start_date="2026-07-09", end_date="2026-07-10"
@@ -303,6 +313,96 @@ def test_ensure_daily_data_rebuilds_cache_on_scale_change(tmp_path, monkeypatch)
     assert calls[1][0] == "2026-07-09"  # 重建从最早缓存日期
     close_09 = [r["close"] for r in rows if str(r["trade_date"])[:10] == "2026-07-09"]
     assert close_09 == [10.8]  # 新 scale 覆盖旧缓存值
+
+
+def test_ensure_daily_data_prefers_eastmoney_fetch(tmp_path, monkeypatch):
+    """在线修复主源: get_daily_eastmoney 成功 → 不再走 baostock, data_source 正确."""
+    from advanced_trading_agent.data_agent import collector
+
+    cache = LocalCache(cache_dir=tmp_path)
+    eastmoney_calls = []
+    baostock_calls = []
+
+    def fake_eastmoney(code="", start_date=None, end_date=None, **kwargs):
+        eastmoney_calls.append((code, start_date, end_date))
+        return [
+            {
+                "trade_date": "2026-07-10",
+                "open": 10.0,
+                "close": 10.5,
+                "high": 10.6,
+                "low": 9.9,
+                "volume": 1000,
+                "amount": 12000000.0,
+                "amplitude": 7.0,
+                "pct_chg": 5.0,
+                "change": 0.5,
+                "turnover_rate": 1.2,
+                "code": "000001.SZ",
+                "data_source": "eastmoney",
+            }
+        ]
+
+    def fake_baostock(ticker, start_date, end_date):
+        baostock_calls.append((ticker, start_date, end_date))
+        return pd.DataFrame()
+
+    monkeypatch.setattr(collector, "get_daily_eastmoney", fake_eastmoney)
+    monkeypatch.setattr(cache, "_fetch_daily_baostock", fake_baostock)
+
+    rows = cache.ensure_daily_data(
+        "000001.SZ", start_date="2026-07-10", end_date="2026-07-10"
+    )
+
+    assert eastmoney_calls == [("000001.SZ", "2026-07-10", "2026-07-10")]
+    assert baostock_calls == []
+    assert len(rows) == 1
+    assert rows[0]["data_source"] == "eastmoney"
+    assert rows[0]["_cache_status"] == "vendor_fetch"
+
+
+def test_ensure_daily_data_falls_back_to_baostock_when_eastmoney_fails(
+    tmp_path, monkeypatch
+):
+    """东财 kline 失败 (NoMarketDataError) → 降级 baostock, 不抛错."""
+    from advanced_trading_agent.data_agent import collector
+
+    cache = LocalCache(cache_dir=tmp_path)
+    eastmoney_calls = []
+    baostock_calls = []
+
+    def fake_eastmoney(code="", start_date=None, end_date=None, **kwargs):
+        eastmoney_calls.append((code, start_date, end_date))
+        raise collector.NoMarketDataError(
+            "eastmoney down", symbol=code, vendor="eastmoney"
+        )
+
+    def fake_baostock(ticker, start_date, end_date):
+        baostock_calls.append((ticker, start_date, end_date))
+        return pd.DataFrame(
+            [
+                {
+                    "date": "2026-07-10",
+                    "code": ticker,
+                    "close": 10.5,
+                    "amount": 1200,
+                    "data_source": "baostock",
+                }
+            ]
+        )
+
+    monkeypatch.setattr(collector, "get_daily_eastmoney", fake_eastmoney)
+    monkeypatch.setattr(cache, "_fetch_daily_baostock", fake_baostock)
+
+    rows = cache.ensure_daily_data(
+        "000001.SZ", start_date="2026-07-10", end_date="2026-07-10"
+    )
+
+    assert eastmoney_calls == [("000001.SZ", "2026-07-10", "2026-07-10")]
+    assert baostock_calls == [("000001.SZ", "2026-07-10", "2026-07-10")]
+    assert len(rows) == 1
+    assert rows[0]["_cache_status"] == "vendor_fetch"
+    assert rows[0]["data_source"] == "baostock"
 
 
 def test_nearest_cache_file_never_falls_forward_to_future_date(tmp_path, monkeypatch):

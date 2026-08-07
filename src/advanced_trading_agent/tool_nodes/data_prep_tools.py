@@ -90,11 +90,18 @@ def trigger_data_collection(
     try:
         coord = DataCoordinator()
         report = coord.refresh(trade_date=td)
+        errors_raw = getattr(report, "errors", None)
         return {
             "status": "ok" if not getattr(report, "errors", None) else "degraded",
             "trade_date": td,
-            "refreshed": list(getattr(report, "refreshed", []) or []),
-            "errors": [str(e) for e in (getattr(report, "errors", None) or [])][:20],
+            # RefreshReport.refreshed 是 bool; 旧代码 list(bool) 抛
+            # 'bool' object is not iterable, 这里显式转 bool。
+            "refreshed": bool(getattr(report, "refreshed", False)),
+            # RefreshReport 无 errors 字段; 防御: 非 list/tuple (如 bool) 一律按空。
+            "errors": [
+                str(e)
+                for e in (errors_raw if isinstance(errors_raw, (list, tuple)) else [])
+            ][:20],
             "detail": str(report),
         }
     except Exception as exc:  # pragma: no cover - 防御

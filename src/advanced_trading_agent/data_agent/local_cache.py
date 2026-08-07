@@ -106,7 +106,7 @@ class LocalCache:
 
         try:
             fetched = _canonicalize_daily_df(
-                self._fetch_daily_baostock(ticker, start, end)
+                self._fetch_daily_primary(ticker, start, end)
             )
         except Exception as exc:
             logger.warning("Daily cache repair failed for %s: %s", ticker, exc)
@@ -153,7 +153,7 @@ class LocalCache:
                 )
                 try:
                     fetched = _canonicalize_daily_df(
-                        self._fetch_daily_baostock(
+                        self._fetch_daily_primary(
                             ticker, earliest.date().isoformat(), end
                         )
                     )
@@ -180,6 +180,55 @@ class LocalCache:
         if date_col:
             df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
         return _coerce_numeric_columns(df)
+
+    def _fetch_daily_eastmoney(
+        self, ticker: str, start_date: str, end_date: str
+    ) -> pd.DataFrame:
+        """Fetch daily OHLCV via Eastmoney kline HTTP (在线修复主源).
+
+        Args:
+            ticker: A 股 ticker, 如 ``000001.SZ``。
+            start_date: 含起始日 (``YYYY-MM-DD``)。
+            end_date: 含结束日 (``YYYY-MM-DD``)。
+
+        Returns:
+            canonical 日线 DataFrame (trade_date/open/close/...),
+            ``data_source="eastmoney"``; 供应商返回空时返回空 DataFrame。
+
+        Raises:
+            NoMarketDataError: 东财拉取失败, 由调用方 (``_fetch_daily_primary``)
+                降级到 baostock。
+        """
+        from .collector import get_daily_eastmoney
+
+        records = get_daily_eastmoney(ticker, start_date=start_date, end_date=end_date)
+        if not records:
+            return pd.DataFrame()
+        return _coerce_numeric_columns(pd.DataFrame(records))
+
+    def _fetch_daily_primary(
+        self, ticker: str, start_date: str, end_date: str
+    ) -> pd.DataFrame:
+        """在线修复主源: 优先东财 kline HTTP, 失败降级 baostock。
+
+        Args:
+            ticker: A 股 ticker, 如 ``000001.SZ``。
+            start_date: 含起始日 (``YYYY-MM-DD``)。
+            end_date: 含结束日 (``YYYY-MM-DD``)。
+
+        Returns:
+            日线 OHLCV DataFrame, 来自东财 (优先) 或 baostock (降级)。
+            东财不可用时记 warning 并降级, 不向调用方抛错。
+        """
+        try:
+            return self._fetch_daily_eastmoney(ticker, start_date, end_date)
+        except Exception as exc:
+            logger.warning(
+                "Eastmoney daily fetch failed for %s, falling back to baostock: %s",
+                ticker,
+                exc,
+            )
+            return self._fetch_daily_baostock(ticker, start_date, end_date)
 
     def _fetch_daily_baostock(
         self, ticker: str, start_date: str, end_date: str

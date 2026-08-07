@@ -948,9 +948,14 @@ def _cache_daily_snapshot(
     # Limit to 500 to control download time
     tickers = sorted(all_tickers)[:500]
 
-    # For a specific historical trade date, baostock is more deterministic
-    # than mootdx. Use it first so existing stale parquet files are repaired
-    # quickly; keep mootdx as a fallback for environments without baostock.
+    # For a specific historical trade date, Eastmoney kline HTTP is the
+    # primary source (concurrent, ~0.3-2s/ticker). baostock (serialized
+    # single-socket, 2-6s/ticker) and mootdx remain as fallbacks.
+    cached = _cache_via_eastmoney(tickers, daily_dir, trade_date, days_back=days_back)
+    if cached > 0:
+        logger.info("Daily data (eastmoney): %d stocks cached", cached)
+        return cached
+
     cached = _cache_via_baostock(tickers, daily_dir, trade_date, days_back=days_back)
     if cached > 0:
         logger.info("Daily data (baostock): %d stocks cached", cached)
@@ -995,6 +1000,62 @@ def _cache_via_mootdx(
         except Exception:
             continue
         _vendor_jitter()
+
+    return cached
+
+
+def _cache_via_eastmoney(
+    tickers: list[str],
+    daily_dir: Path,
+    trade_date: str,
+    days_back: int = 60,
+) -> int:
+    """Download daily data via Eastmoney kline HTTP (primary, concurrent).
+
+    HTTP 无单 socket 限制 → 可真正并发 (max_workers=8, 东财单只 ~0.3-2s)。
+    baostock 是单 socket 串行 (2-6s/只), 500 只需要 16-50 分钟; 东财并发
+    同量级只需要 1-4 分钟。写透缓存由 get_daily_eastmoney 内部完成。
+    """
+    try:
+        import datetime as dt
+    except ImportError:  # pragma: no cover - stdlib
+        return 0
+
+    from .collector import get_daily_eastmoney
+
+    end_dt = date.fromisoformat(trade_date)
+    start_dt = end_dt - dt.timedelta(days=days_back)
+    cached = 0
+
+    # Partition tickers into already-cached vs needs-fetch.
+    pending: list[str] = []
+    for ticker in tickers:
+        cache_path = daily_dir / f"{ticker.replace('.', '_')}.parquet"
+        if _daily_file_covers(cache_path, trade_date):
+            cached += 1
+        else:
+            pending.append(ticker)
+
+    if not pending:
+        return cached
+
+    def _fetch_one(ticker: str) -> bool:
+        """Fetch a single ticker via Eastmoney; write-through handled inside."""
+        try:
+            rows = get_daily_eastmoney(
+                ticker,
+                start_date=start_dt.isoformat(),
+                end_date=end_dt.isoformat(),
+            )
+            return bool(rows)
+        except Exception as exc:
+            logger.debug("eastmoney daily fetch failed for %s: %s", ticker, exc)
+            return False
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        for ok in executor.map(_fetch_one, pending):
+            if ok:
+                cached += 1
 
     return cached
 
@@ -1084,10 +1145,27 @@ def _cache_via_baostock(
 def _fetch_candidate_daily(
     ticker: str, *, start_date: str, end_date: str
 ) -> list[dict[str, Any]]:
-    from .collector import get_daily_baostock, get_daily_mootdx
+    """Fetch daily OHLCV for a scan candidate through the vendor fallback chain.
+
+    优先东财 kline HTTP (单只 ~0.3s), 再退回 mootdx / baostock (2-6s)。
+    任一供应商返回非空行即短路返回。
+
+    Args:
+        ticker: Normalized ticker like ``600000.SH``.
+        start_date: Inclusive start date as ``YYYY-MM-DD``.
+        end_date: Inclusive end date as ``YYYY-MM-DD``.
+
+    Returns:
+        List of daily OHLCV records, or ``[]`` when every vendor failed.
+    """
+    from .collector import (
+        get_daily_baostock,
+        get_daily_eastmoney,
+        get_daily_mootdx,
+    )
 
     last_error: Exception | None = None
-    for fetcher in (get_daily_mootdx, get_daily_baostock):
+    for fetcher in (get_daily_eastmoney, get_daily_mootdx, get_daily_baostock):
         try:
             rows = fetcher(ticker, start_date=start_date, end_date=end_date)
             if rows:
@@ -1458,13 +1536,33 @@ def _cache_ready(cache_dir: Path, trade_date: str) -> bool:
     return not _cache_gaps(cache_dir, trade_date)
 
 
+DAILY_COVERAGE_MIN = 30
+"""Minimum daily parquet files that must cover a trade date to count as ready.
+
+扫描池规模约 30 只: 只有 ≥30 只都覆盖该日, 才能确认当日日 K 已批量补齐。
+2026-08-08 实测: 603 个 daily parquet 仅 29 个覆盖 2026-08-07 时, 旧逻辑
+"至少一个覆盖" 仍判 ready → build 跳过补齐 (Local cache hit) → 扫描时逐票
+实时抓 baostock 2-6s/只, 单次扫描 11.8s。
+"""
+
+
 def _daily_cache_covers_trade_date(daily_dir: Path, trade_date: str) -> bool:
-    """Return True if at least one daily parquet file contains trade_date."""
+    """Return True when >= DAILY_COVERAGE_MIN parquet files cover trade_date.
+
+    早期版本只要求"至少一个 parquet 覆盖该日"即判 build ready, 单文件命中就
+    假 ready → build 跳过 daily 补齐 → 扫描池几乎全 miss 后逐票在线抓取。
+    现在用 _daily_file_covers 逐个统计覆盖该日的 parquet 数量, 达到阈值即
+    短路返回 True; 阈值取扫描池规模 (DAILY_COVERAGE_MIN), 只有批量补齐到位
+    才允许跳过 build。
+    """
     if not daily_dir.exists():
         return False
+    covered = 0
     for path in daily_dir.glob("*.parquet"):
         if _daily_file_covers(path, trade_date):
-            return True
+            covered += 1
+            if covered >= DAILY_COVERAGE_MIN:
+                return True
     return False
 
 

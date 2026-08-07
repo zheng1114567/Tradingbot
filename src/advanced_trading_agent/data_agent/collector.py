@@ -522,6 +522,71 @@ def get_daily_akshare(
     return records
 
 
+def get_daily_eastmoney(
+    code: str = "",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    **kwargs: Any,
+) -> list[dict[str, Any]]:
+    """A 股日 K 东财 HTTP 主源实现: 经 push2his kline 单请求拉取全量日 K.
+
+    相比 baostock 的 socket 串行查询 (单只 2-6s), 本实现用东财 kline HTTP 接口
+    一次取回区间内全部日 K (~0.3s), 并通过 save_cached_daily 写透本地缓存。
+    返回按 trade_date 升序的 OHLCV records, 每行含 data_source="eastmoney"。
+    """
+    del kwargs
+    if not code:
+        raise NoMarketDataError("daily requires code", vendor="eastmoney")
+    ticker = _normalize_ticker_code(code)
+    start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
+    end = _fmt_yyyymmdd(end_date, date.today())
+    try:
+        response = call_with_vendor_guard(
+            "eastmoney",
+            lambda: requests.get(
+                "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+                params={
+                    "secid": _eastmoney_secid(code),
+                    "fields1": "f1,f2,f3,f4,f5,f6",
+                    "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+                    "ut": "7eea3edcaed734bea9cbfc24409ed989",
+                    "klt": 101,
+                    "fqt": 1,
+                    "beg": start,
+                    "end": end,
+                },
+                headers=_http_headers(),
+                timeout=8,
+            ),
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except Exception as exc:
+        raise NoMarketDataError(
+            f"Eastmoney daily failed for {code}: {exc}",
+            symbol=code,
+            vendor="eastmoney",
+        ) from exc
+
+    klines = (payload.get("data") or {}).get("klines") or []
+    records = _normalize_eastmoney_kline_rows(klines, ticker, "eastmoney")
+    if not records:
+        raise NoMarketDataError(
+            f"No Eastmoney daily data for {code}", symbol=code, vendor="eastmoney"
+        )
+    try:
+        from .local_cache import save_cached_daily
+
+        save_cached_daily(ticker, records)
+    except Exception as cache_exc:
+        logger.debug(
+            "daily write-through cache failed for %s via eastmoney: %s",
+            code,
+            cache_exc,
+        )
+    return records
+
+
 def get_financial_baostock(
     code: str,
     trade_date: str | None = None,
@@ -2485,17 +2550,29 @@ def get_capital_flow_local(
     start_date: str | None = None,
     end_date: str | None = None,
     trade_date: str | None = None,
+    *,
+    allow_online_repair: bool = True,
 ) -> list[dict[str, Any]]:
     """Compute capital flow proxy from cached daily OHLCV data.
 
     Uses amount (成交额) deviation from 5-day MA as a proxy for
     capital flow direction. Works fully offline from parquet cache.
+
+    Args:
+        allow_online_repair: When False, the underlying daily cache lookup
+            never triggers an online fetch on cache miss (cache_only 扫描路径
+            用, 否则 get_cached_daily 默认 True 会偷偷在线补数)。
     """
     import pandas as pd
     from .local_cache import get_cached_daily
 
     try:
-        data = get_cached_daily(code, start_date, end_date)
+        data = get_cached_daily(
+            code,
+            start_date,
+            end_date,
+            allow_online_repair=allow_online_repair,
+        )
         if not data:
             raise NoMarketDataError(
                 f"No cached daily data for {code}", symbol=code, vendor="local_cache"
@@ -2670,6 +2747,7 @@ def register_all_vendors() -> None:
     register_vendor_impl("get_daily", "mootdx", get_daily_mootdx)
     register_vendor_impl("get_daily", "baostock", get_daily_baostock)
     register_vendor_impl("get_daily", "tushare", get_daily_tushare)
+    register_vendor_impl("get_daily", "eastmoney", get_daily_eastmoney)
     register_vendor_impl("get_market_breadth", "local_cache", get_market_breadth_local)
     register_vendor_impl(
         "get_market_breadth", "eastmoney", get_market_breadth_eastmoney

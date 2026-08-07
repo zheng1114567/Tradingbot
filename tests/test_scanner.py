@@ -747,3 +747,82 @@ class TestScanRouteTraceStage:
         assert any(
             (stage, method) == ("ticker", "get_daily") for stage, method in staged
         )
+
+
+# ── 2026-08-08: cache_only 扫描禁止在线修复 ──────────────────────────────
+# cache_only=True 时 get_daily / get_capital_flow 必须透传
+# allow_online_repair=False, 否则缓存 miss 时 get_cached_daily 默认在线抓取
+# (allow_online_repair=True), cache_only 名存实亡 → 一次扫描 11.8s (baostock
+# 2-6s/只实时补数)。
+class TestCacheOnlyDisablesOnlineRepair:
+    """cache_only 模式下 get_daily / get_capital_flow 不得触发在线修复."""
+
+    @staticmethod
+    def _capturing_scanner(monkeypatch, **kwargs):
+        """Build a scanner whose _safe_fetch records (method, stage, kwargs)."""
+        calls = []
+
+        def fake_safe_fetch(method, route_trace, *, stage=None, **kw):
+            calls.append((method, stage, kw))
+            return []
+
+        scanner = MarketScanner(**kwargs)
+        monkeypatch.setattr(scanner, "_safe_fetch", fake_safe_fetch)
+        return scanner, calls
+
+    @staticmethod
+    def _daily_kwargs(calls, method="get_daily"):
+        return [kw for m, _stage, kw in calls if m == method]
+
+    def test_ticker_daily_cache_only_disables_online_repair(self, monkeypatch):
+        scanner, calls = self._capturing_scanner(monkeypatch, cache_only=True)
+        scanner.collect_ticker_data("000001.SZ", "2026-07-10", include_news=False)
+
+        daily = self._daily_kwargs(calls)
+        assert daily, "get_daily 必须被调用"
+        assert all(kw.get("allow_online_repair") is False for kw in daily), (
+            f"cache_only 必须禁在线修复, got {daily}"
+        )
+        capital = self._daily_kwargs(calls, "get_capital_flow")
+        assert capital, "get_capital_flow 必须被调用"
+        assert all(kw.get("allow_online_repair") is False for kw in capital), (
+            f"cache_only 下资金流也禁在线修复, got {capital}"
+        )
+
+    def test_ticker_daily_non_cache_only_allows_online_repair(self, monkeypatch):
+        scanner, calls = self._capturing_scanner(monkeypatch, cache_only=False)
+        scanner.collect_ticker_data("000001.SZ", "2026-07-10", include_news=False)
+
+        daily = self._daily_kwargs(calls)
+        assert daily, "get_daily 必须被调用"
+        assert all(kw.get("allow_online_repair") is True for kw in daily), (
+            f"非 cache_only 允许在线修复, got {daily}"
+        )
+        capital = self._daily_kwargs(calls, "get_capital_flow")
+        assert all(kw.get("allow_online_repair") is True for kw in capital), (
+            f"非 cache_only 下资金流允许在线修复, got {capital}"
+        )
+
+    def test_shared_daily_cache_only_disables_online_repair(self, monkeypatch):
+        scanner, calls = self._capturing_scanner(monkeypatch, cache_only=True)
+        scanner.collect_shared_data("2026-07-10")
+
+        shared_daily = [(stage, kw) for m, stage, kw in calls if m == "get_daily"]
+        assert shared_daily, "shared 阶段 get_daily (000001.SH) 必须被调用"
+        for stage, kw in shared_daily:
+            assert stage == "shared"
+            assert kw.get("code") == "000001.SH"
+            assert kw.get("allow_online_repair") is False, (
+                f"cache_only 下 shared 行情禁在线修复, got {kw}"
+            )
+
+    def test_shared_daily_non_cache_only_allows_online_repair(self, monkeypatch):
+        scanner, calls = self._capturing_scanner(monkeypatch, cache_only=False)
+        scanner.collect_shared_data("2026-07-10")
+
+        shared_daily = [(stage, kw) for m, stage, kw in calls if m == "get_daily"]
+        assert shared_daily
+        for _stage, kw in shared_daily:
+            assert kw.get("allow_online_repair") is True, (
+                f"非 cache_only 下 shared 行情允许在线修复, got {kw}"
+            )

@@ -1088,37 +1088,55 @@ def test_sector_etf_live_events_keep_etf_data_scope(tmp_path, monkeypatch):
     )
     analyze_calls = []
 
-    class FakeSectorETFTradingSystem:
-        def analyze(self, sector, *, question=None, trade_date=None, store_memory=True):
-            analyze_calls.append(
-                {
-                    "sector": sector,
-                    "question": question,
-                    "trade_date": trade_date,
-                    "store_memory": store_memory,
-                }
-            )
-            return (
-                {
-                    "sector_evidence": {
-                        "sector_name": sector,
-                        "status": "matched",
-                        "score": 6.5,
-                        "verdict": "可关注",
-                        "reasons": ["ETF映射有效"],
-                        "risks": [],
-                        "primary_etf": {"code": "512480.SH", "name": "半导体ETF"},
-                        "candidate": {"raw": {"news": []}},
-                    }
-                },
-                "fake report",
-            )
-
+    # 2026-08-08: sector 分支接入圆桌 — mock 板块→ETF 注入与圆桌执行
     monkeypatch.setattr(
         console,
-        "_create_sector_etf_trading_system",
-        FakeSectorETFTradingSystem,
+        "_sector_etf_override",
+        lambda sector, td: {
+            "code": "512480.SH",
+            "name": "半导体ETF",
+            "sector": sector,
+            "score": 6.5,
+            "evidence": {
+                "sector": sector,
+                "verdict": "可关注",
+                "reasons": ["ETF映射有效"],
+                "risks": [],
+                "primary_etf": {"code": "512480.SH", "name": "半导体ETF"},
+            },
+        },
     )
+
+    def fake_roundtable(question, **kwargs):
+        analyze_calls.append(
+            {
+                "question": question,
+                "trade_date": kwargs.get("trade_date"),
+                "etf_override": kwargs.get("etf_override"),
+            }
+        )
+        yield {
+            "type": "agent_speak",
+            "agent": "Market_Agent",
+            "text": "板块证据显示可关注。",
+            "role": "Market_Agent",
+            "phase": "discussion",
+            "ts": "2026-07-24T00:00:00Z",
+        }
+        yield {
+            "type": "etf_recommendation",
+            "items": [{"code": "512480.SH", "name": "半导体ETF"}],
+            "disclaimer": "不构成交易建议。",
+            "fallback": False,
+            "warnings": [],
+        }
+        yield {
+            "type": "verdict",
+            "text": "## 板块分析\n半导体可关注。",
+            "metadata": {"final_decision": "RECOMMEND", "pressure": "upgrade"},
+        }
+
+    monkeypatch.setattr(console, "_run_market_hotspot_roundtable", fake_roundtable)
 
     try:
         events = list(
@@ -1142,10 +1160,13 @@ def test_sector_etf_live_events_keep_etf_data_scope(tmp_path, monkeypatch):
     assert "ETF日线" in joined
     assert "个股日线" not in joined
     assert "候选逐票" not in joined
-    assert analyze_calls[0]["store_memory"] is False
+    # 圆桌链路被调用, 且注入了板块 ETF 上下文
+    assert analyze_calls, "sector 分支应调用圆桌"
+    assert analyze_calls[0]["etf_override"]["code"] == "512480.SH"
+    verdicts = [e for e in events if e["type"] == "verdict"]
+    assert verdicts and verdicts[0]["metadata"]["mode"] == "sector_etf"
     assert len(entries) == 1
     assert entries[0]["question"] == "半导体板块为什么不好？"
-    assert entries[0]["answer"] == "fake report"
 
 
 def test_market_hotspot_verdict_persists_to_conversation_history(

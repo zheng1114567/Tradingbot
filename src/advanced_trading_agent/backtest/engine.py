@@ -113,7 +113,6 @@ class BacktestEngine:
         self.slippage_bps = bc.get("slippage_bps", 3)
         self.stamp_tax_bps = bc.get("stamp_tax_bps", 10)
         self.commission_bps = bc.get("commission_bps", 3)
-        self.min_sample_size = bc.get("min_sample_size", 30)
         # ETF 成交额门槛：优先 etf_execution_thresholds.min_avg_daily_turnover_cny，
         # 可被 backtest_config.etf_min_amount_cny 覆盖。
         etf_th = deepcopy(config.get("etf_execution_thresholds", {}))

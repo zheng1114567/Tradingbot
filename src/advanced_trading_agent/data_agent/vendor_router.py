@@ -244,8 +244,6 @@ def get_vendor_chain(method: str) -> list[str]:
 # 供应商实现注册
 # ============================================================
 
-# type: dict[str, dict[str, Callable]]
-# 结构: {method_name: {vendor_name: impl_function}}
 _VENDOR_IMPLEMENTATIONS: dict[str, dict[str, Callable]] = {}
 _DEFAULT_VENDOR_REGISTRATION_ATTEMPTED = False
 _VENDOR_LOCK = threading.Lock()

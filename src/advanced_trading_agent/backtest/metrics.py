@@ -134,35 +134,3 @@ class PerformanceMetrics:
             "sharpe_ratio": PerformanceMetrics.sharpe_ratio(results, 5),
             "decision_diff": PerformanceMetrics.decision_differentiation(results),
         }
-
-    @staticmethod
-    def format_summary(results: list[BacktestResult]) -> str:
-        """格式化的绩效报告"""
-        s = PerformanceMetrics.summary(results)
-        lines = [
-            "## 回测绩效报告",
-            f"总信号数: {s['total_signals']}",
-            f"可成交率: {s['tradable_ratio']:.1%}",
-            "",
-            "### 不同持有期收益",
-        ]
-        for d in [1, 3, 5, 10]:
-            lines.append(f"  {d}日: {s[f'avg_return_{d}d']:+.2%}")
-        lines.extend(
-            [
-                "",
-                f"5日胜率: {s['win_rate_5d']:.1%}",
-                f"盈亏比: {s['profit_loss_ratio']:.2f}",
-                f"最大回撤: {s['max_drawdown']:.1%}",
-                f"夏普比: {s['sharpe_ratio']:.2f}",
-                "",
-                "### 决策分化",
-            ]
-        )
-        for dec, info in s.get("decision_diff", {}).items():
-            lines.append(
-                f"  {dec}: {info['count']}次, "
-                f"收益 {info['avg_return']:+.2%}, "
-                f"胜率 {info['win_rate']:.1%}"
-            )
-        return "\n".join(lines)

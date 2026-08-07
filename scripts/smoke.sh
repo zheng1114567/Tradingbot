@@ -129,81 +129,59 @@ else
   info "/openapi.json not available (Layer 1-E 还没启 OpenAPI)"
 fi
 
-# ── 7. Round 2 四场景（deterministic, no LLM/network） ──
-info "Test: Round 2 decision scenarios"
+# ── 7. GraphFlow 圆桌契约（deterministic, no LLM/network） ──
+info "Test: GraphFlow roundtable contract"
 if "$PYTHON" - <<'PY'
-from advanced_trading_agent.roundtable.contradiction_detector import ContradictionDetector
-from advanced_trading_agent.roundtable.vote_aggregator import aggregate_with_neutral_check
+from unittest.mock import MagicMock
+
+from advanced_trading_agent.roundtable.base_autogen_roundtable import _is_moderator_final_json
+from advanced_trading_agent.roundtable.market_hotspot_autogen import MarketHotspotAutogenRoundtable
 
 
-def stance(agent, pressure, confidence=1.0, **extra):
-    row = {
-        "agent": agent,
-        "pressure": pressure,
-        "confidence": confidence,
-        "reasoning": f"{agent} {pressure}",
-    }
-    row.update(extra)
-    return row
+class Msg:
+    def __init__(self, source, content):
+        self.source = source
+        self.content = content
 
 
-case1 = aggregate_with_neutral_check(
-    [
-        stance("hedger", "upgrade"),
-        stance(
-            "industry_quality",
-            "neutral",
-            0.0,
-            data_status="insufficient",
-            data_dimensions_degraded=["申万 mapping 缺失"],
-        ),
-    ],
-    {},
-)
-assert case1["decision"] == "NEUTRAL"
+assert _is_moderator_final_json([
+    Msg("Auditor_Agent", '{"final_decision":"WATCH","pressure":"neutral"}')
+]) is True
+assert _is_moderator_final_json([
+    Msg("System_Moderator", '{"final_decision":"RECOMMEND"}')
+]) is False
 
-case2 = aggregate_with_neutral_check(
-    [
-        stance("policy", "upgrade"),
-        stance(
-            "etf_microstructure",
-            "neutral",
-            0.0,
-            data_status="insufficient",
-            data_dimensions_degraded=["ETF 流动性 < 5000万"],
-        ),
-    ],
-    {},
-)
-assert case2["decision"] == "NEUTRAL"
-
-four_up = [
-    stance("hedger", "upgrade"),
-    stance("policy", "upgrade"),
-    stance("unlock", "upgrade"),
-    stance("risk", "upgrade"),
-]
-case3 = aggregate_with_neutral_check(four_up, {"pre_roundtable_evidence": {"data_status": "ok"}})
-assert case3["decision"] == "RECOMMEND"
-
-split = [
-    stance("hedger", "upgrade", 0.8),
-    stance("policy", "downgrade", 0.8),
-    stance("unlock", "upgrade", 0.7),
-    stance("risk", "downgrade", 0.7),
-]
-case4 = aggregate_with_neutral_check(split, {})
-records = ContradictionDetector().detect(roundtable_stances=split)
-assert case4["decision"] == "WATCH"
-assert {record.id for record in records} & {
-    "p1_hedger_policy_extreme",
-    "p3_unlocks_risk_divergence",
+client = MagicMock()
+client.model_info = {
+    "function_calling": True,
+    "json_output": True,
+    "vision": False,
+    "family": "unknown",
 }
+rt = MarketHotspotAutogenRoundtable(max_turns=8)
+agents = rt._build_agents(
+    client,
+    question="市场热点",
+    trade_date="2026-08-07",
+    top_sectors=[],
+    gainers=[],
+    etf_pool=[],
+)
+assert [a.name for a in agents] == [
+    "Market_Agent",
+    "Analysis_Agent",
+    "Event_Agent",
+    "Risk_Agent",
+    "Auditor_Agent",
+]
+contract = rt._build_moderator_contract()
+assert "final_decision" in contract
+assert "pressure" in contract
 PY
 then
-  pass "Round 2 scenarios: NEUTRAL/NEUTRAL/RECOMMEND/WATCH"
+  pass "GraphFlow contract: five seats + structured termination"
 else
-  fail "Round 2 decision scenarios failed"
+  fail "GraphFlow roundtable contract failed"
 fi
 
 echo

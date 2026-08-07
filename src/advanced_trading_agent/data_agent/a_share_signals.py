@@ -42,9 +42,7 @@ class AShareSignalBuilder:
 
         hot_money = cls._build_hot_money(tier2)
         signals["hot_money"] = (
-            hot_money
-            if hot_money is not None
-            else _insufficient("hot_money", "游资数据源未接入")
+            hot_money if hot_money is not None else _insufficient("游资数据源未接入")
         )
 
         signals["policy"] = cls._build_policy(tier2)
@@ -236,7 +234,7 @@ class AShareSignalBuilder:
     def _build_policy(cls, tier2: dict[str, Any]) -> dict[str, Any]:
         """Policy signal remains a safe placeholder in Phase 0.5."""
         del tier2
-        return _insufficient("policy", "政策信号暂未接入结构化数据源")
+        return _insufficient("政策信号暂未接入结构化数据源")
 
     # ── Unlock (限售解禁) ──────────────────────────────────────────
 
@@ -263,11 +261,11 @@ class AShareSignalBuilder:
         """Build composite factor signal from computed factors."""
         factors_list = tier2.get("factors", [])
         if not isinstance(factors_list, list) or not factors_list:
-            return _insufficient("multifactor", "无因子数据")
+            return _insufficient("无因子数据")
 
         latest = factors_list[-1] if factors_list else {}
         if not isinstance(latest, dict):
-            return _insufficient("multifactor", "因子数据格式异常")
+            return _insufficient("因子数据格式异常")
 
         momentum = latest.get("momentum_20d")
         ma_trend = latest.get("ma_trend")
@@ -305,7 +303,7 @@ class AShareSignalBuilder:
             )
 
         if not top_factors:
-            return _insufficient("multifactor", "因子值为空")
+            return _insufficient("因子值为空")
 
         # Score from composite or average of available factors
         if isinstance(composite, (int, float)):
@@ -332,7 +330,7 @@ class AShareSignalBuilder:
 # ── Helpers ────────────────────────────────────────────────────
 
 
-def _insufficient(category: str, reason: str) -> dict[str, Any]:
+def _insufficient(reason: str) -> dict[str, Any]:
     return {
         "signal": "insufficient",
         "score": 0.0,

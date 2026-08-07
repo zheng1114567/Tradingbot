@@ -2,8 +2,11 @@
 // Left-side collapsible conversation history panel.
 
 import { escapeHtml } from './utils.js';
+import { apiFetch } from './api.js';
 
 const CONV_ENDPOINT = '/api/v1/roundtable/conversations';
+
+let allConversations = []; // 全量会话缓存 — 供前端搜索过滤
 
 /**
  * Render a single conversation item in the sidebar list.
@@ -27,17 +30,22 @@ function renderConvItem(conv) {
 }
 
 /**
- * Render the full sidebar panel content.
+ * Render the full sidebar panel content (含搜索框).
  */
-function renderSidebarContent(conversations) {
+function renderSidebarContent(conversations, query = '') {
+  const searchHtml = `
+    <div class="sb-search">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+      <input class="sb-search-input" id="sbSearchInput" type="search" placeholder="搜索历史会话…" value="${escapeHtml(query)}" />
+    </div>`;
   if (!conversations || conversations.length === 0) {
-    return `
+    return searchHtml + `
       <div class="sb-empty">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span>暂无历史会话</span>
+        <span>${query ? '没有匹配的会话' : '暂无历史会话'}</span>
       </div>`;
   }
-  return `<div class="sb-list">${conversations.map(renderConvItem).join('')}</div>`;
+  return searchHtml + `<div class="sb-list">${conversations.map(renderConvItem).join('')}</div>`;
 }
 
 /**
@@ -108,17 +116,33 @@ export function initSidebar(callbacks = {}) {
 export async function loadConversationList() {
   const pane = document.getElementById('sidebarPane');
   if (!pane) return;
-  pane.innerHTML = '<div class="pane-loading">加载中…</div>';
+  pane.innerHTML = '<div class="pane-loading skeleton">加载中…</div>';
 
   try {
-    const resp = await fetch(CONV_ENDPOINT);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const json = await resp.json();
-    const items = json.items || [];
-    pane.innerHTML = renderSidebarContent(items);
-    bindListEvents();
+    // apiFetch 解包 {ok,data:{items}} 信封
+    const payload = await apiFetch(CONV_ENDPOINT);
+    allConversations = (payload && payload.items) || [];
+    renderListWithSearch(pane, '');
   } catch (e) {
     pane.innerHTML = `<div class="sb-empty"><span>加载失败: ${escapeHtml(e.message)}</span></div>`;
+  }
+}
+
+/** 按搜索词过滤并渲染列表 (纯前端过滤, 不打后端). */
+function renderListWithSearch(pane, query) {
+  const q = (query || '').trim().toLowerCase();
+  const filtered = q
+    ? allConversations.filter(c => String(c.title || '').toLowerCase().includes(q))
+    : allConversations;
+  pane.innerHTML = renderSidebarContent(filtered, query);
+  bindListEvents();
+  const input = document.getElementById('sbSearchInput');
+  if (input) {
+    input.addEventListener('input', () => {
+      renderListWithSearch(pane, input.value);
+      const fresh = document.getElementById('sbSearchInput');
+      if (fresh) { fresh.focus(); fresh.setSelectionRange(fresh.value.length, fresh.value.length); }
+    });
   }
 }
 
@@ -154,13 +178,11 @@ function bindListEvents() {
 async function showConvDetail(convId) {
   const pane = document.getElementById('sidebarPane');
   if (!pane) return;
-  pane.innerHTML = '<div class="pane-loading">加载中…</div>';
+  pane.innerHTML = '<div class="pane-loading skeleton">加载中…</div>';
 
   try {
-    const resp = await fetch(`${CONV_ENDPOINT}/${encodeURIComponent(convId)}`);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const json = await resp.json();
-    pane.innerHTML = renderConvDetail(json.items || [], convId);
+    const payload = await apiFetch(`${CONV_ENDPOINT}/${encodeURIComponent(convId)}`);
+    pane.innerHTML = renderConvDetail((payload && payload.items) || [], convId);
 
     const backBtn = document.getElementById('sbBackBtn');
     if (backBtn) {
@@ -176,8 +198,7 @@ async function showConvDetail(convId) {
  */
 async function deleteConversation(convId) {
   try {
-    const resp = await fetch(`${CONV_ENDPOINT}/${encodeURIComponent(convId)}`, { method: 'DELETE' });
-    if (!resp.ok && resp.status !== 204) throw new Error(`HTTP ${resp.status}`);
+    await apiFetch(`${CONV_ENDPOINT}/${encodeURIComponent(convId)}`, { method: 'DELETE' });
     await loadConversationList();
   } catch (e) {
     console.error('Failed to delete conversation:', e);

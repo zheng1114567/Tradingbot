@@ -13,7 +13,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
-from typing import Any, Callable
+from typing import Any
 
 from ..config import config
 from ..core.atomic_write import append_jsonl, atomic_write_jsonl
@@ -21,8 +21,6 @@ from ..llm.client import LLMClient
 from .schemas import DecisionType, MemoryRecall, SystemDecision
 
 logger = logging.getLogger(__name__)
-
-OutcomeLoader = Callable[[dict[str, Any]], dict[str, Any] | None]
 
 # Hard cap on the number of distinct conversation groups retained by the
 # memory store. When the cap is exceeded, the oldest group (by first_active)
@@ -103,39 +101,6 @@ class MemoryStore:
             entries.append(entry)
             append_jsonl(self._path, [entry])
 
-    def resolve_pending(
-        self,
-        *,
-        outcomes: dict[str, dict[str, Any]] | None = None,
-        outcome_loader: OutcomeLoader | None = None,
-        as_of: str | None = None,
-        llm: LLMClient | None = None,
-    ) -> list[dict[str, Any]]:
-        """Phase B: resolve pending decisions with actual outcomes."""
-        with self._lock:
-            entries = self.load()
-            resolved: list[dict[str, Any]] = []
-            for entry in entries:
-                if entry.get("kind") != "decision" or not entry.get("pending"):
-                    continue
-                outcome = self._find_outcome(entry, outcomes or {}, outcome_loader)
-                if outcome is None:
-                    continue
-                reflection = self._build_reflection(
-                    entry=entry,
-                    outcome=outcome,
-                    as_of=as_of or datetime.now().date().isoformat(),
-                    llm=llm,
-                )
-                entry["pending"] = False
-                entry["outcome"] = outcome
-                entry["reflection"] = reflection
-                entry["updated_at"] = datetime.now().isoformat()
-                resolved.append(entry)
-            if resolved:
-                atomic_write_jsonl(self._path, entries)
-        return resolved
-
     def get_context(
         self, ticker: str, n_same: int = 5, as_of: str | None = None
     ) -> str:
@@ -214,28 +179,6 @@ class MemoryStore:
             else:
                 # 未裁剪 → 追加式, 避免每次 O(N) 全量重写
                 append_jsonl(self._path, [entry])
-
-    def recall_conversation(self, target: str = "", limit: int = 5) -> str:
-        """Return recent conversation history filtered by target."""
-        entries = [e for e in self.load() if e.get("kind") == "conversation"]
-        if target:
-            entries = [
-                e
-                for e in entries
-                if target in str(e.get("target", ""))
-                or target in str(e.get("question", ""))
-            ]
-        selected = entries[-limit:]
-        if not selected:
-            return ""
-        lines = ["历史对话记忆（仅用于上下文，不代表回测验证）:"]
-        for item in selected:
-            lines.append(
-                f"- {item.get('created_at', '')[:19]} "
-                f"{item.get('target_type', '')}:{item.get('target', '')} "
-                f"Q={item.get('question', '')[:80]} A={item.get('answer', '')[:120]}"
-            )
-        return "\n".join(lines)
 
     # ------------------------------------------------------------------
     # Conversation history API (used by web console history drawer)
@@ -422,15 +365,6 @@ class MemoryStore:
         with self._lock:
             atomic_write_jsonl(self._path, list(entries))
 
-    def _write_markdown_entries(self, entries: list[dict[str, Any]]) -> None:
-        """Optional markdown mirror — currently a no-op alias of the JSONL writer.
-
-        Some legacy callers used to write a human-readable ``.md`` mirror
-        alongside the JSONL. We keep the seam so external tests / scripts
-        don't break, but a single JSONL source of truth is enough.
-        """
-        self._write_index_entries(entries)
-
     def _enforce_max_conversations(self, entries: list[dict[str, Any]]) -> None:
         """In-place: drop oldest conversation groups beyond MAX_CONVERSATIONS.
 
@@ -479,77 +413,6 @@ class MemoryStore:
     def load_entries(self) -> list[dict[str, Any]]:
         """Load all decision entries."""
         return [e for e in self.load() if e.get("kind") == "decision"]
-
-    @staticmethod
-    def _find_outcome(
-        entry: dict[str, Any],
-        outcomes: dict[str, dict[str, Any]],
-        outcome_loader: OutcomeLoader | None,
-    ) -> dict[str, Any] | None:
-        if outcome_loader is not None:
-            return outcome_loader(entry)
-        date_key = f"{entry.get('date', '')}|{entry.get('ticker', '')}"
-        ticker_key = str(entry.get("ticker", ""))
-        return outcomes.get(date_key) or outcomes.get(ticker_key)
-
-    @staticmethod
-    def _hit_decision(decision: str, outcome: dict[str, Any]) -> bool:
-        excess = float(outcome.get("excess_return", 0) or 0)
-        absolute = float(outcome.get("absolute_return", 0) or 0)
-        if decision == "推荐":
-            return excess > 0
-        if decision == "拒绝":
-            return excess <= 0 or absolute <= 0
-        return abs(excess) <= 0.03
-
-    def _build_reflection(
-        self,
-        *,
-        entry: dict[str, Any],
-        outcome: dict[str, Any],
-        as_of: str,
-        llm: LLMClient | None,
-    ) -> dict[str, Any]:
-        decision = str(entry.get("decision", ""))
-        hit = self._hit_decision(decision, outcome)
-        base = {
-            "as_of": as_of,
-            "hit": hit,
-            "actual_horizon_days": outcome.get("horizon_days"),
-            "absolute_return": outcome.get("absolute_return"),
-            "excess_return": outcome.get("excess_return"),
-            "lesson": self._deterministic_lesson(decision, hit, outcome),
-        }
-        if llm is None:
-            return base
-        prompt = (
-            "请基于交易决策与事后收益做简洁复盘，只输出 JSON 字符串字段 lesson。"
-            f"\n决策: {entry.get('decision_data', {})}"
-            f"\n结果: {outcome}"
-            f"\n是否命中: {hit}"
-        )
-        try:
-            content = llm.chat(
-                [
-                    ("system", "你是交易系统复盘员，只做事后归因，不改写历史决策。"),
-                    ("human", prompt),
-                ]
-            )
-            parsed = json.loads(str(content))
-            if isinstance(parsed, dict) and parsed.get("lesson"):
-                base["lesson"] = str(parsed["lesson"])
-        except Exception as e:
-            logger.warning("LLM reflection failed, using deterministic lesson: %s", e)
-        return base
-
-    @staticmethod
-    def _deterministic_lesson(decision: str, hit: bool, outcome: dict[str, Any]) -> str:
-        excess = float(outcome.get("excess_return", 0) or 0)
-        if hit:
-            return f"{decision} 决策命中，事后超额收益 {excess:+.2%}。"
-        return (
-            f"{decision} 决策未命中，事后超额收益 {excess:+.2%}，后续同类信号需降权。"
-        )
 
     @staticmethod
     def _visible_as_of(entry: dict[str, Any], as_of: str | None) -> bool:

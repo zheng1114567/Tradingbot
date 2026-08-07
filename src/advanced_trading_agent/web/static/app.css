@@ -6430,3 +6430,38 @@ textarea:focus-visible,
   .topbar { padding: 8px 10px; gap: 8px; }
   .composer-foot { font-size: 10px; }
 }
+
+/* ── 工具调用日志 (2026-08-08): 可折叠, 简洁 ── */
+.tool-activity {
+  margin: 6px 0 8px;
+  padding: 6px 12px;
+  border: 1px dashed var(--ink-3, #b8b0a4);
+  border-radius: 8px;
+  background: rgba(120, 120, 120, 0.04);
+  font-size: 12px;
+}
+.tool-activity summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--ink-2, #6b5d4d);
+}
+.tool-activity summary::-webkit-details-marker { display: none; }
+.tool-activity summary::before { content: '▸'; transition: transform 0.15s; color: var(--ink-3, #b8b0a4); }
+.tool-activity[open] summary::before { transform: rotate(90deg); }
+.tool-activity .role-icon { width: 14px; height: 14px; }
+.tool-activity .tool-count { font-weight: 600; color: var(--ink-2, #6b5d4d); }
+.tool-activity .tl-time { margin-left: auto; color: var(--ink-3, #b8b0a4); font-size: 10.5px; }
+.tool-list { margin: 6px 0 2px; padding-left: 2px; list-style: none; }
+.tool-item {
+  padding: 3px 0 3px 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--ink-2, #6b5d4d);
+}
+.tool-mark { margin-right: 6px; font-weight: 700; }
+.tool-item.ok .tool-mark { color: #4f7558; }
+.tool-item.err .tool-mark { color: #a85046; }
+.tool-item.err { color: #a85046; }

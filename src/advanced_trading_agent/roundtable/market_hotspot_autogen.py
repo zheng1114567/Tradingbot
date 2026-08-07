@@ -581,11 +581,10 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        # Cap max_turns at 10 (= 2 full rounds of 5 agents) so the LLM cost is
-        # bounded AND the round completes with Auditor (roster tail) holding the
-        # final synthesis turn after the free-discussion turns.
-        if not self.max_turns or self.max_turns > 10:
-            self.max_turns = 10
+        # Cap max_turns at 14 (= 2 full rounds + 工具调用余量). 原 10 在角色
+        # 获得工具后可能不够 (每次工具调用消耗一个 turn)。
+        if not self.max_turns or self.max_turns > 14:
+            self.max_turns = 14
         self._trade_date: str = ""
         self._top_sectors: list[dict[str, Any]] = []
         self._gainers: list[dict[str, Any]] = []
@@ -691,6 +690,29 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         **_unused: Any,
     ) -> list[Any]:
         from autogen_agentchat.agents import AssistantAgent
+        from autogen_core.tools import FunctionTool
+
+        from ..tool_nodes.registry import get_agent_tools
+
+        def _role_tools(role_key: str) -> list[Any]:
+            """从白名单 registry 绑定该角色的工具 (FunctionTool 包装)."""
+            tools = []
+            for fn in get_agent_tools(role_key):
+                doc = str(getattr(fn, "__doc__", "") or "").split("\n")[0][:120]
+                tools.append(
+                    FunctionTool(fn, description=doc or fn.__name__, name=fn.__name__)
+                )
+            return tools
+
+        def _tool_note(role_key: str) -> str:
+            names = [fn.__name__ for fn in get_agent_tools(role_key)]
+            if not names:
+                return ""
+            return (
+                f"\n## 可用工具 (白名单, 按需调用, 每轮最多 1-2 次): {', '.join(names)}\n"
+                "需要数据时先调工具核实, 不要凭记忆编造数字; 工具返回 ok=False 时"
+                "明确说「数据不足」, 不要虚构。\n"
+            )
 
         top_sectors = list(top_sectors or [])
         gainers = list(gainers or [])
@@ -752,6 +774,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         market = AssistantAgent(
             name="Market_Agent",
             model_client=model_client,
+            tools=_role_tools("market"),
             system_message=self._compose_system_message(
                 get_skill("market"),
                 system_context=market_view,
@@ -759,6 +782,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                     "评估标准: 板块涨幅/资金流入/北向/龙虎榜, "
                     "给出 1-2 个最热的板块及理由.\n"
                     "**不要输出 ETF 推荐** (那是 Auditor 的职责).\n"
+                    + _tool_note("market")
                     + participant_contract
                 ),
             ),
@@ -769,6 +793,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         event = AssistantAgent(
             name="Event_Agent",
             model_client=model_client,
+            tools=_role_tools("event"),
             system_message=self._compose_system_message(
                 get_skill("event"),
                 system_context=event_view,
@@ -780,7 +805,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                     "评估标准: 哪条新闻对哪个板块有强信号 (政策/资金/技术/事件/突发), "
                     "新闻是已经 priced-in 还是刚开始发酵, 1-2 个「新闻驱动最强」的板块及理由.\n"
                     "**重要**: 上面新闻为空时, 必须明确说「无新闻支撑」, "
-                    "不要凭板块名瞎编事件.\n" + participant_contract
+                    "不要凭板块名瞎编事件.\n" + _tool_note("event") + participant_contract
                 ),
             ),
         )
@@ -788,6 +813,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         analysis = AssistantAgent(
             name="Analysis_Agent",
             model_client=model_client,
+            tools=_role_tools("analysis"),
             system_message=self._compose_system_message(
                 get_skill("analysis"),
                 system_context=analysis_view,
@@ -795,7 +821,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                     f"## 候选 ETF K线技术面 (指标+蜡烛图形态)\n"
                     f"{_build_etf_kline_context(etf_pool, trade_date)}\n"
                     "评估标准: 动量/拥挤度/估值分位/技术形态 (K线形态如锤子线/吞没/十字星, "
-                    "结合 MACD/KDJ/RSI/布林带判断).\n" + participant_contract
+                    "结合 MACD/KDJ/RSI/布林带判断).\n" + _tool_note("analysis") + participant_contract
                 ),
             ),
         )
@@ -803,6 +829,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         risk = AssistantAgent(
             name="Risk_Agent",
             model_client=model_client,
+            tools=_role_tools("risk"),
             system_message=self._compose_system_message(
                 get_skill("risk"),
                 system_context=risk_view,
@@ -812,7 +839,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                     "- 溢价率 > 2% 或 折价率 < -2%\n"
                     "- ETF 跟踪误差 > 0.5%\n"
                     "- 同一板块 ETF 集中度 > 50% (全组合层面)\n"
-                    "- 你认为不可交易\n" + participant_contract + "\n"
+                    "- 你认为不可交易\n" + _tool_note("risk") + participant_contract + "\n"
                     "最后一轮 STANCE: <support|caution|block> + 简短理由。"
                 ),
             ),
@@ -822,6 +849,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         auditor = AssistantAgent(
             name="Auditor_Agent",
             model_client=model_client,
+            tools=[],  # Auditor 整合用, 不调工具 (防 LLM 在终裁轮乱查)
             system_message=self._compose_system_message(
                 get_skill("moderator"),
                 system_context=moderator_view,

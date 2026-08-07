@@ -365,9 +365,7 @@ class SectorETFSelector:
         # Assign relative-strength rank, compute rank changes, detect phase
         today_scores: dict[str, float] = {}
         for r, c in enumerate(ranked, start=1):
-            prev_rank = _find_prev_rank(
-                c.sector_name, prev_scores, rotation_history, td
-            )
+            prev_rank = _find_prev_rank(c.sector_name, prev_scores, rotation_history)
             c.rotation.rotation_rank = r
             c.rotation.rank_change = (prev_rank - r) if prev_rank is not None else 0
             c.rotation.score_prev = (
@@ -935,7 +933,6 @@ def _find_prev_rank(
     sector_name: str,
     prev_scores: dict[str, float],
     rotation_history: dict[str, dict[str, float]],
-    current_date: str,
 ) -> int | None:
     """Estimate the sector's rank from the previous trading session.
 

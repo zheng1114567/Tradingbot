@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
 from typing import Any
 
 import numpy as np
@@ -175,27 +174,3 @@ class DataCleaner:
             df.at[idx, "is_limit_up"] = pct >= limit - 0.02  # 容差
             df.at[idx, "is_limit_down"] = pct <= -limit + 0.02
         return df
-
-    @staticmethod
-    def filter_suspended_st(
-        df: pd.DataFrame,
-        suspended_list: list[str] | None = None,
-        st_list: list[str] | None = None,
-    ) -> pd.DataFrame:
-        """过滤停牌和ST股票"""
-        if suspended_list:
-            df = df[~df["code"].isin(suspended_list)]
-        if st_list:
-            # ST 是通过 namechange 判断, 这里筛选代码前缀
-            st_codes = [c for c in st_list]
-            df = df[~df["code"].isin(st_codes)]
-        return df
-
-    @staticmethod
-    def align_time(data: pd.DataFrame, as_of_date: date) -> pd.DataFrame:
-        """时间对齐: 只保留 as_of_date 之前的数据"""
-        if data.empty or "trade_date" not in data.columns:
-            return data
-        data = data.copy()
-        data["trade_date"] = pd.to_datetime(data["trade_date"], errors="coerce")
-        return data[data["trade_date"] <= pd.Timestamp(as_of_date)]

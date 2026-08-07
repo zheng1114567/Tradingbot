@@ -48,6 +48,26 @@ export function renderRoundDivider(round) {
   return `<div class="round-divider" data-round="${round}"><span class="badge">ROUND ${round} · ${label}</span></div>`;
 }
 
+// 工具调用日志 (2026-08-08): 可折叠, 只显示工具名 + 成功/失败, 不展开参数。
+export function renderToolActivity({ agent, calls = [], ts }) {
+  const name = ROLE_NAMES[agent] || agent || 'Agent';
+  const items = calls
+    .map(c => {
+      const ok = c.ok !== false;
+      return `<li class="tool-item ${ok ? 'ok' : 'err'}"><span class="tool-mark">${ok ? '✓' : '✕'}</span>${escapeHtml(c.tool || '?')}</li>`;
+    })
+    .join('');
+  return `
+    <details class="tool-activity" data-role="${agent || ''}">
+      <summary>
+        <span class="tl-role"><span class="role-icon ${agent || 'unknown'}">${ROLE_ICONS[agent] || ''}</span>${name}</span>
+        <span class="tool-count">工具调用 ${calls.length} 次</span>
+        <span class="tl-time">${ts || ''}</span>
+      </summary>
+      <ul class="tool-list">${items || '<li class="tool-item">—</li>'}</ul>
+    </details>`;
+}
+
 export function renderModeratorQuestion(text, ts) {
   return `
     <div class="tl-item moderator-q">

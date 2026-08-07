@@ -5,6 +5,7 @@
 import { connectSSE } from './sse.js';
 import { escapeHtml, debounce } from './utils.js';
 import { scrollToBottom } from './chat.js';
+import { apiFetch, unwrapEnvelope } from './api.js';
 
 const PREVIEW_ENDPOINT = '/api/v1/roundtable/preview';
 const AUDIT_ENDPOINT   = '/api/v1/roundtable/audit';
@@ -56,12 +57,11 @@ export function initPreview(textarea, previewContainer) {
     }
     try {
       const params = new URLSearchParams({ q: text });
-      const resp = await fetch(`${PREVIEW_ENDPOINT}?${params.toString()}`);
-      if (!resp.ok) return;
-      const json = await resp.json();
-      if (json.type === 'error') return;
+      // apiFetch 解包信封; preview 是 best-effort, 异常静默
+      const preview = await apiFetch(`${PREVIEW_ENDPOINT}?${params.toString()}`);
+      if (!preview || preview.type === 'error') return;
       if (previewContainer) {
-        previewContainer.innerHTML = renderPreviewCard(json);
+        previewContainer.innerHTML = renderPreviewCard(preview);
       }
     } catch (_) {
       // Preview is best-effort; swallow errors silently
@@ -146,6 +146,7 @@ export function initAudit(resultContainerId = 'auditResultContainer') {
 
     // Audit endpoint returns SSE (text/event-stream) on the happy path,
     // but plain JSON for locked/busy — dispatch on Content-Type.
+    // JSON 分支会被全局信封包裹, 用 unwrapEnvelope 解包.
     fetch(AUDIT_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -157,7 +158,13 @@ export function initAudit(resultContainerId = 'auditResultContainer') {
       }
       const ctype = resp.headers.get('content-type') || '';
       if (!ctype.includes('text/event-stream')) {
-        const json = await resp.json();
+        let json;
+        try {
+          json = unwrapEnvelope(await resp.json());
+        } catch (err) {
+          if (el) el.innerHTML = `<div class="audit-error">${escapeHtml(err.message || '审计被拒绝')}</div>`;
+          return;
+        }
         if (json.type === 'locked') {
           if (el) el.innerHTML = `<div class="audit-error">${escapeHtml(json.message || '数据审计已锁定')}</div>`;
           return;
@@ -304,12 +311,10 @@ export function initConfirm(chatContainerId = 'chatScroll') {
       btn.disabled = true;
       btn.textContent = '确认中…';
       try {
-        const resp = await fetch(CONFIRM_ENDPOINT, {
+        const json = await apiFetch(CONFIRM_ENDPOINT, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ session_token: token }),
+          body: { session_token: token },
         });
-        const json = await resp.json();
         if (json.type === 'confirmed' && json.ok) {
           card.innerHTML = '<div class="confirm-done">✓ 已确认，数据就绪</div>';
         } else {

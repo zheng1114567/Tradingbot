@@ -138,7 +138,8 @@ async def api_status():
         # 数据实际发布日 (非仅回退周末): 盘前/非交易日回落上一交易日,
         # 15:30 发布 cutoff 后当日才生效 — topbar 显示日期与数据一致
         "trade_date": effective_data_trade_date(),
-        "version": "v6.8.0",
+        # 版本号单一事实源 — 前端页脚 badge 从本端点注入, 不再硬编码
+        "version": "v6.9.0",
     }
 
 

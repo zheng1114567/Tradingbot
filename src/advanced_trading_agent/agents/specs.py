@@ -24,9 +24,6 @@ from the 6 sections automatically.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
-
-from ..tool_nodes.registry import get_allowed_tool_names
 
 
 _AGENT_KEY_ALIASES: dict[str, str] = {
@@ -284,44 +281,6 @@ def require_full_v2_spec(skill: AgentSkillSpec) -> list[str]:
     if not skill.few_shot_examples:
         missing.append("few_shot_examples")
     return missing
-
-
-def build_roundtable_system_message(
-    *,
-    agent: str,
-    report: str,
-    evidence: str,
-    shared_evidence: str,
-    evidence_board: list[Any],
-    char_limit: int,
-) -> str:
-    """Build the Round 2 scoped system message from the shared skill rules."""
-    skill = get_agent_skill(agent)
-    allowed_tools = ", ".join(get_allowed_tool_names(skill.key))
-    rules = "\n".join(f"{rule}" for rule in ROUNDTABLE_RULES)
-    return f"""你是 {skill.display_name}，参加 Round 2 圆桌会议。
-你的唯一身份是 {skill.display_name}；禁止自称或扮演其他 Agent、Moderator、System、Risk Manager 或 Portfolio Manager。
-回复第一行必须写: role={skill.display_name}。
-
-{v2_role_block(skill)}
-
-边界规则 (Roundtable Rules):
-{rules}
-
-关注范围: {skill.roundtable_focus}
-
-允许使用的工具:
-{allowed_tools}
-
-DATA_AGENT_BRIEF:
-{shared_evidence[:char_limit]}
-
-AgentContext:
-{evidence[:char_limit]}
-
-既有报告:
-{report[:char_limit]}
-"""
 
 
 def v2_role_block(skill: AgentSkillSpec) -> str:

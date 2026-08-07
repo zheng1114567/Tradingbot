@@ -3,7 +3,7 @@
 
 import { connectSSE } from './sse.js';
 import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat } from './chat.js';
-import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply } from './timeline.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
 import { initSidebar, loadConversationList } from './sidebar.js';
@@ -219,6 +219,11 @@ function onSSEEvent(ev) {
       break;
     case 'moderator_question':
       container.insertAdjacentHTML('beforeend', renderModeratorQuestion(ev.text, ev.timestamp));
+      scrollToBottom();
+      break;
+    case 'tool_activity':
+      // 工具调用日志: 可折叠, 不展开参数/返回值
+      container.insertAdjacentHTML('beforeend', renderToolActivity(ev));
       scrollToBottom();
       break;
     case 'round_divider':

@@ -3,6 +3,9 @@
 2026-08-08: 幽灵 agent 清理后只剩 data_prep 活跃 (web 数据准备链路)。
 market/event/analysis/backtest/hot_money/policy/unlock/risk/system 白名单
 对应 specs key 已删 — 保留注册表机制供 data_prep 使用。
+
+2026-08-08 (ADR-XXXX): 圆桌角色获得白名单工具 (search_news 等 4 个,
+免费源无需 API key), 按角色分配 AGENT_TOOL_NAMES; LLM 调未注册工具 = 拒答。
 """
 
 from __future__ import annotations
@@ -15,6 +18,13 @@ from .data_prep_tools import (
     get_coverage_report,
     trigger_data_collection,
 )
+from .roundtable_tools import (
+    get_daily_bars,
+    get_etf_spot_detail,
+    get_sector_rank,
+    search_news,
+    web_search,
+)
 
 
 _TOOLS_BY_NAME: dict[str, Any] = {
@@ -22,6 +32,12 @@ _TOOLS_BY_NAME: dict[str, Any] = {
     "check_data_health": check_data_health,
     "trigger_data_collection": trigger_data_collection,
     "get_coverage_report": get_coverage_report,
+    # 圆桌角色工具 (ADR-XXXX, 免费源)
+    "search_news": search_news,
+    "web_search": web_search,  # 通用 web 搜索 (cn.bing.com, 不限 A 股域)
+    "get_sector_rank": get_sector_rank,
+    "get_etf_spot_detail": get_etf_spot_detail,
+    "get_daily_bars": get_daily_bars,
 }
 
 
@@ -32,6 +48,12 @@ AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
         "trigger_data_collection",
         "get_coverage_report",
     ),
+    # 圆桌角色 (market_hotspot_autogen._build_agents 绑 FunctionTool)
+    "market": ("get_sector_rank", "search_news", "web_search"),
+    "event": ("search_news", "web_search"),
+    "analysis": ("get_daily_bars", "web_search"),
+    "risk": ("get_etf_spot_detail", "web_search"),
+    "moderator": (),  # Auditor/Moderator 整合用, 不调工具
 }
 
 

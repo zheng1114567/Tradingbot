@@ -3821,6 +3821,16 @@ def _adapt_frontend_events(events):
         if t == "agent_speak":
             yield from _kickstart()
             yield _frontend_agent_evidence(ev)
+        elif t == "tool_call":
+            # 工具调用日志 (2026-08-08): 只转发工具名 + 成功/失败,
+            # 不含参数/返回值 (简洁 + 不泄露敏感细节)。前端可折叠展示。
+            yield from _kickstart()
+            yield {
+                "type": "tool_activity",
+                "agent": _frontend_role(str(ev.get("agent") or "")),
+                "calls": list(ev.get("calls") or []),
+                "ts": str(ev.get("ts") or ""),
+            }
         elif t == "build_cache_progress":
             # 数据未采集好: 先回复“正在采集数据” (进度事件 → data_prep_progress)
             yield from _kickstart()

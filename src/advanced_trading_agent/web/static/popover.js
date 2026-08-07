@@ -1,6 +1,8 @@
 // src/advanced_trading_agent/web/static/popover.js
 // Data-collection popover — 5-step progress + failure pills.
 
+import { apiFetch } from './api.js';
+
 const STEP_LABELS = [
   '解析交易日', 'Top 板块', 'ETF 池', '逐票采集', '完成',
 ];
@@ -79,12 +81,10 @@ export function initPopover() {
       const origText = btn.textContent;
       btn.textContent = '采集中…';
       try {
-        const resp = await fetch('/api/v1/data/cache/refresh', {
+        const json = await apiFetch('/api/v1/data/cache/refresh', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ live_confirmed: true }),
+          body: { live_confirmed: true },
         });
-        const json = await resp.json();
         if (json.type === 'ok') {
           btn.textContent = '✓ 完成';
         } else if (json.type === 'non_trading_day') {

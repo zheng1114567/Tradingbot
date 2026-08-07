@@ -15,7 +15,6 @@ import argparse
 import json
 import logging
 import re
-import shutil
 import threading as _threading
 import time
 from collections import defaultdict
@@ -318,118 +317,6 @@ def ensure_scan_cache(
     )
 
 
-def cache_news_for_ticker(
-    ticker: str,
-    trade_date: str | None = None,
-    *,
-    output_dir: str | None = None,
-    keyword: str | None = None,
-    limit: int = 50,
-    force: bool = False,
-) -> Path:
-    """Download and cache news for one ticker using free sources."""
-    td = trade_date or date.today().isoformat()
-    cache_dir = Path(output_dir or config.get("results_dir")) / "local_cache"
-    news_dir = cache_dir / "news" / td
-    news_dir.mkdir(parents=True, exist_ok=True)
-    path = news_dir / f"{ticker.replace('.', '_')}.json"
-
-    if path.exists() and not force:
-        return path
-
-    records = [
-        record
-        for record in _fetch_news_records(ticker, keyword=keyword, limit=limit)
-        if not is_noise_news_record(record)
-    ]
-    atomic_write_text(path, json.dumps(records, ensure_ascii=False, indent=2))
-    logger.info("News cache saved: %s (%d records)", path, len(records))
-    return path
-
-
-def cache_news_for_sector(
-    sector_name: str,
-    trade_date: str | None = None,
-    *,
-    output_dir: str | None = None,
-    constituent_tickers: list[str] | None = None,
-    constituent_limit: int = 5,
-    per_ticker_limit: int = 12,
-    force: bool = False,
-) -> Path:
-    """Download and cache sector-related news by aggregating constituent ticker news."""
-    td = trade_date or date.today().isoformat()
-    cache_dir = Path(output_dir or config.get("results_dir")) / "local_cache"
-    news_dir = cache_dir / "sector_news" / td
-    news_dir.mkdir(parents=True, exist_ok=True)
-    path = news_dir / f"{_safe_path_part(sector_name, 'sector')}.json"
-
-    if path.exists() and not force:
-        return path
-
-    direct_records = _fetch_sector_news_records(
-        sector_name, limit=max(20, per_ticker_limit)
-    )
-    if direct_records:
-        atomic_write_text(
-            path, json.dumps(direct_records, ensure_ascii=False, indent=2)
-        )
-        logger.info(
-            "Sector news cache saved: %s (%d direct records)", path, len(direct_records)
-        )
-        return path
-
-    if constituent_tickers is None:
-        board_path = cache_dir / "board_index.json"
-        if board_path.exists():
-            board_index = json.loads(board_path.read_text("utf-8"))
-            constituent_tickers = [
-                str(item.get("code", ""))
-                for item in board_index.get(sector_name, [])[:constituent_limit]
-                if item.get("code")
-            ]
-        else:
-            constituent_tickers = []
-
-    constituent_tickers = list(
-        dict.fromkeys((constituent_tickers or [])[:constituent_limit])
-    )
-    aggregated: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for ticker in constituent_tickers:
-        records = _fetch_news_records(ticker, keyword=None, limit=per_ticker_limit)
-        for record in records:
-            if is_noise_news_record(record):
-                continue
-            enriched = {
-                **record,
-                "sector_name": sector_name,
-                "related_ticker": ticker,
-                "news_scope": "sector",
-                "event_type": record.get("event_type", "板块新闻"),
-                "direct_beneficiaries": [sector_name],
-            }
-            key = str(enriched.get("url") or enriched.get("title") or "")
-            if not key or key in seen:
-                continue
-            seen.add(key)
-            text = json.dumps(enriched, ensure_ascii=False).lower()
-            if sector_name and sector_name.lower() not in text:
-                enriched["sector_match_mode"] = "constituent_proxy"
-            else:
-                enriched["sector_match_mode"] = "direct_keyword"
-            aggregated.append(enriched)
-
-    atomic_write_text(path, json.dumps(aggregated, ensure_ascii=False, indent=2))
-    logger.info(
-        "Sector news cache saved: %s (%d records, %d constituents)",
-        path,
-        len(aggregated),
-        len(constituent_tickers),
-    )
-    return path
-
-
 def _cache_batch_news(cache_dir: Path, trade_date: str, *, force: bool = False) -> int:
     """Batch pre-cache news for top signal candidates + hot sectors.
 
@@ -721,9 +608,7 @@ def _cache_etf_data(cache_dir: Path, trade_date: str, days_back: int = 60) -> No
         reverse=True,
     )[:top_n]
     try:
-        start = (
-            date.fromisoformat(trade_date) - timedelta(days=days_back)
-        ).isoformat()
+        start = (date.fromisoformat(trade_date) - timedelta(days=days_back)).isoformat()
     except (TypeError, ValueError):
         start = ""
     cached = 0
@@ -764,107 +649,6 @@ def _etf_amount(record: dict[str, Any]) -> float:
         except (TypeError, ValueError):
             continue
     return 0.0
-
-
-def ensure_candidate_daily_cache(
-    tickers: list[str],
-    trade_date: str,
-    *,
-    output_dir: str | None = None,
-    days_back: int = 90,
-    min_sleep_seconds: float = 0.2,
-    max_sleep_seconds: float = 0.6,
-) -> list[dict[str, Any]]:
-    """Conservatively fill daily cache for shortlisted scan candidates.
-
-    Order:
-      1. Use project cache if it already covers trade_date.
-      2. Copy from the user's global ATA cache if available.
-      3. Fetch one ticker at a time via low-ban-risk free adapters.
-
-    This intentionally handles only a small candidate list, not the full market.
-    """
-    cache_dir = Path(output_dir or config.get("results_dir")) / "local_cache"
-    daily_dir = cache_dir / "daily"
-    daily_dir.mkdir(parents=True, exist_ok=True)
-    global_daily_dir = (
-        Path.home() / ".advanced_trading_agent" / "results" / "local_cache" / "daily"
-    )
-    start_date = (
-        date.fromisoformat(trade_date) - timedelta(days=days_back)
-    ).isoformat()
-
-    statuses: list[dict[str, Any]] = []
-    for ticker in list(dict.fromkeys(tickers)):
-        target = daily_dir / f"{ticker.replace('.', '_')}.parquet"
-        status: dict[str, Any] = {
-            "ticker": ticker,
-            "path": str(target),
-            "status": "missing",
-            "source": None,
-            "record_count": 0,
-        }
-
-        if _daily_file_covers(target, trade_date):
-            status.update(
-                {
-                    "status": "cache_hit",
-                    "source": "project_cache",
-                    "record_count": _daily_record_count(target),
-                }
-            )
-            statuses.append(status)
-            continue
-
-        global_source = global_daily_dir / target.name
-        if _daily_file_covers(global_source, trade_date):
-            shutil.copy2(global_source, target)
-            try:
-                import pandas as _pd
-
-                DailyStore(cache_dir).merge_and_upsert(
-                    ticker, _pd.read_parquet(target).to_dict("records")
-                )
-            except Exception as _exc:  # pragma: no cover - 双写增强, 失败不阻断
-                logger.debug("sqlite upsert after copy failed: %s", _exc)
-            status.update(
-                {
-                    "status": "copied",
-                    "source": "global_cache",
-                    "record_count": _daily_record_count(target),
-                }
-            )
-            statuses.append(status)
-            continue
-
-        fetched = _fetch_candidate_daily(
-            ticker, start_date=start_date, end_date=trade_date
-        )
-        if fetched:
-            import pandas as pd
-
-            pd.DataFrame(fetched).to_parquet(target, index=False)
-            DailyStore(cache_dir).merge_and_upsert(ticker, fetched)
-            status.update(
-                {
-                    "status": "fetched",
-                    "source": str(fetched[0].get("data_source") or "vendor"),
-                    "record_count": len(fetched),
-                }
-            )
-        else:
-            status.update(
-                {"status": "unavailable", "error": "no vendor returned daily data"}
-            )
-        statuses.append(status)
-        _vendor_jitter(min_sleep_seconds, max_sleep_seconds)
-
-    return statuses
-
-
-# ------------------------------------------------------------------
-# Cache builders
-# ------------------------------------------------------------------
 
 
 def _cache_board_index(cache_dir: Path) -> dict[str, list[dict[str, str]]]:
@@ -1304,49 +1088,6 @@ def _cache_via_baostock(
     return cached
 
 
-def _fetch_candidate_daily(
-    ticker: str, *, start_date: str, end_date: str
-) -> list[dict[str, Any]]:
-    """Fetch daily OHLCV for a scan candidate through the vendor fallback chain.
-
-    优先东财 kline HTTP (单只 ~0.3s), 再退回 mootdx / baostock (2-6s)。
-    任一供应商返回非空行即短路返回。
-
-    Args:
-        ticker: Normalized ticker like ``600000.SH``.
-        start_date: Inclusive start date as ``YYYY-MM-DD``.
-        end_date: Inclusive end date as ``YYYY-MM-DD``.
-
-    Returns:
-        List of daily OHLCV records, or ``[]`` when every vendor failed.
-    """
-    from .collector import (
-        get_daily_baostock,
-        get_daily_eastmoney,
-        get_daily_mootdx,
-    )
-
-    last_error: Exception | None = None
-    for fetcher in (get_daily_eastmoney, get_daily_mootdx, get_daily_baostock):
-        try:
-            rows = fetcher(ticker, start_date=start_date, end_date=end_date)
-            if rows:
-                return rows
-        except Exception as exc:
-            last_error = exc
-            logger.warning(
-                "Candidate daily fetch failed for %s via %s: %s",
-                ticker,
-                fetcher.__name__,
-                exc,
-            )
-    if last_error:
-        logger.debug(
-            "No candidate daily data for %s; last error=%s", ticker, last_error
-        )
-    return []
-
-
 def _daily_file_covers(path: Path, trade_date: str) -> bool:
     if not path.exists():
         return False
@@ -1364,15 +1105,6 @@ def _daily_file_covers(path: Path, trade_date: str) -> bool:
         return bool((values == target).any())
     except Exception:
         return False
-
-
-def _daily_record_count(path: Path) -> int:
-    try:
-        import pandas as pd
-
-        return int(len(pd.read_parquet(path)))
-    except Exception:
-        return 0
 
 
 def _daily_date_column(df: Any) -> str | None:

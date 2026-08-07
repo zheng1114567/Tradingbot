@@ -136,6 +136,12 @@ AGENT_SPEAKERS = {
     "System_Moderator": "Moderator",
 }
 
+# Known business speakers that may appear in serialized AutoGen events.  Most
+# production roundtables use names from ``AGENT_SPEAKERS``; market-hotspot uses
+# ``Auditor_Agent`` as its final synthesis seat.  Tests may use stub rosters
+# with generic names, so forwarding cannot rely only on the local roster names.
+BUSINESS_SPEAKER_SOURCES = frozenset({*AGENT_SPEAKERS, "Auditor_Agent"})
+
 # Five agents = one "round" (Market, Event, Analysis, Risk, Moderator).
 # Refactor's invariant: the segmenter increments ``round`` whenever a speaker
 # already seen in the current segment re-appears.  This makes round numbering
@@ -811,7 +817,10 @@ class BaseAutoGenRoundtable(ABC):
             return (
                 bool(source)
                 and source != _END_SENTINEL
-                and str(source).lower() in team_names
+                and (
+                    str(source).lower() in team_names
+                    or source in BUSINESS_SPEAKER_SOURCES
+                )
             )
 
         try:
@@ -862,8 +871,36 @@ class BaseAutoGenRoundtable(ABC):
                             )
                         continue
 
-                    # Other event types (ToolCall*, etc.) — intentionally
-                    # not forwarded: too noisy and not user-facing.
+                    # ToolCallExecutionEvent — 工具调用日志 (2026-08-08):
+                    # 转发给 UI, 但**不暴露具体内容** (工具名 + 成功/失败,
+                    # 不含参数/返回值 — 防敏感数据入对话 + 保持简洁)。
+                    if event_type == "ToolCallExecutionEvent" and source:
+                        if _should_forward_agent(source):
+                            results = getattr(event, "content", None) or []
+                            calls = []
+                            for r in results:
+                                name = str(getattr(r, "name", "") or "")
+                                if not name:
+                                    continue
+                                calls.append(
+                                    {
+                                        "tool": name,
+                                        "ok": not bool(getattr(r, "is_error", None)),
+                                    }
+                                )
+                            if calls:
+                                yield (
+                                    "tool_call",
+                                    {
+                                        "agent": source,
+                                        "calls": calls,
+                                        "ts": serialized.get("ts", ""),
+                                    },
+                                )
+                        continue
+
+                    # Other event types (ToolCallRequest*, ModelClientStreaming*, etc.)
+                    # — intentionally not forwarded: too noisy and not user-facing.
         except asyncio.TimeoutError:
             logger.error("AutoGen roundtable timeout after %ss", self.timeout_seconds)
             flushed = _flush_speaker()

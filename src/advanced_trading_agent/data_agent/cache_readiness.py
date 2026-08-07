@@ -224,38 +224,6 @@ def _daily_manifest_check(
     )
 
 
-def _entry_covers_trade_date(
-    entry: dict[str, Any],
-    trade_date: str,
-    cache_dir: Path,
-) -> bool:
-    start = str(entry.get("start_date") or "")
-    end = str(entry.get("end_date") or "")
-    if start and end and start <= trade_date <= end:
-        raw_path = str(entry.get("path") or "")
-        if not raw_path:
-            return False
-        path = _resolve_manifest_path(raw_path, cache_dir)
-        return path.exists()
-    return False
-
-
-def _resolve_manifest_path(raw_path: str, cache_dir: Path) -> Path:
-    path = Path(raw_path)
-    if path.is_absolute():
-        return path
-
-    normalized = Path(raw_path.replace("\\", "/"))
-    candidates = [path]
-    if normalized != path:
-        candidates.append(normalized)
-    candidates.extend([cache_dir / path, cache_dir / normalized])
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate
-    return candidates[0]
-
-
 def _json_count(path: Path) -> int:
     try:
         data = json.loads(path.read_text("utf-8"))

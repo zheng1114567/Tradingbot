@@ -106,3 +106,11 @@ class TestSoftRisk:
             holding_days=10,
         )
         assert result.signal == SignalType.REDUCE
+
+
+def test_check_all_delisting_list_triggers_hard_veto():
+    """delisting_list 必须真正驱动 check_delisting_risk 返回 HARD_VETO。"""
+    c = HardRiskController()
+    v = c.check_all(code="300001.SZ", delisting_list=["300001.SZ"])
+    assert v.verdict == RiskVerdictType.HARD_VETO
+    assert any("退市" in r for r in v.reasons)

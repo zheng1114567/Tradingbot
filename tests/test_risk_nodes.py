@@ -46,22 +46,23 @@ class TestRiskCheck1:
         result = node(state)
         assert result["risk_check_1"]["verdict"] == "HARD_VETO"
 
-    def test_delisting_stock_hard_veto(self):
-        """delisting risk is checked via check_st_status - the ST list includes delisting risks."""
+    def test_delisting_risk_via_delisting_list_hard_veto(self):
+        """真正走 delisting_list 路径的回归测试（替代旧的 st_list 假阳性）。"""
         node = create_risk_check_1()
         state = {
             "company_of_interest": "300001.SZ",
             "tier1_data": {
                 "risk": {
-                    "st_list": ["300001.SZ"],  # ST list includes delisting candidates
+                    "st_list": [],
                     "suspended_list": [],
-                    "delisting_list": [],
+                    "delisting_list": ["300001.SZ"],
                     "risk_data_available": True,
                 }
             },
         }
         result = node(state)
         assert result["risk_check_1"]["verdict"] == "HARD_VETO"
+        assert any("退市" in r for r in result["risk_check_1"]["reasons"])
 
     def test_normal_stock_pass(self):
         node = create_risk_check_1()

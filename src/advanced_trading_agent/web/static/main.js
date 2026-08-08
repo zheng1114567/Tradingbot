@@ -334,15 +334,15 @@ function onSSEEvent(ev) {
     case 'agent_evidence':
       // 切 placeholder 阶段到当前 role (market/event/analysis/risk/moderator)
       if (ev.role) updateAssistantPlaceholderStage(ev.role);
-      // 2026-08-11: chat 主链路 agent_speak 被后端适配为 agent_evidence —
-      // 先清理该 seat 的打字机临时卡片 (streamingSeats), 避免与正式卡片重复。
+      // 2026-08-08: agent_evidence 不再追加 tl-item — 改为更新对应角色卡
       if (ev.role) {
         const seat = String(ev.role).toLowerCase().replace(/\s+/g, '_').replace(/_agent$/, '');
         const tmp = container.querySelector(`.tl-item.speech[data-seat="${_cssEsc(seat)}"]`);
         if (tmp) tmp.remove();
         if (streamingSeats[seat]) delete streamingSeats[seat];
+        updateRoleCard(seat, ev);
+        setRoleCardState(seat, 'done');
       }
-      container.insertAdjacentHTML('beforeend', renderRoleNode(ev));
       scrollToBottom();
       break;
     case 'agent_speaking':

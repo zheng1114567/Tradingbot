@@ -624,6 +624,60 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
     def _worker_max_tokens(self, key: str) -> int:
         return 8192 if key == "moderator" else 4096
 
+    # ADR-0027 (think-then-act): 引擎 (roundtable_engine._try_tool_round) 会解析
+    # worker 报告末尾的工具请求 JSON 块 {"tool": ..., "args": {...}} → 白名单
+    # 确定性执行 → 结果回注 → worker 再分析一次。这里把可用工具 + JSON 请求示例
+    # 注入 prompt, 让 thinking 模型知道有工具可用。
+    _TOOL_EXAMPLE_ARGS: dict[str, str] = {
+        "get_sector_rank": (
+            '{"tool": "get_sector_rank", "args": {"trade_date": "2026-08-08"}}'
+        ),
+        "get_sector_rotation": (
+            '{"tool": "get_sector_rotation", "args": {"trade_date": "2026-08-08", '
+            '"lookback_days": 5}}'
+        ),
+        "get_capital_flow": (
+            '{"tool": "get_capital_flow", "args": {"trade_date": "2026-08-08"}}'
+        ),
+        "search_news": '{"tool": "search_news", "args": {"keyword": "半导体"}}',
+        "web_search": '{"tool": "web_search", "args": {"query": "半导体 政策"}}',
+        "get_etf_spot_detail": (
+            '{"tool": "get_etf_spot_detail", "args": {"code": "512480.SH"}}'
+        ),
+        "get_daily_bars": (
+            '{"tool": "get_daily_bars", "args": {"code": "512480.SH", "days": 60}}'
+        ),
+    }
+
+    def _tool_note_for(self, key: str) -> str:
+        """构建 worker 的工具清单 + JSON 请求示例提示 (ADR-0027 think-then-act).
+
+        读取 env ``ATA_ROUNDTABLE_TOOLS`` (默认开; ``0/false/no/off`` 关闭),
+        从 ``tool_nodes.registry.get_allowed_tool_names`` 拿该角色的白名单工具名,
+        返回一段中文提示 (可用工具名 + 每工具一个 JSON 请求示例 + 输出格式要求)。
+        工具模式关闭或白名单为空 → 返回 "" (不注入 prompt, 行为不变)。
+        """
+        if not self._tools_enabled():
+            return ""
+        from ..tool_nodes.registry import get_allowed_tool_names
+
+        names = get_allowed_tool_names(key)
+        if not names:
+            return ""
+        lines = [
+            "可用工具 (白名单, 框架自动执行): " + ", ".join(names),
+            "数据不足或需核实时, 在报告末尾输出工具请求 JSON 块 (一个或多个, "
+            "纯 JSON 不要裹 Markdown), 框架会执行并把结果回注, "
+            "你基于返回结果修正报告; 不需要工具就别输出。",
+        ]
+        for name in names:
+            example = self._TOOL_EXAMPLE_ARGS.get(name)
+            if example:
+                lines.append(f"- {name}: 示例 {example}")
+            else:
+                lines.append(f"- {name}")
+        return "\n".join(lines)
+
     def _worker_specs_from_state(self, state: RoundtableState) -> dict[str, Any]:
         return self._worker_specs(
             question=str(state.get("question") or ""),
@@ -662,6 +716,11 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             or "无"
         )
         news_context = _load_news_context(trade_date)
+        # ADR-0027 (think-then-act): 各分析角色白名单工具提示 (工具模式关闭 → "")
+        tool_notes = {
+            key: self._tool_note_for(key)
+            for key in ("market", "event", "analysis", "risk")
+        }
 
         market_view = (
             common_head
@@ -703,6 +762,7 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                     "评估标准: 板块涨幅/资金流入/北向/龙虎榜, 给出 1-2 个最热的"
                     "板块及理由.\n**不要输出 ETF 推荐** (那是 Auditor 的职责).\n"
                     + participant
+                    + ("\n" + tool_notes["market"] if tool_notes["market"] else "")
                 ),
             },
             "event": {
@@ -723,6 +783,7 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                     "Step 5 给出可观测证伪条件, 最终 event_score=2, "
                     "stance=neutral/WATCH。禁止只输出空 JSON 或空代码块.\n"
                     + participant
+                    + ("\n" + tool_notes["event"] if tool_notes["event"] else "")
                 ),
             },
             "analysis": {
@@ -733,7 +794,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                     f"## 候选 ETF K线技术面 (指标+蜡烛图形态)\n"
                     f"{_build_etf_kline_context(etf_pool, trade_date)}\n"
                     "评估标准: 动量/拥挤度/估值分位/技术形态 (K线形态如锤子线/"
-                    "吞没/十字星, 结合 MACD/KDJ/RSI/布林带判断).\n" + participant
+                    "吞没/十字星, 结合 MACD/KDJ/RSI/布林带判断).\n"
+                    + participant
+                    + ("\n" + tool_notes["analysis"] if tool_notes["analysis"] else "")
                 ),
             },
             "risk": {
@@ -749,6 +812,7 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                     "- 你认为不可交易\n"
                     + participant
                     + "\n最后一轮 STANCE: <support|caution|block> + 简短理由。"
+                    + ("\n" + tool_notes["risk"] if tool_notes["risk"] else "")
                 ),
             },
             "moderator": {
@@ -783,6 +847,8 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             f"用户问题: {state.get('question')}\n交易日: {state.get('trade_date')}\n\n"
             "请给出你的第一轮独立报告 (结论先行, 正文 ≤200 字, 末尾附 JSON 块 "
             '{"agent","stance","data_status","summary"})。'
+            "严格按 system 提示里的「思考模板」分步推理：先把每一步分析过程写进报告"
+            "（Step 1/2/3...），再给结论；不要跳过推理直接给答案。"
         )
         return spec["sys"], user_msg
 
@@ -795,6 +861,8 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             f"你的第一轮报告:\n{my_report}\n\n"
             f"Moderator 提问 (找针对你的部分):\n{questions}\n\n"
             "请回应针对你的提问 (修正/补充/澄清), 只输出你的回应 (≤200 字)。"
+            "严格按 system 提示里的「思考模板」分步推理：先把每一步分析过程写进报告"
+            "（Step 1/2/3...），再给结论；不要跳过推理直接给答案。"
         )
         return spec["sys"], user_msg
 

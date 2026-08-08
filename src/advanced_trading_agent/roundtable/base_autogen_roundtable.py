@@ -510,6 +510,87 @@ class BaseAutoGenRoundtable(ABC):
         _patch_graphflow_tool_propagation()
         return self._build_graph_flow(agents, task=task)
 
+    async def _isolated_team_stream(self, agents: list[Any], task: str) -> Any:
+        """隔离上下文双轮编排 (2026-08-08, ADR-0022).
+
+        用户方向: 主 agent (Moderator) 提问模式, 每 agent **不共享聊天记录** —
+        只看自己的视图 + Moderator 的问题。实验证据: 共享上下文 qwen 0 次
+        function call + 角色漂移; 独立上下文 6s 双 agent 稳定真调工具。
+
+        产出与 ``team.run_stream`` 兼容的事件 (TextMessage / ToolCall*),
+        供 run_stream 现有事件循环原样处理 (speak / tool_call 转发不变)。
+
+        双轮: Round 1 四角色独立报告 → Moderator 整合逐人提问 → Round 2
+        各自回应 (自己的报告 + 提问) → Moderator 终裁 JSON。
+        """
+        from autogen_agentchat.messages import TextMessage
+
+        specialists = list(agents[: self.TEAM_SIZE - 1])
+        moderator = agents[self.TEAM_SIZE - 1]
+        reports: dict[str, str] = {}
+        responses: dict[str, str] = {}
+        questions_text = ""
+
+        def _runner() -> tuple[Any, dict[str, str]]:
+            """闭包: 流式 yield 事件 + 收集该 agent 最终 TextMessage 作报告."""
+            holder: dict[str, str] = {"content": ""}
+
+            async def _run(agent: Any, content: str) -> Any:
+                async for ev in agent.on_messages_stream(
+                    [TextMessage(content=content, source="user")], None
+                ):
+                    if isinstance(ev, TextMessage):
+                        holder["content"] = str(ev.content or "")
+                    yield ev
+
+            return _run, holder
+
+        # Round 1: 四角色独立报告
+        for agent in specialists:
+            run, holder = _runner()
+            async for ev in run(agent, task):
+                yield ev
+            reports[agent.name] = holder["content"]
+
+        # Moderator 整合 + 逐人提问
+        mod_task = (
+            "你是 Auditor/Moderator。整合以下 4 份第一轮报告, 对每个 agent "
+            "给出 1 个针对性提问 (引用具体数字)。不要输出终裁 JSON。\n\n"
+            + "\n\n".join(f"## {k}\n{v}" for k, v in reports.items() if v)
+        )
+        run, holder = _runner()
+        async for ev in run(moderator, mod_task):
+            if isinstance(ev, TextMessage):
+                questions_text = holder["content"]
+            yield ev
+
+        # Round 2: 各自回应提问 (自己的报告 + Moderator 提问)
+        for agent in specialists:
+            r2_task = (
+                f"你的第一轮报告:\n{reports.get(agent.name, '')}\n\n"
+                f"Moderator 提问 (找针对你的部分):\n{questions_text}\n\n"
+                "请回应针对你的提问 (修正/补充/澄清), 只输出你的回应。"
+            )
+            run, holder = _runner()
+            async for ev in run(agent, r2_task):
+                yield ev
+            responses[agent.name] = holder["content"]
+
+        # Moderator 终裁 JSON
+        final_task = (
+            "你收到 4 份第一轮报告 + 4 份第二轮回应。现在做最终裁定, "
+            "**必须输出合法 JSON** (不要 Markdown 包装), 含 final_decision "
+            "(RECOMMEND/WATCH/REJECT) + pressure (upgrade/neutral/downgrade) "
+            "+ etf_recommendations 数组。\n\n"
+            + "\n\n".join(
+                f"## {k} 第一轮\n{reports.get(k, '')}\n## {k} 第二轮\n{responses.get(k, '')}"
+                for k in reports
+            )
+        )
+        run, _holder = _runner()
+        async for ev in run(moderator, final_task):
+            yield ev
+
     def _build_graph_flow(self, agents: list[Any], *, task: str) -> Any:
         """Build the Plan-then-Execute GraphFlow team (ADR-0018 §2.3).
 
@@ -856,7 +937,20 @@ class BaseAutoGenRoundtable(ABC):
         # 返回 fallback result; console _drive() 的 except BaseException 兜底
         # 转 SSE error 事件).
         try:
-            team = self._build_team(agents, task=task)
+            import os as _os
+
+            _tools_on = str(_os.environ.get("ATA_ROUNDTABLE_TOOLS", "0")).strip() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+            if _tools_on:
+                # 隔离上下文双轮 (2026-08-08): 每 agent 独立, 不看别人聊天记录
+                stream = self._isolated_team_stream(agents, task)
+            else:
+                team = self._build_team(agents, task=task)
+                stream = team.run_stream(task=task)
         except Exception as exc:
             logger.error("GraphFlow build failed: %s", exc)
             for agent, prev in prev_stream_states:
@@ -903,7 +997,7 @@ class BaseAutoGenRoundtable(ABC):
 
         try:
             async with asyncio.timeout(self.timeout_seconds):
-                async for event in team.run_stream(task=task):
+                async for event in stream:
                     source = str(getattr(event, "source", "") or "")
                     event_type = type(event).__name__
                     serialized = self._serialize_event(

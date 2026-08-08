@@ -5707,6 +5707,24 @@ body { display: flex; flex-direction: column; min-height: 100vh; overflow: hidde
   margin-bottom: 8px;
 }
 .sb-back-btn:hover { background: var(--bg-4); color: var(--ink-0); }
+
+/* 2026-08-11: 历史会话“继续对话”按钮 (恢复到主聊天区) */
+.sb-resume-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border: 0;
+  background: var(--accent, #4f7558);
+  color: #fff;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 500;
+  margin-left: 8px;
+  margin-bottom: 8px;
+}
+.sb-resume-btn:hover { opacity: 0.88; }
 .sb-detail-item {
   padding: 8px 0;
   border-bottom: 1px dashed var(--line-soft);
@@ -5743,6 +5761,7 @@ body { display: flex; flex-direction: column; min-height: 100vh; overflow: hidde
   color: var(--ink-2);
   line-height: 1.5;
 }
+.sb-detail-a.markdown-body p { margin: 0.2em 0; }
 
 /* ── System info pane ── */
 .sys-info-grid { display: flex; flex-direction: column; gap: 8px; }
@@ -7349,3 +7368,18 @@ textarea:focus-visible,
   overflow-wrap: anywhere;
   min-height: 1.6em;
 }
+
+/* ── 2026-08-11: 记忆面板会话组可点击 (恢复会话) ── */
+.mem-conv {
+  cursor: pointer;
+  padding: 8px 10px;
+  border: 1px solid var(--bg-4, #333);
+  border-radius: var(--radius-sm, 6px);
+  margin-bottom: 6px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.mem-conv:hover {
+  border-color: var(--accent, #4f7558);
+  background: var(--bg-3, #2a2a2a);
+}
+.mem-conv .mem-conv-meta { color: var(--accent, #4f7558); font-weight: 500; }

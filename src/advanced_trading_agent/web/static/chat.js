@@ -115,6 +115,7 @@ export function renderAssistantPlaceholder(conversationId) {
             </div>
             <span class="ai-progress-elapsed" data-elapsed>0s</span>
           </div>
+          <div class="ai-thinking-detail" data-thinking-detail></div>
           <div class="ai-thinking-steps">
             <span class="thinking-step is-active" data-step="intent">🧠 意图分析</span>
             <span class="thinking-step" data-step="llm_reclassify">🤖 LLM 推理</span>
@@ -230,6 +231,20 @@ export function updateThinkingSubStep(step) {
     } else {
       el.classList.remove('is-active', 'is-done');
     }
+  }
+}
+
+/** 更新思考阶段详情行 (LLM 实际分析结论/理由) */
+export function updateThinkingDetail(detail) {
+  const ph = document.querySelector('.ai-progress-card');
+  if (!ph) return;
+  const el = ph.querySelector('[data-thinking-detail]');
+  if (!el) return;
+  if (detail) {
+    el.textContent = detail;
+    el.style.display = '';
+  } else {
+    el.style.display = 'none';
   }
 }
 

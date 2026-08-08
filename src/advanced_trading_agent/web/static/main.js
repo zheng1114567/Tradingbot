@@ -2,7 +2,7 @@
 // Entry point — orchestrates chat / timeline / popover / drawer / scan / roundtable-flow modules.
 
 import { connectSSE } from './sse.js';
-import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail } from './chat.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail, renderAssistantMessage } from './chat.js';
 import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
@@ -50,6 +50,42 @@ function newConversation() {
   resetChat();
   // 同步侧边栏会话列表 (新会话 id 尚未产生, 仅刷新历史)
   loadConversationList();
+}
+
+/**
+ * 历史会话恢复 (2026-08-11): 拉取会话轮次 → 渲染回主聊天区 →
+ * 设 currentConvId, 后续提问 POST /run 带同 id → checkpointer 续流。
+ */
+async function loadConversationIntoChat(convId) {
+  if (sseHandle) {
+    try { sseHandle.close(); } catch (_) { /* ignore */ }
+    sseHandle = null;
+  }
+  streamingSeats = {};
+  try {
+    const payload = await apiFetch(`/api/v1/roundtable/conversations/${encodeURIComponent(convId)}`);
+    const entries = (payload && payload.items) || [];
+    if (!entries.length) {
+      resetChat();
+      return;
+    }
+    const container = document.getElementById('chatScroll');
+    if (!container) return;
+    container.innerHTML = ''; // 清空 (welcome / 旧会话)
+    for (const e of entries) {
+      if (e.question) appendUserMessage(e.question);
+      if (e.answer) {
+        container.insertAdjacentHTML('beforeend', renderAssistantMessage({ text: e.answer, ts: e.ts }));
+      }
+    }
+    currentConvId = convId;
+    const badge = document.getElementById('conversationBadge');
+    if (badge) badge.textContent = String(convId).slice(0, 24);
+    scrollToBottom();
+  } catch (err) {
+    resetChat();
+    console.error('load conversation failed:', err);
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -624,6 +660,14 @@ document.addEventListener('DOMContentLoaded', () => {
   loadSystemStatus();
   // 「＋ 新建对话」按钮 (memory 抽屉 / 顶栏) → 新开对话窗口
   window.addEventListener('ata:new-conversation', () => newConversation());
+
+  // 2026-08-11: 历史会话恢复 — sidebar / memory 面板点“继续对话” →
+  // 把该会话轮次加载回主聊天区, 设 conversation_id 以便追问续流。
+  window.addEventListener('ata:load-conversation', async (e) => {
+    const cid = (e.detail && e.detail.conversation_id) || '';
+    if (!cid) return;
+    await loadConversationIntoChat(cid);
+  });
 
   // 2026-08-08: 移除 chat 输入框上方的 preview 卡片 (用户反馈觉得多余, 直接发问就好)
   // 之前的 initPreview / renderPreviewCard 留作备用, 暂不调

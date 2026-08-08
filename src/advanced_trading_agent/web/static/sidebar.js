@@ -1,7 +1,7 @@
 // src/advanced_trading_agent/web/static/sidebar.js
 // Left-side collapsible conversation history panel.
 
-import { escapeHtml } from './utils.js';
+import { escapeHtml, md } from './utils.js';
 import { apiFetch } from './api.js';
 
 const CONV_ENDPOINT = '/api/v1/roundtable/conversations';
@@ -57,7 +57,7 @@ function renderConvDetail(entries, convId) {
   }
   const items = entries.map((e, i) => {
     const q = escapeHtml(e.question || '');
-    const a = escapeHtml(e.answer || '');
+    const a = md(String(e.answer || '')); // 历史回答 Markdown 渲染
     const ts = e.ts ? e.ts.slice(0, 16).replace('T', ' ') : '';
     return `
       <div class="sb-detail-item">
@@ -66,7 +66,7 @@ function renderConvDetail(entries, convId) {
           <span class="sb-detail-ts">${ts}</span>
         </div>
         <div class="sb-detail-q">Q: ${q}</div>
-        <div class="sb-detail-a">A: ${a}</div>
+        <div class="sb-detail-a markdown-body">${a}</div>
       </div>`;
   }).join('');
   return `
@@ -74,6 +74,10 @@ function renderConvDetail(entries, convId) {
       <button class="sb-back-btn" id="sbBackBtn">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
         返回列表
+      </button>
+      <button class="sb-resume-btn" id="sbResumeBtn" data-conv-id="${escapeHtml(convId)}">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        继续对话
       </button>
       ${items}
     </div>`;
@@ -187,6 +191,18 @@ async function showConvDetail(convId) {
     const backBtn = document.getElementById('sbBackBtn');
     if (backBtn) {
       backBtn.addEventListener('click', () => loadConversationList());
+    }
+    const resumeBtn = document.getElementById('sbResumeBtn');
+    if (resumeBtn) {
+      resumeBtn.addEventListener('click', () => {
+        const cid = resumeBtn.dataset.convId;
+        if (cid) {
+          // 全局事件: main.js 监听 ata:load-conversation 恢复会话到主聊天区
+          window.dispatchEvent(
+            new CustomEvent('ata:load-conversation', { detail: { conversation_id: cid } })
+          );
+        }
+      });
     }
   } catch (e) {
     pane.innerHTML = `<div class="sb-empty"><span>加载失败: ${escapeHtml(e.message)}</span></div>`;

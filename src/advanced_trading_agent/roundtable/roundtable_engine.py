@@ -335,7 +335,6 @@ def _model_for_source(source: str, team_agents: list[Any]) -> str:
     return ""
 
 
-
 def _stringify(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -729,13 +728,33 @@ class BaseRoundtableEngine(ABC):
 
     def _initial_state(self, **kwargs: Any) -> dict[str, Any]:
         """Build the initial LangGraph state from run kwargs."""
+        conversation_history = list(kwargs.get("conversation_history") or [])
+        # 2026-08-11: 恢复历史会话后的追问 — conversation_id 有历史时, 自动
+        # 从 MemoryStore 读前几轮 Q/A 摘要注入, 让 supervisor 路由时能看到
+        # 之前结论 (而不只靠 UI 显示)。读失败静默 (不影响新会话)。
+        if not conversation_history and kwargs.get("conversation_id"):
+            try:
+                from ..agents.memory_agent import MemoryStore
+
+                entries = MemoryStore().get_conversation(
+                    str(kwargs.get("conversation_id"))
+                )
+                for entry in entries[-6:]:  # 最近 6 轮
+                    q = str(entry.get("question") or "").strip()
+                    a = str(entry.get("answer") or "").strip()
+                    if q or a:
+                        conversation_history.append(
+                            f"问: {q[:80]}\n答: {a[:200]}"
+                        )
+            except Exception as exc:  # noqa: BLE001 — 历史注入失败不影响分析
+                logger.debug("conversation_history load failed: %s", exc)
         return {
             "question": str(kwargs.get("question") or ""),
             "trade_date": str(kwargs.get("trade_date") or ""),
             "top_sectors": list(kwargs.get("top_sectors") or []),
             "gainers": list(kwargs.get("gainers") or []),
             "etf_pool": list(kwargs.get("etf_pool") or []),
-            "conversation_history": list(kwargs.get("conversation_history") or []),
+            "conversation_history": conversation_history,
             "route_decision": None,
             "reports": {},
             "stances": {},
@@ -889,7 +908,6 @@ class BaseRoundtableEngine(ABC):
             Send(f"round2_{k}", {**base, "worker": k})
             for k in self._select_workers(state)
         ]
-
 
     @staticmethod
     def _node_dispatch_round1(state: RoundtableState) -> dict[str, Any]:
@@ -1101,8 +1119,7 @@ class BaseRoundtableEngine(ABC):
                         key, agent_name, tool_calls, raw_msgs
                     )
                     tool_results_text = "\n".join(
-                        f"[{tc.get('name')}] {r}"
-                        for tc, r in zip(tool_calls, results)
+                        f"[{tc.get('name')}] {r}" for tc, r in zip(tool_calls, results)
                     )
                     tool_calls = []
 
@@ -1132,10 +1149,9 @@ class BaseRoundtableEngine(ABC):
         """ATA_ROUNDTABLE_TOOLS 默认开 (原生工具); "0" 关闭."""
         import os as _os
 
-        return (
-            str(_os.environ.get("ATA_ROUNDTABLE_TOOLS", "1")).strip().lower()
-            not in {"0", "false", "no", "off"}
-        )
+        return str(
+            _os.environ.get("ATA_ROUNDTABLE_TOOLS", "1")
+        ).strip().lower() not in {"0", "false", "no", "off"}
 
     @staticmethod
     def _filter_tool_args(fn: Any, args: dict[str, Any]) -> dict[str, Any]:

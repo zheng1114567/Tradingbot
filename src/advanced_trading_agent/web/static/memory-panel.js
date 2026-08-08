@@ -6,6 +6,8 @@ import { apiFetch } from './api.js';
 
 const DECISIONS_ENDPOINT = '/api/v1/memory/decisions';
 const CONVERSATIONS_ENDPOINT = '/api/v1/memory/conversations';
+const SUMMARIES_ENDPOINT = '/api/v1/memory/summaries';
+const SUMMARIZE_ENDPOINT = '/api/v1/memory/summarize';
 const CLEAR_ENDPOINT = '/api/v1/memory/clear';
 
 /**
@@ -37,23 +39,47 @@ function renderConversationGroup(group) {
   const title = group.title || group.id || '(无标题)';
   const ts = group.last_active ? group.last_active.slice(0, 16).replace('T', ' ') : '';
   const kinds = (group.kinds || []).join(', ');
+  const cid = group.id || '';
   return `
-    <div class="mem-conv">
+    <div class="mem-conv" data-conv-id="${escapeHtml(cid)}" title="点击恢复到该会话 (${escapeHtml(title)})">
       <div class="mem-conv-title" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
-      <div class="mem-conv-meta">${escapeHtml(ts)} · ${group.count || 0} 条${kinds ? ` · ${escapeHtml(kinds)}` : ''}</div>
+      <div class="mem-conv-meta">${escapeHtml(ts)} · ${group.count || 0} 条${kinds ? ` · ${escapeHtml(kinds)}` : ''} · 点击恢复</div>
+    </div>`;
+}
+
+/**
+ * Render a single memory summary entry.
+ */
+function renderSummary(item) {
+  const title = item.title || item.group_key || '(无标题)';
+  const summary = item.summary || item.content || '';
+  const ts = item.created_at
+    ? item.created_at.slice(0, 16).replace('T', ' ')
+    : '';
+  const count = item.count || item.entry_count || 0;
+  return `
+    <div class="mem-summary">
+      <div class="mem-summary-head">
+        <span class="mem-summary-title">${escapeHtml(title)}</span>
+        <span class="mem-summary-meta">${ts}${count ? ` · ${count} 条` : ''}</span>
+      </div>
+      ${summary ? `<div class="mem-summary-body">${escapeHtml(summary)}</div>` : ''}
     </div>`;
 }
 
 /**
  * Render the full memory pane content.
  */
-export function renderMemoryPane(decisions, count, conversations) {
+export function renderMemoryPane(decisions, count, conversations, summaries) {
   const listHtml = (decisions && decisions.length > 0)
     ? decisions.map(renderDecision).join('')
     : '<div class="mem-empty">暂无决策记录</div>';
   const convHtml = (conversations && conversations.length > 0)
     ? conversations.map(renderConversationGroup).join('')
     : '<div class="mem-empty">暂无会话记忆</div>';
+  const summaryHtml = (summaries && summaries.length > 0)
+    ? summaries.map(renderSummary).join('')
+    : '<div class="mem-empty">暂无记忆总结</div>';
 
   return `
     <div class="mem-pane">
@@ -69,6 +95,15 @@ export function renderMemoryPane(decisions, count, conversations) {
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
           清除记忆
         </button>
+      </div>
+      <div class="mem-section-title">记忆总结</div>
+      <div class="mem-list" id="memSummariesList">${summaryHtml}</div>
+      <div class="mem-summarize-actions">
+        <button class="mem-summarize-btn" id="memSummarizeBtn" title="基于当前记忆生成总结">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+          生成总结
+        </button>
+        <span class="mem-summarize-status" id="memSummarizeStatus"></span>
       </div>
       <div class="mem-section-title">近期裁定</div>
       <div class="mem-list">${listHtml}</div>
@@ -86,19 +121,42 @@ export async function loadMemoryPane() {
   pane.innerHTML = '<div class="pane-loading skeleton">加载中…</div>';
 
   try {
-    // 并行拉取决策与会话记忆; 会话拉取失败不阻断主面板
-    const [decisionsPayload, conversationsPayload] = await Promise.all([
+    // 并行拉取决策、会话记忆与总结; 会话/总结拉取失败不阻断主面板
+    const [decisionsPayload, conversationsPayload, summariesPayload] = await Promise.all([
       apiFetch(DECISIONS_ENDPOINT),
       apiFetch(CONVERSATIONS_ENDPOINT).catch(() => null),
+      apiFetch(SUMMARIES_ENDPOINT).catch(() => null),
     ]);
     const payload = decisionsPayload || {};
     const conversations = (conversationsPayload && conversationsPayload.items) || [];
-    pane.innerHTML = renderMemoryPane(payload.items || [], payload.count || 0, conversations);
+    const summaries = (summariesPayload && summariesPayload.items) || [];
+    pane.innerHTML = renderMemoryPane(payload.items || [], payload.count || 0, conversations, summaries);
     bindClearButton();
     bindNewConversation();
+    bindSummarizeButton();
+    bindConversationResume();
   } catch (e) {
     pane.innerHTML = `<div class="mem-empty">加载失败: ${escapeHtml(e.message)}</div>`;
   }
+}
+
+/**
+ * 2026-08-11: 记忆面板会话组点击 → 恢复该会话到主聊天区 (md 渲染 + 可追问)。
+ * 与 sidebar 的“继续对话”一致, 通过 window 事件交给 main.js 处理。
+ */
+function bindConversationResume() {
+  const pane = document.getElementById('memoryPane');
+  if (!pane) return;
+  pane.querySelectorAll('.mem-conv[data-conv-id]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const cid = el.dataset.convId;
+      if (cid) {
+        window.dispatchEvent(
+          new CustomEvent('ata:load-conversation', { detail: { conversation_id: cid } })
+        );
+      }
+    });
+  });
 }
 
 /**
@@ -113,6 +171,42 @@ function bindNewConversation() {
     // 关闭抽屉, 让用户看到新对话窗口
     const closeBtn = document.getElementById('drawerClose');
     if (closeBtn) closeBtn.click();
+  });
+}
+
+/**
+ * Bind the "生成总结" button — triggers POST /api/v1/memory/summarize.
+ */
+function bindSummarizeButton() {
+  const btn = document.getElementById('memSummarizeBtn');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    const statusEl = document.getElementById('memSummarizeStatus');
+    btn.disabled = true;
+    btn.textContent = '生成中…';
+    if (statusEl) statusEl.textContent = '';
+    try {
+      await apiFetch(`${SUMMARIZE_ENDPOINT}?max_groups=10&use_llm=false`, {
+        method: 'POST',
+      });
+      if (statusEl) statusEl.textContent = '总结生成完成';
+      // Reload summaries list
+      const summariesPayload = await apiFetch(SUMMARIES_ENDPOINT).catch(() => null);
+      const summaries = (summariesPayload && summariesPayload.items) || [];
+      const listEl = document.getElementById('memSummariesList');
+      if (listEl) {
+        listEl.innerHTML = summaries.length > 0
+          ? summaries.map(renderSummary).join('')
+          : '<div class="mem-empty">暂无记忆总结</div>';
+      }
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `生成失败: ${e.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = `
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+        生成总结`;
+    }
   });
 }
 

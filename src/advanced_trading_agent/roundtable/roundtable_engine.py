@@ -840,13 +840,33 @@ class BaseRoundtableEngine(ABC):
             system_message, user_message = self._worker_prompt(key, state)
             raw_msgs: list[dict[str, Any]] = []
             try:
-                content, _thought, usage, model = self._stream_llm_for_agent(
+                content, _thought, _usage, _model = self._stream_llm_for_agent(
                     agent_name,
                     system_message,
                     user_message,
                     raw_msgs,
                     max_tokens=self._worker_max_tokens(key),
                 )
+                # think-then-act (ADR-0027): thinking 模型分析 → 工具请求 →
+                # 白名单确定性执行 → 结果回注 → 再分析。thinking 模型不支持
+                # tool_choice, 由框架解析工具请求 JSON 并执行, 不需要第二模型。
+                if self._tools_enabled():
+                    tool_results = self._try_tool_round(
+                        key, agent_name, content, raw_msgs
+                    )
+                    if tool_results:
+                        user_msg2 = (
+                            user_message
+                            + "\n\n【工具返回 (白名单确定性执行, 请据此修正报告)】\n"
+                            + tool_results
+                        )
+                        content, _t2, _u2, _m2 = self._stream_llm_for_agent(
+                            agent_name,
+                            system_message,
+                            user_msg2,
+                            raw_msgs,
+                            max_tokens=self._worker_max_tokens(key),
+                        )
             except Exception as exc:
                 raise RoundtableRunError(
                     reason=f"worker_{key}_error: {type(exc).__name__}: {exc}",
@@ -866,6 +886,99 @@ class BaseRoundtableEngine(ABC):
             }
 
         return _run
+
+    # ── think-then-act (ADR-0027): 工具请求解析 + 白名单执行 ───────────
+    @staticmethod
+    def _tools_enabled() -> bool:
+        """ATA_ROUNDTABLE_TOOLS 默认开 (think-then-act); "0" 关闭."""
+        import os as _os
+
+        return (
+            str(_os.environ.get("ATA_ROUNDTABLE_TOOLS", "1")).strip().lower()
+            not in {"0", "false", "no", "off"}
+        )
+
+    @staticmethod
+    def _filter_tool_args(fn: Any, args: dict[str, Any]) -> dict[str, Any]:
+        """只传函数签名接受的参数 (LLM 可能多传)."""
+        import inspect
+
+        try:
+            sig = inspect.signature(fn)
+            names = set(sig.parameters)
+        except (TypeError, ValueError):
+            return dict(args)
+        return {k: v for k, v in (args or {}).items() if k in names}
+
+    def _extract_tool_requests(
+        self,
+        content: str,
+        allowed_names: set[str],
+    ) -> list[dict[str, Any]]:
+        """从 worker 报告提取工具请求 JSON 块 {"tool": name, "args": {...}}."""
+        reqs: list[dict[str, Any]] = []
+        for candidate in _extract_balanced_json(_strip_markdown_code_fence(content)):
+            try:
+                obj = json.loads(candidate)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            tool = str(obj.get("tool") or "")
+            if tool in allowed_names and isinstance(obj.get("args"), dict):
+                reqs.append({"tool": tool, "args": dict(obj["args"])})
+        return reqs
+
+    def _try_tool_round(
+        self,
+        key: str,
+        agent_name: str,
+        content: str,
+        raw_msgs: list[dict[str, Any]],
+    ) -> str:
+        """提取工具请求 → 白名单执行 → 发 tool_call 事件 → 返回结果文本.
+
+        返回空串 = 无工具请求 (正常完成)。工具执行失败不抛错 (结果回注由
+        worker 二次分析决定如何处理)。每轮最多执行 3 个工具。
+        """
+        from langgraph.config import get_stream_writer
+
+        from ..tool_nodes.registry import get_agent_tools
+
+        tools = get_agent_tools(key)
+        if not tools:
+            return ""
+        allowed = {f.__name__ for f in tools}
+        reqs = self._extract_tool_requests(content, allowed)
+        if not reqs:
+            return ""
+        writer = get_stream_writer()
+        results: list[str] = []
+        calls: list[dict[str, Any]] = []
+        for req in reqs[:3]:
+            name = str(req.get("tool") or "")
+            fn = next((f for f in tools if f.__name__ == name), None)
+            if fn is None:
+                calls.append({"tool": name, "status": "error"})
+                results.append(f"[{name}] 不在白名单, 拒绝")
+                continue
+            writer(
+                (
+                    "tool_call",
+                    {"agent": agent_name, "calls": [{"tool": name, "status": "call"}]},
+                )
+            )
+            try:
+                out = fn(**self._filter_tool_args(fn, req.get("args") or {}))
+                calls.append({"tool": name, "status": "ok"})
+                snippet = json.dumps(out, ensure_ascii=False, default=str)[:800]
+                results.append(f"[{name}] {snippet}")
+            except Exception as exc:  # noqa: BLE001 — 工具失败回注, 不阻断 worker
+                calls.append({"tool": name, "status": "error"})
+                results.append(f"[{name}] 执行失败: {exc}")
+        writer(("tool_call", {"agent": agent_name, "calls": calls}))
+        logger.info("worker %s tool round: %d requests", key, len(calls))
+        return "\n".join(results)
 
     # ── Moderator 提问 + round2 + 终裁 ────────────────────────────────
     def _node_collect_round1(self, state: RoundtableState) -> dict[str, Any]:

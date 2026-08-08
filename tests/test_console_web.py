@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 import advanced_trading_agent.data_agent.cache_readiness as cache_readiness
 from advanced_trading_agent.data_agent.scanner import ScanResult
-from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+from advanced_trading_agent.roundtable.roundtable_engine import (
     RoundtableStatus,
 )
 import advanced_trading_agent.web.console as console
@@ -568,12 +568,14 @@ def test_market_hotspot_query_stays_market_wide(monkeypatch, mock_data_prep_agen
     assert FakeScanner.calls
     assert FakeScanner.calls[0]["cache_only"] is True
     assert FakeScanner.calls[0]["auto_refresh_cache"] is False
-    assert FakeScanner.calls[0]["live_news_fallback"] is True
+    assert (
+        FakeScanner.calls[0]["live_news_fallback"] is False
+    )  # 历史日期关闭 live fallback
     assert FakeScanner.scan_calls
     # scan_and_collect 只被调用一次 (不再因不存在的参数触发 TypeError 重试),
-    # live_news=True 保持市场级扫描契约。collect_all_selected 参数从未存在过。
+    # live_news 对历史日期关闭 (不尝试刷新外部 API)。
     assert len(FakeScanner.scan_calls) == 1
-    assert FakeScanner.scan_calls[0]["live_news"] is True
+    assert FakeScanner.scan_calls[0]["live_news"] is False  # 历史日期关闭 live_news
     assert any(
         event["type"] == "data_quality"
         and event["snapshot"]["collection_meta"].get("collect_all_selected") is True
@@ -1414,6 +1416,8 @@ def test_roundtable_run_accepts_then_streams(monkeypatch):
                     "model": None,
                     "api_key": None,
                     "session_token": None,
+                    "data_provider": None,
+                    "data_model": None,
                 },
             )
         ]
@@ -1854,7 +1858,7 @@ def test_market_hotspot_yields_agent_speaking_sse(monkeypatch):
     """
 
     # Build a fake roundtable whose async stream yields the same shape
-    # BaseAutoGenRoundtable.run_stream() emits.
+    # BaseRoundtableEngine.run_stream() emits.
     class _FakeRoundtable:
         def __init__(self):
             self.run_stream_called = False
@@ -1916,8 +1920,8 @@ def test_market_hotspot_yields_agent_speaking_sse(monkeypatch):
 
     fake_rt = _FakeRoundtable()
     monkeypatch.setattr(
-        "advanced_trading_agent.roundtable.market_hotspot_autogen."
-        "MarketHotspotAutogenRoundtable",
+        "advanced_trading_agent.roundtable.market_hotspot."
+        "MarketHotspotRoundtable",
         lambda: fake_rt,
     )
 
@@ -1972,7 +1976,7 @@ def test_market_hotspot_hard_risk_vetoes_blocked_picks(monkeypatch):
     AGENTS.md §3.1 — 代码层硬风控不可覆盖。圆桌推荐后 web 层再执行
     hard_risk.check_all, HARD_VETO 的 pick 不得出现在 etf_recommendation。
     """
-    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+    from advanced_trading_agent.roundtable.market_hotspot import (
         ETFRecommendation,
     )
 
@@ -2020,8 +2024,8 @@ def test_market_hotspot_hard_risk_vetoes_blocked_picks(monkeypatch):
             return _gen()
 
     monkeypatch.setattr(
-        "advanced_trading_agent.roundtable.market_hotspot_autogen."
-        "MarketHotspotAutogenRoundtable",
+        "advanced_trading_agent.roundtable.market_hotspot."
+        "MarketHotspotRoundtable",
         lambda: _FakeRoundtable(),
     )
     # 冻结数据准备: 返回含退市列表的 risk_lists
@@ -2794,8 +2798,8 @@ def test_run_market_hotspot_roundtable_forwards_scan_inputs(monkeypatch):
             return _gen()
 
     monkeypatch.setattr(
-        "advanced_trading_agent.roundtable.market_hotspot_autogen."
-        "MarketHotspotAutogenRoundtable",
+        "advanced_trading_agent.roundtable.market_hotspot."
+        "MarketHotspotRoundtable",
         lambda: _FakeRoundtable(),
     )
 

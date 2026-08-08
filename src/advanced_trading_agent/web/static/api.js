@@ -64,6 +64,10 @@ export function llmHeaders() {
   if (cfg.provider) headers['X-LLM-Provider'] = String(cfg.provider);
   if (cfg.model) headers['X-LLM-Model'] = String(cfg.model);
   if (cfg.apiKey) headers['X-LLM-API-Key'] = String(cfg.apiKey);
+  // ADR-0026 双模型: data 槽 = 数据准备/工具模型 (thinking 模型不支持
+  // tool_choice 时由 DataPrep 优先使用)。
+  if (cfg.dataProvider) headers['X-LLM-Data-Provider'] = String(cfg.dataProvider);
+  if (cfg.dataModel) headers['X-LLM-Data-Model'] = String(cfg.dataModel);
   return headers;
 }
 

@@ -208,7 +208,7 @@ async def api_llm_config():
             {
                 "id": "minimax",
                 "name": "MiniMax",
-                "default_model": "MiniMax-M2.7-highspeed",
+                "default_model": "MiniMax-M3",
             },
             {"id": "openai", "name": "OpenAI", "default_model": "gpt-4o"},
             {
@@ -221,6 +221,21 @@ async def api_llm_config():
             {"id": "kimi", "name": "Kimi", "default_model": "moonshot-v1-auto"},
             {"id": "glm", "name": "智谱 GLM", "default_model": "glm-4-flash"},
         ],
+        # ADR-0026 双模型: 思考模型清单 (圆桌 worker 用, 输出 thought)。
+        # 思考模型不支持 tool_choice — 工具调用 (DataPrep) 走 providers 的
+        # chat 模型或请求的 data_model 槽。
+        "thinking_providers": [
+            {"id": "deepseek", "name": "DeepSeek", "default_model": "deepseek-reasoner"},
+            {"id": "qwen", "name": "通义千问", "default_model": "qwen3-235b-a22b-thinking-2507"},
+            {"id": "minimax", "name": "MiniMax", "default_model": "MiniMax-M3"},
+            {"id": "qwen", "name": "通义千问", "default_model": "qwen-max"},
+        ],
+        # ADR-0026: 双模型默认 (前端渲染两个槽位)
+        "defaults": {
+            "model": config.get("llm_model", "qwen-plus"),
+            "deep_think_llm": config.get("deep_think_llm", ""),
+            "data_model": config.get("llm_model", "qwen-plus"),
+        },
     }
 
 

@@ -64,17 +64,31 @@ class DataPrepReactAgent:
         )
 
     def _get_chat_model_fallback(self) -> LLMClient:
-        """Provider 的 chat 模型 (支持 tool calling), 供 thinking 模型分流."""
+        """Provider 的 chat 模型 (支持 tool calling), 供 thinking 模型分流.
+
+        优先级 (ADR-0026): 前端显式选的 data_model (thread override) →
+        provider 的 chat 默认 (qwen-plus / deepseek-chat)。
+        """
         if self._chat_llm is None:
             from ..llm.client import LLMClient
             from ..llm.provider_registry import provider_spec
+            from ..llm.client import get_thread_llm_overrides
 
             provider = str(self._llm.provider or "").lower()
-            spec = provider_spec(provider)
-            # qwen3 系列默认思考模式不支持 tool_choice → chat 模型用 qwen-plus;
-            # 其余 provider 用 registry 默认 (deepseek-chat 等)。
-            model = "qwen-plus" if provider == "qwen" else spec.default_model
-            self._chat_llm = LLMClient(provider=provider, model=model)
+            override = get_thread_llm_overrides()
+            data_model = override.get("data_model") or ""
+            data_provider = override.get("data_provider") or ""
+            if data_model:
+                # 前端显式指定数据模型 → 用之 (provider 跟随或同主 provider)
+                self._chat_llm = LLMClient(
+                    provider=data_provider or provider, model=data_model
+                )
+            else:
+                spec = provider_spec(provider)
+                # qwen3 系列默认思考模式不支持 tool_choice → chat 模型用
+                # qwen-plus; 其余 provider 用 registry 默认 (deepseek-chat 等)。
+                model = "qwen-plus" if provider == "qwen" else spec.default_model
+                self._chat_llm = LLMClient(provider=provider, model=model)
         return self._chat_llm
 
     def build(self) -> Any | None:

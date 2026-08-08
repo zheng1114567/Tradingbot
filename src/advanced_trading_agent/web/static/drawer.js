@@ -27,7 +27,7 @@ export function renderProviderChip({ id, name, meta, active }) {
     </div>`;
 }
 
-export function renderApiKeySection({ providers = [], apiKey, model }) {
+export function renderApiKeySection({ providers = [], apiKey, model, dataModel = '' }) {
   const saved = getLlmSettings();
   // 本地已保存配置优先高亮; 否则用服务端 active provider
   const activeId = saved.provider || (providers.find(p => p.active) || {}).id || '';
@@ -60,7 +60,11 @@ export function renderApiKeySection({ providers = [], apiKey, model }) {
           placeholder="${apiKey ? `服务端已配置 (${apiKey})` : '粘贴 API Key…'}" value="" />
       </div>
       <div class="field-row" style="margin-bottom:8px">
-        <input class="field-input" id="llmModelInput" placeholder="模型 (可选)，默认 ${model || '服务端配置'}" value="" />
+        <input class="field-input" id="llmModelInput" placeholder="分析模型 (圆桌/思考)，默认 ${model || '服务端配置'}" value="" />
+      </div>
+      <div class="field-row" style="margin-bottom:8px">
+        <input class="field-input" id="dataModelInput" placeholder="数据模型 (工具调用/非思考)，默认 ${dataModel || model || '服务端配置'}" value="" />
+        <div class="card-hint">思考模型不支持工具调用时，DataPrep 自动改用此模型执行数据准备</div>
       </div>
       <div class="field-row llm-save-row">
         <button class="llm-save-btn" id="llmSaveBtn" type="button">保存配置</button>
@@ -146,10 +150,12 @@ export function bindLlmPane() {
 
   // 回填已保存的非敏感字段 (api key 不回显, 避免明文驻留 DOM)
   if (modelInput && saved.model) modelInput.value = saved.model;
+  const dataModelInput = llmPane.querySelector('#dataModelInput');
+  if (dataModelInput && saved.dataModel) dataModelInput.value = saved.dataModel;
 
   function refreshBadge() {
     const cfg = getLlmSettings();
-    const overridden = Boolean(cfg.provider || cfg.apiKey || cfg.model);
+    const overridden = Boolean(cfg.provider || cfg.apiKey || cfg.model || cfg.dataModel);
     if (badge) {
       badge.textContent = overridden ? '本地覆盖已启用' : '服务端配置';
       badge.className = overridden ? 'status-warn' : 'status-ok';
@@ -185,7 +191,8 @@ export function bindLlmPane() {
       if (selectedProvider) cfg.provider = selectedProvider;
       if (keyInput && keyInput.value.trim()) cfg.apiKey = keyInput.value.trim();
       if (modelInput && modelInput.value.trim()) cfg.model = modelInput.value.trim();
-      if (!cfg.provider && !cfg.apiKey && !cfg.model) {
+      if (dataModelInput && dataModelInput.value.trim()) cfg.dataModel = dataModelInput.value.trim();
+      if (!cfg.provider && !cfg.apiKey && !cfg.model && !cfg.dataModel) {
         flashSaveResult('没有可保存的内容 — 请选择 provider 或填写 Key/模型', false);
         return;
       }

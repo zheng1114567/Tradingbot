@@ -289,19 +289,33 @@ _thread_llm_overrides: dict[str, str] = {}
 
 
 def set_thread_llm_overrides(
-    provider: str | None = None, model: str | None = None
+    provider: str | None = None,
+    model: str | None = None,
+    data_provider: str | None = None,
+    data_model: str | None = None,
 ) -> None:
-    """Install per-request provider/model overrides (thread-local)."""
+    """Install per-request provider/model overrides (thread-local).
+
+    ``data_provider`` / ``data_model`` (ADR-0026) 是“数据准备/工具”槽位:
+    思考模型 (deepseek-reasoner / qwen3 思考模式) 不支持 tool_choice, 由
+    DataPrep 优先使用 data 槽的 chat 模型执行工具调用。
+    """
     if provider is not None:
         _thread_llm_overrides["provider"] = str(provider)
     if model is not None:
         _thread_llm_overrides["model"] = str(model)
+    if data_provider is not None:
+        _thread_llm_overrides["data_provider"] = str(data_provider)
+    if data_model is not None:
+        _thread_llm_overrides["data_model"] = str(data_model)
 
 
 def clear_thread_llm_overrides() -> None:
     """Drop per-thread provider/model overrides."""
     _thread_llm_overrides.pop("provider", None)
     _thread_llm_overrides.pop("model", None)
+    _thread_llm_overrides.pop("data_provider", None)
+    _thread_llm_overrides.pop("data_model", None)
 
 
 def get_thread_llm_overrides() -> dict[str, str]:

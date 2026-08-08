@@ -303,3 +303,74 @@ def test_frontend_adapter_passes_through_token_and_thought():
     assert "".join(ev["text"] for ev in token_evs) == "半导体"
     # 首次事件前应 kickstart (conversation_started / round_divider)
     assert out[0]["type"] == "conversation_started"
+
+
+def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
+    """ADR-0027: worker 输出工具请求 JSON → 白名单执行 → 结果回注 → 二次分析."""
+    import json as _json
+    from unittest.mock import patch as _patch
+
+
+    verdict = _json.dumps(
+        {
+            "summary": "s",
+            "verdict": "v 不构成交易建议",
+            "final_decision": "WATCH",
+            "pressure": "neutral",
+            "etf_recommendations": [],
+        },
+        ensure_ascii=False,
+    )
+
+    class _ToolLLM(_MockLLM):
+        def chat_stream(self, messages, max_tokens=4096):
+            user = messages[-1]["content"] if messages else ""
+
+            def gen():
+                if "最终裁定" in user:
+                    yield ("text", verdict)
+                    return {
+                        "content": verdict,
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                if "【工具返回" in user:
+                    yield ("text", "基于工具返回的报告")
+                    return {
+                        "content": "基于工具返回的报告",
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                body = '{"tool":"get_sector_rank","args":{"trade_date":"2026-08-08"}}'
+                yield ("text", "报告需要核实 " + body)
+                return {
+                    "content": "报告需要核实 " + body,
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+
+            return gen()
+
+    def get_sector_rank(trade_date="", top_n=10):
+        return {"trade_date": trade_date, "top": [{"sector": "半导体", "score": 8.5}]}
+
+    rt = _make_rt(_ToolLLM())
+    # conftest 默认 ATA_ROUNDTABLE_TOOLS=0 → 测试内显式开启 think-then-act
+    with (
+        _patch.dict("os.environ", {"ATA_ROUNDTABLE_TOOLS": "1"}),
+        _patch(
+            "advanced_trading_agent.tool_nodes.registry.get_agent_tools",
+            return_value=[get_sector_rank],
+        ),
+    ):
+        events = asyncio.run(_collect(rt))
+    tool_calls = [p for k, p in events if k == "tool_call"]
+    assert tool_calls, "tool_call 事件缺失"
+    assert any(
+        c.get("status") == "ok" for p in tool_calls for c in p.get("calls", [])
+    ), "工具未执行成功"
+    speaks = "".join(str(p.get("text", "")) for k, p in events if k == "speak")
+    assert "基于工具返回的报告" in speaks, "工具结果未回注到二次分析"

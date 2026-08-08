@@ -201,6 +201,25 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 - 5 个 skill 文件在 `roundtable/skills/`（market/event/analysis/risk/moderator，moderator 用 integrate/question/finalize 三模板）
 - SSE 事件带 `id:` 序号 + `_SSE_EVENT_BUFFER`（200 条/会话）+ `Last-Event-ID` 幂等续传；25s `:ping` 心跳
 
+### 7.4.1 Agent 范式（ADR-0027，Chat+CoT）
+
+**不用 thinking 模型**：统一 chat 模型（qwen-plus / deepseek-chat / MiniMax-M3），
+深度思考靠 skill 的 `thinking_template` 显式 CoT（分步推理写进报告正文，
+不产生 `agent_thought` 事件）。`deep_think_llm` 默认 = `llm_model`。
+
+| Agent | 范式 | 形态 |
+|-------|------|------|
+| 4 个分析 worker | CoT + Reactor（think-act-think） | 按 thinking_template 分步 CoT → 数据不足时输出工具请求 JSON `{"tool", "args"}` → 框架白名单确定性执行（`_try_tool_round`）→ 结果回注 → 继续分析 |
+| DataPrep | ReAct | langchain create_agent 真 tool-calling 循环（检查→决定→采集→复查） |
+| Moderator 终裁 | CoT → 结构化 JSON | 整合双轮 → 终裁 JSON（`final_decision+pressure`） |
+| 主 Agent（Supervisor） | 一次性路由决策（非 ReAct 循环） | 结构化输出 `RouteDecision`（派哪些 worker + 模式）→ 图结构保证流程 |
+
+**工具白名单**（`tool_nodes/registry.py`，`ATA_ROUNDTABLE_TOOLS` 默认开）：
+market=`get_sector_rotation/get_capital_flow/get_sector_rank/search_news/web_search`；
+event=`search_news/web_search`；analysis=`get_daily_bars/web_search`；
+risk=`get_etf_spot_detail/web_search`；moderator=无；data_prep=`check_*/trigger_data_collection/get_coverage_report`。
+分析数据由扫描层确定性注入（角色数据视图隔离），工具仅做“数据不足时核实”。
+
 ### 7.5 状态
 - LangGraph state 字段白名单：`agent_evidence` / `agent_tool_calls` / `agent_self_checks`
 - 扩 state 字段会破坏 LangGraph 兼容性

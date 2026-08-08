@@ -547,6 +547,8 @@ def _apply_llm_overrides(
     provider: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
+    data_provider: str | None = None,
+    data_model: str | None = None,
 ) -> Any:
     """Install per-request LLM overrides via thread-local / contextvar.
 
@@ -562,7 +564,12 @@ def _apply_llm_overrides(
     llm_overrides_applied = False
     try:
         if provider or model:
-            set_thread_llm_overrides(provider=provider, model=model)
+            set_thread_llm_overrides(
+                provider=provider,
+                model=model,
+                data_provider=data_provider,
+                data_model=data_model,
+            )
             llm_overrides_applied = True
         if api_key is not None and api_key != "" and provider:
             # Resolve to the first env var the provider spec exposes.
@@ -1792,6 +1799,9 @@ def _run_market_hotspot_roundtable_with_events(
     model: str | None,
     api_key: str | None,
     *,
+    data_provider: str | None = None,
+    data_model: str | None = None,
+
     scan_bundle: Any = None,
     scan_context: dict[str, Any] | None = None,
 ) -> Generator[dict, None, None]:
@@ -1810,6 +1820,8 @@ def _run_market_hotspot_roundtable_with_events(
             provider=provider,
             model=model,
             api_key=api_key,
+            data_provider=data_provider,
+            data_model=data_model,
             scan_bundle=scan_bundle,
             scan_context=scan_context,
         ):
@@ -1840,6 +1852,8 @@ def run_roundtable(
     model: str | None = None,
     api_key: str | None = None,
     session_token: str | None = None,
+    data_provider: str | None = None,
+    data_model: str | None = None,
 ) -> Generator[dict, None, None]:
     """Stream a real multi-agent roundtable.
 
@@ -1876,7 +1890,13 @@ def run_roundtable(
     intent = _classify_roundtable_intent(q, td)
 
     # F3: pre-flight API key check (before any data collection).
-    restore = _apply_llm_overrides(provider=provider, model=model, api_key=api_key)
+    restore = _apply_llm_overrides(
+        provider=provider,
+        model=model,
+        api_key=api_key,
+        data_provider=data_provider,
+        data_model=data_model,
+    )
     try:
         etf_code = _etf_code_from_intent(intent, q)
         # 功能 2 (单 ETF 评估) 需要 LLM 综合，即使原始意图是 sector 也要 key。
@@ -1979,7 +1999,14 @@ def run_roundtable(
         if etf_code:
             _persisted = False
             for ev in _run_single_etf_evaluation(
-                etf_code, q, td, provider=provider, model=model, api_key=api_key
+                etf_code,
+                q,
+                td,
+                provider=provider,
+                model=model,
+                api_key=api_key,
+                data_provider=data_provider,
+                data_model=data_model,
             ):
                 if ev.get("type") == "verdict" and not _persisted:
                     _persist_conversation_history(
@@ -2031,6 +2058,8 @@ def run_roundtable(
                     provider=provider,
                     model=model,
                     api_key=api_key,
+                    data_provider=data_provider,
+                    data_model=data_model,
                 ):
                     if ev.get("type") == "verdict":
                         md = ev.setdefault("metadata", {})
@@ -2503,6 +2532,8 @@ def _run_market_hotspot_roundtable(
     provider: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
+    data_provider: str | None = None,
+    data_model: str | None = None,
     etf_override: dict[str, Any] | None = None,
     scan_bundle: Any = None,
     scan_context: dict[str, Any] | None = None,
@@ -2616,7 +2647,13 @@ def _run_market_hotspot_roundtable(
     _t0_roundtable = _time.monotonic()
 
     def _drive():
-        restore = _apply_llm_overrides(provider=provider, model=model, api_key=api_key)
+        restore = _apply_llm_overrides(
+            provider=provider,
+            model=model,
+            api_key=api_key,
+            data_provider=data_provider,
+            data_model=data_model,
+        )
         try:
 
             async def _consume():
@@ -3087,6 +3124,8 @@ def _run_single_etf_evaluation(
     provider: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
+    data_provider: str | None = None,
+    data_model: str | None = None,
 ) -> Generator[dict, None, None]:
     """功能 2: 单只 ETF 评估 — 数据采集 + 确定性风控/技术面 + 历史回测 → LLM 综合.
 
@@ -3313,6 +3352,8 @@ def _run_single_etf_evaluation(
             provider=provider,
             model=model,
             api_key=api_key,
+            data_provider=data_provider,
+            data_model=data_model,
         ):
             if ev.get("type") == "verdict":
                 md = ev.setdefault("metadata", {})
@@ -4162,6 +4203,10 @@ class RoundtableRunRequest(BaseModel):
     model: str | None = None
     api_key: str | None = None
     live_confirmed: bool | None = None
+    # ADR-0026 双模型: data_provider/data_model = 数据准备/工具模型槽
+    # (思考模型不支持 tool_choice 时由 DataPrep 优先使用)。
+    data_provider: str | None = None
+    data_model: str | None = None
 
 
 class RoundtableConfirmRequest(BaseModel):
@@ -4373,6 +4418,10 @@ async def api_roundtable_post(payload: RoundtableRunRequest, request: Request):
     provider = request.headers.get("X-LLM-Provider") or payload.provider
     model = request.headers.get("X-LLM-Model") or payload.model
     api_key = request.headers.get("X-LLM-API-Key")
+    # ADR-0026 双模型: data 槽 = 数据准备/工具模型 (thinking 模型 tool_choice
+    # 受限时由 DataPrep 优先使用)。header 优先于 payload。
+    data_provider = request.headers.get("X-LLM-Data-Provider") or payload.data_provider
+    data_model = request.headers.get("X-LLM-Data-Model") or payload.data_model
 
     cid = str(conversation_id or "").strip() or f"conv-{uuid.uuid4().hex[:8]}"
     with _PENDING_RUNS_LOCK:
@@ -4392,6 +4441,8 @@ async def api_roundtable_post(payload: RoundtableRunRequest, request: Request):
             "model": model,
             "api_key": api_key,
             "session_token": session_token,
+            "data_provider": data_provider,
+            "data_model": data_model,
             "created_at": time.time(),
         }
     return JSONResponse(
@@ -4467,6 +4518,8 @@ async def api_roundtable_stream(
                         model=pending.get("model"),
                         api_key=pending.get("api_key"),
                         session_token=pending.get("session_token"),
+                        data_provider=pending.get("data_provider"),
+                        data_model=pending.get("data_model"),
                     )
                 ):
                     if cancel_event.is_set():

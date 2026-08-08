@@ -141,6 +141,25 @@ def test_agent_evidence_has_role_fallback_source_when_model_omits_ids():
     assert out["sources"] == ["ev_news_context"]
 
 
+def test_agent_evidence_event_json_only_gets_readable_fallback():
+    ev = {"role": "Event_Agent", "text": "{}", "ts": ""}
+    out = _frontend_agent_evidence(ev)
+    assert out["role"] == "event"
+    assert "Event Agent" in out["summary"]
+    assert "数据不足" in out["summary"]
+    assert out["sources"] == ["ev_news_context"]
+
+
+def test_agent_evidence_json_summary_is_preserved():
+    ev = {
+        "role": "Event_Agent",
+        "text": '{"agent":"Event","stance":"neutral","summary":"无新闻支撑, 维持观察"}',
+        "ts": "",
+    }
+    out = _frontend_agent_evidence(ev)
+    assert out["summary"] == "无新闻支撑, 维持观察"
+
+
 # --- _adapt_frontend_events: 事件流翻译 ---
 
 

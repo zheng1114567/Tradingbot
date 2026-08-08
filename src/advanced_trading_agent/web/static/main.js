@@ -534,6 +534,7 @@ function loadDrawerContent() {
           apiKey: cfg.api_key_masked || '',
           baseUrl: cfg.base_url || '',
           model: cfg.model || '',
+          dataModel: (cfg.defaults && cfg.defaults.data_model) || '',
         });
         bindLlmPane();
       }

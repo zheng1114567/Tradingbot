@@ -309,6 +309,8 @@ Prometheus 抓取端点 — 进程内计数器 + 直方图，输出 text exposit
 | `model` | string | ❌ | LLM model（也可通过 `X-LLM-Model` header）|
 | `api_key` | string | ❌ | **禁止在 body 中传递**，会返回 400 错误 |
 | `live_confirmed` | bool | ❌ | 不再阻塞普通聊天请求 |
+| `data_provider` | string | ❌ | 数据准备/工具模型 provider（ADR-0026 双模型；header 优先）|
+| `data_model` | string | ❌ | 数据准备/工具模型（非思考；thinking 模型不支持 tool_choice 时由 DataPrep 优先使用）|
 
 **请求 Headers**（可选覆盖 LLM 配置）：
 
@@ -317,6 +319,8 @@ Prometheus 抓取端点 — 进程内计数器 + 直方图，输出 text exposit
 | `X-LLM-Provider` | 覆盖 LLM provider |
 | `X-LLM-Model` | 覆盖 LLM model |
 | `X-LLM-API-Key` | LLM API key（**唯一合法传递方式**）|
+| `X-LLM-Data-Provider` | 覆盖数据准备 provider（ADR-0026）|
+| `X-LLM-Data-Model` | 覆盖数据准备 model（ADR-0026）|
 
 **响应**（200）：
 ```json

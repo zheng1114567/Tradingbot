@@ -138,6 +138,35 @@ def test_market_hotspot_builds_5_agents() -> None:
     assert rt._worker_max_tokens("market") == 4096
 
 
+def test_market_hotspot_tier1_tier2_views_injected() -> None:
+    """_worker_specs 的 market view 注入 tier1.sentiment/tier1.capital,
+    analysis view 注入 tier2 动量 (ADR-0027 注入层补数据).
+
+    诊断: worker 按 skill input_contract 找 tier1.sentiment / tier1.capital /
+    tier2 字段, 但旧 _worker_specs 视图只有 Top 板块/涨幅榜/ETF 候选池 →
+    找不到字段 → 误报缺失 → ADR-0011 NEUTRAL 空推。本测试锁定注入。
+    (缓存有无数据都成立 — 空数据也渲染显式缺失标记, 不阻断。)"""
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        MarketHotspotRoundtable,
+    )
+
+    rt = MarketHotspotRoundtable()
+    specs = rt._worker_specs(
+        question="半导体板块怎么样",
+        trade_date="2026-08-08",
+        top_sectors=[{"sector": "半导体", "score": 8}],
+        gainers=[],
+        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+    )
+    market_view = specs["market"]["view"]
+    assert "## tier1.sentiment" in market_view, "market view 缺 tier1.sentiment 块"
+    assert "## tier1.capital" in market_view, "market view 缺 tier1.capital 块"
+    analysis_view = specs["analysis"]["view"]
+    assert "tier2" in analysis_view or "动量" in analysis_view, (
+        "analysis view 缺 tier2 动量块"
+    )
+
+
 # ============================================================
 # 4. system_message 含 thinking_template (D 选项核心)
 # ============================================================

@@ -517,6 +517,116 @@ def test_build_etf_kline_context_empty(monkeypatch):
     )
 
 
+# ── ADR-0027 注入层补数据: tier1/tier2 context helpers ──────────────
+# 诊断: worker 按 skill input_contract 找 tier1.sentiment / tier1.capital /
+# tier2 字段, 但视图没喂 → 误报缺失 → ADR-0011 NEUTRAL 空推。
+# 这两个 helper 从缓存注入真实数据; 空/缺 → 显式缺失标记, 绝不编造。
+
+
+def test_build_market_tier1_context_missing_data(monkeypatch):
+    """缓存为空 → 输出明确缺失标记, 不编造数字."""
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        _build_market_tier1_context,
+    )
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_limit_up",
+        lambda trade_date=None: {},
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_market_breadth",
+        lambda trade_date=None: {},
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_northbound_top10",
+        lambda trade_date=None: [],
+    )
+    ctx = _build_market_tier1_context("2026-08-08")
+    assert "## tier1.sentiment" in ctx
+    assert "## tier1.capital" in ctx
+    assert "数据缺失" in ctx
+    assert "82" not in ctx  # 不编造
+
+
+def test_build_market_tier1_context_with_data(monkeypatch):
+    """缓存有数据 → 渲染真实数字, 字段名对齐 skill input_contract."""
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        _build_market_tier1_context,
+    )
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_limit_up",
+        lambda trade_date=None: {
+            "first_board": 82,
+            "second_board": 10,
+            "third_plus": 0,
+            "stocks": [{"code": "002115", "name": "三维通信"}],
+            "data_source": "akshare",
+        },
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_market_breadth",
+        lambda trade_date=None: {
+            "advance_count": 3100,
+            "decline_count": 1700,
+            "flat_count": 120,
+            "sample_size": 4920,
+        },
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_northbound_top10",
+        lambda trade_date=None: [
+            {"code": "512480.SH", "name": "半导体ETF", "net_buy": 123456789.0}
+        ],
+    )
+    ctx = _build_market_tier1_context("2026-08-08")
+    assert "## tier1.sentiment" in ctx
+    assert "首板 82 家" in ctx
+    assert "二板 10 家" in ctx
+    assert "三板+ 0 家" in ctx
+    assert "涨 3100" in ctx and "跌 1700" in ctx
+    assert "## tier1.capital" in ctx
+    assert "512480.SH" in ctx
+
+
+def test_build_analysis_tier2_context(monkeypatch):
+    """候选 ETF 日线 → 渲染 ## tier2 动量 (ret_5d / ret_20d + 波动)."""
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        _build_analysis_tier2_context,
+    )
+
+    closes = [100.0 + i * 0.5 for i in range(30)]  # 30 个交易日, 稳步上涨
+    rows = [
+        {"trade_date": f"2026-06-{i + 1:02d}", "close": c} for i, c in enumerate(closes)
+    ]
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_etf_daily",
+        lambda etf_code, start_date=None, end_date=None: rows,
+    )
+    pool = [{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}]
+    ctx = _build_analysis_tier2_context(pool, "2026-08-08")
+    assert "## tier2 动量" in ctx
+    assert "512480.SH" in ctx
+    assert "ret_5d" in ctx and "ret_20d" in ctx
+
+
+def test_build_analysis_tier2_context_missing_daily(monkeypatch):
+    """日线缺失 → 标 (日线缺失), 不编造."""
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        _build_analysis_tier2_context,
+    )
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_etf_daily",
+        lambda etf_code, start_date=None, end_date=None: [],
+    )
+    pool = [{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}]
+    ctx = _build_analysis_tier2_context(pool, "2026-08-08")
+    assert "## tier2 动量" in ctx
+    assert "日线缺失" in ctx
+    assert "512480.SH" in ctx
+
+
 # ── Risk veto filter regression tests (2026-08-04 incident) ──────────────
 # 复盘 2026-08-04 22:55 圆桌: Risk 全员 block 但 UI 仍推 2 只 ETF.
 # 根因: _collect_risk_blocked_etfs 用 \d{6} 抓 6 位数, 但 pool_codes

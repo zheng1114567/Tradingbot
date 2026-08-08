@@ -557,6 +557,202 @@ def _build_etf_kline_context(
 
 
 # ---------------------------------------------------------------------------
+# ADR-0027 注入层补数据: tier1 (Market) / tier2 (Analysis) 结构化上下文
+# ---------------------------------------------------------------------------
+# 诊断: worker 按 skill input_contract 找 tier1.sentiment / tier1.capital /
+# tier2 字段, 但 _worker_specs 视图只有 Top 板块/涨幅榜/ETF 候选池 →
+# 找不到字段 → 误报缺失 → ADR-0011 NEUTRAL 空推。这两个 helper 把缓存里
+# 已有但没喂进 prompt 的数据按 input_contract 字段名注入; 空/缺 → 显式
+# 缺失标记 (worker 可调白名单工具核实), 绝不编造数字。
+
+_MISSING_TIER1_MARK = "数据缺失 — 真实缺失, 可调工具核实或按兜底规则处理"
+
+
+def _fmt_money(value: Any) -> str:
+    """Format a raw money amount with an explicit unit label (no fabrication)."""
+    if not isinstance(value, (int, float)) or value != value:  # NaN guard
+        return "-"
+    v = float(value)
+    if abs(v) >= 1e8:
+        return f"{v / 1e8:+.2f}亿"
+    if abs(v) >= 1e4:
+        return f"{v / 1e4:+.2f}万"
+    return f"{v:+.0f}元"
+
+
+def _build_market_tier1_context(trade_date: str) -> str:
+    """注入 Market Agent 的 tier1 结构化上下文 (ADR-0027 注入层补数据).
+
+    对齐 ``skills/market.py`` input_contract 字段名, 让 worker 能按
+    ``tier1.sentiment`` / ``tier1.capital`` 直接找到数据, 不再误报缺失:
+
+      - ``## tier1.sentiment``: 涨停梯队 (首板/二板/三板+) + 涨跌家数
+        (market breadth, 非空才注入)
+      - ``## tier1.capital``: 北向资金净买入 Top
+
+    数据为空 / 接口异常 → 输出显式缺失标记, **绝不编造数字** (worker 可再
+    调白名单工具核实, 如 get_capital_flow / get_daily_bars)。
+    """
+    if not trade_date:
+        return f"## tier1.sentiment\n({_MISSING_TIER1_MARK})\n\n## tier1.capital\n({_MISSING_TIER1_MARK})"
+
+    from ..data_agent.local_cache import (
+        get_cached_limit_up,
+        get_cached_market_breadth,
+        get_cached_northbound_top10,
+    )
+
+    sentiment: list[str] = ["## tier1.sentiment"]
+    capital: list[str] = ["## tier1.capital"]
+
+    # ── tier1.sentiment: 涨停梯队 (赚钱效应 → 情绪档位依据) ──
+    limit_up: dict[str, Any] = {}
+    try:
+        raw = get_cached_limit_up(trade_date)
+        if isinstance(raw, dict):
+            # 兼容两种缓存形态: 直接 dict 或 {"data": {...}} 包装
+            limit_up = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+    except Exception as exc:  # pragma: no cover - 纯增强, 失败不影响圆桌
+        logger.debug("tier1 limit_up context failed for %s: %s", trade_date, exc)
+    if limit_up:
+        parts: list[str] = []
+        for label, key in (
+            ("首板", "first_board"),
+            ("二板", "second_board"),
+            ("三板+", "third_plus"),
+        ):
+            val = limit_up.get(key)
+            parts.append(
+                f"{label} {val} 家" if isinstance(val, (int, float)) else f"{label} -"
+            )
+        line = "- 涨停梯队: " + " / ".join(parts)
+        stocks = limit_up.get("stocks")
+        if isinstance(stocks, list):
+            line += f" (涨停 {len(stocks)} 只"
+            ds = limit_up.get("data_source")
+            if ds:
+                line += f", 数据源 {ds}"
+            line += ")"
+        sentiment.append(line)
+
+    # ── tier1.sentiment: 涨跌家数 (market breadth, 非空才注入) ──
+    breadth: dict[str, Any] = {}
+    try:
+        breadth = get_cached_market_breadth(trade_date) or {}
+    except Exception as exc:  # pragma: no cover
+        logger.debug("tier1 breadth context failed for %s: %s", trade_date, exc)
+    if breadth:
+        line = (
+            f"- 涨跌家数: 涨 {_fmt_int(breadth.get('advance_count'))} / "
+            f"跌 {_fmt_int(breadth.get('decline_count'))} / "
+            f"平 {_fmt_int(breadth.get('flat_count'))}"
+        )
+        n = breadth.get("sample_size")
+        if isinstance(n, (int, float)):
+            line += f" (样本 {int(n)})"
+        sentiment.append(line)
+
+    if len(sentiment) == 1:  # 无任何 sentiment 数据
+        sentiment.append(f"({_MISSING_TIER1_MARK})")
+
+    # ── tier1.capital: 北向净买入 Top ──
+    northbound: list[dict[str, Any]] = []
+    try:
+        northbound = get_cached_northbound_top10(trade_date) or []
+    except Exception as exc:  # pragma: no cover
+        logger.debug("tier1 northbound context failed for %s: %s", trade_date, exc)
+    if northbound:
+        for i, item in enumerate(northbound[:10], start=1):
+            code = str(item.get("code") or "-")
+            name = str(item.get("name") or "").strip()
+            name_s = f" {name}" if name else ""
+            capital.append(
+                f"- Top{i}: {code}{name_s} 净买入 {_fmt_money(item.get('net_buy'))}"
+            )
+        fbd = str(northbound[0].get("_fallback_date") or "")
+        if fbd:
+            capital.append(f"  (注: {trade_date} 无当日缓存, 以上为 {fbd} 数据)")
+    else:
+        capital.append(f"({_MISSING_TIER1_MARK})")
+
+    return "\n".join(sentiment + [""] + capital)
+
+
+def _fmt_int(value: Any) -> str:
+    """Render an int-like value as plain int string, else '-'."""
+    return str(int(value)) if isinstance(value, (int, float)) else "-"
+
+
+def _build_analysis_tier2_context(
+    etf_pool: list[dict[str, Any]], trade_date: str
+) -> str:
+    """注入 Analysis Agent 的 tier2 动量上下文 (ADR-0027 注入层补数据).
+
+    对齐 ``skills/analysis.py`` input_contract 的 ``tier2`` 字段, 对候选 ETF
+    (≤10 只) 从 ``get_cached_etf_daily`` 读 60 日线, 算 5/20 日涨幅 + 区间
+    日波动率 → 输出 ``## tier2 动量`` (每只 ETF 一行: code + ret_5d + ret_20d)。
+
+    日线缺失 / 数据不足 → 标 ``(日线缺失)`` / ``-``, **绝不编造数字**。
+    """
+    from datetime import datetime, timedelta
+
+    if not etf_pool or not trade_date:
+        return "## tier2 动量\n(无 ETF 候选)"
+    try:
+        start = (datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=90)).date()
+    except ValueError:
+        return "## tier2 动量\n(交易日格式无效)"
+
+    from ..data_agent.local_cache import get_cached_etf_daily
+
+    lines: list[str] = ["## tier2 动量"]
+    for etf in etf_pool[:10]:
+        code = str(etf.get("code") or "")
+        name = str(etf.get("name") or "").strip()
+        if not code:
+            continue
+        name_s = f" {name}" if name else ""
+        try:
+            rows = get_cached_etf_daily(code, start.isoformat(), trade_date)
+        except Exception as exc:  # pragma: no cover - 纯增强, 失败不影响圆桌
+            logger.debug("tier2 daily context failed for %s: %s", code, exc)
+            rows = []
+        valid = sorted(
+            (
+                (str(r.get("trade_date") or ""), float(r["close"]))
+                for r in rows
+                if isinstance(r, dict)
+                and r.get("close") is not None
+                and float(r["close"]) > 0
+            ),
+            key=lambda tup: tup[0],
+        )
+        closes = [c for _, c in valid]
+        n = len(closes)
+        if n < 2:
+            lines.append(f"- {code}{name_s}: (日线缺失)")
+            continue
+        ret_5d = (closes[-1] / closes[-6] - 1.0) * 100 if n >= 6 else None
+        ret_20d = (closes[-1] / closes[-21] - 1.0) * 100 if n >= 21 else None
+        rets = [closes[i] / closes[i - 1] - 1.0 for i in range(1, n)]
+        window = rets[-20:] if len(rets) > 20 else rets
+        mean = sum(window) / len(window)
+        vol = (
+            (sum((x - mean) ** 2 for x in window) / len(window)) ** 0.5 * 100
+            if window
+            else None
+        )
+        ret_5d_s = f"{ret_5d:+.2f}%" if ret_5d is not None else "-"
+        ret_20d_s = f"{ret_20d:+.2f}%" if ret_20d is not None else "-"
+        vol_s = f"{vol:.2f}%" if vol is not None else "-"
+        lines.append(
+            f"- {code}{name_s}: ret_5d {ret_5d_s} / ret_20d {ret_20d_s} / "
+            f"区间日波动 {vol_s}"
+        )
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # Roundtable implementation
 # ---------------------------------------------------------------------------
 
@@ -669,6 +865,11 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             "数据不足或需核实时, 在报告末尾输出工具请求 JSON 块 (一个或多个, "
             "纯 JSON 不要裹 Markdown), 框架会执行并把结果回注, "
             "你基于返回结果修正报告; 不需要工具就别输出。",
+            # ADR-0027 注入层补数据: 视图已按 skill input_contract 字段名注入
+            # 缓存数据; 仍报缺失前必须先调工具核实, 核实不到才算真缺失。
+            "报数据缺失前, 先用白名单工具核实 (如 get_capital_flow / "
+            "get_etf_spot_detail / get_daily_bars); 核实不到才算缺失, "
+            "并把工具返回写进报告。",
         ]
         for name in names:
             example = self._TOOL_EXAMPLE_ARGS.get(name)
@@ -727,6 +928,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             + "你只负责评估板块 (不选 ETF, 不评 ETF 候选池).\n"
             + f"## Top 板块 (按评分)\n{sectors_block}\n\n"
             + f"## 涨幅榜 (按涨跌幅)\n{gainers_block}\n"
+            # ADR-0027 注入层补数据: tier1 结构化上下文 (对齐 market skill
+            # input_contract 的 tier1.sentiment / tier1.capital 字段名)
+            + "\n"
+            + _build_market_tier1_context(trade_date)
         )
         event_view = (
             common_head
@@ -738,6 +943,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             + "你只负责 ETF 技术面/因子分析 (选 ETF 的技术依据).\n"
             + f"## Top 板块\n{sectors_block}\n\n"
             + f"## ETF 候选池\n{etf_block}\n"
+            # ADR-0027 注入层补数据: tier2 动量 (对齐 analysis skill
+            # input_contract 的 tier2 字段)
+            + "\n"
+            + _build_analysis_tier2_context(etf_pool, trade_date)
         )
         risk_view = (
             common_head

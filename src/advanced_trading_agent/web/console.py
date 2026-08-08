@@ -4381,6 +4381,9 @@ async def api_roundtable_stream(
             except asyncio.TimeoutError:
                 continue
             if ev is None:
+                # Sentinel: tell frontend stream ended cleanly (avoid EventSource retry-loop).
+                # 没有它, SSE 连接关闭会被 EventSource 当成异常 → 无限重连。
+                yield f"data: {json.dumps({'type': 'stream_end', 'ok': True}, ensure_ascii=False)}\n\n"
                 break
             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
 

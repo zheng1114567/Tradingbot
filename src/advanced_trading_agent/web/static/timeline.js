@@ -48,6 +48,35 @@ export function renderRoundDivider(round) {
   return `<div class="round-divider" data-round="${round}"><span class="badge">ROUND ${round} · ${label}</span></div>`;
 }
 
+// ── 流式输出: agent 正在发言 (深度思考实时反馈) ─────────────────
+// 2026-08-08: 后端 run_stream 已发 agent_speaking (开始发言),
+// 前端此前不渲染 → 用户干等 1 分钟无反馈。这里补上 "正在发言" 脉冲。
+
+export function renderAgentSpeaking({ agent = '', label = '', icon = '', seat_id = '' }) {
+  const role = seat_id || agent.toLowerCase().replace(/_agent$/, '').replace(/\s+/g, '_');
+  const ic = icon || (ROLE_ICONS[role] || '');
+  const name = label || ROLE_NAMES[role] || agent || 'Agent';
+  return `
+    <div class="tl-item speaking" data-seat="${escapeHtml(seat_id || role)}">
+      <div class="tl-row1">
+        <span class="tl-role"><span class="role-icon ${escapeHtml(role)}">${ic}</span>${escapeHtml(name)}</span>
+        <span class="speaking-pulse"><span class="dot"></span><span class="dot"></span><span class="dot"></span> 深度思考中…</span>
+      </div>
+    </div>`;
+}
+
+/** 把 agent 发言文本追加进对应 seat 的 speaking 卡片 (流式逐字). */
+export function renderAgentSpeech({ agent = '', text = '', seat_id = '' }) {
+  const role = seat_id || agent.toLowerCase().replace(/_agent$/, '').replace(/\s+/g, '_');
+  return `
+    <div class="tl-item speech" data-seat="${escapeHtml(seat_id || role)}">
+      <div class="tl-row1">
+        <span class="tl-role"><span class="role-icon ${escapeHtml(role)}">${escapeHtml(agent || 'Agent')}</span>发言</span>
+      </div>
+      <div class="tl-sum speech-body">${md(text)}</div>
+    </div>`;
+}
+
 // 工具调用日志 (2026-08-08): 可折叠, 只显示工具名 + 状态 (发起/成功/失败),
 // 不展开参数。status: 'call' (LLM 发起 function call) | 'ok' | 'error'。
 export function renderToolActivity({ agent, calls = [], ts }) {

@@ -2,8 +2,8 @@
 // Entry point — orchestrates chat / timeline / popover / drawer / scan / roundtable-flow modules.
 
 import { connectSSE } from './sse.js';
-import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep } from './chat.js';
-import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable } from './timeline.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail } from './chat.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
 import { initSidebar, loadConversationList } from './sidebar.js';
@@ -200,7 +200,7 @@ function onSSEEvent(ev) {
   switch (ev.type) {
     case 'thinking_progress':
       // 2026-08-08: 思考阶段实时进度 (意图分析 / LLM 语义分析 / 数据路由)
-      // 更新 placeholder 文案 + 显示进度条 + 启动计时器
+      // 更新 placeholder 文案 + 显示进度条 + 启动计时器 + 详情行
       (() => {
         updateAssistantPlaceholderStage('thinking');
         const ph = container.querySelector('.ai-progress-card');
@@ -208,6 +208,7 @@ function onSSEEvent(ev) {
           const label = ph.querySelector('.ai-progress-label');
           if (label) label.textContent = ev.message || '正在分析问题…';
           updateThinkingSubStep(ev.stage || 'intent');
+          updateThinkingDetail(ev.detail || '');
         }
         startPlaceholderTimer();
         scrollToBottom();
@@ -243,6 +244,16 @@ function onSSEEvent(ev) {
       // 切 placeholder 阶段到当前 role (market/event/analysis/risk/moderator)
       if (ev.role) updateAssistantPlaceholderStage(ev.role);
       container.insertAdjacentHTML('beforeend', renderRoleNode(ev));
+      scrollToBottom();
+      break;
+    case 'agent_speaking':
+      // 流式: 某 agent 开始深度思考 — 显示"正在发言"脉冲 (用户不再干等)
+      container.insertAdjacentHTML('beforeend', renderAgentSpeaking(ev));
+      scrollToBottom();
+      break;
+    case 'agent_speak':
+      // 流式: agent 发言文本 (完整消息; 后续可升级为逐 token 增量)
+      container.insertAdjacentHTML('beforeend', renderAgentSpeech(ev));
       scrollToBottom();
       break;
     case 'moderator_question':

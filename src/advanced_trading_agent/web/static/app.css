@@ -6889,6 +6889,23 @@ textarea:focus-visible,
   text-align: right;
 }
 
+/* 思考阶段详情行 (2026-08-08):
+   - 展示 LLM 实际分析结论/理由 (如 "板块关键词命中: 新能源")
+   - 紧跟在进度条下方,与子步骤标签区分
+   - 离开 thinking 阶段后隐藏 */
+.ai-thinking-detail {
+  display: none;
+  font-size: 11px;
+  color: var(--ink-2, #6b6557);
+  line-height: 1.4;
+  padding: 2px 0;
+  border-left: 2px solid var(--brand, #c75f3c);
+  padding-left: 6px;
+}
+.ai-progress-card[data-stage="thinking"] .ai-thinking-detail {
+  display: block;
+}
+
 /* 思考阶段子步骤 (2026-08-08):
    - 仅在 thinking 阶段显示 (data_prep+ 阶段自动隐藏)
    - 意图分析 → LLM 推理 → 数据路由 三步,有进度感
@@ -7224,4 +7241,66 @@ textarea:focus-visible,
   margin-left: auto;
   color: var(--ink-3);
   font-style: italic;
+}
+
+/* ─────────────────────────────────────────────────────────
+   流式输出: agent 深度思考中 (speaking pulse) + 发言文本
+   2026-08-08
+   ───────────────────────────────────────────────────────── */
+
+.tl-item.speaking {
+  opacity: 0.85;
+  padding: 6px 10px;
+  border-left: 2px solid var(--brand, #00965E);
+  background: rgba(0, 150, 94, 0.04);
+  border-radius: 6px;
+  margin-bottom: 4px;
+}
+.tl-item.speaking .tl-row1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.speaking-pulse {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--brand, #00965E);
+  font-weight: 600;
+}
+.speaking-pulse .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--brand, #00965E);
+  animation: speakingBlink 1.2s infinite ease-in-out;
+}
+.speaking-pulse .dot:nth-child(2) { animation-delay: 0.2s; }
+.speaking-pulse .dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes speakingBlink {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50%      { opacity: 1;    transform: scale(1.2); }
+}
+
+.tl-item.speech {
+  padding: 8px 12px;
+  border-left: 2px solid var(--line-strong, #cccccc);
+  background: var(--bg-2, #fafbfc);
+  border-radius: 6px;
+  margin-bottom: 6px;
+}
+.tl-item.speech .tl-sum.speech-body {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-1, #2d2d44);
+}
+.tl-item.speech .role-icon {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  vertical-align: -3px;
+  color: var(--brand, #00965E);
 }

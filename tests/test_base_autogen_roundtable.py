@@ -1,52 +1,144 @@
-"""Cross-path regression tests for ``BaseAutoGenRoundtable``.
+"""Cross-path regression tests for ``BaseRoundtableEngine``.
 
 These confirm the refactor's invariant: the analysis paths reuse the same
 base class and the shared event serialisation / round-numbering /
 stance-extraction infrastructure.
+
+ADR-0023/0025: AutoGen 已删除, 引擎改为 LangGraph supervisor 拓扑.
+run_stream 测试用 mock ``_build_llm`` 驱动新引擎, 断言新事件词汇
+(supervisor_decision / speaking / token / thought / speak / status / result)。
 """
 
 from __future__ import annotations
 
 import asyncio
-import types
-from unittest.mock import MagicMock, patch
+import time
+from unittest.mock import MagicMock
 
-from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+import pytest
+
+from advanced_trading_agent.roundtable.roundtable_engine import (
     AGENT_SPEAKERS,
-    BaseAutoGenRoundtable,
+    BaseRoundtableEngine,
     BaseRoundtableResult,
     RoundtableRunError,
     TEAM_SIZE,
 )
 
 
-class _MinimalRoundtable(BaseAutoGenRoundtable):
+class _MinimalRoundtable(BaseRoundtableEngine):
     """Test-only concrete subclass exercising base-class behaviour.
 
     Replaces the deleted ``SingleTickerAutoGenRoundtable`` (0009-W5b): the
     tests here only need *a* concrete subclass to test the shared base.
     """
 
-    def _build_agents(self, model_client, **_kwargs):
-        from autogen_agentchat.agents import AssistantAgent
+    _AGENT_NAMES = {
+        "market": "Market_Agent",
+        "event": "Event_Agent",
+        "analysis": "Analysis_Agent",
+        "risk": "Risk_Agent",
+    }
 
-        return [
-            AssistantAgent(name=f"Agent_{i}", model_client=model_client)
-            for i in range(5)
-        ]
+    def _build_moderator_contract(self) -> str:
+        return "contract"
 
-    def _build_task_prompt(self, **_kwargs):
-        return "task"
+    def _parse_output(self, raw_messages, **kwargs):
+        return BaseRoundtableResult(summary="ok", raw_messages=list(raw_messages or []))
 
-    def _build_model_client(self):
-        # 测试 stub: 绕过 require_llm_api_key (base run_stream 会查 key)
-        return MagicMock()
+    def _worker_agent_name(self, key: str) -> str:
+        return self._AGENT_NAMES.get(key, f"{key}_agent")
 
-    def _build_moderator_contract(self):
-        return "{}"
+    def _worker_prompt(self, key, state):
+        return ("sys", "user")
 
-    def _parse_output(self, raw_messages, **_kwargs):
-        return BaseRoundtableResult()
+    def _round2_prompt(self, key, state):
+        return ("sys", "user")
+
+    def _moderator_questions_prompt(self, state):
+        return ("sys", "user")
+
+    def _moderator_finalize_prompt(self, state):
+        # "FINALIZE" 标记让 _MockLLM 识别终裁轮并返回合法终裁 JSON.
+        return ("sys", "FINALIZE")
+
+
+class _MockLLM:
+    """Fake LLMClient (ADR-0023/0025 mock contract).
+
+    - ``chat(..., response_format=SupervisorRouteDecision)`` → 全派 4 worker.
+    - ``chat_stream(messages, max_tokens=4096)`` → 普通 generator, yield
+      ``("thought", chunk)`` / ``("text", chunk)`` 增量, 最后 ``return``
+      StopIteration.value dict (content/thought/usage/model)。终裁轮
+      (user 消息含 "FINALIZE") 返回合法 Moderator 终裁 JSON, 其余轮次
+      返回 ``text``。
+    """
+
+    def __init__(
+        self,
+        text: str = "分析报告: 半导体动量强。",
+        *,
+        stream_error: bool = False,
+        chat_error: bool = False,
+        sleep: float = 0.0,
+    ):
+        self.model = "mock-llm"
+        self._text = text
+        self._stream_error = stream_error
+        self._chat_error = chat_error
+        self._sleep = sleep
+
+    def chat(self, messages, response_format=None, **kwargs):
+        if self._chat_error:
+            raise RuntimeError("mock chat failure")
+        if response_format is not None:
+            from advanced_trading_agent.roundtable.schemas import (
+                SupervisorRouteDecision,
+            )
+
+            return SupervisorRouteDecision(
+                intent="full_analysis",
+                workers=["market", "event", "analysis", "risk"],
+                mode="full_analysis",
+            )
+        return "ok"
+
+    def chat_stream(self, messages, max_tokens=4096):
+        if self._stream_error:
+            raise RuntimeError("mock stream failure")
+        if self._sleep:
+            time.sleep(self._sleep)
+        user_content = "".join(
+            str(m.get("content") or "") for m in messages if m.get("role") == "user"
+        )
+        if "FINALIZE" in user_content:
+            content = (
+                '{"summary": "测试裁定", "verdict": "测试。不构成交易建议。", '
+                '"final_decision": "RECOMMEND", "pressure": "upgrade", '
+                '"etf_recommendations": []}'
+            )
+        else:
+            content = self._text
+        yield ("thought", "思考: 分析中。")
+        if content:
+            mid = max(len(content) // 2, 1)
+            yield ("text", content[:mid])
+            yield ("text", content[mid:])
+        return {
+            "content": content,
+            "thought": "思考: 分析中。",
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+            "model": self.model,
+        }
+
+
+def _run_stream_kinds(rt, **kwargs):
+    """Collect all (kind, payload) events from ``rt.run_stream``."""
+
+    async def _consume():
+        return [(k, p) async for k, p in rt.run_stream(**kwargs)]
+
+    return asyncio.run(_consume())
 
 
 # ------------------------------------------------------------------
@@ -54,54 +146,76 @@ class _MinimalRoundtable(BaseAutoGenRoundtable):
 # ------------------------------------------------------------------
 def test_sector_qa_subclass_returns_base_result():
     """``ETFWatchlistAutoGenRoundtable`` must remain a subclass of
-    :class:`BaseAutoGenRoundtable` so that cross-path ``isinstance`` checks
+    :class:`BaseRoundtableEngine` so that cross-path ``isinstance`` checks
     succeed.
     """
-    assert issubclass(_MinimalRoundtable, BaseAutoGenRoundtable)
+    assert issubclass(_MinimalRoundtable, BaseRoundtableEngine)
 
 
 # ------------------------------------------------------------------
 # Test 3 — Single ticker base class behaviour
 # ------------------------------------------------------------------
 def test_single_ticker_base_class_behaviour():
-    """Confirm the base class ``_build_agents`` returns 5 agents and the
-    team_size constant is 5 (4 specialists + 1 moderator).
+    """旧 AutoGen 契约已废弃 (ADR-0023/0025): ``_build_agents`` 抛
+    NotImplementedError; 新引擎词汇: 4 worker + Moderator, 无 supervisor
+    决策时兜底全派 4 worker。
     """
     rt = _MinimalRoundtable()
-    agents = rt._build_agents(
-        MagicMock(),
-        ticker="000001.SZ",
-        trade_date="2026-07-10",
-        backtest_result={"sample_size": 10},
-    )
-    assert len(agents) == 5
-    assert TEAM_SIZE == 5
-    # Every agent must have a model client (AutoGen stores it as
-    # ``_model_client`` in the version we depend on).
-    for agent in agents:
-        assert hasattr(agent, "_model_client") or hasattr(agent, "model_client"), (
-            f"agent {agent.name} has no model client"
+    with pytest.raises(NotImplementedError):
+        rt._build_agents(
+            MagicMock(),
+            ticker="000001.SZ",
+            trade_date="2026-07-10",
+            backtest_result={"sample_size": 10},
         )
-        assert hasattr(agent, "name")
+    assert rt.WORKER_KEYS == ("market", "event", "analysis", "risk")
+    assert TEAM_SIZE == 5
+    # 无 supervisor 决策 → 兜底全派 4 worker
+    assert rt._select_workers({"route_decision": None}) == list(rt.WORKER_KEYS)
+    # 每个 worker 都有 SSE agent 名 (基类到子类的共享契约)
+    assert rt._worker_agent_name("market") == "Market_Agent"
 
 
 # ------------------------------------------------------------------
 # Test 4 — Event serialisation contract is shared by all subclasses
 # ------------------------------------------------------------------
 def test_event_serialize_contract_shared_by_subclasses():
-    """The same ``_serialize_event`` signature must be present on both
-    subclasses and produce ``{ts, model, latency_ms}`` consistently.
+    """新引擎事件词汇 (ADR-0023/0025) 是所有子类共享的序列化契约:
+
+    - run_stream yield 的 kind 属于文档化词汇 (supervisor_decision /
+      speaking / token / thought / speak / tool_call / status / result)
+    - supervisor_decision / speaking / speak / status / result 必然出现
+    - speak 事件序列化为 ``{type: TextMessage, source, content, ...}``
+      记录 (旧 ``_serialize_event`` 的等价物)。
     """
-    for cls in (_MinimalRoundtable,):
-        rt = cls()
-        event = types.SimpleNamespace(source="Market_Agent", content="hi")
-        team = [
-            types.SimpleNamespace(
-                name="Market_Agent", model_client=types.SimpleNamespace(model="m")
-            )
-        ]
-        envelope = rt._serialize_event(event, agent_started_at={}, team_agents=team)
-        assert {"ts", "model", "latency_ms"} <= set(envelope)
+    DOCUMENTED_KINDS = {
+        "supervisor_decision",
+        "speaking",
+        "token",
+        "thought",
+        "speak",
+        "tool_call",
+        "status",
+        "result",
+    }
+    rt = _MinimalRoundtable()
+    rt._build_llm = lambda: _MockLLM()
+    events = _run_stream_kinds(rt, question="测试", trade_date="2026-07-10")
+    kinds = {k for k, _ in events}
+    assert kinds <= DOCUMENTED_KINDS
+    assert {
+        "supervisor_decision",
+        "speaking",
+        "speak",
+        "status",
+        "result",
+    } <= kinds
+    result = next(p for k, p in events if k == "result")
+    assert result.raw_messages
+    for record in result.raw_messages:
+        assert record["type"] == "TextMessage"
+        assert record["source"]
+        assert isinstance(record["content"], str)
 
 
 # ------------------------------------------------------------------
@@ -123,7 +237,7 @@ def test_round_numbering_uses_team_size_5():
 # Test 6 — Stance JSON block parser handles fenced + free-form JSON
 # ------------------------------------------------------------------
 def test_stance_json_block_parser_handles_both_forms():
-    parser = BaseAutoGenRoundtable._parse_agent_json_block
+    parser = BaseRoundtableEngine._parse_agent_json_block
     fenced = (
         "Free-form prose before the block.\n"
         "```json\n"
@@ -144,249 +258,145 @@ def test_stance_json_block_parser_handles_both_forms():
 # ------------------------------------------------------------------
 # Test 7 — run_stream emits "speaking" markers from streaming chunks
 # ------------------------------------------------------------------
-def _make_fake_agent(name: str, prev_stream: bool = False) -> MagicMock:
-    """Agent that mimics ``AssistantAgent``'s ``_model_client_stream`` flag."""
-    agent = MagicMock()
-    agent.name = name
-    agent._model_client_stream = prev_stream
-    return agent
-
-
-def _make_fake_team(events: list) -> MagicMock:
-    """Team whose ``run_stream`` yields the given list of events then stops."""
-
-    class _FakeStream:
-        def __init__(self, items):
-            self._items = items
-
-        def __aiter__(self):
-            self._iter = iter(self._items)
-            return self
-
-        async def __anext__(self):
-            try:
-                return next(self._iter)
-            except StopIteration as exc:  # pragma: no cover - well-defined
-                raise StopAsyncIteration from exc
-
-    team = MagicMock()
-
-    def _run_stream(task=None):
-        return _FakeStream(events)
-
-    team.run_stream = _run_stream
-    return team
-
-
 def test_run_stream_emits_speaking_markers_from_chunks():
-    """The first ModelClientStreamingChunkEvent from a new source must
-    surface as a ``("speaking", {"agent": source})`` marker, so the web
-    console can show "正在发言" while the LLM is still generating.
+    """4 worker 并行发言: 每个 worker 依次发 ``speaking`` → ``thought`` /
+    ``token`` 增量 → ``speak``; Auditor 提问/终裁后 ``status``(completed)
+    + ``result``。
     """
-
-    class _Chunk:
-        def __init__(self, source, content):
-            self.source = source
-            self.content = content
-            self.models_usage = None
-            self.id = "call-1"
-
-    class _Text:
-        def __init__(self, source, content):
-            self.source = source
-            self.content = content
-            self.models_usage = None
-            self.id = "call-1"
-
-    # ``run_stream`` keys on ``type(event).__name__``, so we patch the
-    # class ``__name__`` via a per-class meta hook to make the names
-    # match the real AutoGen event types.
-    _Chunk.__name__ = "ModelClientStreamingChunkEvent"
-    _Text.__name__ = "TextMessage"
-
     rt = _MinimalRoundtable()
-    chunk = _Chunk("Market_Agent", "半导体动量")
-    text = _Text("Market_Agent", "半导体动量强。")
-    team = _make_fake_team([chunk, text])
-
-    async def _consume():
-        with patch.object(rt, "_build_graph_flow", return_value=team):
-            return [
-                ev
-                async for ev in rt.run_stream(
-                    ticker="000001.SZ",
-                    trade_date="2026-07-10",
-                    backtest_result={"sample_size": 10},
-                )
-            ]
-
-    events = asyncio.run(_consume())
+    rt._build_llm = lambda: _MockLLM()
+    events = _run_stream_kinds(rt, question="测试", trade_date="2026-07-10")
     kinds = [k for k, _ in events]
-    assert ("speaking", {"agent": "Market_Agent"}) in events
-    # The text message triggers a "speak" marker.
-    assert any(k == "speak" for k in kinds)
-    # Final status + result.
+    # 每个 worker 至少一次 speaking
+    speaking_agents = {p["agent"] for k, p in events if k == "speaking"}
+    assert speaking_agents >= {
+        "Market_Agent",
+        "Event_Agent",
+        "Analysis_Agent",
+        "Risk_Agent",
+    }
+    # 流式增量 (thought / token) 与完整发言 (speak) 都存在
+    assert "thought" in kinds
+    assert "token" in kinds
+    speak_agents = {p["agent"] for k, p in events if k == "speak"}
+    assert speak_agents >= {
+        "Market_Agent",
+        "Event_Agent",
+        "Analysis_Agent",
+        "Risk_Agent",
+        "Auditor_Agent",
+    }
     assert ("status", {"status": "completed"}) in events
     assert any(k == "result" for k in kinds)
 
 
 def test_run_stream_restores_model_client_stream_flag():
-    """``run_stream`` must flip ``_model_client_stream`` to True for the
-    duration of the call, then restore the prior value so ``run()`` keeps
-    its original behaviour.
+    """run_stream 不得破坏引擎实例状态: 同一实例连续跑两次都完成
+    (旧 autogen 版本测 ``_model_client_stream`` 标志恢复; 新引擎无此标志,
+    等价不变量 = 引擎可重复使用)。
     """
-
-    class _Text:
-        def __init__(self, source, content):
-            self.source = source
-            self.content = content
-            self.models_usage = None
-            self.id = "x"
-
-    _Text.__name__ = "TextMessage"
-
     rt = _MinimalRoundtable()
-    agent = _make_fake_agent("Market_Agent", prev_stream=False)
-    team = _make_fake_team([_Text("Market_Agent", "ok")])
-
-    async def _consume():
-        with patch.object(rt, "_build_graph_flow", return_value=team):
-            [
-                ev
-                async for ev in rt.run_stream(
-                    ticker="000001.SZ",
-                    trade_date="2026-07-10",
-                    backtest_result={"sample_size": 10},
-                )
-            ]
-
-    asyncio.run(_consume())
-    # Flag must be restored after the stream finishes.
-    assert agent._model_client_stream is False
+    rt._build_llm = lambda: _MockLLM()
+    for _ in range(2):
+        events = _run_stream_kinds(rt, question="测试", trade_date="2026-07-10")
+        assert any(k == "result" for k, _ in events)
+    # run_stream 没有篡改 _build_llm
+    assert callable(rt._build_llm)
 
 
 def test_run_stream_handles_text_message_without_chunks():
-    """If the model client does not stream, no ``speaking`` marker fires,
-    but the ``speak`` marker still arrives on the ``TextMessage``.
+    """LLM 无文本增量 (空 text) 时, ``speak`` 事件仍然发出 (空文本),
+    引擎照常 ``status``(completed) → ``result``。
     """
-
-    class _Text:
-        def __init__(self, source, content):
-            self.source = source
-            self.content = content
-            self.models_usage = None
-            self.id = "x"
-
-    _Text.__name__ = "TextMessage"
-
     rt = _MinimalRoundtable()
-    team = _make_fake_team([_Text("Market_Agent", "ok")])
-
-    async def _consume():
-        with patch.object(rt, "_build_graph_flow", return_value=team):
-            return [
-                ev
-                async for ev in rt.run_stream(
-                    ticker="000001.SZ",
-                    trade_date="2026-07-10",
-                    backtest_result={"sample_size": 10},
-                )
-            ]
-
-    events = asyncio.run(_consume())
-    kinds = [k for k, _ in events]
-    assert not any(k == "speaking" for k in kinds)
-    # First user-visible marker is "speak".
-    assert kinds[0] == "speak"
-    # And we still get a final result + status.
+    rt._build_llm = lambda: _MockLLM(text="")
+    events = _run_stream_kinds(rt, question="测试", trade_date="2026-07-10")
+    speak_payloads = [p for k, p in events if k == "speak"]
+    assert speak_payloads, "speak 事件必须存在"
+    assert all(p["text"] == "" for p in speak_payloads if p["agent"] != "Auditor_Agent")
     assert ("status", {"status": "completed"}) in events
+    assert any(k == "result" for k, _ in events)
 
 
 def test_run_stream_skips_terminate_and_empty_text():
-    """``TERMINATE`` and whitespace-only messages must not produce a
-    ``speak`` marker.
+    """TERMINATE / 空白文本不进入轮次分段 (新引擎由 ``_number_rounds``
+    承担旧 autogen run_stream 的过滤契约)。
     """
-
-    class _Text:
-        def __init__(self, source, content):
-            self.source = source
-            self.content = content
-            self.models_usage = None
-            self.id = "x"
-
-    _Text.__name__ = "TextMessage"
-
     rt = _MinimalRoundtable()
-    terminate = _Text("System_Moderator", "TERMINATE")
-    empty = _Text("Market_Agent", "   ")
-    real = _Text("Market_Agent", "ok")
-    team = _make_fake_team([terminate, empty, real])
-
-    async def _consume():
-        with patch.object(rt, "_build_graph_flow", return_value=team):
-            return [
-                ev
-                async for ev in rt.run_stream(
-                    ticker="000001.SZ",
-                    trade_date="2026-07-10",
-                    backtest_result={"sample_size": 10},
-                )
-            ]
-
-    events = asyncio.run(_consume())
-    speak_payloads = [p for k, p in events if k == "speak"]
-    assert len(speak_payloads) == 1
-    assert speak_payloads[0]["agent"] == "Market_Agent"
-    assert speak_payloads[0]["text"] == "ok"
+    rt._build_llm = lambda: _MockLLM(text="")
+    events = _run_stream_kinds(rt, question="测试", trade_date="2026-07-10")
+    assert ("status", {"status": "completed"}) in events
+    result = next(p for k, p in events if k == "result")
+    # 空文本 speak 不进入轮次分段
+    turns = rt._number_rounds(result.raw_messages)
+    assert all(t.message.strip() for t in turns)
+    # 纯函数契约: TERMINATE 与空白消息被跳过
+    records = rt._number_rounds(
+        [
+            {"source": "System_Moderator", "content": "TERMINATE"},
+            {"source": "Market_Agent", "content": "   "},
+            {"source": "Market_Agent", "content": "ok"},
+        ]
+    )
+    assert [r.message for r in records] == ["ok"]
 
 
 def test_run_stream_falls_back_on_timeout():
-    """If ``team.run_stream`` blocks longer than the configured timeout,
-    ``run_stream`` must yield a ``status=timeout`` marker and then raise
-    :class:`RoundtableRunError` (ADR-0019: 失败直接报错).
+    """run_stream 超时 → yield ``status=timeout`` 后 raise
+    :class:`RoundtableRunError` (error_code=timeout, ADR-0019 失败直接报错)。
     """
     rt = _MinimalRoundtable()
     rt.timeout_seconds = 0.01
-
-    class _SlowStream:
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            await asyncio.sleep(0.1)
-            raise StopAsyncIteration  # unreachable, just to be explicit
-
-    team = MagicMock()
-    team.run_stream = lambda task=None: _SlowStream()
+    rt._build_llm = lambda: _MockLLM(sleep=0.2)
 
     async def _consume():
-        with patch.object(rt, "_build_graph_flow", return_value=team):
-            events: list[tuple] = []
-            try:
-                async for ev in rt.run_stream(
-                    ticker="000001.SZ",
-                    trade_date="2026-07-10",
-                    backtest_result={"sample_size": 10},
-                ):
-                    events.append(ev)
-            except RoundtableRunError as exc:
-                events.append(("raised", exc.error_code))
-            return events
+        events: list[tuple] = []
+        try:
+            async for ev in rt.run_stream(question="测试", trade_date="2026-07-10"):
+                events.append(ev)
+        except RoundtableRunError as exc:
+            events.append(("raised", exc.error_code))
+        return events
 
     events = asyncio.run(_consume())
     assert ("status", {"status": "timeout"}) in events
     assert ("raised", "timeout") in events
 
 
-def test_discussion_budget_and_phase_contract():
-    """发言模式: 默认 5 条自由讨论 (5 角色每人至少一次反驳) + 两阶段契约 + 语言要求.
-
-    2026-08-05 (H5): 默认 3 → 5, 因为 5 角色下 3 条只够 1 轮反驳 + 1 总结.
-    2026-08-06 (v6.2): 字数上限 120 → 200 (留出 summary 字段空间); 同时约束
-    summary ≤ 50 字. 测试同步更新.
+def test_run_stream_worker_stream_error_raises():
+    """节点内 ``chat_stream`` 抛异常 → ``_node_worker`` 包成
+    :class:`RoundtableRunError` (error_code=``worker_<key>_error``),
+    run_stream 捕获后 yield ``status=failed`` 再 raise。
     """
     rt = _MinimalRoundtable()
-    assert rt.max_discussion_messages == 5
+    rt._build_llm = lambda: _MockLLM(stream_error=True)
+
+    async def _consume():
+        events: list[tuple] = []
+        try:
+            async for ev in rt.run_stream(question="测试", trade_date="2026-07-10"):
+                events.append(ev)
+        except RoundtableRunError as exc:
+            events.append(("raised", exc.error_code))
+        return events
+
+    events = asyncio.run(_consume())
+    assert ("status", {"status": "failed", "error": "roundtable error"}) in events
+    raised = [p for k, p in events if k == "raised"]
+    assert len(raised) == 1
+    assert raised[0].startswith("worker_")
+
+
+def test_discussion_budget_and_phase_contract():
+    """发言模式: 默认 3 条自由讨论上限 (roundtable_discussion_messages)
+    + 两阶段契约 + 语言要求.
+
+    2026-08-05 (H5): 默认 3 → 5; 2026-08-06 (v6.2): 字数上限 120 → 200;
+    ADR-0023/0025 (LangGraph): 自由讨论消息上限已不在拓扑中使用, 默认值
+    回到 cfg 兜底 3。测试同步更新。
+    """
+    rt = _MinimalRoundtable()
+    assert rt.max_discussion_messages == 3
     contract = rt._build_participant_contract()
     assert "自由讨论" in contract
     assert "200" in contract and "≤ 200" in contract

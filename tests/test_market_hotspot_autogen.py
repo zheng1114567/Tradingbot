@@ -1,74 +1,116 @@
-"""Smoke test for MarketHotspotAutogenRoundtable.
+"""Smoke test for MarketHotspotRoundtable.
 
-This test mocks the AutoGen stream so it does not require a real LLM API.
-It validates the parse + ETF-recommendation flow end-to-end.
+This test mocks ``_build_llm`` (ADR-0023/0025 LangGraph 引擎) so it does not
+require a real LLM API. It validates the parse + ETF-recommendation flow
+end-to-end.
 """
 
 from __future__ import annotations
 
 import json
 import sys
-import time
-from types import SimpleNamespace
-from unittest.mock import patch
+
+import pytest
 
 sys.path.insert(0, "src")
 
-from advanced_trading_agent.roundtable.market_hotspot_autogen import (  # noqa: E402
+from advanced_trading_agent.roundtable.market_hotspot import (  # noqa: E402
     DISCLAIMER,
-    MarketHotspotAutogenRoundtable,
+    MarketHotspotRoundtable,
     MarketHotspotRoundtableResult,
     _is_valid_etf_code,
 )
+from advanced_trading_agent.roundtable.roundtable_engine import (  # noqa: E402
+    RoundtableRunError,
+)
 
 
-def _fake_event(source: str, content: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        type="TextMessage",
-        source=source,
-        content=content,
-    )
+class _MockLLM:
+    """Fake LLMClient (ADR-0023/0025 mock contract).
 
+    - ``chat(..., response_format=SupervisorRouteDecision)`` → 全派 4 worker。
+    - ``chat_stream(messages, max_tokens=4096)`` → 普通 generator, 按
+      user message 关键词分派发言内容:
+        - 含"最终裁定" → 终裁 JSON (``finalize_text`` 覆盖时用于失败路径)
+        - 含"整合以下" → Moderator 提问
+        - 含"第一轮独立报告" → 第一轮报告 + stance JSON 块
+        - 其他 (第二轮回应) → 简短回应
+      yield ("thought", ...) / ("text", ...) 增量, 最后 ``return``
+      StopIteration.value dict (content/thought/usage/model)。
+    """
 
-async def _fake_stream(*args, **kwargs):
-    """Yield four-round AutoGen messages ending in auditor JSON."""
-    # Round 1 — 5 圆桌 (2026-07-31 加 Event_Agent)
-    yield _fake_event(
-        "Market_Agent",
-        '板块层面: 半导体 / 新能源 / AI 资金流入靠前。\n{"agent": "Market", "stance": "support", "reasons": ["资金面强"]}',
-    )
-    yield _fake_event(
-        "Analysis_Agent",
-        '因子面: 半导体动量 0.85 / AI 拥挤度 0.7 / 新能源拥挤度 0.4。\n{"agent": "Analysis", "stance": "support", "reasons": ["动量强"]}',
-    )
-    yield _fake_event(
-        "Event_Agent",
-        '新闻面: 半导体板块有利好 (政策面 + 业绩), AI 板块有新品发布。\n{"agent": "Event", "stance": "support", "reasons": ["新闻驱动"]}',
-    )
-    yield _fake_event(
-        "Risk_Agent",
-        '流动性检查: 三只候选 ETF 日成交均 > 1 亿。\n{"agent": "Risk", "stance": "support", "reasons": ["流动性 OK"]}',
-    )
-    yield _fake_event(
-        "Auditor_Agent",
-        json.dumps(
-            {
-                "etf_recommendations": [
+    def __init__(self, finalize_text: str | None = None):
+        self.model = "mock-llm"
+        self._finalize_text = finalize_text
+
+    def chat(self, messages, response_format=None, **kwargs):
+        if response_format is not None:
+            from advanced_trading_agent.roundtable.schemas import (
+                SupervisorRouteDecision,
+            )
+
+            return SupervisorRouteDecision(
+                intent="full_analysis",
+                workers=["market", "event", "analysis", "risk"],
+                mode="full_analysis",
+            )
+        return "ok"
+
+    def chat_stream(self, messages, max_tokens=4096):
+        user = "".join(
+            str(m.get("content") or "") for m in messages if m.get("role") == "user"
+        )
+        if "最终裁定" in user:
+            if self._finalize_text is not None:
+                content = self._finalize_text
+            else:
+                content = json.dumps(
                     {
-                        "code": "512480.SH",
-                        "name": "国联安半导体ETF",
-                        "reason": "半导体动量最强, 资金面确认",
+                        "summary": "半导体强势, 风险可控",
+                        "verdict": "半导体动量和资金面较强, 可列入观察池。本结论不构成交易建议。",
+                        "final_decision": "RECOMMEND",
+                        "pressure": "upgrade",
+                        "etf_recommendations": [
+                            {
+                                "code": "512480.SH",
+                                "name": "国联安半导体ETF",
+                                "reason": "半导体动量最强, 资金面确认",
+                            },
+                            {
+                                "code": "159915.SZ",
+                                "name": "易方达创业板ETF",
+                                "reason": "AI/算力成分占比高",
+                            },
+                        ],
                     },
-                    {
-                        "code": "159915.SZ",
-                        "name": "易方达创业板ETF",
-                        "reason": "AI/算力成分占比高",
-                    },
-                ]
-            },
-            ensure_ascii=False,
-        ),
-    )
+                    ensure_ascii=False,
+                )
+        elif "整合以下" in user:
+            content = (
+                "整合完成。请各 agent 回应: 1) 半导体动量持续性如何? 2) 主要风险点?"
+            )
+        elif "第一轮独立报告" in user:
+            content = (
+                "板块层面: 半导体 / 新能源 / AI 资金流入靠前。\n"
+                '{"agent": "Market", "stance": "support", '
+                '"data_status": "ok", "summary": "半导体资金面强"}'
+            )
+        else:
+            content = (
+                "回应: 半导体动量短期延续, 风险可控。\n"
+                '{"agent": "Analysis", "stance": "support", '
+                '"data_status": "ok", "summary": "延续"}'
+            )
+        yield ("thought", "思考中")
+        mid = max(len(content) // 2, 1)
+        yield ("text", content[:mid])
+        yield ("text", content[mid:])
+        return {
+            "content": content,
+            "thought": "思考中",
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+            "model": self.model,
+        }
 
 
 def test_is_valid_etf_code():
@@ -80,8 +122,9 @@ def test_is_valid_etf_code():
     assert _is_valid_etf_code("688981.SH") is False  # STAR market, not ETF
 
 
-def test_roundtable_with_mocked_stream():
-    """Drive the roundtable with a fake async stream and verify the result."""
+def test_roundtable_with_mocked_stream(monkeypatch):
+    """用 mock ``_build_llm`` 驱动 LangGraph 圆桌 (ADR-0023/0025),
+    验证 parse + ETF 推荐流程端到端。"""
     etf_pool = [
         {
             "code": "512480.SH",
@@ -116,44 +159,21 @@ def test_roundtable_with_mocked_stream():
         },
     ]
 
-    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    rt = MarketHotspotRoundtable(max_turns=8)
+    rt._build_llm = lambda: _MockLLM()
+    # 无本地缓存时 K线上下文返回空, 不触发网络 (纯离线确定性测试)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
+        lambda *args, **kwargs: [],
+    )
 
-    # Patch the inner run to use the fake stream
-    async def _run_inner(**kwargs):
-        # The real _run_autogen_roundtable in base class iterates run_stream
-        # and appends via _serialize_event. Simulate that.
-        msgs = []
-        async for ev in _fake_stream():
-            now = time.time()
-            source = getattr(ev, "source", "") or ""
-            msgs.append(
-                {
-                    "type": type(ev).__name__,
-                    "source": source,
-                    "content": getattr(ev, "content", ""),
-                    "ts": now,
-                    "model": "fake",
-                    "latency_ms": 0,
-                }
-            )
-        # Use the real _parse_output
-        return rt._parse_output(
-            msgs,
-            question="市场热点",
-            trade_date="2026-07-30",
-            top_sectors=top_sectors,
-            gainers=gainers,
-            etf_pool=etf_pool,
-        )
-
-    with patch.object(rt, "_run_autogen_roundtable", _run_inner):
-        result = rt.run(
-            question="市场热点",
-            trade_date="2026-07-30",
-            top_sectors=top_sectors,
-            gainers=gainers,
-            etf_pool=etf_pool,
-        )
+    result = rt.run(
+        question="市场热点",
+        trade_date="2026-07-30",
+        top_sectors=top_sectors,
+        gainers=gainers,
+        etf_pool=etf_pool,
+    )
 
     assert isinstance(result, MarketHotspotRoundtableResult), f"got {type(result)}"
     assert result.mode == "market_hotspot_roundtable"
@@ -175,6 +195,10 @@ def test_roundtable_with_mocked_stream():
     # Disclaimer present
     assert "不构成交易建议" in result.verdict
     assert DISCLAIMER == result.disclaimer
+    # ADR-0018: 终裁 JSON 的机器可读字段透传
+    assert result.final_decision == "RECOMMEND"
+    assert result.pressure == "upgrade"
+    assert result.status.value == "completed"
     # Dialogue records segmented by round
     assert len(result.dialogue_records) >= 4
     print(
@@ -183,22 +207,24 @@ def test_roundtable_with_mocked_stream():
     )
 
 
-def test_fallback_when_auditor_json_missing():
-    """When moderator JSON is missing, fall back to top-3 from pool."""
-
-    async def _run_inner(**kwargs):
-        msgs = [
-            {"type": "TextMessage", "source": "Market_Agent", "content": "M 发言"},
-            {"type": "TextMessage", "source": "Analysis_Agent", "content": "A 发言"},
-            {"type": "TextMessage", "source": "Event_Agent", "content": "E 发言"},
-            {
-                "type": "TextMessage",
-                "source": "Auditor_Agent",
-                "content": "Auditor free text only, no JSON",
-            },
-            {"type": "TextMessage", "source": "Risk_Agent", "content": "R 发言"},
-        ]
-        return rt._parse_output(
+def test_auditor_json_missing_fails_fast_without_pool_recommendations():
+    """ADR-0019: 终裁 JSON 缺失 → ``_parse_output`` 直接抛
+    :class:`RoundtableRunError` (moderator_json_missing), 绝不用候选池
+    fallback 合成推荐。"""
+    rt = MarketHotspotRoundtable(max_turns=8)
+    msgs = [
+        {"type": "TextMessage", "source": "Market_Agent", "content": "M 发言"},
+        {"type": "TextMessage", "source": "Analysis_Agent", "content": "A 发言"},
+        {"type": "TextMessage", "source": "Event_Agent", "content": "E 发言"},
+        {
+            "type": "TextMessage",
+            "source": "Auditor_Agent",
+            "content": "Auditor free text only, no JSON",
+        },
+        {"type": "TextMessage", "source": "Risk_Agent", "content": "R 发言"},
+    ]
+    with pytest.raises(RoundtableRunError) as exc_info:
+        rt._parse_output(
             msgs,
             question="市场热点",
             trade_date="2026-07-30",
@@ -220,36 +246,8 @@ def test_fallback_when_auditor_json_missing():
             ],
         )
 
-    rt = MarketHotspotAutogenRoundtable(max_turns=8)
-    with patch.object(rt, "_run_autogen_roundtable", _run_inner):
-        result = rt.run(
-            question="市场热点",
-            trade_date="2026-07-30",
-            top_sectors=[{"sector": "半导体", "score": 8.5}],
-            gainers=[],
-            etf_pool=[
-                {
-                    "code": "512480.SH",
-                    "name": "国联安半导体ETF",
-                    "sector": "半导体",
-                    "score": 8.5,
-                },
-                {
-                    "code": "159915.SZ",
-                    "name": "易方达创业板ETF",
-                    "sector": "AI",
-                    "score": 8.2,
-                },
-            ],
-        )
-
-    assert len(result.etf_recommendations) >= 1
-    assert "不构成交易建议" in result.verdict
-    warnings = result.warnings or []
-    assert any("auditor_json_missing" in w for w in warnings), warnings
-    print(
-        "OK fallback: ETF recs:", [(r.code, r.name) for r in result.etf_recommendations]
-    )
+    assert exc_info.value.error_code == "moderator_json_missing"
+    assert "Auditor" in exc_info.value.reason
 
 
 def test_auditor_with_thinking_prose_prelude():
@@ -272,7 +270,7 @@ Final decision: output the JSON below.
   "verdict": "本结论仅为研究输出, 不构成交易建议。"
 }"""
 
-    payload = MarketHotspotAutogenRoundtable._extract_auditor_payload(
+    payload = MarketHotspotRoundtable._extract_auditor_payload(
         [
             {"type": "TextMessage", "source": "Market_Agent", "content": "M"},
             {"type": "TextMessage", "source": "Analysis_Agent", "content": "A"},
@@ -298,7 +296,7 @@ def test_auditor_with_short_json_general_knowledge():
         '{"etf_recommendations": [{"code": "510300.SH", "name": "沪深300ETF", '
         '"reason": "宽基首选作为占位"}], "verdict": "不构成交易建议。"}'
     )
-    payload = MarketHotspotAutogenRoundtable._extract_auditor_payload(
+    payload = MarketHotspotRoundtable._extract_auditor_payload(
         [
             {"type": "TextMessage", "source": "Auditor_Agent", "content": short_msg},
         ]
@@ -311,8 +309,7 @@ def test_auditor_with_short_json_general_knowledge():
 
 if __name__ == "__main__":
     test_is_valid_etf_code()
-    test_roundtable_with_mocked_stream()
-    test_fallback_when_auditor_json_missing()
+    test_auditor_json_missing_fails_fast_without_pool_recommendations()
     test_auditor_with_thinking_prose_prelude()
     test_auditor_with_short_json_general_knowledge()
     print("\nAll tests passed.")
@@ -320,7 +317,7 @@ if __name__ == "__main__":
 
 def test_coerce_etf_recommendations_drops_non_pool_codes():
     """LLM 编造格式合法但不在候选池的 ETF 代码 → 丢弃 (W5c)."""
-    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+    from advanced_trading_agent.roundtable.market_hotspot import (
         _coerce_etf_recommendations,
     )
 
@@ -340,12 +337,12 @@ def test_coerce_etf_recommendations_drops_non_pool_codes():
     assert is_fallback is False  # 有合法 recs → 走主路径, 不算 fallback
 
 
-# ── 2026-08-05 H6: fallback 路径审计字段 ──────────────────────────
+# ── 2026-08-08 ADR-0019: 无有效终裁不得 fallback 造推荐 ───────────────
 
 
-def test_coerce_etf_recommendations_marks_fallback_when_no_valid_recs():
-    """raw 全无效 → 走 fallback_pool top-3, is_fallback=True."""
-    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+def test_coerce_etf_recommendations_drops_invalid_recs_without_fallback_pool():
+    """raw 全无效 → 返回空列表, 不再用 fallback_pool 造推荐。"""
+    from advanced_trading_agent.roundtable.market_hotspot import (
         _coerce_etf_recommendations,
     )
 
@@ -365,35 +362,31 @@ def test_coerce_etf_recommendations_marks_fallback_when_no_valid_recs():
         ],
         fallback_pool=pool,
     )
-    assert is_fallback is True
+    assert is_fallback is False
     codes = [r.code for r in recs]
-    assert codes == ["512480.SH", "159915.SZ"]
+    assert codes == []
 
 
-def test_fallback_path_writes_deterministic_fallback_status():
-    """端到端: moderator JSON 缺失 → result.status=DETERMINISTIC_FALLBACK
-    且 is_fallback_recommendation=True."""
-    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
-        RoundtableStatus,
-    )
-    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
-        MarketHotspotAutogenRoundtable,
+def test_auditor_markdown_decision_without_json_fails_fast(monkeypatch):
+    """ADR-0023/0025: 终裁节点 ``_node_moderator_finalize`` 只接受结构化
+    JSON; Markdown 散文裁定 → ``_parse_final_decision`` 抛
+    :class:`RoundtableRunError` (moderator_json_missing), 引擎直接失败。"""
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        MarketHotspotRoundtable,
     )
 
-    async def _run_inner(**kwargs):
-        msgs = [
-            {"type": "TextMessage", "source": "Market_Agent", "content": "M"},
-            {"type": "TextMessage", "source": "Analysis_Agent", "content": "A"},
-            {"type": "TextMessage", "source": "Event_Agent", "content": "E"},
-            {
-                "type": "TextMessage",
-                "source": "Auditor_Agent",
-                "content": "Auditor 没给 JSON",
-            },
-            {"type": "TextMessage", "source": "Risk_Agent", "content": "R"},
-        ]
-        return rt._parse_output(
-            msgs,
+    rt = MarketHotspotRoundtable(max_turns=8)
+    rt._build_llm = lambda: _MockLLM(
+        finalize_text="最终决策: WATCH\npressure: neutral\n但没有结构化 JSON"
+    )
+    # 无本地缓存时 K线上下文返回空, 不触发网络 (纯离线确定性测试)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.local_cache.get_cached_daily",
+        lambda *args, **kwargs: [],
+    )
+
+    with pytest.raises(RoundtableRunError) as exc_info:
+        rt.run(
             question="市场热点",
             trade_date="2026-08-05",
             top_sectors=[{"sector": "半导体", "score": 8.5}],
@@ -414,94 +407,56 @@ def test_fallback_path_writes_deterministic_fallback_status():
             ],
         )
 
-    rt = MarketHotspotAutogenRoundtable(max_turns=8)
-    with patch.object(rt, "_run_autogen_roundtable", _run_inner):
-        result = rt.run(
-            question="市场热点",
-            trade_date="2026-08-05",
-            top_sectors=[{"sector": "半导体", "score": 8.5}],
-            gainers=[],
-            etf_pool=[
-                {
-                    "code": "512480.SH",
-                    "name": "半导体ETF",
-                    "sector": "半导体",
-                    "score": 8.5,
-                },
-                {
-                    "code": "159915.SZ",
-                    "name": "创业板ETF",
-                    "sector": "AI",
-                    "score": 8.2,
-                },
-            ],
-        )
-
-    assert result.is_fallback_recommendation is True
-    assert result.status == RoundtableStatus.DETERMINISTIC_FALLBACK
-    assert result.error_code == "moderator_json_missing"
-    assert len(result.etf_recommendations) >= 1
+    # 终裁节点严格 JSON: 非结构化裁定 → 直接报错, 不降级
+    assert exc_info.value.error_code == "moderator_json_missing"
 
 
 def test_normal_path_has_is_fallback_false():
     """正常路径: moderator 给了合法 JSON → is_fallback_recommendation=False
-    且 status=COMPLETED."""
-    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
+    且 status=COMPLETED。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
         RoundtableStatus,
     )
 
-    async def _run_inner(**kwargs):
-        msgs = [
-            {"type": "TextMessage", "source": "Market_Agent", "content": "M 发言"},
+    rt = MarketHotspotRoundtable(max_turns=8)
+    msgs = [
+        {"type": "TextMessage", "source": "Market_Agent", "content": "M 发言"},
+        {
+            "type": "TextMessage",
+            "source": "Auditor_Agent",
+            "content": json.dumps(
+                {
+                    "summary": "半导体观察",
+                    "verdict": "板块热度靠前。本结论不构成交易建议。",
+                    "final_decision": "RECOMMEND",
+                    "pressure": "upgrade",
+                    "etf_recommendations": [
+                        {
+                            "code": "512480.SH",
+                            "name": "半导体ETF",
+                            "reason": "板块热度靠前",
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+        },
+    ]
+    result = rt._parse_output(
+        msgs,
+        question="市场热点",
+        trade_date="2026-08-05",
+        top_sectors=[],
+        gainers=[],
+        etf_pool=[
             {
-                "type": "TextMessage",
-                "source": "Auditor_Agent",
-                "content": json.dumps(
-                    {
-                        "etf_recommendations": [
-                            {
-                                "code": "512480.SH",
-                                "name": "半导体ETF",
-                                "reason": "板块热度靠前",
-                            }
-                        ]
-                    },
-                    ensure_ascii=False,
-                ),
-            },
-        ]
-        return rt._parse_output(
-            msgs,
-            question="市场热点",
-            trade_date="2026-08-05",
-            top_sectors=[],
-            gainers=[],
-            etf_pool=[
-                {
-                    "code": "512480.SH",
-                    "name": "半导体ETF",
-                    "sector": "半导体",
-                    "score": 8.5,
-                }
-            ],
-        )
-
-    rt = MarketHotspotAutogenRoundtable(max_turns=8)
-    with patch.object(rt, "_run_autogen_roundtable", _run_inner):
-        result = rt.run(
-            question="市场热点",
-            trade_date="2026-08-05",
-            top_sectors=[],
-            gainers=[],
-            etf_pool=[
-                {
-                    "code": "512480.SH",
-                    "name": "半导体ETF",
-                    "sector": "半导体",
-                    "score": 8.5,
-                }
-            ],
-        )
+                "code": "512480.SH",
+                "name": "半导体ETF",
+                "sector": "半导体",
+                "score": 8.5,
+            }
+        ],
+    )
 
     assert result.is_fallback_recommendation is False
     assert result.status == RoundtableStatus.COMPLETED
@@ -509,7 +464,7 @@ def test_normal_path_has_is_fallback_false():
 
 
 def test_build_etf_kline_context(monkeypatch):
-    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+    from advanced_trading_agent.roundtable.market_hotspot import (
         _build_etf_kline_context,
     )
 
@@ -549,7 +504,7 @@ def test_build_etf_kline_context(monkeypatch):
 
 
 def test_build_etf_kline_context_empty(monkeypatch):
-    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
+    from advanced_trading_agent.roundtable.market_hotspot import (
         _build_etf_kline_context,
     )
 
@@ -570,7 +525,7 @@ def test_build_etf_kline_context_empty(monkeypatch):
 
 def test_risk_block_filter_drops_picks_bare_code_format():
     """Risk 发言只写 6 位数代码, 也必须能从候选池里匹配到。"""
-    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    rt = MarketHotspotRoundtable(max_turns=8)
     pool = [
         {"code": "513190.SH", "name": "港股通金融ETF华夏", "sector": "J66"},
         {"code": "159851.SZ", "name": "金融科技ETF华宝", "sector": "J66"},
@@ -601,6 +556,9 @@ def test_risk_block_filter_drops_picks_bare_code_format():
                 "source": "Auditor_Agent",
                 "content": json.dumps(
                     {
+                        "summary": "Risk 全部否决",
+                        "final_decision": "REJECT",
+                        "pressure": "downgrade",
                         "etf_recommendations": [
                             {
                                 "code": "513190.SH",
@@ -637,7 +595,7 @@ def test_risk_block_filter_drops_picks_bare_code_format():
 
 def test_risk_block_filter_accepts_full_code_format():
     """Risk 发言带 .SH/.SZ 后缀时, 也要能识别。"""
-    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    rt = MarketHotspotRoundtable(max_turns=8)
     pool = [
         {"code": "513190.SH", "name": "x", "sector": "J66"},
         {"code": "159851.SZ", "name": "y", "sector": "J66"},
@@ -660,7 +618,7 @@ def test_risk_block_filter_accepts_full_code_format():
 
 def test_risk_block_filter_ignores_non_block_stance():
     """stance != block 时, 6 位数被提及也不应当成 veto。"""
-    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    rt = MarketHotspotRoundtable(max_turns=8)
     pool = [
         {"code": "513190.SH", "name": "x", "sector": "J66"},
         {"code": "159851.SZ", "name": "y", "sector": "J66"},
@@ -680,7 +638,7 @@ def test_risk_block_filter_ignores_non_block_stance():
 
 def test_risk_block_filter_ignores_codes_not_in_pool():
     """不在候选池里的 6 位数 (例如个股), 不应被误判为 ETF veto。"""
-    rt = MarketHotspotAutogenRoundtable(max_turns=8)
+    rt = MarketHotspotRoundtable(max_turns=8)
     pool = [{"code": "513190.SH", "name": "x", "sector": "J66"}]
     msgs = [
         {
@@ -696,13 +654,12 @@ def test_risk_block_filter_ignores_codes_not_in_pool():
 
 
 if __name__ == "__main__":
+    # fixture 依赖 (monkeypatch) 的用例在 pytest 下运行; 这里只跑纯函数用例
     test_is_valid_etf_code()
-    test_roundtable_with_mocked_stream()
-    test_fallback_when_auditor_json_missing()
+    test_auditor_json_missing_fails_fast_without_pool_recommendations()
     test_auditor_with_thinking_prose_prelude()
     test_auditor_with_short_json_general_knowledge()
     test_coerce_etf_recommendations_drops_non_pool_codes()
-    test_build_etf_kline_context(monkeypatch=None) if False else None
     test_risk_block_filter_drops_picks_bare_code_format()
     test_risk_block_filter_accepts_full_code_format()
     test_risk_block_filter_ignores_non_block_stance()

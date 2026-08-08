@@ -2769,6 +2769,21 @@ def _run_market_hotspot_roundtable(
             )
             _agent_name, _label, _icon, _phase = _display
             _seat_id = _source.lower().replace("_agent", "")
+            # 2026-08-09 (v9.2 UI 对齐): Moderator/Auditor 提问完成时, 把 4 段 markdown
+            # 切分为 4 条独立的 moderator_question 事件, 让前端在 round_divider round=2
+            # 前插入 4 问独立面板 (timeline.js renderModeratorQuestions)。
+            # 仅当文本确实是 "Moderator 针对性提问" (skills/moderator.py question_template)
+            # 才解析; finalize 阶段文本包含 "最终裁定" 不会触发 (gate: "针对性提问" 必须出现)。
+            if _source == "Auditor_Agent":
+                _text_full = str(_payload.get("text") or "")
+                _parsed_qs = _parse_moderator_questions(_text_full)
+                for _q in _parsed_qs:
+                    yield {
+                        "type": "moderator_question",
+                        "target": _q["seat"],
+                        "text": _q["text"],
+                        "ts": str(_payload.get("ts") or ""),
+                    }
             yield {
                 "type": "agent_speak",
                 "agent": _agent_name,
@@ -3980,6 +3995,51 @@ def _frontend_agent_evidence(ev: dict[str, Any], round_no: int = 1) -> dict[str,
     }
 
 
+# ── Moderator 4 问面板解析 (v9.2 UI 对齐) ────────────────────────────────
+# Moderator 提问 prompt (skills/moderator.py question_template) 要求 LLM 输出:
+#   ## Moderator 针对性提问
+#   → Market: <提问, 必须引用具体数字, 指出矛盾或缺口>
+#   → Event: <提问, 必须追问收入暴露数据源 / chain_quality 判定 / 证伪条件具体性>
+#   → Analysis: <提问, 必须追问估值数据源 / 拥挤度触发 / 权重分配 / 历史回测>
+#   → Risk: <提问, 必须追问流动性数字 / 估值分位数据源 / 阻断理由具体数字>
+#
+# 解析出 4 段 → emit 4 条 moderator_question 事件 → 前端 round_divider round=2
+# 时累积 → renderModeratorQuestions (timeline.js) 渲染 2x2 独立面板。
+# 失败 (非提问文本, 如 finalize) → 返回空 list, 不 emit 任何事件。
+_MODERATOR_QUESTION_SEATS = (
+    ("market", r"market[:：]"),
+    ("event", r"event[:：]"),
+    ("analysis", r"analysis[:：]"),
+    ("risk", r"risk[:：]"),
+)
+
+
+def _parse_moderator_questions(text):
+    """Parse Moderator 提问 markdown 文本为 4 段 (seat, question).
+
+    Returns empty list if the text is not a moderator 提问 output (e.g.
+    finalize or unrelated prose).  The first matching segment wins; segments
+    are stripped and truncated to a reasonable preview length.
+    """
+    if not text or "moderator" not in text.lower():
+        return []
+    if "针对性提问" not in text and "moderator 针对性提问" not in text.lower():
+        return []
+    out = []
+    for seat, marker in _MODERATOR_QUESTION_SEATS:
+        # 匹配 "→ Market:" / "Market:" / "## Market" 等宽松前缀
+        pat = re.compile(
+            rf"(?:^|[\n\r>])\s*(?:→\s*)?{marker}\s*([^\n]+(?:\n(?![#\n]|→\s*(?:Market|Event|Analysis|Risk|MODERATOR))[^\n]+)*)",
+            re.IGNORECASE | re.MULTILINE,
+        )
+        m = pat.search(text)
+        if m:
+            q = " ".join(line.strip() for line in m.group(1).splitlines() if line.strip())
+            if q and q not in (item["text"] for item in out):
+                out.append({"seat": seat, "text": q})
+    return out
+
+
 def _frontend_verdict_card(
     ev: dict[str, Any],
     etf_items: list[dict[str, Any]],
@@ -4391,6 +4451,12 @@ def _adapt_frontend_events(events):
                 "calls": list(ev.get("calls") or []),
                 "ts": str(ev.get("ts") or ""),
             }
+        elif t == "moderator_question":
+            # 2026-08-09 (v9.2 UI 对齐): Moderator 4 问独立面板 — console.py 已经在
+            # speak 分支 parse + emit 4 条 moderator_question 事件, 这里直接透传
+            # 到前端 round_divider round=2 触发的 .mod-questions 渲染。
+            yield from _kickstart()
+            yield ev
         elif t == "build_cache_progress":
             # 数据未采集好: 先回复“正在采集数据” (进度事件 → data_prep_progress)
             yield from _kickstart()

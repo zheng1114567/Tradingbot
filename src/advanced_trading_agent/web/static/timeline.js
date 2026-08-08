@@ -133,9 +133,9 @@ export function renderVerdictCard({ decision, pressure, confidence, votes = {}, 
       <div class="vote-tally">
         <span class="label">投票</span>
         <div class="vote-bars">
-          ${votes.recommend ? `<div class="vote-bar recommend" style="flex:${votes.recommend}">${votes.recommend}</div>` : ''}
-          ${votes.watch ? `<div class="vote-bar watch" style="flex:${votes.watch}">${votes.watch}</div>` : ''}
-          ${votes.neutral ? `<div class="vote-bar neutral" style="flex:${votes.neutral}">${votes.neutral}</div>` : ''}
+          ${votes.recommend ? `<div class="vote-tally-bar recommend" style="flex:${votes.recommend}">${votes.recommend}</div>` : ''}
+          ${votes.watch ? `<div class="vote-tally-bar watch" style="flex:${votes.watch}">${votes.watch}</div>` : ''}
+          ${votes.neutral ? `<div class="vote-tally-bar neutral" style="flex:${votes.neutral}">${votes.neutral}</div>` : ''}
         </div>
         <span style="font-family:ui-monospace,monospace;font-size:11px;color:var(--ink-2);font-variant-numeric:tabular-nums">${tallies}</span>
       </div>

@@ -65,7 +65,7 @@ export function initDataPill() {
   // 默认 label 用 dataDate (兼容旧行为)
   const fallbackDate = document.getElementById('dataDate')?.textContent || '';
   if (fallbackDate && fallbackDate !== '—') {
-    _setText(pill, fallbackDate);
+    _setText(pill, `📅 ${fallbackDate}`);
   }
 
   // 点击 → 打开控制台 data tab (用户可不开 popover)
@@ -75,7 +75,11 @@ export function initDataPill() {
   });
   pill.style.cursor = 'pointer';
   pill.setAttribute('role', 'button');
-  pill.setAttribute('aria-label', '数据采集状态 — 点击查看详情');
+  pill.setAttribute('aria-label', '数据采集状态 — 当前交易日 · 点击查看详情');
+  pill.setAttribute(
+    'title',
+    '当前 A 股交易日 · 周末/凌晨自动回退到上一交易日 · 点击查看采集详情',
+  );
   pill.tabIndex = 0;
 
   // 键盘可达
@@ -98,7 +102,7 @@ export function initDataPill() {
       _setStatus(pill, 'idle');
       _showSpinner(pill, false);
       const fallback = document.getElementById('dataDate')?.textContent || '—';
-      _setText(pill, fallback);
+      _setText(pill, fallback && fallback !== '—' ? `📅 ${fallback}` : fallback);
       return;
     }
 
@@ -119,7 +123,7 @@ export function initDataPill() {
         if (pill.dataset.status === 'done') {
           _setStatus(pill, 'idle');
           const fallback = document.getElementById('dataDate')?.textContent || '—';
-          _setText(pill, fallback);
+          _setText(pill, fallback && fallback !== '—' ? `📅 ${fallback}` : fallback);
         }
       }, HIDE_DONE_AFTER_MS);
       return;

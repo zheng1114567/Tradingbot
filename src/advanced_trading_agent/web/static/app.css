@@ -5401,7 +5401,6 @@ body { display: flex; flex-direction: column; min-height: 100vh; overflow: hidde
   -webkit-background-clip: text; background-clip: text; color: transparent;
   font-weight: 800;
 }
-.welcome-tagline { font-size: 14px; color: var(--ink-2); margin: 0; line-height: 1.5; }
 .welcome-grid {
   display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
   width: 100%;
@@ -5494,7 +5493,6 @@ body { display: flex; flex-direction: column; min-height: 100vh; overflow: hidde
 [data-theme="dark"] .data-pill { background: var(--bg-2); border-color: rgba(220,220,220,0.10); color: var(--ink-1); }
 [data-theme="dark"] .data-pill:hover { border-color: var(--brand); }
 [data-theme="dark"] .welcome-block .welcome-hero .welcome-title { color: var(--ink-0); }
-[data-theme="dark"] .welcome-tagline { color: var(--ink-2); }
 [data-theme="dark"] .welcome-prompt { background: var(--bg-2); border-color: rgba(220,220,220,0.10); color: var(--ink-1); }
 [data-theme="dark"] .welcome-prompt:hover { border-color: var(--brand); }
 [data-theme="dark"] .welcome-prompt-text { color: var(--ink-0); }
@@ -6405,7 +6403,9 @@ textarea:focus-visible,
    - 快捷键提示仅桌面端显示
    ═══════════════════════════════════════════════════════════════ */
 
-/* 移动端导航按钮: 默认隐藏 (桌面用侧边栏原生 toggle) */
+/* 会话历史按钮: 桌面端双态 — 点击折叠/展开侧边栏 (main.js initMobileNav 按
+   matchMedia 分支), 移动端 (≤768px) 变抽屉覆盖层。注意: 本规则会被后加载的
+   app-refined.css .icon-btn { display:inline-flex } (同权重) 覆盖, 按钮桌面端可见。 */
 .mobile-nav-btn { display: none; }
 
 @media (max-width: 768px) {

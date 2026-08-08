@@ -48,10 +48,77 @@ def test_main_no_longer_calls_render_role_node_in_agent_evidence():
     end = text.find("break;", start)
     case_body = text[start:end]
     assert "renderRoleNode(ev)" not in case_body, f"agent_evidence must not call renderRoleNode; got: {case_body[:200]}"
-    assert "updateRoleCard(" in case_body, f"agent_evidence must call updateRoleCard"
+    assert "updateRoleCard(" in case_body, "agent_evidence must call updateRoleCard"
 
 
 def test_main_renders_role_cards_in_think_header():
     text = MAIN.read_text(encoding="utf-8")
     assert "renderRoleCards(" in text, "renderThinkHeader must call renderRoleCards"
     assert "renderVoteChip" not in text, "renderVoteChip must be removed"
+
+
+def test_main_mobile_nav_branches_desktop_vs_mobile():
+    """D1: 桌面端 (>768px) 历史按钮复用 toggleSidebar; 断点与 CSS media query 一致."""
+    text = MAIN.read_text(encoding="utf-8")
+    assert "toggleSidebar(" in text, "main.js must call toggleSidebar on desktop"
+    assert "matchMedia('(max-width: 768px)')" in text, "breakpoint must match CSS (max-width:768px)"
+    sidebar = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "advanced_trading_agent"
+        / "web"
+        / "static"
+        / "sidebar.js"
+    )
+    sb = sidebar.read_text(encoding="utf-8")
+    assert "export function toggleSidebar" in sb, "sidebar.js must export toggleSidebar"
+    # 折叠逻辑单一事实源: initSidebar 不再内联重复实现
+    assert "toggleBtn.addEventListener('click', toggleSidebar)" in sb, "initSidebar must delegate to toggleSidebar"
+
+
+def test_main_update_sse_status_cleanup_sequence():
+    """D6: 'ended'/'failed' 状态触发 placeholder 清理序列 (终结信号无歧义)."""
+    text = MAIN.read_text(encoding="utf-8")
+    start = text.find("state === 'ended' || state === 'failed'")
+    assert start >= 0, "updateSseStatus must branch on 'ended'/'failed'"
+    branch = text[start:text.find("\n  } else {", start)]
+    for token in ("finishThinkingSteps()", "updateAssistantPlaceholderStage('done')", "stopPlaceholderTimer()", "flushStreamingSeats()", "removePlaceholder()"):
+        assert token in branch, f"cleanup sequence missing {token}"
+    # 'ended' 由 sse.js stream_end sentinel 触发 (emit('ended'))
+    sse = (Path(__file__).resolve().parents[1] / "src" / "advanced_trading_agent" / "web" / "static" / "sse.js")
+    sse_text = sse.read_text(encoding="utf-8")
+    assert "emit('ended')" in sse_text, "sse.js stream_end must emit 'ended'"
+
+
+def test_main_think_header_has_title_row():
+    """D5: think-card 补回头部标题行 (复用孤儿 .think-head/.brain/.status 样式)."""
+    text = MAIN.read_text(encoding="utf-8")
+    assert "think-head" in text, "renderThinkHeader must emit .think-head"
+    assert 'class="brain"' in text
+    assert 'class="status"' in text
+    assert "深度思考" in text
+    css = CSS.read_text(encoding="utf-8")
+    assert ".think-head" in css, "orphan .think-head styles must exist"
+
+
+def test_css_role_card_summary_heading_sizes():
+    """D7: 角色卡内 md 标题降级 (13.5px), 避免巨型 h2 撑爆卡片."""
+    text = CSS.read_text(encoding="utf-8")
+    assert ".role-card-summary h1" in text, "missing role-card-summary h1-h6 rule"
+    assert ".role-card-summary > :first-child { margin-top: 0; }" in text
+
+
+def test_css_welcome_tagline_removed():
+    """D2: welcome-tagline 已从 chat.js 与两个 stylesheet 删除 (死规则不残留)."""
+    chat = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "advanced_trading_agent"
+        / "web"
+        / "static"
+        / "chat.js"
+    )
+    assert "welcome-tagline" not in chat.read_text(encoding="utf-8"), "chat.js must not render welcome-tagline"
+    base_css = WEB_STATIC / "app.css"
+    assert "welcome-tagline" not in base_css.read_text(encoding="utf-8"), "app.css must drop .welcome-tagline"
+    assert "welcome-tagline" not in CSS.read_text(encoding="utf-8"), "app-refined.css must drop .welcome-tagline"

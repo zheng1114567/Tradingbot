@@ -1,7 +1,7 @@
 // src/advanced_trading_agent/web/static/timeline.js
 // Deep thinking timeline + VERDICT climax card + final reply callouts.
 
-import { md, escapeHtml } from './utils.js';
+import { md, escapeHtml, formatTime } from './utils.js';
 
 const ROLE_ICONS = {
   market: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="13" width="3" height="7"/><rect x="11" y="9" width="3" height="11"/><rect x="16" y="5" width="3" height="15"/></svg>',
@@ -14,6 +14,12 @@ const ROLE_ICONS = {
 const ROLE_NAMES = {
   market: 'Market', event: 'Event', analysis: 'Analysis',
   risk: 'Risk', moderator: 'Moderator',
+};
+
+// 2026-08-11 (D8): 证据来源友好名 — ev_xxx ID 命中则显示中文, 其余保持原样
+// (保留证据可追溯性, 不做过滤删除)。
+const EVIDENCE_SOURCE_LABELS = {
+  ev_roundtable_dialogue: '圆桌对话记录',
 };
 
 // ── think-card 5 角色卡 (2026-08-08) ─────────────────────────────────
@@ -81,6 +87,11 @@ export function updateRoleCard(seat, evidence = {}) {
   const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
   if (!card) return false;
 
+  const meta = card.querySelector('.role-card-meta');
+  const sourcesEl = card.querySelector('.role-card-sources');
+  const confWrap = card.querySelector('.role-card-confidence');
+  const tsEl = card.querySelector('.role-card-ts');
+
   // 立场
   if (evidence.stance) {
     const stanceEl = card.querySelector('.stance');
@@ -105,17 +116,13 @@ export function updateRoleCard(seat, evidence = {}) {
   }
 
   // sources
-  const meta = card.querySelector('.role-card-meta');
-  const sourcesEl = card.querySelector('.role-card-sources');
   if (Array.isArray(evidence.sources) && evidence.sources.length > 0) {
-    meta.hidden = false;
     sourcesEl.innerHTML = evidence.sources
-      .map(s => `<span class="tl-source">${escapeHtml(String(s))}</span>`)
+      .map(s => `<span class="tl-source">${escapeHtml(EVIDENCE_SOURCE_LABELS[String(s)] || String(s))}</span>`)
       .join('');
   }
 
   // 置信度
-  const confWrap = card.querySelector('.role-card-confidence');
   const confNum = card.querySelector('.role-card-conf-num');
   const confBar = card.querySelector('.conf-bar');
   if (typeof evidence.conf === 'number') {
@@ -124,10 +131,16 @@ export function updateRoleCard(seat, evidence = {}) {
     confBar.style.setProperty('--c', evidence.conf);
   }
 
-  // 时间戳
+  // 时间戳 (后端 ts 为带时区 ISO 串 → new Date 解析并转本地时区 HH:MM:SS; 解析失败留空)
   if (evidence.ts) {
-    card.querySelector('.role-card-ts').textContent = evidence.ts;
+    const d = new Date(evidence.ts);
+    if (!isNaN(d.getTime())) tsEl.textContent = formatTime(d, { seconds: true });
+    else tsEl.textContent = '';
   }
+
+  // meta 可见性统一 (2026-08-11 D8): 任一字段有内容即显示 — 修复"只有 ts 时
+  // meta 仍 hidden"/纯空壳 div 的分支遗漏。须在全部字段分支之后计算。
+  meta.hidden = !(sourcesEl.children.length || !confWrap.hidden || tsEl.textContent);
 
   return true;
 }

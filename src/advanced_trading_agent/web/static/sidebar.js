@@ -6,7 +6,7 @@ import { apiFetch } from './api.js';
 
 const CONV_ENDPOINT = '/api/v1/roundtable/conversations';
 
-let allConversations = []; // 全量会话缓存 — 供前端搜索过滤
+let allConversations = []; // 全量会话缓存
 
 /**
  * Render a single conversation item in the sidebar list.
@@ -30,22 +30,17 @@ function renderConvItem(conv) {
 }
 
 /**
- * Render the full sidebar panel content (含搜索框).
+ * Render the full sidebar panel content.
  */
-function renderSidebarContent(conversations, query = '') {
-  const searchHtml = `
-    <div class="sb-search">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-      <input class="sb-search-input" id="sbSearchInput" type="search" placeholder="搜索历史会话…" value="${escapeHtml(query)}" />
-    </div>`;
+function renderSidebarContent(conversations) {
   if (!conversations || conversations.length === 0) {
-    return searchHtml + `
+    return `
       <div class="sb-empty">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <span>${query ? '没有匹配的会话' : '暂无历史会话'}</span>
+        <span>暂无历史会话</span>
       </div>`;
   }
-  return searchHtml + `<div class="sb-list">${conversations.map(renderConvItem).join('')}</div>`;
+  return `<div class="sb-list">${conversations.map(renderConvItem).join('')}</div>`;
 }
 
 /**
@@ -84,6 +79,21 @@ function renderConvDetail(entries, convId) {
 }
 
 /**
+ * 切换侧边栏折叠态 (2026-08-11 D1): 顶栏历史按钮 (桌面端) 与侧边栏自身
+ * toggle 共用同一入口 — 折叠态样式/持久化/aria 语义单一事实源。幂等。
+ */
+export function toggleSidebar() {
+  const sidebar = document.getElementById('sidebar');
+  if (!sidebar) return;
+  sidebar.classList.toggle('is-collapsed');
+  const isCollapsed = sidebar.classList.contains('is-collapsed');
+  const toggleBtn = document.getElementById('sidebarToggle');
+  if (toggleBtn) toggleBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+  document.body.classList.toggle('sidebar-collapsed', isCollapsed);
+  try { localStorage.setItem('qiandun_sidebar', isCollapsed ? 'collapsed' : 'expanded'); } catch (e) {}
+}
+
+/**
  * Initialize the sidebar: load conversations, bind events.
  * @param {object} callbacks - { onConvClick, onConvDelete }
  */
@@ -92,14 +102,8 @@ export function initSidebar(callbacks = {}) {
   const toggleBtn = document.getElementById('sidebarToggle');
   if (!sidebar || !toggleBtn) return;
 
-  // Toggle collapse
-  toggleBtn.addEventListener('click', () => {
-    sidebar.classList.toggle('is-collapsed');
-    const isCollapsed = sidebar.classList.contains('is-collapsed');
-    toggleBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-    document.body.classList.toggle('sidebar-collapsed', isCollapsed);
-    try { localStorage.setItem('qiandun_sidebar', isCollapsed ? 'collapsed' : 'expanded'); } catch (e) {}
-  });
+  // Toggle collapse (共用 toggleSidebar — 桌面端顶栏历史按钮也走它)
+  toggleBtn.addEventListener('click', toggleSidebar);
 
   // Restore state
   try {
@@ -126,28 +130,16 @@ export async function loadConversationList() {
     // apiFetch 解包 {ok,data:{items}} 信封
     const payload = await apiFetch(CONV_ENDPOINT);
     allConversations = (payload && payload.items) || [];
-    renderListWithSearch(pane, '');
+    renderList(pane);
   } catch (e) {
     pane.innerHTML = `<div class="sb-empty"><span>加载失败: ${escapeHtml(e.message)}</span></div>`;
   }
 }
 
-/** 按搜索词过滤并渲染列表 (纯前端过滤, 不打后端). */
-function renderListWithSearch(pane, query) {
-  const q = (query || '').trim().toLowerCase();
-  const filtered = q
-    ? allConversations.filter(c => String(c.title || '').toLowerCase().includes(q))
-    : allConversations;
-  pane.innerHTML = renderSidebarContent(filtered, query);
+/** 渲染会话列表. */
+function renderList(pane) {
+  pane.innerHTML = renderSidebarContent(allConversations);
   bindListEvents();
-  const input = document.getElementById('sbSearchInput');
-  if (input) {
-    input.addEventListener('input', () => {
-      renderListWithSearch(pane, input.value);
-      const fresh = document.getElementById('sbSearchInput');
-      if (fresh) { fresh.focus(); fresh.setSelectionRange(fresh.value.length, fresh.value.length); }
-    });
-  }
 }
 
 /**

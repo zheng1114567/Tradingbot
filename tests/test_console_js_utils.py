@@ -62,3 +62,47 @@ def test_escape_html():
     console.log('ok');
     """
     assert _run(js).stdout.strip() == "ok"
+
+
+def test_format_time_seconds():
+    """D8: formatTime(date, {seconds:true}) 输出 HH:MM:SS; 默认 HH:MM 不变 (chat.js 3 处调用零影响)."""
+    js = """
+    const d = new Date(2026, 0, 1, 9, 5, 7);
+    if (m.formatTime(d) !== '09:05') process.exit(1);
+    if (m.formatTime(d, { seconds: true }) !== '09:05:07') process.exit(1);
+    // ISO 串解析 (后端 ts 带时区)
+    const iso = new Date(2026, 0, 1, 9, 5, 7).toISOString();
+    if (m.formatTime(iso, { seconds: true }) !== m.formatTime(new Date(iso), { seconds: true })) process.exit(1);
+    // 无效日期 → ''
+    if (m.formatTime('not-a-date', { seconds: true }) !== '') process.exit(1);
+    console.log('ok');
+    """
+    assert _run(js).stdout.strip() == "ok"
+
+
+def test_md_empty_code_blocks_dropped():
+    """D7-a: 空代码块 (仅语言标记 / 无换行) 不产生 <pre>; 非空代码块保留."""
+    js = """
+    const a = m.md('```json\\n\\n```');
+    if (a.includes('<pre>')) process.exit(1);
+    const b = m.md('```json```');
+    if (b.includes('<pre>')) process.exit(1);
+    const c = m.md('```python\\nx = 1\\n```');
+    if (!c.includes('<pre>') || !c.includes('x = 1')) process.exit(1);
+    console.log('ok');
+    """
+    assert _run(js).stdout.strip() == "ok"
+
+
+def test_md_trailing_whitespace_cleaned():
+    """D7-b: 尾部 \\n\\n 不产生 </p><p>/<br> 尾巴; ## 标题输出 <h2>."""
+    js = """
+    const a = m.md('正文\\n\\n');
+    if (a.endsWith('</p><p>') || a.endsWith('<br>')) process.exit(1);
+    const b = m.md('## 标题\\n\\n正文');
+    if (!b.includes('<h2>标题</h2>')) process.exit(1);
+    const c = m.md('列表\\n\\n- a\\n- b\\n\\n');
+    if (c.endsWith('<br>') || c.endsWith('</p><p>')) process.exit(1);
+    console.log('ok');
+    """
+    assert _run(js).stdout.strip() == "ok"

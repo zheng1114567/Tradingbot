@@ -61,6 +61,76 @@ function _renderLinkPreviews(urls) {
     .join('')}</div>`;
 }
 
+/**
+ * ETF 列表卡片化 (2026-08-08)
+ * 模式: <ul> 里 >= 2 个 <li> 形如 `<strong>159570.SZ</strong> ETF 名称<br>理由: ...`
+ * 把这种 <ul> 升级为 `<ul class="etf-list">`, 每个匹配 <li> 重排为 etf-card 布局
+ * (code chip + name + reason body)。不影响其它普通 markdown 列表。
+ */
+const _ETF_CODE_RE = /^\s*(\d{6}\.(?:SZ|SH))/;
+
+function _enhanceEtfList(html) {
+  if (!html || !/\d{6}\.(?:SZ|SH)/.test(html)) return html;
+
+  const wrapper = document.createElement('div');
+  wrapper.innerHTML = html;
+
+  const lists = wrapper.querySelectorAll('ul');
+  lists.forEach((ul) => {
+    const items = Array.from(ul.children).filter((el) => el.tagName === 'LI');
+    if (items.length < 2) return;
+
+    const matched = items.filter((li) => {
+      const strong = li.querySelector(':scope > strong');
+      return strong && _ETF_CODE_RE.test(strong.textContent || '');
+    });
+    // 至少 2 条才视为 ETF 列表 (避免误判普通 markdown 列表)
+    if (matched.length < 2) return;
+
+    ul.classList.add('etf-list');
+    matched.forEach((li) => {
+      const strong = li.querySelector(':scope > strong');
+      const codeMatch = (strong.textContent || '').match(_ETF_CODE_RE);
+      const code = codeMatch ? codeMatch[1] : '';
+
+      // 收集 strong 之后的所有兄弟节点文本, 拆 name + reason
+      let nameText = '';
+      let reasonText = '';
+      const parts = [];
+      let node = strong.nextSibling;
+      while (node) {
+        parts.push(node);
+        node = node.nextSibling;
+      }
+      const combined = parts
+        .map((n) => (n.nodeType === Node.TEXT_NODE ? n.textContent : n.textContent || ''))
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const reasonIdx = combined.search(/理由\s*[:：]/);
+      if (reasonIdx >= 0) {
+        nameText = combined.slice(0, reasonIdx).trim();
+        reasonText = combined.slice(reasonIdx).replace(/^理由\s*[:：]\s*/, '').trim();
+      } else {
+        // 没 "理由:" — 整段当 name
+        nameText = combined;
+      }
+
+      li.classList.add('etf-item');
+      li.innerHTML = `
+        <div class="etf-card">
+          <div class="etf-card-head">
+            <span class="etf-chip">${escapeHtml(code)}</span>
+            <span class="etf-name">${escapeHtml(nameText)}</span>
+          </div>
+          ${reasonText ? `<div class="etf-card-body">${escapeHtml(reasonText)}</div>` : ''}
+        </div>`;
+    });
+  });
+
+  return wrapper.innerHTML;
+}
+
 export function renderUserMessage(text) {
   const safe = String(text || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const urls = _extractUrls(safe);
@@ -248,10 +318,23 @@ export function updateThinkingDetail(detail) {
   }
 }
 
+/**
+ * 终结所有思考子步骤 (D4/D6): 流终结兜底 — 防止 data_route 等子步骤
+ * 在 placeholder 移除前仍冻结 is-active。幂等, 无 placeholder 时直接返回。
+ */
+export function finishThinkingSteps() {
+  const ph = document.querySelector('.ai-progress-card');
+  if (!ph) return;
+  ph.querySelectorAll('.thinking-step').forEach((el) => {
+    el.classList.add('is-done');
+    el.classList.remove('is-active');
+  });
+}
+
 /** 渲染标准 AI 消息 (替代 final_reply 内部 HTML,保持风格统一) */
 export function renderAssistantMessage({ text = '', name = '钱盾·圆桌', sub = '5 角色 · AutoGen', ts = null } = {}) {
   const urls = _extractUrls(text);
-  const textHtml = md(text);
+  const textHtml = _enhanceEtfList(md(text));
   const linksHtml = _renderLinkPreviews(urls);
   const time = ts || new Date();
   // data-msg-id 让 🔍挑刺 按钮可以定位自己对应的 assistant bubble 拿原文
@@ -440,7 +523,6 @@ export function renderWelcome() {
       <div class="welcome-hero">
         <div class="welcome-badge">v6.6 · 单租户 · 研究辅助</div>
         <h1 class="welcome-title">你好，我是 <span class="welcome-accent">钱盾</span></h1>
-        <p class="welcome-tagline">A 股板块 ETF 多智能体分析助手 · 圆桌 5 角色 · 三层硬风控</p>
       </div>
       <div class="welcome-grid">${promptHtml}</div>
     </section>`;

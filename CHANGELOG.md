@@ -19,6 +19,22 @@
   (per-provider 末 4 位掩码, 明文不出进程); 抽屉 API Key 输入框 placeholder 改为跟随当前选中
   provider (旧后端无新字段时回退顶层 api_key_masked); 切换 provider chip 时 placeholder 同步刷新;
   所有 mask/env 插值过 `escapeAttr()` (含新增 `&` → `&amp;` 转义); 顶层字段向后兼容不变。
+- **fix(ui): placeholder/角色卡/会话历史等 8 项缺陷修复 (2026-08-11)** —
+  D1 桌面端顶栏历史按钮复用 `toggleSidebar()` 折叠/展开侧边栏 (≤768px 仍走移动抽屉, 断点与 CSS 一致);
+  D2 删除欢迎区 `welcome-tagline` 文案 + 两样式表死规则;
+  D3 `field-hint.warn` ⚠ 与长文本包 span, flex 分工正常换行;
+  D4+D6 `div.bubble.placeholder.ai-progress-card` 残留核心修复 — sse.js stream_end 改发
+  `'ended'` 状态 (与手动 close 的 `'closed'` 区分, 避免误删新 placeholder), main.js
+  `updateSseStatus` 对 `'ended'/'failed'` 执行清理序列 (finishThinkingSteps →
+  updateAssistantPlaceholderStage('done') → stopPlaceholderTimer → flushStreamingSeats →
+  removePlaceholder), 新增 `finishThinkingSteps()` 防 thinking-step 冻结; `failed` 且未收到
+  终结事件时补重试卡; `data_insufficient` 路径补清理;
+  D5 think-card 补回头部标题行 (复用孤儿 `.think-head/.brain/.status` 样式, 零新 CSS);
+  D7 `md()` 丢空代码块/清尾部空段落/输入 trim; agent_token 改为 tokenBuf 累积 + 200ms 节流
+  整体 md() 渲染 (agent_done/agent_speak/流终结兜底冲刷, 不再残留裸 markdown);
+  role-card 内 md 标题降级 13.5px;
+  D8 `formatTime(date, {seconds:true})` HH:MM:SS; role-card meta 可见性统一计算 (sources/
+  conf/ts 任一有内容即显示); 证据来源 `ev_roundtable_dialogue` → 圆桌对话记录。
 - **refactor(roundtable): AutoGen 全量迁移到 LangGraph supervisor (ADR-0023/0025)** —
   删 `base_autogen_roundtable.py` / `market_hotspot_autogen.py` / GraphFlow 测试；新引擎
   `roundtable/roundtable_engine.py`：主 Agent（System Agent）LLM 路由派发 → round1 4 worker

@@ -39,12 +39,17 @@ export function formatElapsed(seconds) {
   return `${s}s`;
 }
 
-/** 聊天消息时间戳 (HH:MM) — 2026-08-08: Flowbite chat bubble 头部用 */
-export function formatTime(date) {
+/** 聊天消息时间戳 (HH:MM / HH:MM:SS) — 2026-08-08: Flowbite chat bubble 头部用;
+ *  opts.seconds 为真时含秒 (role-card 证据时间戳, 见 D8)。 */
+export function formatTime(date, opts) {
   const d = date instanceof Date ? date : new Date(date || Date.now());
   if (isNaN(d.getTime())) return '';
   const h = String(d.getHours()).padStart(2, '0');
   const m = String(d.getMinutes()).padStart(2, '0');
+  if (opts && opts.seconds) {
+    const s = String(d.getSeconds()).padStart(2, '0');
+    return `${h}:${m}:${s}`;
+  }
   return `${h}:${m}`;
 }
 
@@ -62,8 +67,9 @@ export function escapeHtml(s) {
 // 不能裸插 innerHTML。先 HTML-escape 再应用 markdown 规则 → 防 XSS 且离线可用。
 export function md(src) {
   if (src == null) return '';
-  const text = String(src);
-  if (!text.trim()) return '';
+  // 2026-08-11 (D7): 先 trim — LLM 输出尾部/头部空行是空段落 artifact 的主要来源
+  const text = String(src).trim();
+  if (!text) return '';
 
   // 1) 代码块先剥离保护 (内容不再走行级规则)
   const codeBlocks = [];
@@ -126,10 +132,21 @@ export function md(src) {
   s = s.replace(/\n{2,}/g, '</p><p>');
   s = s.replace(/\n/g, '<br>');
 
-  // 10) 还原代码块
+  // 10) 还原代码块 — 空代码块 (仅语言标记 / 无内容) 直接丢弃, 不产生 <pre>
   s = s.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => {
-    return `<pre><code>${codeBlocks[Number(i)] || ''}</code></pre>`;
+    const escaped = codeBlocks[Number(i)] || '';
+    // 首行视为语言标记; 无换行 → 整个都是标记, 无 body
+    const nl = escaped.indexOf('\n');
+    const body = nl >= 0 ? escaped.slice(nl + 1) : '';
+    if (body.trim() === '') return '';
+    return `<pre><code>${escaped}</code></pre>`;
   });
+
+  // (b) 2026-08-11 (D7): 空段落 artifact 清理 — 尾部 </p><p> / <br> 尾巴
+  // 与头部 <br> (md 输出无外层 <p>, 空段落形态是 </p><p>)。trim 已处理大部分,
+  // 这里兜底列表/代码块还原后产生的尾部 <br>。
+  s = s.replace(/^(?:<br>)+/, '');
+  s = s.replace(/(?:<\/p><p>|<br>)+$/, '');
 
   return s;
 }

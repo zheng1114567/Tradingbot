@@ -2,11 +2,11 @@
 // Entry point — orchestrates chat / timeline / popover / drawer / scan / roundtable-flow modules.
 
 import { connectSSE } from './sse.js';
-import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail, renderAssistantMessage } from './chat.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail, renderAssistantMessage, finishThinkingSteps } from './chat.js';
 import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech, renderRoleCards, updateRoleCard, setRoleCardState, bindRoleCardClicks, collapseAllRoleCards } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
-import { initSidebar, loadConversationList } from './sidebar.js';
+import { initSidebar, loadConversationList, toggleSidebar } from './sidebar.js';
 import { loadMemoryPane, loadSystemStatus, renderCacheRefreshButton, bindCacheRefresh } from './memory-panel.js';
 import { initScanProgress, renderScanProgress, getScanState, onScanStateChange } from './scan-progress.js';
 import { initDataPill } from './data-pill.js';
@@ -14,7 +14,7 @@ import {
   renderAuditPanel, initAudit, bindAuditButton,
   initConfirm, showConfirmInChat,
 } from './roundtable-flow.js';
-import { escapeHtml } from './utils.js';
+import { md, throttle, escapeHtml } from './utils.js';
 import { apiFetch } from './api.js';
 import { initShortcuts } from './shortcuts.js';
 
@@ -24,6 +24,9 @@ const SSE_ENDPOINT = '/api/v1/roundtable/stream';
 let currentConvId = null;
 let sseHandle = null;
 let lastMessage = ''; // 最近一次提问 — 供错误重试卡片复用
+// 2026-08-11: 本轮是否已收到终结事件 (final_reply / error)。
+// 'failed' (SSE 重试耗尽) 时只有它仍为 false 才补重试卡, 避免重复。
+let gotTerminal = false;
 // 2026-08-11: 流式 seat 状态 — seat_id → {agent,label,icon,speechBodyEl,thoughtEl,receivedFull}.
 // agent_token (打字机正文) / agent_thought (深度思考) 的增量累积与竞态控制。
 let streamingSeats = {};
@@ -192,6 +195,7 @@ async function sendMessage(text) {
   appendAssistantPlaceholder(placeholderId);
   currentConvId = placeholderId;
   lastMessage = text;
+  gotTerminal = false; // 2026-08-11 (D6): 新一轮, 重置终结标志 — 'failed' 补重试卡判断用
   // 2026-08-08: 立即启动客户端计时器,不等 SSE 事件
   // (POST → SSE 建连有 1-3s gap,用户看到空白 spinner)
   startPlaceholderTimer();
@@ -241,6 +245,29 @@ function updateSseStatus(state) {
   } else if (state === 'connecting') {
     dot.className = 'status-dot';
     text.textContent = 'SSE 连接中…';
+  } else if (state === 'ended' || state === 'failed') {
+    // 2026-08-11 (D6 核心): 'ended' (流自然结束) / 'failed' (重试耗尽) 是
+    // 无歧义的终结信号 — final_reply/error 未到达时兜底清理 placeholder,
+    // 防止 .bubble.placeholder.ai-progress-card 永久残留 / thinking-step 冻结。
+    // 顺序敏感: finishThinkingSteps + updateAssistantPlaceholderStage('done')
+    // 必须在 removePlaceholder() 之前 (两者靠 .ai-progress-card 选择器定位)。
+    dot.className = 'status-dot err';
+    text.textContent = 'SSE 已断开';
+    finishThinkingSteps();
+    updateAssistantPlaceholderStage('done');
+    stopPlaceholderTimer();
+    flushStreamingSeats();
+    removePlaceholder();
+    if (state === 'failed' && !gotTerminal) {
+      const container = document.querySelector(`[data-conversation-id="${currentConvId}"]`);
+      if (container && lastMessage) {
+        container.insertAdjacentHTML('beforeend', `
+          <div class="callout warn retry-callout">⚠ 网络连接中断，圆桌响应未完成
+            <button class="retry-btn" type="button" data-action="retry">重试</button>
+          </div>`);
+        scrollToBottom();
+      }
+    }
   } else {
     dot.className = 'status-dot err';
     text.textContent = 'SSE 已断开';
@@ -256,7 +283,7 @@ function _cssEsc(s) {
   return String(s).replace(/["\\]/g, '\\$&');
 }
 
-/** 新建 seat 流式状态 (seat_id → {agent,label,icon,speechBodyEl,thoughtEl,receivedFull}). */
+/** 新建 seat 流式状态 (seat_id → {agent,label,icon,speechBodyEl,thoughtEl,receivedFull,tokenBuf}). */
 function newSeatState(ev) {
   return {
     agent: ev.agent || '',
@@ -265,7 +292,23 @@ function newSeatState(ev) {
     speechBodyEl: null,
     thoughtEl: null,
     receivedFull: false,
+    tokenBuf: '',
   };
+}
+
+// 2026-08-11 (D7): agent_token 节流渲染 — 累积 tokenBuf, 每 ~200ms 整体 md() 重渲一次.
+// utils.js 的 throttle 会丢 trailing 调用, 末尾几 token 由 agent_speak / agent_done /
+// flushStreamingSeats 兜底完整渲染, 不会残留裸 markdown.
+const renderTokenThrottled = throttle((summaryEl, buf) => {
+  if (summaryEl) summaryEl.innerHTML = md(buf);
+}, 200);
+
+/** 冲刷流式 seat 的 tokenBuf 到角色卡 (D6/D7: 流终结/异常时无裸 markdown 残留). */
+function flushStreamingSeats() {
+  for (const [seat, st] of Object.entries(streamingSeats)) {
+    if (st.tokenBuf && !st.receivedFull) updateRoleCard(seat, { summary: st.tokenBuf });
+  }
+  streamingSeats = {};
 }
 
 /** 把 HTML 节点插到该 seat 的 speaking/思考卡片之后 (发言卡片上方); 无锚点则追加到末尾. */
@@ -359,14 +402,17 @@ function onSSEEvent(ev) {
       scrollToBottom();
       break;
     case 'agent_token': {
-      // 2026-08-08: token 流追加到对应角色卡的完整报告 DOM（仅在卡片已展开时）
+      // 2026-08-11 (D7): token 流累积到 tokenBuf, 节流整体 md() 重渲 —
+      // 替代旧的逐 token 裸文本 append (agent_speak 未到达时永久裸 markdown)。
       if (!ev.seat_id || !ev.text) break;
       const st = streamingSeats[ev.seat_id];
       if (st && st.receivedFull) break;
       const card = container.querySelector(`.role-card[data-seat="${_cssEsc(ev.seat_id)}"]`);
-      if (!card || card.dataset.expanded !== 'true') break;  // 折叠态丢弃
+      if (!card || card.dataset.expanded !== 'true') break;  // 折叠态丢弃 (保持既有规则)
+      const st2 = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
+      st2.tokenBuf = (st2.tokenBuf || '') + ev.text;
       const summaryEl = card.querySelector('.role-card-summary');
-      if (summaryEl) summaryEl.appendChild(document.createTextNode(ev.text));
+      if (summaryEl) renderTokenThrottled(summaryEl, st2.tokenBuf);
       scrollToBottom();
       break;
     }
@@ -401,6 +447,11 @@ function onSSEEvent(ev) {
       // 2026-08-08: 该 seat 流结束 — 标记已完成 + 清理流式状态
       if (ev.seat_id) {
         setRoleCardState(ev.seat_id, 'done');
+        // 2026-08-11 (D7): agent_speak 未到前 stream 就结束了 → tokenBuf 兜底 md 渲染
+        const st = streamingSeats[ev.seat_id];
+        if (st && st.tokenBuf && !st.receivedFull) {
+          updateRoleCard(ev.seat_id, { summary: st.tokenBuf });
+        }
         delete streamingSeats[ev.seat_id];
       }
       break;
@@ -451,12 +502,16 @@ function onSSEEvent(ev) {
       break;
     case 'data_insufficient':
       // Show confirm card when roundtable signals data insufficient
+      // 2026-08-11 (D6): 数据不足路径此前不清理 placeholder — 补上, 防止残留
+      stopPlaceholderTimer();
+      removePlaceholder();
       showConfirmInChat({
         session_token: ev.session_token || '',
         message: ev.message || '数据不足，是否确认继续？',
       });
       break;
     case 'final_reply':
+      gotTerminal = true; // 2026-08-11 (D6): 已收到终结事件, 'failed' 不再补重试卡
       streamingSeats = {}; // 2026-08-11: 流已终结, 清空残留 seat 状态
       updateAssistantPlaceholderStage('done');
       stopPlaceholderTimer();
@@ -468,6 +523,7 @@ function onSSEEvent(ev) {
       closeSSE(); // 流已终结, 关闭连接, 防止 EventSource 重连重跑圆桌
       break;
     case 'error':
+      gotTerminal = true; // 2026-08-11 (D6): 服务端 error 事件也算终结
       streamingSeats = {}; // 2026-08-11: 异常终止, 清空残留 seat 状态
       stopPlaceholderTimer();
       container.insertAdjacentHTML('beforeend', `
@@ -499,7 +555,18 @@ function closeSSE() {
 
 function renderThinkHeader(ev) {
   // 2026-08-08: 5 角色 chip 横排改为 5 张可折叠角色卡（默认全部折叠）
-  return `<article class="think-card"><div class="role-cards-mount">${renderRoleCards(ev.agents || [])}</div></article>`;
+  // 2026-08-11 (D5): 补回头部标题行 — 复用 app-refined.css 孤儿样式
+  // (.think-head/.brain/.status), 零新 CSS。右侧 status 为静态提示, 不做运行时同步。
+  return `<article class="think-card">
+    <header class="think-head">
+      <span class="brain">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4c0 1.5-.8 2.8-2 3.5V14a2 2 0 0 1-4 0V9.5c-1.2-.7-2-2-2-3.5a4 4 0 0 1 4-4z"/><path d="M12 14v6M8 20h8"/></svg>
+      </span>
+      <h3>深度思考 · 圆桌 5 角色</h3>
+      <span class="status">点击卡片展开详情</span>
+    </header>
+    <div class="role-cards-mount">${renderRoleCards(ev.agents || [])}</div>
+  </article>`;
 }
 
 function removePlaceholder() {
@@ -511,12 +578,22 @@ function replacePlaceholder(id, html) {
   if (el) el.outerHTML = html;
 }
 
-/** 移动端会话历史: 顶栏按钮 + 遮罩 + 选中会话后自动收起 (≤768px 侧边栏改为抽屉式覆盖层). */
+/** 移动端会话历史: 顶栏按钮 + 遮罩 + 选中会话后自动收起 (≤768px 侧边栏改为抽屉式覆盖层).
+ *  2026-08-11 (D1): 桌面端 (>768px) 该按钮此前点击只切 mobile-nav-open (仅 ≤768px media
+ *  query 生效) → 现在按 matchMedia 分支: 桌面端复用 toggleSidebar 折叠/展开侧边栏。 */
 function initMobileNav() {
   const btn = document.getElementById('mobileHistoryBtn');
   const scrim = document.getElementById('mobileNavScrim');
   const setOpen = (open) => document.body.classList.toggle('mobile-nav-open', open);
-  if (btn) btn.addEventListener('click', () => setOpen(!document.body.classList.contains('mobile-nav-open')));
+  if (btn) btn.addEventListener('click', () => {
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      // 移动端: 抽屉覆盖层 (原行为)
+      setOpen(!document.body.classList.contains('mobile-nav-open'));
+    } else {
+      // 桌面端: 折叠/展开固定侧边栏
+      toggleSidebar();
+    }
+  });
   if (scrim) scrim.addEventListener('click', () => setOpen(false));
   // 点击任意会话条目 → 关闭移动导航 (sidebar.js 负责加载会话)
   document.body.addEventListener('click', (e) => {

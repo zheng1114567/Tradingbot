@@ -141,8 +141,8 @@ export function renderApiKeySection({ providers = [], apiKey, model }) {
         </div>
         <div class="field-hint warn">
           <span aria-hidden="true">⚠</span>
-          不要选 thinking / reasoning 模型 (如 <code>deepseek-reasoner</code>、<code>qwen3-thinking</code>) —
-          它们不支持 <code>tool_choice</code>, 圆桌准备数据阶段会失败. 默认列表里已避开.
+          <span>不要选 thinking / reasoning 模型 (如 <code>deepseek-reasoner</code>、<code>qwen3-thinking</code>) —
+          它们不支持 <code>tool_choice</code>, 圆桌准备数据阶段会失败. 默认列表里已避开.</span>
         </div>
       </div>
       <div class="field-row llm-save-row">

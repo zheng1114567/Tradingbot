@@ -68,6 +68,66 @@ export function renderRoleCards(agents = []) {
   return `<div class="role-cards">${cards}</div>`;
 }
 
+/**
+ * 局部更新某角色卡的完整报告（不重渲染整个 card，保持折叠态）
+ * @param {string} seat
+ * @param {{stance?: string, summary?: string, sources?: string[], conf?: number, ts?: string, round?: number}} evidence
+ */
+export function updateRoleCard(seat, evidence = {}) {
+  const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
+  if (!card) return false;
+
+  // 立场
+  if (evidence.stance) {
+    const stanceEl = card.querySelector('.stance');
+    const key = evidence.stance.toUpperCase();
+    const s = STANCE_STYLES_RC[key] || STANCE_STYLES_RC.NEUTRAL;
+    stanceEl.className = `stance ${key.toLowerCase()}`;
+    stanceEl.style.background = s.bg;
+    stanceEl.style.color = s.color;
+    stanceEl.textContent = `${s.mark} ${s.label}`;
+  }
+
+  // Round
+  if (evidence.round) {
+    const tag = card.querySelector('.round-tag');
+    tag.textContent = evidence.round === 1 ? '1st' : (evidence.round === 2 ? '2nd' : evidence.round);
+  }
+
+  // 完整报告
+  const summaryEl = card.querySelector('.role-card-summary');
+  if (evidence.summary != null) {
+    summaryEl.innerHTML = md(evidence.summary);
+  }
+
+  // sources
+  const meta = card.querySelector('.role-card-meta');
+  const sourcesEl = card.querySelector('.role-card-sources');
+  if (Array.isArray(evidence.sources) && evidence.sources.length > 0) {
+    meta.hidden = false;
+    sourcesEl.innerHTML = evidence.sources
+      .map(s => `<span class="tl-source">${escapeHtml(String(s))}</span>`)
+      .join('');
+  }
+
+  // 置信度
+  const confWrap = card.querySelector('.role-card-confidence');
+  const confNum = card.querySelector('.role-card-conf-num');
+  const confBar = card.querySelector('.conf-bar');
+  if (typeof evidence.conf === 'number') {
+    confWrap.hidden = false;
+    confNum.textContent = evidence.conf.toFixed(2);
+    confBar.style.setProperty('--c', evidence.conf);
+  }
+
+  // 时间戳
+  if (evidence.ts) {
+    card.querySelector('.role-card-ts').textContent = evidence.ts;
+  }
+
+  return true;
+}
+
 export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, round = 1 }) {
   const icon = ROLE_ICONS[role] || '';
   const name = ROLE_NAMES[role] || role;

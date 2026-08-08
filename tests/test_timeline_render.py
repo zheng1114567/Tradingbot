@@ -60,3 +60,38 @@ def test_render_role_cards_role_names_use_role_label():
         return {{ hasMarketName: html.includes('Market') }};
     """)
     assert result["hasMarketName"] is True
+
+
+def test_update_role_card_sets_stand_and_summary():
+    """updateRoleCard 必须在 DOM 上更新对应 seat 的立场 + 完整报告."""
+    if not (REPO / "test_runner.mjs").exists():
+        pytest.skip("test_runner.mjs not yet created")
+    result = _run_node("""
+        const { renderRoleCards } = await import('./src/advanced_trading_agent/web/static/timeline.js');
+        const { updateRoleCard } = await import('./src/advanced_trading_agent/web/static/timeline.js');
+        const host = document.createElement('div');
+        host.innerHTML = renderRoleCards([
+            {role: 'market', stance: 'neutral'},
+            {role: 'event',  stance: 'neutral'},
+        ]);
+        document.body.appendChild(host);
+        updateRoleCard('market', {
+            role: 'market', stance: 'RECOMMEND', conf: 0.82, ts: '12:34',
+            summary: '今日 A 股科技板块资金净流入 +12.3 亿。',
+            sources: ['ev_001', 'ev_002'],
+            round: 1,
+        });
+        const card = document.querySelector('.role-card[data-seat="market"]');
+        return {
+            stance: card.querySelector('.stance').textContent.trim(),
+            expanded: card.dataset.expanded,
+            summary: card.querySelector('.role-card-summary').textContent.trim(),
+            conf: card.querySelector('.role-card-conf-num').textContent,
+            sources: Array.from(card.querySelectorAll('.role-card-sources .tl-source')).map(e => e.textContent),
+        };
+    """)
+    assert 'RECOMMEND' in result['stance'], result
+    assert result['summary'].startswith('今日 A 股'), result
+    assert result['conf'] == '0.82', result
+    assert 'ev_001' in result['sources'], result
+    assert result['expanded'] == 'false', result

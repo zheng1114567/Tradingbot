@@ -37,6 +37,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from urllib.parse import urlparse
 
@@ -67,6 +68,7 @@ from .routers.data import router as data_router
 from .routers.memory import router as memory_router
 from .routers.scan import router as scan_router
 from .routers.system import router as system_router
+from .routers.reflection import router as reflection_router
 from .security import (
     RateLimiter,
     client_ip_from_headers,
@@ -176,6 +178,7 @@ app.include_router(memory_router)
 app.include_router(data_router)
 app.include_router(scan_router)
 app.include_router(system_router)
+app.include_router(reflection_router)
 
 # v3.1: dev/launch 阶段禁用浏览器静态文件 cache, 防止改完代码浏览器看不到更新
 # (生产环境可改为短 max-age + 文件 hash)
@@ -196,6 +199,27 @@ class _NoCacheStaticMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(_NoCacheStaticMiddleware)
+
+
+# ──────────────────────────────────────────────────────────────────
+#  GZip 中间件 (P1 优化: 把 app.css 从 261KB 压到 ~30KB)
+#
+#  Starlette 的 GZipMiddleware 只在响应 Content-Length ≥ minimum_size 时压缩,
+#  SSE / StreamingResponse 因 Content-Length 未知不会被压缩 —
+#  这正好符合我们的期望: 静态资源压, 流式不压 (压 SSE 会引入缓冲延迟)。
+#
+#  通过环境变量 ATA_ENABLE_GZIP=1 显式启用; 默认关闭, 避免压缩中间件
+#  跑在 API envelope 之前导致 JSON 响应不再包 {ok,data,meta}。
+#  ATA_GZIP_MIN_SIZE 调整阈值 (默认 1024 字节)。
+# ──────────────────────────────────────────────────────────────────
+_GZIP_MIN_SIZE = int(os.environ.get("ATA_GZIP_MIN_SIZE", "1024"))
+if os.environ.get("ATA_ENABLE_GZIP", "0").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}:
+    app.add_middleware(GZipMiddleware, minimum_size=_GZIP_MIN_SIZE)
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -1499,14 +1523,19 @@ def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
     """
     from ..data_agent.scanner import MarketScanner
 
+    try:
+        allow_live_news = date.fromisoformat(trade_date) >= date.today()
+    except ValueError:
+        allow_live_news = False
+
     scanner = MarketScanner(
         top_sectors=5,
         top_n=10,
         cache_only=True,
         auto_refresh_cache=False,
-        live_news_fallback=True,
+        live_news_fallback=allow_live_news,
     )
-    bundle = scanner.scan_and_collect(trade_date, live_news=True)
+    bundle = scanner.scan_and_collect(trade_date, live_news=allow_live_news)
     # ScanBundle 无 ``scan_context`` 字段 (曾误读恒空 dict); shared_raw
     # 即扫描共享上下文 (market / sector_context / risk / breadth)。
     context = dict(getattr(bundle, "shared_raw", {}) or {})
@@ -1839,6 +1868,11 @@ def run_roundtable(
         }
         return
     td = _resolve_query_trade_date(q, trade_date)
+    yield {
+        "type": "thinking_progress",
+        "stage": "intent",
+        "message": "正在分析问题意图…",
+    }
     intent = _classify_roundtable_intent(q, td)
 
     # F3: pre-flight API key check (before any data collection).
@@ -1867,12 +1901,22 @@ def run_roundtable(
         # used to hard-error here. Reclassify with the LLM so supported
         # questions route to a real pipeline instead.
         if intent.get("intent") == "open":
+            yield {
+                "type": "thinking_progress",
+                "stage": "llm_reclassify",
+                "message": "LLM 语义分析中…",
+            }
             try:
                 from ..core._common import get_llm
 
                 intent = _reclassify_open_with_llm(q, td, intent, get_llm())
             except Exception as exc:
                 logger.warning("LLM open-intent reclassify failed: %s", exc)
+        yield {
+            "type": "thinking_progress",
+            "stage": "data_route",
+            "message": f"路由完成：{intent.get('label', intent.get('intent', '未知'))} · 准备数据…",
+        }
         # intent_meta carries the full ``_classify_roundtable_intent`` shape
         # so the front-end's ``renderIntentMeta`` / ``renderProgressPlan``
         # can show label, reason, data_plan and trade_date without falling
@@ -3701,6 +3745,7 @@ def _clean_agent_text(text: Any) -> str:
         s = text
     elif isinstance(text, (dict, list)):
         import json as _json
+
         try:
             s = _json.dumps(text, ensure_ascii=False, indent=2)
         except Exception:
@@ -3729,6 +3774,42 @@ _ROLE_FALLBACK_SOURCES = {
     "moderator": ["ev_roundtable_dialogue"],
 }
 
+_ROLE_EMPTY_SUMMARIES = {
+    "market": "Market Agent 未输出可读分析, 已按市场数据不足处理。",
+    "analysis": "Analysis Agent 未输出可读分析, 已按因子数据不足处理。",
+    "event": "Event Agent 无可读事件分析; 无新闻支撑时按数据不足处理, 维持 NEUTRAL。",
+    "risk": "Risk Agent 未输出可读分析, 已按风险信息不足处理。",
+    "moderator": "Moderator 未输出可读裁定说明。",
+}
+
+
+def _summary_from_agent_json(raw_text: Any) -> str:
+    """Recover a display summary from a JSON-only agent trailer if possible."""
+    if isinstance(raw_text, dict):
+        obj = raw_text
+    else:
+        s = str(raw_text or "").strip()
+        if not s:
+            return ""
+        fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", s, flags=re.S)
+        if fenced:
+            s = fenced.group(1).strip()
+        try:
+            obj = json.loads(s)
+        except Exception:
+            return ""
+    if not isinstance(obj, dict):
+        return ""
+    summary = str(obj.get("summary") or "").strip()
+    if summary:
+        return summary
+    reasons = obj.get("reasons")
+    if isinstance(reasons, list):
+        joined = "；".join(str(item).strip() for item in reasons if str(item).strip())
+        if joined:
+            return joined
+    return ""
+
 
 def _extract_evidence_ids(text: str) -> list[str]:
     """Return unique evidence ids in first-seen order."""
@@ -3744,8 +3825,15 @@ def _extract_evidence_ids(text: str) -> list[str]:
 
 
 def _frontend_agent_evidence(ev: dict[str, Any]) -> dict[str, Any]:
-    text = _clean_agent_text(ev.get("text") or ev.get("summary") or "")
+    raw_text = ev.get("text") or ev.get("summary") or ""
+    text = _clean_agent_text(raw_text)
     role = _frontend_role(str(ev.get("role") or ev.get("agent") or ""))
+    if text in {"{}", "[]"}:
+        text = ""
+    if not text:
+        text = _summary_from_agent_json(raw_text) or _ROLE_EMPTY_SUMMARIES.get(
+            role, "该角色未输出可读分析, 已按数据不足处理。"
+        )
     sources = _extract_evidence_ids(text) or list(
         _ROLE_FALLBACK_SOURCES.get(role, ["ev_roundtable_context"])
     )
@@ -3905,7 +3993,16 @@ def _adapt_frontend_events(events):
 
     for ev in events:
         t = ev.get("type")
-        if t == "agent_speak":
+        if t == "thinking_progress":
+            # 2026-08-08: 思考阶段进度 (意图分析 / LLM 语义分析 / 数据路由)
+            # 在 conversation_started 之前就推送,让用户看到实时进度而非空白 spinner。
+            yield from _kickstart()
+            yield {
+                "type": "thinking_progress",
+                "stage": str(ev.get("stage") or "intent"),
+                "message": str(ev.get("message") or "正在分析问题…"),
+            }
+        elif t == "agent_speak":
             yield from _kickstart()
             yield _frontend_agent_evidence(ev)
         elif t == "tool_call":

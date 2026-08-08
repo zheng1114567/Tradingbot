@@ -18,7 +18,20 @@ const CONFIRM_ENDPOINT = '/api/v1/roundtable/confirm';
  * @param {{ intent: string, confidence: number, data_scope: object, trade_date: string }} preview
  */
 export function renderPreviewCard(preview) {
-  const intent = preview.intent || preview.intent_class || 'unknown';
+  // 2026-08-08: 后端 intent 是嵌套对象 {intent: "open", label: "开放问答", ...}
+  // 不是字符串; 直接 str() 会变 [object Object]。优先取 label, 兜底 intent/id。
+  let intentText = 'unknown';
+  const rawIntent = preview.intent ?? preview.intent_class;
+  if (typeof rawIntent === 'string') {
+    intentText = rawIntent;
+  } else if (rawIntent && typeof rawIntent === 'object') {
+    intentText =
+      rawIntent.label ||
+      rawIntent.intent ||
+      rawIntent.intent_class ||
+      rawIntent.id ||
+      JSON.stringify(rawIntent);
+  }
   const confidence = preview.confidence != null ? Math.round(preview.confidence * 100) + '%' : '';
   // 防御性: preview.trade_date 偶尔是 object (后端偶发), 强校验类型
   const td = preview.trade_date;
@@ -37,7 +50,7 @@ export function renderPreviewCard(preview) {
         <span class="preview-icon">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
         </span>
-        <span class="preview-intent">${escapeHtml(intent)}</span>
+        <span class="preview-intent">${escapeHtml(intentText)}</span>
         ${confidence ? `<span class="preview-confidence">${confidence}</span>` : ''}
       </div>
       ${tradeDate ? `<div class="preview-date">交易日: ${escapeHtml(tradeDate)}</div>` : ''}

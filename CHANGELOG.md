@@ -6,6 +6,101 @@
 ## [Unreleased]
 
 ### Added
+- **feat(ui): ?demo=1 演示模式 (2026-08-09)** — 跳过真实 LLM, 直接播放
+  hard-coded 完整圆桌事件流 (用户提供的真实 "证券板块" 会话数据), 让 v8.0 UI
+  全套组件 (5 角色卡 5 列 + 双轮 + 主持人 4 问 + 报告总结) 无 API key 也能直接
+  看效果。`main.js` 加 `DEMO_AGENT_SUMMARIES_R1/R2` / `DEMO_MODERATOR_QUESTIONS` /
+  `DEMO_VERDICT` / `_demoContainer` / `_pushEvent` / `playDemoStream`; DOMContentLoaded
+  里检查 `location.search demo=1` → `document.body.dataset.demo='1'` → 200ms 后
+  注入用户消息 + 移除 welcome + 创建 bubble-wrap 容器 + 触发 `playDemoStream`,
+  按真实 SSE 协议顺序发 `conversation_started` / `round_divider` / `agent_speak`
+  / `moderator_question` / `verdict` / `final_reply`。`?demo=1&_t=<ts>` 打开即可。
+  timeline.js `STANCE_STYLES_RC` 补 `BLOCK` 键 (Analysis 立场色, ◐ 标记 + 拒
+  绝色背景)。截图: `docs/design/preview/shots-10-demo-v8.png`。
+- **fix(ui): 演示模式 + 角色卡 / 移动导航 回归修复 (2026-08-09)** —
+  Playwright headless 验证 demo 时揪出 4 个静默 bug, 全部修了:
+  1. `agent_speak` handler 要求 `ev.text`, demo 用 `ev.summary` → 4 worker 卡
+     静默被 drop。改成 `const speakText = ev.text || ev.summary` 且把 stance /
+     tools / round / ts / conf 一起喂 `updateRoleCard`, 真实流不受影响。
+  2. `playDemoStream` 主持人 4 问之前用 `c.querySelector('.role-cards')` 直
+     接 DOM 注入面板, 选到 `_demoContainer` 模板里的死 `.think-card > .role-cards`
+     (因为 `conversation_started` 实际把卡片渲染进 `.bubble-wrap`)。改成
+     `moderator_question` 事件 → `__modQuestionsPending` 累积 → 下一个
+     `round_divider round=2` 触发面板, 走真实协议。
+  3. `final_reply` handler 替换最后一张 `verdict-card`, 但 demo 之前只发
+     `text` 字段, `renderFinalReply` 兜底成空模板把裁定卡覆盖了。改成 demo
+     `final_reply` 带完整 v8 字段 (decision / pressure / confidence / votes /
+     sources / metrics / contradictions / next_steps), 跟 verdict 卡片同模板。
+  4. demo 入口没调 `removeWelcome` + 没预创建 bubble-wrap 容器 (onSSEEvent 只
+     query 不 create, 事件全 drop)。补 `removeWelcome()` + `_demoContainer(convId)`
+     在推事件前。
+  顺手回归:
+  - `renderThinkHeader` 补回 `.think-head` / `.brain` / `.status` / `深度思考`
+    头 (D5), commit 6197424 误删的。
+  - `initMobileNav` 恢复 matchMedia + toggleSidebar 分支 (D1), commit 6197424
+    误把桌面端折叠侧边栏的逻辑改成统一 `setOpen(false)`, 现在桌面端仍调
+    `toggleSidebar` 折叠 / 展开固定侧边栏, 移动端走抽屉。
+  验收: `pytest tests/test_frontend_event_adapter.py tests/test_frontend_backend_contract.py
+  tests/test_web_ui_role_cards.py` 63/63 通过; `?demo=1` 端到端 Playwright 截
+  图 (shots-10-demo-v8.png) 全套组件渲染正确。
+- **feat(backend): verdict SSE 事件加 5 metric / 矛盾 / 下一步字段 (2026-08-09)** —
+  `_frontend_verdict_card` 返回的 verdict dict 增 3 个新字段, 配 v8.0 报告总结模板:
+  - `metrics: {sector_change, width, capital_inflow, composite_score, hard_risk}`
+    从 SSE metadata 启发式计算 (top_sectors[0].change_pct / strength_score →
+    sector_change + composite_score, gainers_top / etf_payload[0].change_pct →
+    capital_inflow, hard_veto_count + veto bool → hard_risk 5 档触发数,
+    width 数据 backend 未暴露时前端 fallback "—")。缺字段时返回空 dict 不抛错。
+  - `contradictions: list[str]` 从 metadata.stance_disagreements 渲染成
+    "**{Agent}** 立场分裂: {primary} vs {secondary}" 短行 (agent 名取下划线前第一段, 最多 6 条)。
+  - `next_steps: str` 4 分支启发式: veto → 替代方向; REJECT → 等待数据;
+    WATCH → 保留观察; RECOMMEND/NEUTRAL → 候选清单 + 止损。
+  - SSE metadata 增字段: `top_sector` / `gainers_top` /
+    `stance_disagreements` (透传 result.stance_disagreements) /
+    `hard_veto_count` (硬风控触发数) / `risk_veto_count` (veto 触发的总数)。
+  - 加 4 个单元测试 (test_frontend_event_adapter):
+    `test_verdict_card_emits_metrics_contradictions_next_steps` /
+    `..._handles_missing_data` / `..._risk_veto_emits_hard_risk_count` /
+    `..._contradictions_shortens_agent_name`。
+  - 端到端验证: 用用户提供的真实 session 数据调 _frontend_verdict_card,
+    返回的 metrics / contradictions / next_steps 完全对齐用户预期格式。
+- **feat(ui): v8.0 视觉重塑 · 报告总结模板 (2026-08-09)**
+  — 完整重做 web 控制台设计语言, 跟 `docs/design/preview/07-real-2rounds.html` 对齐:
+  - 暖米色基底 (cream) + 多向径向渐变背景光晕 (glassmorphism), 暖橙 `#C75F2C` 主色
+  - body 浮动光球 (`::before` / `::after`) 22s / 26s 慢速呼吸动画
+  - 5 角色卡 5 列网格 (`grid-template-columns: repeat(5, 1fr)`), 玻璃磨砂 + 角色色顶边
+  - 角色卡 body 拆 3 段: `.rc-steps` 结构化步骤 + `.rc-tools` 工具列表 + `.rc-foot` 立场带
+  - `parseSummaryToSteps` 自动切分 "STEP 1: 情绪" / "STEP 2: 资金" 等标记为结构化步骤
+  - 主持人 4 问面板 (`.mod-questions`) — 2 列网格, Round 1 → Round 2 之间桥接
+  - **报告总结模板** (`.verdict-card`): 5 metric 盒 (板块涨幅 / 宽度 / 主力净流入 / 综合分 / 硬风控) + 5 档投票分布 + 跨 agent 矛盾识别 (`.cross-contradictions` 编号列表) + Moderator 推理 + 下一步建议 (`.next-steps` 有序列表) + disclaimer (P0-1 不可绕过)
+  - 顶栏 / 侧边栏 / composer 全部玻璃磨砂, 顶栏 brand-mark 改线性渐变 (D67D3A → C75F2C)
+  - favicon 同步换暖橙 (svg inline 渐变)
+  - 暗色模式: 本次只做亮色, 暗色 token 留兼容位 (待下版本)
+  - 数据契约: `renderVerdictCard` 接收新字段 `metrics: {sector_change, width, capital_inflow, composite_score, hard_risk}` + `contradictions: string[]` + `next_steps: string`; 旧字段 (decision / pressure / confidence / votes) 全部向后兼容
+  - 不动 SSE 协议 / API 契约 / 后端 / 现有 JS 事件流
+
+### Changed
+- **feat(ui): v9.2 预览风格收敛 + 空态模板修正 (2026-08-09)** —
+  按真实截图二次修正 Web 控制台: 首页输入框保持空白，空会话展示 4 个可点击问题模板，
+  不再照搬预览里的已输入问题 / “重放”按钮；右侧控制台补齐 LLM / 数据 / 系统 / 记忆
+  四个 tab 的入口行为，历史按钮打开记忆 tab，数据日期打开数据 tab；数据 tab 不再空等接口，
+  先渲染玻璃卡骨架，接口返回后刷新；最终报告出现后收起底部输入框，避免覆盖报告尾部；
+  圆桌 5 角色卡与 Moderator 追问 / 报告卡增加间距和滚动避让，修正截图中 sticky 顶栏造成的视觉重合。
+- **feat(ui): v9.0 按预览图重做真实 UI (2026-08-09)** — 删除旧 Web
+  页面骨架对视觉层的依赖，`base.html` 不再加载旧 `app.css`，只保留预览图式
+  topbar / thread / composer / data popover 挂载点，并继续保留 `chatScroll`、
+  `composerTextarea`、`composerSend`、`statusDot`、`conversationBadge`、`dataPill`
+  等 JS/SSE 契约 ID；`app-refined.css` 从零重写为 preview-first 样式，复刻
+  暖米色径向背景、玻璃质感、5 角色并列卡、Moderator 追问、5 metric 报告总结卡、
+  投票条、跨 agent 矛盾、下一步建议和 disclaimer；静态资源版本提升到 v9.0.0。
+- **feat(ui): v8.1 预览图实装收口 (2026-08-09)** — 按
+  `docs/design/preview/07-real-2rounds.html` / `08-v8-report-summary.html`
+  修正真实 Web UI: `final_reply` 到达时用同一张报告总结玻璃卡替换最后一张
+  `.verdict-card`，彻底移除底部旧三段模板；`app-refined.css` 增加最后加载的
+  Preview Lock 覆盖层，锁定暖米色背景、5 角色玻璃卡、5 metric 总结卡、投票条、
+  跨 agent 矛盾、下一步建议和 P0-1 disclaimer；`timeline.js` 补齐角色卡
+  `role-card-summary` / `role-card-status-text` DOM，增强 `Step 1 (流动性): ...`
+  真实会话格式解析；静态资源版本提升到 `app-refined.css?v=8.1.0` /
+  `main.js?v=8.1.0`。
 - **feat(roundtable): Event Agent 强制前置调用 web_search / search_news (2026-08-11)**
   — `market_hotspot._tool_note_for(key, force_first=False)` 新增 `force_first`
   参数，`True` 时在通用工具提示前注入硬约束块：「写报告正文前必须调 web_search

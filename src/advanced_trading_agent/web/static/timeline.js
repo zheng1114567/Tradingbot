@@ -16,6 +16,58 @@ const ROLE_NAMES = {
   risk: 'Risk', moderator: 'Moderator',
 };
 
+// ── think-card 5 角色卡 (2026-08-08) ─────────────────────────────────
+
+const STANCE_STYLES_RC = {
+  RECOMMEND: { bg: 'var(--green-soft)', color: 'var(--green)', mark: '▲', label: 'RECOMMEND' },
+  WATCH:     { bg: 'var(--amber-soft)', color: 'var(--amber)', mark: '●', label: 'WATCH' },
+  REJECT:    { bg: 'var(--red-soft)',   color: 'var(--red)',   mark: '▼', label: 'REJECT' },
+  NEUTRAL:   { bg: 'var(--bg-3)',       color: 'var(--ink-2)', mark: '—', label: 'NEUTRAL' },
+  DOWNGRADE: { bg: 'var(--red-soft)',   color: 'var(--red)',   mark: '↓', label: 'DOWNGRADE' },
+  VETO:      { bg: 'var(--red-soft)',   color: 'var(--red)',   mark: '✕', label: 'VETO' },
+};
+
+/**
+ * 渲染 5 张角色卡（默认全部折叠）
+ * @param {{role: string, stance?: string}[]} agents
+ */
+export function renderRoleCards(agents = []) {
+  if (!Array.isArray(agents) || agents.length === 0) return '';
+  const cards = agents.map((a) => {
+    const seat = a.role || '';
+    const icon = ROLE_ICONS[seat] || '';
+    const name = ROLE_NAMES[seat] || seat || 'Agent';
+    const stance = (a.stance || 'NEUTRAL').toUpperCase();
+    const s = STANCE_STYLES_RC[stance] || STANCE_STYLES_RC.NEUTRAL;
+    const round = a.round || 1;
+    return `
+      <article class="role-card" data-seat="${escapeHtml(seat)}" data-expanded="false">
+        <div class="role-card-head">
+          <span class="role-icon ${escapeHtml(seat)}">${icon}</span>
+          <span class="role-card-name">${escapeHtml(name)}</span>
+          <span class="stance ${stance.toLowerCase()}" style="background:${s.bg};color:${s.color}">${s.mark} ${s.label}</span>
+          <span class="role-card-state">
+            <span class="round-tag">${round === 1 ? '1st' : (round === 2 ? '2nd' : round)}</span>
+            <span class="role-card-status-text">等待输入</span>
+            <span class="role-card-chevron">▸</span>
+          </span>
+        </div>
+        <div class="role-card-body">
+          <div class="role-card-summary"></div>
+          <div class="role-card-meta" hidden>
+            <span class="role-card-sources"></span>
+            <span class="role-card-confidence" hidden>
+              置信度 <span class="conf-bar"></span><span class="role-card-conf-num"></span>
+            </span>
+            <span class="role-card-ts"></span>
+          </div>
+          <div class="role-card-extras"></div>
+        </div>
+      </article>`;
+  }).join('');
+  return `<div class="role-cards">${cards}</div>`;
+}
+
 export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, round = 1 }) {
   const icon = ROLE_ICONS[role] || '';
   const name = ROLE_NAMES[role] || role;

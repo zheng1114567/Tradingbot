@@ -74,3 +74,6 @@ preview-*.png
 
 # Worktrees (隔离工作区, by using-git-worktrees skill)
 .worktrees/
+
+# Node (jsdom 单测环境)
+node_modules/

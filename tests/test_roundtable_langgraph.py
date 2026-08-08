@@ -65,7 +65,7 @@ class _MockLLM:
             )
         return "mock-chat"
 
-    def chat_stream(self, messages, max_tokens: int = 4096):
+    def chat_stream(self, messages, max_tokens: int = 4096, tools=None):
         user = messages[-1]["content"] if messages else ""
 
         def gen():
@@ -175,7 +175,7 @@ def test_neutral_force_when_worker_reports_insufficient():
     """round1 某 worker stance=neutral + data_status=insufficient → 终裁强制 WATCH/neutral."""
 
     class _NeutralLLM(_MockLLM):
-        def chat_stream(self, messages, max_tokens: int = 4096):
+        def chat_stream(self, messages, max_tokens: int = 4096, tools=None):
             user = messages[-1]["content"] if messages else ""
             if "最终裁定" in user:
                 body = _verdict_json(final_decision="RECOMMEND", pressure="upgrade")
@@ -221,7 +221,7 @@ def test_neutral_force_when_worker_reports_insufficient():
 # ── ADR-0019: 终裁 JSON 缺失 → fail fast ─────────────────────────────
 def test_missing_final_json_raises():
     class _NoJSONLLM(_MockLLM):
-        def chat_stream(self, messages, max_tokens: int = 4096):
+        def chat_stream(self, messages, max_tokens: int = 4096, tools=None):
             user = messages[-1]["content"] if messages else ""
             if "最终裁定" in user:
                 yield ("text", "我认为市场整体偏中性, 建议观望。")  # 非 JSON
@@ -323,7 +323,7 @@ def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
     )
 
     class _ToolLLM(_MockLLM):
-        def chat_stream(self, messages, max_tokens=4096):
+        def chat_stream(self, messages, max_tokens=4096, tools=None):
             user = messages[-1]["content"] if messages else ""
 
             def gen():
@@ -335,7 +335,8 @@ def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
                         "usage": {},
                         "model": self.model,
                     }
-                if "【工具返回" in user:
+                # 第二轮 (工具回注后): messages 含 role=tool → 出最终报告
+                if any(m.get("role") == "tool" for m in messages):
                     yield ("text", "基于工具返回的报告")
                     return {
                         "content": "基于工具返回的报告",
@@ -343,13 +344,20 @@ def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
                         "usage": {},
                         "model": self.model,
                     }
-                body = '{"tool":"get_sector_rank","args":{"trade_date":"2026-08-08"}}'
-                yield ("text", "报告需要核实 " + body)
+                # 第一轮: 原生 tool_calls (ADR-0029)
+                yield ("text", "需要核实数据")
                 return {
-                    "content": "报告需要核实 " + body,
+                    "content": "需要核实数据",
                     "thought": "",
                     "usage": {},
                     "model": self.model,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "name": "get_sector_rank",
+                            "arguments": '{"trade_date": "2026-08-08"}',
+                        }
+                    ],
                 }
 
             return gen()

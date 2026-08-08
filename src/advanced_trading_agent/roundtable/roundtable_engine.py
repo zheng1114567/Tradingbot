@@ -659,6 +659,92 @@ class BaseRoundtableEngine(ABC):
             raw_messages, reason_prefix="langgraph", **kwargs
         )
 
+    async def run_stream(self, **kwargs: Any):
+        """LangGraph supervisor stream (ADR-0023/0025).
+
+        Yields ``(kind, payload)`` tuples:
+        * ``supervisor_decision`` — 主 Agent 派发决策 (workers 列表)
+        * ``speaking`` / ``token`` / ``thought`` / ``speak`` — worker 流式事件
+          (token = 正文增量, thought = 推理增量, speak = 完整发言)
+        * ``tool_call`` — worker 工具调用日志 (预留)
+        * ``status`` / ``result`` — run 级结束标记 (ADR-0019: 失败抛
+          :class:`RoundtableRunError`, 不再返回 fallback result)。
+
+        节点内 emit 的事件经 stream_mode="custom" 原样转发; ``speak`` 事件
+        同时写入 ``raw_messages`` (与旧 autogen 序列兼容, ``_parse_output``
+        继续消费)。checkpointer 用 conversation_id 作 thread_id, 支持多轮追问。
+        """
+        graph = self._build_graph()
+        state = self._initial_state(**kwargs)
+        config = self._graph_config(**kwargs)
+        raw_messages: list[dict[str, Any]] = []
+        try:
+            async with asyncio.timeout(self.timeout_seconds):
+                async for chunk in graph.astream(
+                    state, config=config, stream_mode="custom"
+                ):
+                    if chunk is None:
+                        continue
+                    if isinstance(chunk, tuple) and len(chunk) == 2:
+                        kind, payload = chunk
+                        if kind == "speak":
+                            raw_messages.append(self._event_to_record(payload))
+                        yield (kind, payload)
+                    else:
+                        logger.debug("ignoring non-event stream chunk: %r", chunk)
+            final = await graph.aget_state(config)
+            state_raw = list((final.values or {}).get("raw_messages") or [])
+            if state_raw:
+                raw_messages = state_raw
+        except asyncio.TimeoutError:
+            logger.error("LangGraph roundtable timeout after %ss", self.timeout_seconds)
+            yield ("status", {"status": "timeout"})
+            raise RoundtableRunError(
+                reason=f"timeout_{int(self.timeout_seconds)}s",
+                error_code="timeout",
+                raw_messages=raw_messages,
+            )
+        except RoundtableRunError:
+            yield ("status", {"status": "failed", "error": "roundtable error"})
+            raise
+        except Exception as exc:  # pragma: no cover - via tests
+            logger.error("LangGraph roundtable stream failed: %s", exc)
+            yield ("status", {"status": "failed", "error": str(exc)})
+            raise RoundtableRunError(
+                reason=f"langgraph_stream_error: {type(exc).__name__}: {exc}",
+                error_code="langgraph_stream_error",
+                raw_messages=raw_messages,
+            ) from exc
+
+        try:
+            result = self._parse_output(raw_messages, **kwargs)
+            yield ("status", {"status": "completed"})
+        except Exception as exc:
+            logger.error("Moderator parse failed: %s", exc)
+            yield ("status", {"status": "failed", "error": str(exc)})
+            raise RoundtableRunError(
+                reason=f"moderator_parse_error: {type(exc).__name__}: {exc}",
+                error_code="moderator_parse_error",
+                raw_messages=raw_messages,
+            ) from exc
+        yield ("result", result)
+
+    @staticmethod
+    @staticmethod
+    def _event_to_record(payload: dict[str, Any]) -> dict[str, Any]:
+        """Convert a ``speak`` payload into the raw_messages record shape."""
+        return {
+            "type": "TextMessage",
+            "source": str(payload.get("agent") or ""),
+            "ts": str(payload.get("ts") or _now_iso()),
+            "model": str(payload.get("model") or ""),
+            "latency_ms": 0,
+            "content": str(payload.get("text") or ""),
+            "call_id": str(payload.get("call_id") or ""),
+            "token_usage": payload.get("token_usage") or {},
+            "input_turn_ids": [],
+        }
+
     # ------------------------------------------------------------------
     # LangGraph supervisor 引擎 (ADR-0023/0025)
     # ------------------------------------------------------------------
@@ -834,153 +920,33 @@ class BaseRoundtableEngine(ABC):
         return {}
 
     # ── Worker 节点 (round1 并行) ─────────────────────────────────────
-    def _node_worker(self, key: str):
-        def _run(state: RoundtableState) -> dict[str, Any]:
-            agent_name = self._worker_agent_name(key)
-            system_message, user_message = self._worker_prompt(key, state)
-            raw_msgs: list[dict[str, Any]] = []
-            try:
-                content, _thought, _usage, _model = self._stream_llm_for_agent(
-                    agent_name,
-                    system_message,
-                    user_message,
-                    raw_msgs,
-                    max_tokens=self._worker_max_tokens(key),
-                )
-                # think-then-act (ADR-0027): thinking 模型分析 → 工具请求 →
-                # 白名单确定性执行 → 结果回注 → 再分析。thinking 模型不支持
-                # tool_choice, 由框架解析工具请求 JSON 并执行, 不需要第二模型。
-                if self._tools_enabled():
-                    tool_results = self._try_tool_round(
-                        key, agent_name, content, raw_msgs
-                    )
-                    if tool_results:
-                        user_msg2 = (
-                            user_message
-                            + "\n\n【工具返回 (白名单确定性执行, 请据此修正报告)】\n"
-                            + tool_results
-                        )
-                        content, _t2, _u2, _m2 = self._stream_llm_for_agent(
-                            agent_name,
-                            system_message,
-                            user_msg2,
-                            raw_msgs,
-                            max_tokens=self._worker_max_tokens(key),
-                        )
-            except Exception as exc:
-                raise RoundtableRunError(
-                    reason=f"worker_{key}_error: {type(exc).__name__}: {exc}",
-                    error_code=f"worker_{key}_error",
-                    raw_messages=list(state.get("raw_messages") or []),
-                ) from exc
-            stance, data_status = self._extract_worker_meta(content)
-            if stance:
-                logger.info(
-                    "worker %s stance=%s data_status=%s", key, stance, data_status
-                )
-            return {
-                "reports": {key: content},
-                "stances": {key: stance},
-                "data_status": {key: data_status},
-                "raw_messages": raw_msgs,
-            }
+    def _select_workers(self, state: RoundtableState) -> list[str]:
+        """Route workers (supervisor 决策, 兜底全派)."""
+        decision = state.get("route_decision") or {}
+        workers = list(decision.get("workers") or [])
+        valid = tuple(w for w in workers if w in self.WORKER_KEYS)
+        return list(valid) or list(self.WORKER_KEYS)
 
-        return _run
+    def _fanout_round1(self, state: RoundtableState):
+        from langgraph.types import Send
 
-    # ── think-then-act (ADR-0027): 工具请求解析 + 白名单执行 ───────────
-    @staticmethod
-    def _tools_enabled() -> bool:
-        """ATA_ROUNDTABLE_TOOLS 默认开 (think-then-act); "0" 关闭."""
-        import os as _os
+        return [Send(f"worker_{k}", {"worker": k}) for k in self._select_workers(state)]
 
-        return (
-            str(_os.environ.get("ATA_ROUNDTABLE_TOOLS", "1")).strip().lower()
-            not in {"0", "false", "no", "off"}
-        )
+    def _fanout_round2(self, state: RoundtableState):
+        from langgraph.types import Send
+
+        return [Send(f"round2_{k}", {"worker": k}) for k in self._select_workers(state)]
 
     @staticmethod
-    def _filter_tool_args(fn: Any, args: dict[str, Any]) -> dict[str, Any]:
-        """只传函数签名接受的参数 (LLM 可能多传)."""
-        import inspect
+    def _node_dispatch_round1(state: RoundtableState) -> dict[str, Any]:
+        return {}
 
-        try:
-            sig = inspect.signature(fn)
-            names = set(sig.parameters)
-        except (TypeError, ValueError):
-            return dict(args)
-        return {k: v for k, v in (args or {}).items() if k in names}
+    @staticmethod
+    def _node_dispatch_round2(state: RoundtableState) -> dict[str, Any]:
+        return {}
 
-    def _extract_tool_requests(
-        self,
-        content: str,
-        allowed_names: set[str],
-    ) -> list[dict[str, Any]]:
-        """从 worker 报告提取工具请求 JSON 块 {"tool": name, "args": {...}}."""
-        reqs: list[dict[str, Any]] = []
-        for candidate in _extract_balanced_json(_strip_markdown_code_fence(content)):
-            try:
-                obj = json.loads(candidate)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(obj, dict):
-                continue
-            tool = str(obj.get("tool") or "")
-            if tool in allowed_names and isinstance(obj.get("args"), dict):
-                reqs.append({"tool": tool, "args": dict(obj["args"])})
-        return reqs
+    # ── Worker 节点 (round1 并行) ─────────────────────────────────────
 
-    def _try_tool_round(
-        self,
-        key: str,
-        agent_name: str,
-        content: str,
-        raw_msgs: list[dict[str, Any]],
-    ) -> str:
-        """提取工具请求 → 白名单执行 → 发 tool_call 事件 → 返回结果文本.
-
-        返回空串 = 无工具请求 (正常完成)。工具执行失败不抛错 (结果回注由
-        worker 二次分析决定如何处理)。每轮最多执行 3 个工具。
-        """
-        from langgraph.config import get_stream_writer
-
-        from ..tool_nodes.registry import get_agent_tools
-
-        tools = get_agent_tools(key)
-        if not tools:
-            return ""
-        allowed = {f.__name__ for f in tools}
-        reqs = self._extract_tool_requests(content, allowed)
-        if not reqs:
-            return ""
-        writer = get_stream_writer()
-        results: list[str] = []
-        calls: list[dict[str, Any]] = []
-        for req in reqs[:3]:
-            name = str(req.get("tool") or "")
-            fn = next((f for f in tools if f.__name__ == name), None)
-            if fn is None:
-                calls.append({"tool": name, "status": "error"})
-                results.append(f"[{name}] 不在白名单, 拒绝")
-                continue
-            writer(
-                (
-                    "tool_call",
-                    {"agent": agent_name, "calls": [{"tool": name, "status": "call"}]},
-                )
-            )
-            try:
-                out = fn(**self._filter_tool_args(fn, req.get("args") or {}))
-                calls.append({"tool": name, "status": "ok"})
-                snippet = json.dumps(out, ensure_ascii=False, default=str)[:800]
-                results.append(f"[{name}] {snippet}")
-            except Exception as exc:  # noqa: BLE001 — 工具失败回注, 不阻断 worker
-                calls.append({"tool": name, "status": "error"})
-                results.append(f"[{name}] 执行失败: {exc}")
-        writer(("tool_call", {"agent": agent_name, "calls": calls}))
-        logger.info("worker %s tool round: %d requests", key, len(calls))
-        return "\n".join(results)
-
-    # ── Moderator 提问 + round2 + 终裁 ────────────────────────────────
     def _node_collect_round1(self, state: RoundtableState) -> dict[str, Any]:
         """合并 round1 报告; ADR-0011 NEUTRAL 强制路径标记."""
         stances = state.get("stances") or {}
@@ -1141,91 +1107,6 @@ class BaseRoundtableEngine(ABC):
                 raw_messages=raw_messages,
             ) from exc
 
-    async def run_stream(self, **kwargs: Any):
-        """LangGraph supervisor stream (ADR-0023/0025).
-
-        Yields ``(kind, payload)`` tuples:
-        * ``supervisor_decision`` — 主 Agent 派发决策 (workers 列表)
-        * ``speaking`` / ``token`` / ``thought`` / ``speak`` — worker 流式事件
-          (token = 正文增量, thought = 推理增量, speak = 完整发言)
-        * ``tool_call`` — worker 工具调用日志 (预留)
-        * ``status`` / ``result`` — run 级结束标记 (ADR-0019: 失败抛
-          :class:`RoundtableRunError`, 不再返回 fallback result)。
-
-        节点内 emit 的事件经 stream_mode="custom" 原样转发; ``speak`` 事件
-        同时写入 ``raw_messages`` (与旧 autogen 序列兼容, ``_parse_output``
-        继续消费)。checkpointer 用 conversation_id 作 thread_id, 支持多轮追问。
-        """
-        graph = self._build_graph()
-        state = self._initial_state(**kwargs)
-        config = self._graph_config(**kwargs)
-        raw_messages: list[dict[str, Any]] = []
-        try:
-            async with asyncio.timeout(self.timeout_seconds):
-                async for chunk in graph.astream(
-                    state, config=config, stream_mode="custom"
-                ):
-                    if chunk is None:
-                        continue
-                    if isinstance(chunk, tuple) and len(chunk) == 2:
-                        kind, payload = chunk
-                        if kind == "speak":
-                            raw_messages.append(self._event_to_record(payload))
-                        yield (kind, payload)
-                    else:
-                        logger.debug("ignoring non-event stream chunk: %r", chunk)
-            final = await graph.aget_state(config)
-            state_raw = list((final.values or {}).get("raw_messages") or [])
-            if state_raw:
-                raw_messages = state_raw
-        except asyncio.TimeoutError:
-            logger.error("LangGraph roundtable timeout after %ss", self.timeout_seconds)
-            yield ("status", {"status": "timeout"})
-            raise RoundtableRunError(
-                reason=f"timeout_{int(self.timeout_seconds)}s",
-                error_code="timeout",
-                raw_messages=raw_messages,
-            )
-        except RoundtableRunError:
-            yield ("status", {"status": "failed", "error": "roundtable error"})
-            raise
-        except Exception as exc:  # pragma: no cover - via tests
-            logger.error("LangGraph roundtable stream failed: %s", exc)
-            yield ("status", {"status": "failed", "error": str(exc)})
-            raise RoundtableRunError(
-                reason=f"langgraph_stream_error: {type(exc).__name__}: {exc}",
-                error_code="langgraph_stream_error",
-                raw_messages=raw_messages,
-            ) from exc
-
-        try:
-            result = self._parse_output(raw_messages, **kwargs)
-            yield ("status", {"status": "completed"})
-        except Exception as exc:
-            logger.error("Moderator parse failed: %s", exc)
-            yield ("status", {"status": "failed", "error": str(exc)})
-            raise RoundtableRunError(
-                reason=f"moderator_parse_error: {type(exc).__name__}: {exc}",
-                error_code="moderator_parse_error",
-                raw_messages=raw_messages,
-            ) from exc
-        yield ("result", result)
-
-    @staticmethod
-    def _event_to_record(payload: dict[str, Any]) -> dict[str, Any]:
-        """Convert a ``speak`` payload into the raw_messages record shape."""
-        return {
-            "type": "TextMessage",
-            "source": str(payload.get("agent") or ""),
-            "ts": str(payload.get("ts") or _now_iso()),
-            "model": str(payload.get("model") or ""),
-            "latency_ms": 0,
-            "content": str(payload.get("text") or ""),
-            "call_id": str(payload.get("call_id") or ""),
-            "token_usage": payload.get("token_usage") or {},
-            "input_turn_ids": [],
-        }
-
     def _build_fallback_result(
         self,
         *,
@@ -1271,6 +1152,224 @@ class BaseRoundtableEngine(ABC):
     # Model client + event serialisation
     # ------------------------------------------------------------------
     # ── LLM 流式辅助 (ADR-0024 chat_stream) ───────────────────────────
+
+    def _node_worker(self, key: str):
+        def _run(state: RoundtableState) -> dict[str, Any]:
+            agent_name = self._worker_agent_name(key)
+            system_message, user_message = self._worker_prompt(key, state)
+            raw_msgs: list[dict[str, Any]] = []
+            tools_schema = (
+                self._worker_tools_schema(key) if self._tools_enabled() else None
+            )
+            try:
+                content = ""
+                tool_calls: list[dict[str, Any]] = []
+                prev_reply: str | None = None
+                prev_tool_calls: list[dict[str, Any]] | None = None
+                tool_results_msgs: list[dict[str, Any]] | None = None
+                # 原生 function calling 循环 (ADR-0029): think(带 tools) →
+                # LLM 原生返回 tool_calls → 白名单执行 → role=tool 回注 →
+                # 再 think。最多 think + 2 轮工具, 防止模型无限调工具。
+                for _round in range(3):
+                    content, _t, _u, _m = self._stream_llm_for_agent(
+                        agent_name,
+                        system_message,
+                        user_message,
+                        raw_msgs,
+                        max_tokens=self._worker_max_tokens(key),
+                        tools=tools_schema,
+                        assistant_reply=prev_reply,
+                        assistant_tool_calls=prev_tool_calls,
+                        tool_results=tool_results_msgs,
+                        tool_calls_out=tool_calls,
+                    )
+                    if not tool_calls:
+                        break
+                    results = self._execute_native_tool_calls(
+                        key, agent_name, tool_calls, raw_msgs
+                    )
+                    prev_reply = content
+                    prev_tool_calls = list(tool_calls)
+                    tool_calls = []
+                    tool_results_msgs = [
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.get("id") or f"call_{i}",
+                            "content": r,
+                        }
+                        for i, (tc, r) in enumerate(zip(prev_tool_calls, results))
+                    ]
+            except Exception as exc:
+                raise RoundtableRunError(
+                    reason=f"worker_{key}_error: {type(exc).__name__}: {exc}",
+                    error_code=f"worker_{key}_error",
+                    raw_messages=list(state.get("raw_messages") or []),
+                ) from exc
+            stance, data_status = self._extract_worker_meta(content)
+            if stance:
+                logger.info(
+                    "worker %s stance=%s data_status=%s", key, stance, data_status
+                )
+            return {
+                "reports": {key: content},
+                "stances": {key: stance},
+                "data_status": {key: data_status},
+                "raw_messages": raw_msgs,
+            }
+
+        return _run
+
+    # ── 原生 function calling (ADR-0029) ──────────────────────────────
+    @staticmethod
+    def _tools_enabled() -> bool:
+        """ATA_ROUNDTABLE_TOOLS 默认开 (原生工具); "0" 关闭."""
+        import os as _os
+
+        return (
+            str(_os.environ.get("ATA_ROUNDTABLE_TOOLS", "1")).strip().lower()
+            not in {"0", "false", "no", "off"}
+        )
+
+    @staticmethod
+    def _filter_tool_args(fn: Any, args: dict[str, Any]) -> dict[str, Any]:
+        """只传函数签名接受的参数 (LLM 可能多传)."""
+        import inspect
+
+        try:
+            sig = inspect.signature(fn)
+            names = set(sig.parameters)
+        except (TypeError, ValueError):
+            return dict(args)
+        return {k: v for k, v in (args or {}).items() if k in names}
+
+    def _worker_tools_schema(self, key: str) -> list[dict[str, Any]]:
+        """白名单工具 → OpenAI tools schema (原生 function calling)."""
+        import inspect
+
+        from ..tool_nodes.registry import get_agent_tools
+
+        schemas: list[dict[str, Any]] = []
+        for fn in get_agent_tools(key):
+            doc = str(getattr(fn, "__doc__", "") or "").split("\n")[0][:120]
+            properties: dict[str, Any] = {}
+            required: list[str] = []
+            try:
+                sig = inspect.signature(fn)
+                for name, param in sig.parameters.items():
+                    if name in ("self", "cls"):
+                        continue
+                    properties[name] = {"type": "string"}
+                    if param.default is inspect.Parameter.empty:
+                        required.append(name)
+            except (TypeError, ValueError):
+                pass
+            schemas.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": fn.__name__,
+                        "description": doc or fn.__name__,
+                        "parameters": {
+                            "type": "object",
+                            "properties": properties,
+                            "required": required,
+                            "additionalProperties": False,
+                        },
+                    },
+                }
+            )
+        return schemas
+
+    def _execute_native_tool_calls(
+        self,
+        key: str,
+        agent_name: str,
+        tool_calls: list[dict[str, Any]],
+        raw_msgs: list[dict[str, Any]],
+    ) -> list[str]:
+        """执行 LLM 原生 tool_calls (白名单); 发 tool_call 事件; 返回结果文本列表."""
+        from langgraph.config import get_stream_writer
+
+        from ..tool_nodes.registry import get_agent_tools
+
+        tools = get_agent_tools(key)
+        by_name = {f.__name__: f for f in tools}
+        writer = get_stream_writer()
+        results: list[str] = []
+        for tc in tool_calls[:3]:
+            name = str(tc.get("name") or "")
+            fn = by_name.get(name)
+            writer(
+                (
+                    "tool_call",
+                    {"agent": agent_name, "calls": [{"tool": name, "status": "call"}]},
+                )
+            )
+            if fn is None:
+                results.append(f"[{name}] 不在白名单, 拒绝")
+                writer(
+                    (
+                        "tool_call",
+                        {
+                            "agent": agent_name,
+                            "calls": [{"tool": name, "status": "error"}],
+                        },
+                    )
+                )
+                continue
+            try:
+                raw_args = tc.get("arguments") or "{}"
+                args = json.loads(raw_args) if raw_args.strip() else {}
+                if not isinstance(args, dict):
+                    args = {}
+                out = fn(**self._filter_tool_args(fn, args))
+                results.append(json.dumps(out, ensure_ascii=False, default=str)[:800])
+                writer(
+                    (
+                        "tool_call",
+                        {
+                            "agent": agent_name,
+                            "calls": [{"tool": name, "status": "ok"}],
+                        },
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 — 工具失败回注, 不阻断 worker
+                results.append(f"[{name}] 执行失败: {exc}")
+                writer(
+                    (
+                        "tool_call",
+                        {
+                            "agent": agent_name,
+                            "calls": [{"tool": name, "status": "error"}],
+                        },
+                    )
+                )
+        logger.info("worker %s native tool round: %d calls", key, len(tool_calls))
+        return results
+
+    def _worker_agent_name(self, key: str) -> str:
+        """Return the SSE agent name for a worker key."""
+        raise NotImplementedError
+
+    def _worker_max_tokens(self, key: str) -> int:
+        return 4096
+
+    def _worker_prompt(self, key: str, state: RoundtableState) -> tuple[str, str]:
+        """Return (system_message, user_message) for a round1 worker."""
+        raise NotImplementedError
+
+    def _round2_prompt(self, key: str, state: RoundtableState) -> tuple[str, str]:
+        """Return (system_message, user_message) for a round2 worker."""
+        raise NotImplementedError
+
+    def _moderator_questions_prompt(self, state: RoundtableState) -> tuple[str, str]:
+        """Return (system_message, user_message) for Moderator 提问."""
+        raise NotImplementedError
+
+    def _moderator_finalize_prompt(self, state: RoundtableState) -> tuple[str, str]:
+        """Return (system_message, user_message) for Moderator 终裁."""
+        raise NotImplementedError
+
     def _stream_llm_for_agent(
         self,
         agent_name: str,
@@ -1279,8 +1378,19 @@ class BaseRoundtableEngine(ABC):
         raw_msgs: list[dict[str, Any]],
         *,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        assistant_reply: str | None = None,
+        assistant_tool_calls: list[dict[str, Any]] | None = None,
+        tool_results: list[dict[str, Any]] | None = None,
+        tool_calls_out: list[dict[str, Any]] | None = None,
     ) -> tuple[str, str, dict[str, int], str]:
         """调 ``LLMClient.chat_stream``, 转发 speaking/token/thought/speak 事件.
+
+        ADR-0029 原生 function calling:
+        - ``tools``: OpenAI tools schema (传了 LLM 才能原生触发 tool_calls)
+        - ``assistant_reply`` + ``assistant_tool_calls`` + ``tool_results``:
+          工具回注轮, 拼 OpenAI 协议消息 (assistant 带 tool_calls + role=tool 结果)
+        - ``tool_calls_out``: 收集 LLM 原生 tool_calls (name/arguments), 供执行
 
         Returns ``(content, thought, usage, model)``。失败原样抛出 (由节点
         包成 :class:`RoundtableRunError`)。
@@ -1290,16 +1400,39 @@ class BaseRoundtableEngine(ABC):
         writer = get_stream_writer()
         llm = self._build_llm()
         writer(("speaking", {"agent": agent_name}))
-        messages = [
-            {"role": "system", "content": system_message},
-            {"role": "user", "content": user_message},
-        ]
+        if assistant_reply is not None and tool_results is not None:
+            # OpenAI 工具回注协议: assistant 消息带 tool_calls + role=tool 结果
+            messages = [
+                {"role": "system", "content": system_message},
+                {"role": "user", "content": user_message},
+                {
+                    "role": "assistant",
+                    "content": assistant_reply or None,
+                    "tool_calls": [
+                        {
+                            "id": tc.get("id") or f"call_{i}",
+                            "type": "function",
+                            "function": {
+                                "name": tc.get("name") or "",
+                                "arguments": tc.get("arguments") or "{}",
+                            },
+                        }
+                        for i, tc in enumerate(assistant_tool_calls or [])
+                    ],
+                },
+                *tool_results,
+            ]
+        else:
+            messages = [
+                {"role": "system", "content": system_message},
+                {"role": "user", "content": user_message},
+            ]
         texts: list[str] = []
         thoughts: list[str] = []
         usage: dict[str, int] = {}
         model = str(getattr(llm, "model", "") or "")
         try:
-            gen = llm.chat_stream(messages, max_tokens=max_tokens)
+            gen = llm.chat_stream(messages, max_tokens=max_tokens, tools=tools)
             while True:
                 try:
                     channel, chunk = next(gen)
@@ -1307,6 +1440,8 @@ class BaseRoundtableEngine(ABC):
                     summary = exc.value or {}
                     usage = summary.get("usage") or {}
                     model = summary.get("model") or model
+                    if tool_calls_out is not None:
+                        tool_calls_out.extend(summary.get("tool_calls") or [])
                     break
                 if not chunk:
                     continue
@@ -1315,6 +1450,9 @@ class BaseRoundtableEngine(ABC):
                     writer(
                         ("thought", {"agent": agent_name, "text": chunk, "delta": True})
                     )
+                elif channel == "tool_call":
+                    # 原生 tool_call 事件已由 tool_calls_out 收集, 这里不重复
+                    continue
                 else:
                     texts.append(chunk)
                     writer(("token", {"agent": agent_name, "text": chunk}))

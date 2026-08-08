@@ -56,7 +56,7 @@ class _MockLLM:
             )
         return "ok"
 
-    def chat_stream(self, messages, max_tokens=4096):
+    def chat_stream(self, messages, max_tokens=4096, tools=None):
         user = "".join(
             str(m.get("content") or "") for m in messages if m.get("role") == "user"
         )

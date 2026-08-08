@@ -987,14 +987,23 @@ class LLMClient:
         messages: Sequence[Any],
         temperature: float | None = None,
         max_tokens: int = 4096,
-    ) -> Generator[tuple[str, str], None, dict[str, Any]]:
-        """流式调用 LLM 聊天。
+        tools: list[dict[str, Any]] | None = None,
+    ) -> Generator[tuple[str, Any], None, dict[str, Any]]:
+        """流式调用 LLM 聊天 (支持原生 function calling, ADR-0029).
 
         Yields:
-            ("text", chunk)     正文 token 增量
-            ("thought", chunk)  推理 token 增量
+            ("text", chunk)         正文 token 增量
+            ("thought", chunk)      推理 token 增量
+            ("tool_call", dict)     完整工具调用 ``{"id", "name", "arguments"}``
+                                    (模型原生 tool_calls, stream 结束后逐条 yield)
         StopIteration.value 返回 dict:
-            {"content": str, "thought": str, "usage": dict, "model": str}
+            {"content": str, "thought": str, "usage": dict, "model": str,
+             "tool_calls": list[dict]}
+
+        Args:
+            tools: OpenAI 工具 schema 列表 (``[{"type": "function",
+                "function": {"name", "description", "parameters"}}]``);
+                传了 LLM 才能原生触发 function calling。
 
         Raises:
             CircuitOpenError   熔断器 open 时
@@ -1007,10 +1016,11 @@ class LLMClient:
             - OpenAI 兼容 provider: ``stream=True``, 逐 chunk 取
               ``delta.content`` (text) 与 ``delta.reasoning_content`` (thought,
               部分 SDK 经 ``delta.model_extra`` 暴露); content 内嵌
-              <think>/<thinking> 标签由 :class:`_ThinkTagSplitter` 状态机拆分。
+              <think>/<thinking> 标签由 :class:`_ThinkTagSplitter` 状态机拆分;
+              ``delta.tool_calls`` 按 index 分片累积 (name/arguments 跨 chunk)。
             - Anthropic provider: 遍历 ``content_block_delta`` 事件
-              (text_delta / thinking_delta); 若 SDK 不支持事件式流式,
-              降级为一次非流式调用 (整段 text + thought)。
+              (text_delta / thinking_delta / tool_use); 若 SDK 不支持事件式
+              流式, 降级为一次非流式调用。
             - usage: 优先取流式最后 chunk 的 usage, 收集到后调用
               ``_record_usage`` (与 :meth:`chat` 一致)。
         """
@@ -1025,6 +1035,8 @@ class LLMClient:
             "temperature": effective_temp,
             "max_tokens": max_tokens,
         }
+        if tools:
+            kwargs["tools"] = tools
 
         # 熔断入口检查 — 复用 CircuitBreaker.call 的 open → half_open / 拒绝语义。
         # 生成器体在首次 next() 才执行, 这里显式复刻 gate 逻辑。
@@ -1074,11 +1086,14 @@ class LLMClient:
 
     def _stream_openai(
         self, kwargs: dict[str, Any]
-    ) -> Generator[tuple[str, str], None, dict[str, Any]]:
-        """OpenAI 兼容 provider 的流式实现 (chat_stream 的分支)。"""
+    ) -> Generator[tuple[str, Any], None, dict[str, Any]]:
+        """OpenAI 兼容 provider 的流式实现 (chat_stream 的分支)."""
         content_parts: list[str] = []
         thought_parts: list[str] = []
         usage: dict[str, int] | None = None
+        # ADR-0029: 原生 function calling — delta.tool_calls 按 index 分片累积
+        pending_tool_calls: dict[int, dict[str, Any]] = {}
+        tool_calls_order: list[int] = []
 
         call_kwargs = {
             **kwargs,
@@ -1122,6 +1137,27 @@ class LLMClient:
             if reasoning:
                 yield "thought", reasoning
                 thought_parts.append(reasoning)
+            # ADR-0029: 原生 tool_calls 分片累积 (name/arguments 跨 chunk 拼接)
+            tool_deltas = getattr(delta, "tool_calls", None)
+            if tool_deltas:
+                for tc in tool_deltas:
+                    idx = int(getattr(tc, "index", 0) or 0)
+                    if idx not in pending_tool_calls:
+                        pending_tool_calls[idx] = {
+                            "id": "",
+                            "name": "",
+                            "arguments": "",
+                        }
+                        tool_calls_order.append(idx)
+                    slot = pending_tool_calls[idx]
+                    if getattr(tc, "id", None):
+                        slot["id"] = tc.id
+                    fn = getattr(tc, "function", None)
+                    if fn is not None:
+                        if getattr(fn, "name", None):
+                            slot["name"] = fn.name
+                        if getattr(fn, "arguments", None):
+                            slot["arguments"] += fn.arguments
         for kind, piece in splitter.finalize():
             if not piece:
                 continue
@@ -1130,6 +1166,14 @@ class LLMClient:
                 content_parts.append(piece)
             else:
                 thought_parts.append(piece)
+
+        # 模型选择了工具调用 → 完整 tool_calls 逐条 yield (供框架执行)
+        tool_calls: list[dict[str, Any]] = []
+        for idx in tool_calls_order:
+            tc = pending_tool_calls[idx]
+            if tc["name"]:
+                tool_calls.append(tc)
+                yield "tool_call", dict(tc)
 
         if usage is not None:
             self._record_usage(
@@ -1140,6 +1184,7 @@ class LLMClient:
             "thought": "".join(thought_parts),
             "usage": usage,
             "model": self.model,
+            "tool_calls": tool_calls,
         }
 
     def _stream_anthropic(

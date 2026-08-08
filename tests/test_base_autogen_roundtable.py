@@ -103,7 +103,7 @@ class _MockLLM:
             )
         return "ok"
 
-    def chat_stream(self, messages, max_tokens=4096):
+    def chat_stream(self, messages, max_tokens=4096, tools=None):
         if self._stream_error:
             raise RuntimeError("mock stream failure")
         if self._sleep:

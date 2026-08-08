@@ -452,3 +452,69 @@ class TestChatStreamAnthropic:
         assert client._circuit_breaker.metrics["success"] == 1
         # 降级后第二次调用不再带 stream
         assert "stream" not in client._client.messages.calls[1]
+
+
+def test_chat_stream_native_tool_calls_accumulates_deltas(monkeypatch):
+    """ADR-0029: delta.tool_calls 分片跨 chunk 累积 (name/arguments 拼接)."""
+
+    from advanced_trading_agent.llm.client import LLMClient
+
+    class FakeFn:
+        def __init__(self, name=None, arguments=None):
+            self.name = name
+            self.arguments = arguments
+
+    class FakeToolCallDelta:
+        def __init__(self, index, tool_id=None, fn=None):
+            self.index = index
+            self.id = tool_id
+            self.function = fn
+
+    class FakeDelta:
+        def __init__(self, content="", tool_calls=None):
+            self.content = content
+            self.reasoning_content = None
+            self.model_extra = None
+            self.tool_calls = tool_calls
+
+    class FakeChoice:
+        def __init__(self, delta):
+            self.delta = delta
+
+    class FakeChunk:
+        def __init__(self, delta):
+            self.choices = [FakeChoice(delta)]
+            self.usage = None
+
+    chunks = [
+        FakeChunk(FakeDelta(tool_calls=[FakeToolCallDelta(0, "call_1", FakeFn(name="get_sector_rank"))])),
+        FakeChunk(FakeDelta(tool_calls=[FakeToolCallDelta(0, None, FakeFn(arguments='{"trade_'))])),
+        FakeChunk(FakeDelta(tool_calls=[FakeToolCallDelta(0, None, FakeFn(arguments='date": "2026-08-08"}'))])),
+    ]
+    mock_client = MagicMock()
+    mock_client.chat.completions.create.return_value = iter(chunks)
+
+    monkeypatch.delenv("ATA_DISABLE_LLM", raising=False)
+    client = LLMClient(provider="qwen", model="qwen-plus")
+    monkeypatch.setattr(client, "_client", mock_client)
+    monkeypatch.setattr(client, "model", "qwen-plus")
+
+    events, result = _collect(
+        client.chat_stream(
+            [{"role": "user", "content": "hi"}],
+            tools=[{"type": "function", "function": {"name": "get_sector_rank"}}],
+        )
+    )
+    assert result["tool_calls"] == [
+        {
+            "id": "call_1",
+            "name": "get_sector_rank",
+            "arguments": '{"trade_date": "2026-08-08"}',
+        }
+    ]
+    tool_events = [p for k, p in events if k == "tool_call"]
+    assert len(tool_events) == 1
+    assert tool_events[0]["name"] == "get_sector_rank"
+    # 确认 tools 传给底层 create
+    _, kwargs = mock_client.chat.completions.create.call_args
+    assert kwargs["tools"][0]["function"]["name"] == "get_sector_rank"

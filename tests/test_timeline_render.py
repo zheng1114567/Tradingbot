@@ -95,3 +95,19 @@ def test_update_role_card_sets_stand_and_summary():
     assert result['conf'] == '0.82', result
     assert 'ev_001' in result['sources'], result
     assert result['expanded'] == 'false', result
+
+
+def test_set_role_card_state_speaking():
+    if not (REPO / "test_runner.mjs").exists():
+        pytest.skip("test_runner.mjs not yet created")
+    result = _run_node("""
+        const { renderRoleCards, setRoleCardState } = await import('./src/advanced_trading_agent/web/static/timeline.js');
+        const host = document.createElement('div');
+        host.innerHTML = renderRoleCards([{role: 'market', stance: 'neutral'}]);
+        document.body.appendChild(host);
+        setRoleCardState('market', 'speaking');
+        const status = document.querySelector('.role-card[data-seat="market"] .role-card-status-text');
+        return { text: status.textContent, classes: status.className };
+    """)
+    assert '深度思考' in result['text'], result
+    assert 'is-speaking' in result['classes'], result

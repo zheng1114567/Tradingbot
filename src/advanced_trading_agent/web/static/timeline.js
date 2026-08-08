@@ -128,6 +128,30 @@ export function updateRoleCard(seat, evidence = {}) {
   return true;
 }
 
+/**
+ * 设置角色卡的状态文字 + 颜色
+ * @param {string} seat
+ * @param {'waiting'|'speaking'|'done'} status
+ * @param {string} [extra]  状态文字附加内容（如追问文字）
+ */
+export function setRoleCardState(seat, status = 'waiting', extra = '') {
+  const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
+  if (!card) return false;
+  const el = card.querySelector('.role-card-status-text');
+  if (!el) return false;
+  el.classList.remove('is-speaking', 'is-done');
+  const labelMap = {
+    waiting: '等待输入',
+    speaking: '深度思考中…',
+    done: '已发言 ✓',
+    questioning: '❓ 追问：',
+  };
+  el.textContent = (labelMap[status] || '等待输入') + (extra ? ` ${extra}` : '');
+  if (status === 'speaking') el.classList.add('is-speaking');
+  if (status === 'done') el.classList.add('is-done');
+  return true;
+}
+
 export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, round = 1 }) {
   const icon = ROLE_ICONS[role] || '';
   const name = ROLE_NAMES[role] || role;

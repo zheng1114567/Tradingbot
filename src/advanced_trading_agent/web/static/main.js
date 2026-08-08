@@ -2,7 +2,7 @@
 // Entry point — orchestrates chat / timeline / popover / drawer / scan / roundtable-flow modules.
 
 import { connectSSE } from './sse.js';
-import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage } from './chat.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed } from './chat.js';
 import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
@@ -199,7 +199,7 @@ function onSSEEvent(ev) {
       container.insertAdjacentHTML('beforeend', renderThinkHeader(ev));
       break;
     case 'data_prep_progress':
-      // 2026-08-08: 切到"准备数据"阶段 + 显示后端推送的进度文案。
+      // 2026-08-08: 切到"准备数据"阶段 + 显示后端推送的进度文案 + 实时秒数。
       // 用户问"现在到哪了"有立刻能看到的答复,不再傻等。
       (() => {
         updateAssistantPlaceholderStage('data_prep');
@@ -207,6 +207,9 @@ function onSSEEvent(ev) {
         if (ph) {
           const label = ph.querySelector('.ai-progress-label');
           if (label) label.textContent = ev.message || '正在准备数据…';
+        }
+        if (typeof ev.elapsed_s === 'number') {
+          updateAssistantProgressElapsed(ev.elapsed_s);
         }
         scrollToBottom();
       })();

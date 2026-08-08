@@ -108,6 +108,12 @@ export function renderAssistantPlaceholder(conversationId) {
             <span class="ai-progress-label">正在分析问题…</span>
             <span class="ai-progress-spinner"></span>
           </div>
+          <div class="ai-progress-bar">
+            <div class="ai-progress-bar-track">
+              <div class="ai-progress-bar-fill"></div>
+            </div>
+            <span class="ai-progress-elapsed" data-elapsed>0s</span>
+          </div>
           <div class="ai-progress-stages">
             <span class="stage" data-stage-key="data_prep">📊 数据</span>
             <span class="stage" data-stage-key="market">📈 市场</span>
@@ -147,6 +153,16 @@ export function updateAssistantPlaceholderStage(stage) {
       el.classList.remove('is-active', 'is-done');
     }
   }
+}
+
+/** 更新 data_prep 阶段的耗时 (后端 build_cache_progress 推 elapsed_s) */
+export function updateAssistantProgressElapsed(elapsedS) {
+  const ph = document.querySelector('.ai-progress-card');
+  if (!ph) return;
+  const el = ph.querySelector('.ai-progress-elapsed');
+  if (!el) return;
+  const s = Math.max(0, Math.floor(Number(elapsedS) || 0));
+  el.textContent = s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60}s`;
 }
 
 /** 渲染标准 AI 消息 (替代 final_reply 内部 HTML,保持风格统一) */

@@ -2682,21 +2682,28 @@ def _run_market_hotspot_roundtable(
     # Quick health check on the result so we can fall through to the soft
     # fallback path below if the run status is FAILED.
     _status = getattr(result, "status", RoundtableStatus.COMPLETED)
-    if _status == RoundtableStatus.FAILED:
+    _error_code = getattr(result, "error_code", "") or ""
+    if (
+        _status in {RoundtableStatus.FAILED, RoundtableStatus.DETERMINISTIC_FALLBACK}
+        or _error_code == "moderator_json_missing"
+    ):
         logger.error(
-            "market-hotspot AutoGen round table FAILED: %s",
-            getattr(result, "error", ""),
+            "market-hotspot AutoGen round table invalid/failed: status=%s error=%s",
+            _status,
+            _error_code or getattr(result, "error", ""),
         )
         # ADR-0019: 失败直接报错, 不再返回 fallback result (同异常分支)。
+        reason = _error_code or getattr(result, "error", "failed")
         yield {
             "type": "error",
-            "message": f"market_hotspot_roundtable: {safe_error_message(getattr(result, 'error', 'failed'))}",
+            "message": f"market_hotspot_roundtable: {safe_error_message(reason)}",
             "metadata": {
                 "provider": getattr(result, "llm_provider", "") or "",
                 "mode": "market_hotspot_roundtable",
                 "model": getattr(result, "model", "") or "",
                 "final_decisions_applied": False,
-                "roundtable_status": "failed",
+                "roundtable_status": str(_status),
+                "error_code": _error_code,
                 "timings": {
                     "data_ms": _t_data_ms,
                     "roundtable_ms": int((_time.monotonic() - _t0_roundtable) * 1000),
@@ -2819,8 +2826,10 @@ def _run_market_hotspot_roundtable(
     # ── E. Final verdict ──
     _t_roundtable_ms = int((_time.monotonic() - _t0_roundtable) * 1000)
     _t_total_ms = int((_time.monotonic() - _t0_data) * 1000)
-    _final_decisions_applied = bool(etf_payload) and not (
-        _result_error_code == "all_candidates_risk_blocked"
+    _final_decisions_applied = (
+        bool(etf_payload)
+        and str(getattr(result, "final_decision", "") or "").upper() == "RECOMMEND"
+        and _result_error_code != "all_candidates_risk_blocked"
     )
     yield {
         "type": "verdict",
@@ -3699,13 +3708,41 @@ def _clean_agent_text(text: Any) -> str:
     return s.strip()
 
 
+_EVIDENCE_ID_RE = re.compile(r"\[(ev_[A-Za-z0-9_/-]+)\]")
+_ROLE_FALLBACK_SOURCES = {
+    "market": ["ev_market_context", "ev_sector_context"],
+    "analysis": ["ev_etf_pool", "ev_kline_context"],
+    "event": ["ev_news_context"],
+    "risk": ["ev_risk_context", "ev_etf_pool"],
+    "moderator": ["ev_roundtable_dialogue"],
+}
+
+
+def _extract_evidence_ids(text: str) -> list[str]:
+    """Return unique evidence ids in first-seen order."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for match in _EVIDENCE_ID_RE.finditer(text or ""):
+        ev_id = match.group(1)
+        if ev_id in seen:
+            continue
+        seen.add(ev_id)
+        out.append(ev_id)
+    return out
+
+
 def _frontend_agent_evidence(ev: dict[str, Any]) -> dict[str, Any]:
+    text = _clean_agent_text(ev.get("text") or ev.get("summary") or "")
+    role = _frontend_role(str(ev.get("role") or ev.get("agent") or ""))
+    sources = _extract_evidence_ids(text) or list(
+        _ROLE_FALLBACK_SOURCES.get(role, ["ev_roundtable_context"])
+    )
     return {
         "type": "agent_evidence",
-        "role": _frontend_role(str(ev.get("role") or ev.get("agent") or "")),
+        "role": role,
         "stance": "NEUTRAL",
-        "summary": _clean_agent_text(ev.get("text") or ev.get("summary") or ""),
-        "sources": [],
+        "summary": text,
+        "sources": sources,
         "ts": str(ev.get("ts") or ""),
         "round": 1,
     }
@@ -3727,6 +3764,13 @@ def _frontend_verdict_card(
     # 缺失/非法时回落启发式 (向后兼容旧 roundtable 路径)。
     real_decision = str(metadata.get("final_decision") or "").strip().upper()
     real_pressure = str(metadata.get("pressure") or "").strip().lower()
+    invalid_adjudication = any(
+        "auditor_json_missing" in str(item) or "moderator_json_missing" in str(item)
+        for item in etf_warnings
+    ) or str(metadata.get("roundtable_status") or "").lower() in {
+        "deterministic_fallback",
+        "failed",
+    }
     if real_decision in {"RECOMMEND", "WATCH", "REJECT"}:
         decision = real_decision
         if real_pressure in {"upgrade", "neutral", "downgrade"}:
@@ -3737,7 +3781,9 @@ def _frontend_verdict_card(
             pressure = "neutral"
         confidence = 0.9 if decision == "REJECT" else 0.75
     else:
-        if veto:
+        if invalid_adjudication:
+            decision, pressure, confidence = "NEUTRAL", "neutral", 0.5
+        elif veto:
             decision, pressure, confidence = "REJECT", "downgrade", 0.9
         elif etf_items:
             decision, pressure, confidence = "RECOMMEND", "upgrade", 0.75
@@ -3867,6 +3913,9 @@ def _adapt_frontend_events(events):
             yield {
                 "type": "data_prep_progress",
                 "message": f"正在采集数据：{msg}" if msg else "正在采集数据…",
+                # 2026-08-08: 转发 elapsed_s 给前端,渲染实时计时器 +
+                # indeterminate 进度条 (build_cache 总时长不可预估, 3-6min)
+                "elapsed_s": int(ev.get("elapsed_s") or 0),
             }
         elif t == "agent_stance":
             stance_items = list(ev.get("items") or [])

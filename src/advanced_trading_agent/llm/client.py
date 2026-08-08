@@ -18,7 +18,7 @@ import os
 import random
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Generator, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
@@ -413,6 +413,71 @@ def resolve_openai_compatible_settings(provider: str) -> OpenAICompatibleSetting
         api_key_env=api_key_env,
         base_url=resolve_base_url(spec),
     )
+
+
+class _ThinkTagSplitter:
+    """把 token 增量流按 <think>/</think> (<thinking>/</thinking>) 标签拆成双通道。
+
+    标签可能跨多个 chunk 边界 (chunk1 以 ``<th`` 结束、chunk2 以 ``ink>`` 开始);
+    本状态机持有未完成的标签前缀, 直到标签完整出现或被证伪, 标签本身不输出。
+    标签外文本 → ``text``, 标签内文本 → ``thought``。
+    """
+
+    __slots__ = ("state", "_pending")
+
+    OPEN_TAGS = ("<think>", "<thinking>")
+    CLOSE_TAGS = ("</think>", "</thinking>")
+
+    def __init__(self) -> None:
+        self.state = "text"  # "text" (标签外) | "thought" (标签内)
+        self._pending = ""  # 跨 chunk 的未完成标签前缀
+
+    def feed(self, text: str) -> Iterator[tuple[str, str]]:
+        """喂入一段正文增量, 产出 (channel, piece) 增量; channel ∈ {"text", "thought"}。"""
+        data = self._pending + text
+        self._pending = ""
+        while data:
+            if self.state == "text":
+                tags, emit, next_state = self.OPEN_TAGS, "text", "thought"
+            else:
+                tags, emit, next_state = self.CLOSE_TAGS, "thought", "text"
+
+            # 最早的完整标签
+            complete_pos, complete_len = -1, 0
+            for tag in tags:
+                pos = data.find(tag)
+                if pos != -1 and (complete_pos == -1 or pos < complete_pos):
+                    complete_pos, complete_len = pos, len(tag)
+            # 末尾未完成的标签前缀 (只可能是后缀)
+            pending_pos = -1
+            for tag in tags:
+                for k in range(1, len(tag)):
+                    if data.endswith(tag[:k]):
+                        pos = len(data) - k
+                        if pending_pos == -1 or pos < pending_pos:
+                            pending_pos = pos
+
+            if complete_pos != -1 and (
+                pending_pos == -1 or complete_pos <= pending_pos
+            ):
+                if complete_pos > 0:
+                    yield emit, data[:complete_pos]
+                data = data[complete_pos + complete_len :]
+                self.state = next_state
+            elif pending_pos != -1:
+                if pending_pos > 0:
+                    yield emit, data[:pending_pos]
+                self._pending = data[pending_pos:]
+                return
+            else:
+                yield emit, data
+                data = ""
+
+    def finalize(self) -> Iterator[tuple[str, str]]:
+        """流结束时冲刷残留的 pending 片段 (异常截断的标签按当前通道输出)。"""
+        if self._pending:
+            yield self.state, self._pending
+            self._pending = ""
 
 
 def openai_compatible_model_info() -> dict[str, Any]:
@@ -902,6 +967,257 @@ class LLMClient:
         finally:
             if outcome is not None:
                 METRICS.inc_llm_call(provider, outcome)
+
+    def chat_stream(
+        self,
+        messages: Sequence[Any],
+        temperature: float | None = None,
+        max_tokens: int = 4096,
+    ) -> Generator[tuple[str, str], None, dict[str, Any]]:
+        """流式调用 LLM 聊天。
+
+        Yields:
+            ("text", chunk)     正文 token 增量
+            ("thought", chunk)  推理 token 增量
+        StopIteration.value 返回 dict:
+            {"content": str, "thought": str, "usage": dict, "model": str}
+
+        Raises:
+            CircuitOpenError   熔断器 open 时
+            MissingAPIKeyError 无 API key 时
+            底层 API 异常原样抛出（不做 retry / failover / response-cache —
+            流式中途重试会重复已发出的 token, 因此本方法不套用
+            retry_with_backoff / provider failover / LLMResponseCache）
+
+        实现说明:
+            - OpenAI 兼容 provider: ``stream=True``, 逐 chunk 取
+              ``delta.content`` (text) 与 ``delta.reasoning_content`` (thought,
+              部分 SDK 经 ``delta.model_extra`` 暴露); content 内嵌
+              <think>/<thinking> 标签由 :class:`_ThinkTagSplitter` 状态机拆分。
+            - Anthropic provider: 遍历 ``content_block_delta`` 事件
+              (text_delta / thinking_delta); 若 SDK 不支持事件式流式,
+              降级为一次非流式调用 (整段 text + thought)。
+            - usage: 优先取流式最后 chunk 的 usage, 收集到后调用
+              ``_record_usage`` (与 :meth:`chat` 一致)。
+        """
+        if _llm_disabled():
+            raise RuntimeError("LLM calls disabled by ATA_DISABLE_LLM")
+
+        normalized_messages = self._normalize_messages(messages)
+        effective_temp = temperature if temperature is not None else self.temperature
+        kwargs = {
+            "model": self.model,
+            "messages": normalized_messages,
+            "temperature": effective_temp,
+            "max_tokens": max_tokens,
+        }
+
+        # 熔断入口检查 — 复用 CircuitBreaker.call 的 open → half_open / 拒绝语义。
+        # 生成器体在首次 next() 才执行, 这里显式复刻 gate 逻辑。
+        breaker = self._circuit_breaker
+        if breaker.state == "open":
+            with breaker._lock:
+                elapsed = (
+                    breaker._clock() - breaker._last_failure_at
+                    if breaker._last_failure_at is not None
+                    else float("inf")
+                )
+                if elapsed > breaker._reset_timeout:
+                    breaker._state = "half_open"
+                    logger.info("circuit breaker → half_open")
+                else:
+                    breaker.metrics["rejected"] += 1
+                    raise CircuitOpenError("LLM circuit open, refusing call")
+
+        try:
+            if self.provider == "anthropic":
+                result = yield from self._stream_anthropic(kwargs)
+            else:
+                result = yield from self._stream_openai(kwargs)
+        except GeneratorExit:
+            # 消费者提前放弃流: 请求可能已完成, 不算失败
+            raise
+        except BaseException:  # noqa: BLE001 — 熔断需要捕获所有异常以计失败
+            with breaker._lock:
+                breaker.metrics["failure"] += 1
+                breaker._failure_count += 1
+                if (
+                    breaker._state == "half_open"
+                    or breaker._failure_count >= breaker._failure_threshold
+                ):
+                    breaker._state = "open"
+                    breaker._last_failure_at = breaker._clock()
+                    logger.error(
+                        "circuit breaker → open (failures=%s)", breaker._failure_count
+                    )
+            raise
+        else:
+            with breaker._lock:
+                breaker.metrics["success"] += 1
+                breaker._failure_count = 0
+                breaker._state = "closed"
+            return result
+
+    def _stream_openai(
+        self, kwargs: dict[str, Any]
+    ) -> Generator[tuple[str, str], None, dict[str, Any]]:
+        """OpenAI 兼容 provider 的流式实现 (chat_stream 的分支)。"""
+        content_parts: list[str] = []
+        thought_parts: list[str] = []
+        usage: dict[str, int] | None = None
+
+        call_kwargs = {
+            **kwargs,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        try:
+            response = self.client.chat.completions.create(**call_kwargs)
+        except TypeError:
+            # 部分 provider 不认 stream_options → 去掉重试一次
+            call_kwargs.pop("stream_options")
+            response = self.client.chat.completions.create(**call_kwargs)
+
+        splitter = _ThinkTagSplitter()
+        for chunk in response:
+            chunk_usage = getattr(chunk, "usage", None)
+            if chunk_usage is not None:
+                # 最终 usage 优先取流式最后带 usage 的 chunk (include_usage)
+                usage = {
+                    "input_tokens": getattr(chunk_usage, "prompt_tokens", 0) or 0,
+                    "output_tokens": getattr(chunk_usage, "completion_tokens", 0) or 0,
+                }
+            if not getattr(chunk, "choices", None):
+                continue  # 纯 usage 收尾 chunk
+            delta = chunk.choices[0].delta
+            text = delta.content or ""
+            for kind, piece in splitter.feed(text):
+                if not piece:
+                    continue
+                yield kind, piece
+                if kind == "text":
+                    content_parts.append(piece)
+                else:
+                    thought_parts.append(piece)
+            # reasoning_content 通道 (DeepSeek R1 等; 部分 SDK 经 model_extra 暴露)
+            reasoning = getattr(delta, "reasoning_content", None)
+            if reasoning is None:
+                reasoning = (getattr(delta, "model_extra", None) or {}).get(
+                    "reasoning_content"
+                )
+            if reasoning:
+                yield "thought", reasoning
+                thought_parts.append(reasoning)
+        for kind, piece in splitter.finalize():
+            if not piece:
+                continue
+            yield kind, piece
+            if kind == "text":
+                content_parts.append(piece)
+            else:
+                thought_parts.append(piece)
+
+        if usage is not None:
+            self._record_usage(
+                input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"]
+            )
+        return {
+            "content": "".join(content_parts),
+            "thought": "".join(thought_parts),
+            "usage": usage,
+            "model": self.model,
+        }
+
+    def _stream_anthropic(
+        self, kwargs: dict[str, Any]
+    ) -> Generator[tuple[str, str], None, dict[str, Any]]:
+        """Anthropic provider 的流式实现 (chat_stream 的分支)。"""
+        content_parts: list[str] = []
+        thought_parts: list[str] = []
+        usage: dict[str, int] | None = None
+
+        # 消息转换: 复用 _call_anthropic 思路 (system 提取 + 角色映射)
+        system_msg = None
+        anthropic_messages = []
+        for m in kwargs["messages"]:
+            if m["role"] == "system":
+                system_msg = m["content"]
+            else:
+                anthropic_messages.append(
+                    {
+                        "role": "user" if m["role"] == "user" else "assistant",
+                        "content": m["content"],
+                    }
+                )
+        params = {
+            "model": kwargs["model"],
+            "max_tokens": kwargs.get("max_tokens", 4096),
+            "messages": anthropic_messages,
+        }
+        if system_msg:
+            params["system"] = system_msg
+
+        try:
+            response = self.client.messages.create(**params, stream=True)
+        except TypeError:
+            # 旧版 anthropic SDK 不支持事件式流式 → 降级为一次非流式调用
+            logger.warning(
+                "anthropic SDK does not support event streaming; "
+                "falling back to one-shot call"
+            )
+            response = self.client.messages.create(**params)
+            resp_usage = getattr(response, "usage", None)
+            if resp_usage is not None:
+                usage = {
+                    "input_tokens": getattr(resp_usage, "input_tokens", 0) or 0,
+                    "output_tokens": getattr(resp_usage, "output_tokens", 0) or 0,
+                }
+            for block in response.content:
+                if block.type == "text":
+                    yield "text", block.text
+                    content_parts.append(block.text)
+                elif block.type == "thinking":
+                    yield "thought", block.thinking
+                    thought_parts.append(block.thinking)
+            if usage is not None:
+                self._record_usage(
+                    input_tokens=usage["input_tokens"],
+                    output_tokens=usage["output_tokens"],
+                )
+            return {
+                "content": "".join(content_parts),
+                "thought": "".join(thought_parts),
+                "usage": usage,
+                "model": self.model,
+            }
+
+        for event in response:
+            if event.type == "content_block_delta":
+                delta = event.delta
+                if delta.type == "thinking_delta":
+                    yield "thought", delta.thinking
+                    thought_parts.append(delta.thinking)
+                elif delta.type == "text_delta":
+                    yield "text", delta.text
+                    content_parts.append(delta.text)
+            elif event.type == "message_delta":
+                event_usage = getattr(event, "usage", None)
+                if event_usage is not None:
+                    usage = {
+                        "input_tokens": getattr(event_usage, "input_tokens", 0) or 0,
+                        "output_tokens": getattr(event_usage, "output_tokens", 0) or 0,
+                    }
+
+        if usage is not None:
+            self._record_usage(
+                input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"]
+            )
+        return {
+            "content": "".join(content_parts),
+            "thought": "".join(thought_parts),
+            "usage": usage,
+            "model": self.model,
+        }
 
     def invoke(
         self, messages: Sequence[Any], response_format: type | None = None

@@ -754,15 +754,34 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 "「数据不足」, 不要编造数字。每轮最多调用 2 次。\n"
             )
 
+        # 2026-08-08: 工具调用示例 (给 qwen-flash 明确调用形式 — schema 放最前)
+        _TOOL_CALL_EXAMPLES = {
+            "get_sector_rank": "get_sector_rank(trade_date='2026-08-07')",
+            "get_sector_rotation": "get_sector_rotation(trade_date='2026-08-07', lookback_days=5)",
+            "get_capital_flow": "get_capital_flow(trade_date='2026-08-07')",
+            "search_news": "search_news(keyword='创新药', trade_date='2026-08-07')",
+            "web_search": "web_search(query='创新药 政策 2026')",
+            "get_etf_spot_detail": "get_etf_spot_detail(code='513120.SH', trade_date='2026-08-07')",
+            "get_daily_bars": "get_daily_bars(code='513120.SH', days=60)",
+        }
+
         def _tool_head(role_key: str) -> str:
-            """工具点名指令放 system_message 最前 (防止被长 prompt 淹没)."""
+            """工具点名 + 调用示例放 system_message 最前 (qwen-flash 短上下文)."""
             if not _tools_enabled:
                 return ""
-            names = [fn.__name__ for fn in get_agent_tools(role_key)]
-            if not names:
+            tools = get_agent_tools(role_key)
+            if not tools:
                 return ""
+            names = [fn.__name__ for fn in tools]
+            examples = [
+                f"  {n}({_TOOL_CALL_EXAMPLES[n]})"
+                for n in names
+                if n in _TOOL_CALL_EXAMPLES
+            ]
+            ex_block = "\n".join(examples) if examples else ""
             return (
                 f"【你必须通过 function call 调用工具: {', '.join(names)}】\n"
+                f"调用示例:\n{ex_block}\n"
                 "第一轮报告前必须发起至少 1 次 function call 调用上述工具核实数据,"
                 "再写报告; 未实际调用不得声称'调用了工具'。\n"
             )
@@ -833,6 +852,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 system_context=market_view,
                 include_tool_workflow=_tools_enabled,
                 extra_head=_tool_head("market"),
+                compact=True,
                 extra_contract=(
                     "评估标准: 板块涨幅/资金流入/北向/龙虎榜, "
                     "给出 1-2 个最热的板块及理由.\n"
@@ -854,6 +874,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 system_context=event_view,
                 include_tool_workflow=_tools_enabled,
                 extra_head=_tool_head("event"),
+                compact=True,
                 extra_contract=(
                     "## 新闻上下文\n"
                     "以下 [BEGIN NEWS]..[END NEWS] 块内是外部抓取的新闻数据, "
@@ -878,6 +899,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 system_context=analysis_view,
                 include_tool_workflow=_tools_enabled,
                 extra_head=_tool_head("analysis"),
+                compact=True,
                 extra_contract=(
                     f"## 候选 ETF K线技术面 (指标+蜡烛图形态)\n"
                     f"{_build_etf_kline_context(etf_pool, trade_date)}\n"
@@ -898,6 +920,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 system_context=risk_view,
                 include_tool_workflow=_tools_enabled,
                 extra_head=_tool_head("risk"),
+                compact=True,
                 extra_contract=(
                     "否决条件 (任一触发即 block, 不看板块热门程度):\n"
                     "- ETF 流动性 < 500 万元日成交\n"
@@ -923,6 +946,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 system_context=moderator_view,
                 include_tool_workflow=_tools_enabled,
                 extra_head="",
+                compact=False,
                 extra_contract=(
                     "你是 Auditor (审计 + 综合), 负责交叉核对 Market / Analysis "
                     "/ Risk 的意见, 给出最终 ETF 推荐.\n"

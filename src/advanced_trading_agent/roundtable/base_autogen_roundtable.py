@@ -395,6 +395,7 @@ class BaseAutoGenRoundtable(ABC):
         extra_after: tuple[str, ...] = (),
         include_tool_workflow: bool = True,
         extra_head: str = "",
+        compact: bool = False,
     ) -> str:
         """把 RoundtableSkill 字段拼成 AssistantAgent 的 system_message.
 
@@ -481,9 +482,11 @@ class BaseAutoGenRoundtable(ABC):
             "",
             "## 禁止说",
             "/ ".join(skill.reject_phrases),
-            "",
-            "## 示例",
-            *[f"- {s}" for s in skill.few_shot_examples],
+            *(
+                []
+                if compact
+                else ["", "## 示例", *[f"- {s}" for s in skill.few_shot_examples]]
+            ),
             "",
             *round_sections,
         ]

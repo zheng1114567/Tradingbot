@@ -911,40 +911,6 @@ select:focus-visible {
   font-size: 11px; font-weight: 500;
 }
 
-.vote-bar { display: flex; flex-wrap: wrap; gap: 6px; }
-.vote-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px 3px 4px;
-  background: var(--bg-0);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-1);
-}
-.vote-chip .role-dot {
-  width: 18px; height: 18px; border-radius: 50%;
-  background: var(--ink-3); color: #fff;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 9px; font-weight: 700;
-}
-.vote-chip[data-role="market"] .role-dot { background: var(--blue); }
-.vote-chip[data-role="event"] .role-dot { background: var(--violet); }
-.vote-chip[data-role="analysis"] .role-dot { background: var(--green); }
-.vote-chip[data-role="risk"] .role-dot { background: var(--red); }
-.vote-chip[data-role="moderator"] .role-dot { background: var(--amber); }
-.stance-mark {
-  width: 14px; height: 14px; border-radius: 3px;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 9px; font-weight: 700; color: #fff;
-}
-.stance-mark.recommend { background: var(--green); }
-.stance-mark.watch { background: var(--amber); }
-.stance-mark.neutral { background: var(--ink-3); }
-.stance-mark.reject { background: var(--red); }
-
 /* ── think-card 5 角色卡 · 竖向可折叠布局 (2026-08-08) ── */
 
 .role-cards {
@@ -1355,10 +1321,10 @@ select:focus-visible {
   text-transform: uppercase; letter-spacing: 0.04em;
 }
 .vote-bars { display: flex; flex: 1; height: 6px; border-radius: 3px; overflow: hidden; background: var(--bg-2); }
-.vote-bar { height: 100%; }
-.vote-bar.recommend { background: var(--green); }
-.vote-bar.watch { background: var(--amber); }
-.vote-bar.neutral { background: var(--ink-3); }
+.vote-tally-bar { height: 100%; }
+.vote-tally-bar.recommend { background: var(--green); }
+.vote-tally-bar.watch { background: var(--amber); }
+.vote-tally-bar.neutral { background: var(--ink-3); }
 
 .verdict-row {
   display: flex; align-items: center; gap: 10px;
@@ -2523,10 +2489,10 @@ body.mobile-nav-open #mobileNavScrim { display: block; }
   background: var(--bg-2);
   gap: 2px;
 }
-.vote-bar { height: 100%; }
-.vote-bar.recommend { background: var(--green); }
-.vote-bar.watch { background: var(--amber); }
-.vote-bar.neutral { background: var(--ink-3); }
+.vote-tally-bar { height: 100%; }
+.vote-tally-bar.recommend { background: var(--green); }
+.vote-tally-bar.watch { background: var(--amber); }
+.vote-tally-bar.neutral { background: var(--ink-3); }
 
 .verdict-row {
   display: flex;

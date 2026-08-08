@@ -3,7 +3,7 @@
 
 import { connectSSE } from './sse.js';
 import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail, renderAssistantMessage } from './chat.js';
-import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech } from './timeline.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech, renderRoleCards, updateRoleCard, setRoleCardState, bindRoleCardClicks } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
 import { initSidebar, loadConversationList } from './sidebar.js';
@@ -45,11 +45,27 @@ function newConversation() {
   currentConvId = null;
   streamingSeats = {}; // 2026-08-11: 新会话清空流式状态
   // 会话编号 badge 重置
-  const badge = document.getElementById('conversationBadge');
-  if (badge) badge.textContent = '—';
+  setConversationBadge(null);
   resetChat();
   // 同步侧边栏会话列表 (新会话 id 尚未产生, 仅刷新历史)
   loadConversationList();
+}
+
+/** 顶栏会话编号 badge: 显示简短 id (前 8 位), 空闲时显示 "无" */
+function setConversationBadge(convId) {
+  const badge = document.getElementById('conversationBadge');
+  const num = document.getElementById('conversationBadgeNum');
+  if (!badge || !num) return;
+  if (convId) {
+    const short = String(convId).replace(/^conv-/, '').slice(0, 8);
+    num.textContent = `#${short}`;
+    badge.classList.remove('is-empty');
+    badge.title = `当前会话 ID: ${convId}`;
+  } else {
+    num.textContent = '无';
+    badge.classList.add('is-empty');
+    badge.title = '尚未开启会话';
+  }
 }
 
 /**
@@ -79,8 +95,7 @@ async function loadConversationIntoChat(convId) {
       }
     }
     currentConvId = convId;
-    const badge = document.getElementById('conversationBadge');
-    if (badge) badge.textContent = String(convId).slice(0, 24);
+    setConversationBadge(currentConvId);
     scrollToBottom();
   } catch (err) {
     resetChat();
@@ -189,8 +204,7 @@ async function sendMessage(text) {
     });
     currentConvId = json.conversation_id || currentConvId;
     // 会话编号 badge: 显示当前会话 id (新建对话后首次发送即产生)
-    const badge = document.getElementById('conversationBadge');
-    if (badge && currentConvId) badge.textContent = String(currentConvId).slice(0, 24);
+    setConversationBadge(currentConvId);
 
     // If backend signals data insufficient, show confirm card
     if (json.type === 'locked' || json.data_status === 'insufficient') {
@@ -674,6 +688,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Confirm flow (delegated click handler)
   initConfirm('chatScroll');
+
+  // 反思审计 (挑刺) — 2026-08-11 后端 /api/v1/reflection/audit 已实现,
+  // 但 import 进来后必须调 attachReflectionHandlers 才绑 click, 否则按钮无效。
+  attachReflectionHandlers();
 
   // Error retry (重试卡片)
   initRetry();

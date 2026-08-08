@@ -129,3 +129,36 @@ def test_toggle_role_card_click_toggles_expanded():
     """)
     assert result['after1'] == 'true', result
     assert result['after2'] == 'false', result
+
+
+def test_render_role_cards_empty_agents_falls_back_to_5_roles():
+    """后端 conversation_started 的 agents 可能为空数组 — 兜底渲染 5 张标准卡."""
+    result = _run_node("""
+        const { renderRoleCards } = await import('./src/advanced_trading_agent/web/static/timeline.js');
+        const html = renderRoleCards([]);
+        const m = html.match(/data-seat="[^"]+"/g);
+        return {
+            count: m ? m.length : 0,
+            seats: m ? m.map(s => s.match(/"([^"]+)"/)[1]) : [],
+        };
+    """)
+    assert result['count'] == 5, result
+    assert result['seats'] == ['market', 'event', 'analysis', 'risk', 'moderator'], result
+
+
+def test_collapse_all_role_cards_after_stream():
+    """流式全部跑完后 collapseAllRoleCards 把全部卡收拢成折叠态."""
+    result = _run_node("""
+        const { renderRoleCards, toggleRoleCard, collapseAllRoleCards } = await import('./src/advanced_trading_agent/web/static/timeline.js');
+        const host = document.createElement('div');
+        host.innerHTML = renderRoleCards([
+            {role: 'market', stance: 'neutral'},
+            {role: 'event',  stance: 'neutral'},
+        ]);
+        document.body.appendChild(host);
+        toggleRoleCard('market');  // 展开第一张
+        collapseAllRoleCards(document);
+        const expanded = Array.from(document.querySelectorAll('.role-card[data-expanded="true"]'));
+        return { expandedCount: expanded.length };
+    """)
+    assert result['expandedCount'] == 0, result

@@ -3,7 +3,7 @@
 
 import { connectSSE } from './sse.js';
 import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail, renderAssistantMessage } from './chat.js';
-import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech, renderRoleCards, updateRoleCard, setRoleCardState, bindRoleCardClicks } from './timeline.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech, renderRoleCards, updateRoleCard, setRoleCardState, bindRoleCardClicks, collapseAllRoleCards } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
 import { initSidebar, loadConversationList } from './sidebar.js';
@@ -346,8 +346,11 @@ function onSSEEvent(ev) {
       scrollToBottom();
       break;
     case 'agent_speaking':
-      // 2026-08-08: 流式发言 — 更新对应角色卡的状态文字（不追加 tl-item）
+      // 2026-08-08: 流式发言 — 自动展开该角色卡 + 状态文字 (token 流实时可见)。
+      // 全部跑完 (final_reply) 后统一收拢成折叠卡片。
       if (ev.seat_id) {
+        const card = container.querySelector(`.role-card[data-seat="${_cssEsc(ev.seat_id)}"]`);
+        if (card) card.dataset.expanded = 'true';
         setRoleCardState(ev.seat_id, 'speaking');
         if (!streamingSeats[ev.seat_id]) {
           streamingSeats[ev.seat_id] = newSeatState(ev);
@@ -457,6 +460,8 @@ function onSSEEvent(ev) {
       streamingSeats = {}; // 2026-08-11: 流已终结, 清空残留 seat 状态
       updateAssistantPlaceholderStage('done');
       stopPlaceholderTimer();
+      // 2026-08-08: 流式全部跑完 → 5 张角色卡收拢成折叠概览
+      collapseAllRoleCards(container);
       container.insertAdjacentHTML('beforeend', renderFinalReply(ev));
       scrollToBottom();
       removePlaceholder();

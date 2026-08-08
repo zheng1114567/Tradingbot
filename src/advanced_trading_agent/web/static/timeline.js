@@ -32,8 +32,12 @@ const STANCE_STYLES_RC = {
  * @param {{role: string, stance?: string}[]} agents
  */
 export function renderRoleCards(agents = []) {
-  if (!Array.isArray(agents) || agents.length === 0) return '';
-  const cards = agents.map((a) => {
+  // 2026-08-08: 后端 conversation_started 的 agents 可能为空数组 —
+  // 兜底渲染 5 张标准角色卡, 保证卡片始终存在 (流式输出 + 最终折叠都需要它)。
+  const list = (Array.isArray(agents) && agents.length > 0)
+    ? agents
+    : [{ role: 'market' }, { role: 'event' }, { role: 'analysis' }, { role: 'risk' }, { role: 'moderator' }];
+  const cards = list.map((a) => {
     const seat = a.role || '';
     const icon = ROLE_ICONS[seat] || '';
     const name = ROLE_NAMES[seat] || seat || 'Agent';
@@ -171,6 +175,12 @@ export function bindRoleCardClicks(container = document) {
     if (!card) return;
     toggleRoleCard(card.dataset.seat);
   });
+}
+
+/** 收拢容器内全部角色卡 (流式全部跑完 → 折叠成概览)。 */
+export function collapseAllRoleCards(container = document) {
+  const cards = container.querySelectorAll('.role-card');
+  cards.forEach((card) => { card.dataset.expanded = 'false'; });
 }
 
 export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, round = 1 }) {

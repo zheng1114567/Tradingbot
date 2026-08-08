@@ -346,23 +346,24 @@ function onSSEEvent(ev) {
       scrollToBottom();
       break;
     case 'agent_speaking':
-      // 流式: 某 agent 开始深度思考 — 显示"正在发言"脉冲 (用户不再干等)
-      container.insertAdjacentHTML('beforeend', renderAgentSpeaking(ev));
-      // 2026-08-11: 初始化该 seat 流式状态 (agent_token / agent_thought 打字机消费)
-      if (ev.seat_id && !streamingSeats[ev.seat_id]) {
-        streamingSeats[ev.seat_id] = newSeatState(ev);
+      // 2026-08-08: 流式发言 — 更新对应角色卡的状态文字（不追加 tl-item）
+      if (ev.seat_id) {
+        setRoleCardState(ev.seat_id, 'speaking');
+        if (!streamingSeats[ev.seat_id]) {
+          streamingSeats[ev.seat_id] = newSeatState(ev);
+        }
       }
       scrollToBottom();
       break;
     case 'agent_token': {
-      // 2026-08-11: 打字机 token 流 — 纯文本追加到发言卡片正文, 不做 md 渲染 (性能)。
-      // agent_speak 已到 (receivedFull) 后到达的迟到 token 直接忽略 (竞态)。
+      // 2026-08-08: token 流追加到对应角色卡的完整报告 DOM（仅在卡片已展开时）
       if (!ev.seat_id || !ev.text) break;
       const st = streamingSeats[ev.seat_id];
       if (st && st.receivedFull) break;
-      const cur = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
-      cur.speechBodyEl = getOrCreateSpeechCard(ev.seat_id, ev.agent, ev.label, ev.icon, container);
-      appendTokenToSeat(ev.seat_id, ev.text);
+      const card = container.querySelector(`.role-card[data-seat="${_cssEsc(ev.seat_id)}"]`);
+      if (!card || card.dataset.expanded !== 'true') break;  // 折叠态丢弃
+      const summaryEl = card.querySelector('.role-card-summary');
+      if (summaryEl) summaryEl.appendChild(document.createTextNode(ev.text));
       scrollToBottom();
       break;
     }
@@ -384,25 +385,21 @@ function onSSEEvent(ev) {
       break;
     }
     case 'agent_speak': {
-      // 流式: agent 发言完整文本。若打字机已累积内容 → md() 渲染替换 (防重复/半截);
-      // 无打字机内容 (兼容旧后端/已适配路径) → 沿用原有 renderAgentSpeech 插入。
-      const st = streamingSeats[ev.seat_id];
-      if (st && st.speechBodyEl && st.speechBodyEl.isConnected) {
-        renderFinalSpeech(ev.seat_id, ev.text);
-        st.receivedFull = true;
-      } else {
-        container.insertAdjacentHTML('beforeend', renderAgentSpeech(ev));
-        if (ev.seat_id) {
-          const cur = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
-          cur.receivedFull = true; // 迟到 token 一律忽略
-        }
-      }
+      // 2026-08-08: 完整发言文本 → 用 md() 一次性渲染到对应角色卡（无论是否展开）
+      if (!ev.seat_id || !ev.text) break;
+      const st = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
+      st.receivedFull = true;
+      updateRoleCard(ev.seat_id, { summary: ev.text });
+      setRoleCardState(ev.seat_id, 'done');
       scrollToBottom();
       break;
     }
     case 'agent_done':
-      // 2026-08-11: 该 seat 流结束 — 清理流式状态 (幂等, 不破坏其他事件路径)
-      if (ev.seat_id) delete streamingSeats[ev.seat_id];
+      // 2026-08-08: 该 seat 流结束 — 标记已完成 + 清理流式状态
+      if (ev.seat_id) {
+        setRoleCardState(ev.seat_id, 'done');
+        delete streamingSeats[ev.seat_id];
+      }
       break;
     case 'moderator_question':
       container.insertAdjacentHTML('beforeend', renderModeratorQuestion(ev.text, ev.timestamp));

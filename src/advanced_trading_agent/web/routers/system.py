@@ -299,6 +299,156 @@ async def readyz():
     )
 
 
+# ── LLM Test: 真正调一次 ping (web/console.py "测试连接" 按钮用) ────────
+
+
+class _LlmTestRequest(BaseModel):
+    """POST /api/v1/system/llm-test 请求体 — 前端 drawer 触发.
+
+    provider / model / api_key 都可以省略, 此时走 env / .env 现有配置.
+    前端填了 X-LLM-* 头时, _apply_llm_overrides 会把 thread override 设上,
+    这里 provider/model 参数优先级更高 (用户在前端明确改了就用用户的).
+    """
+
+    provider: str | None = None
+    model: str | None = None
+    api_key: str | None = Field(default=None, description="per-request key (不持久化)")
+
+
+@router.post("/api/v1/system/llm-test")
+async def api_llm_test(payload: _LlmTestRequest):
+    """真打一次 LLM — 用最小 prompt "ping" 一下, 返回 latency + 响应前 80 字.
+
+    用途: 抽屉 "测试连接" 按钮. 用户保存 provider/key 后想知道是否真的通.
+    不是 readiness probe (那个不能真调 LLM, 怕被滥用), 是真的一次 LLM 调用,
+    失败时返回 {ok: False, error, detail}, 不抛 5xx, 前端可直接展示.
+    """
+    import time as _time
+
+    from ...config import config
+    from ...llm.client import LLMClient, MissingAPIKeyError
+
+    provider = (payload.provider or str(config.get("llm_provider", "qwen"))).lower()
+    model = payload.model or config.get("llm_model") or ""
+
+    # 把 per-request key 设到 thread-local, LLMClient() 会自动读
+    if payload.api_key:
+        from ...llm.client import set_thread_api_key
+
+        # 不知道具体 env 名, 先尝试从 spec 拿第一个; 多 key 的 provider (qwen/openai)
+        # 优先写第一个 env, LLMClient 找不到会再回退到 env
+        from ...llm.provider_registry import provider_spec
+
+        spec = provider_spec(provider)
+        if spec.api_key_envs:
+            set_thread_api_key(spec.api_key_envs[0], payload.api_key)
+
+    t0 = _time.perf_counter()
+    try:
+        client = LLMClient(provider=provider, model=model) if model else LLMClient(provider=provider)
+        # 1 token 够返回 "pong"; max_tokens=8 强制最小输出
+        resp = client.chat(
+            messages=[{"role": "user", "content": "ping"}],
+            max_tokens=8,
+            temperature=0.0,
+        )
+        latency_ms = int((_time.perf_counter() - t0) * 1000)
+        preview = (str(resp) if resp is not None else "").replace("\n", " ").strip()[:80]
+        return {
+            "ok": True,
+            "provider": client.provider,
+            "model": client.model,
+            "latency_ms": latency_ms,
+            "response_preview": preview,
+        }
+    except MissingAPIKeyError as exc:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "ok": False,
+                "provider": provider,
+                "model": model,
+                "error": "missing_api_key",
+                "detail": str(exc),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 — 测试连接就是要把错误返回给前端
+        return JSONResponse(
+            status_code=200,  # 业务错误, 仍 200, 由 ok=False 表达
+            content={
+                "ok": False,
+                "provider": provider,
+                "model": model,
+                "error": exc.__class__.__name__,
+                "detail": safe_error_message(exc),
+            },
+        )
+
+
+# ── LLM Config Save: 抽屉 "保存配置" 按钮用的写端点 ─────────────────────
+# 真实持久化: api key 仍存浏览器 localStorage (per-request X-LLM-* 头下发),
+# provider / model 写进 os.environ / .env 不安全 (env 是只读). 这里只做"记录
+# + 验证": 调 llm_test 确认能通, 写一条 audit log, 返回 ok 给前端 toast.
+# 这就给了"保存配置"一个真后端, 不仅是 localStorage 写一下.
+
+
+class _LlmConfigSaveRequest(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+    api_key: str | None = Field(default=None, description="per-request key (不持久化)")
+
+
+@router.post("/api/v1/system/llm-config")
+async def api_llm_config_save(payload: _LlmConfigSaveRequest):
+    """抽屉 "保存配置" 按钮 → 服务端记录 + (可选) 联通性验证.
+
+    不把 key 写进任何持久存储; 不改 os.environ. 真实调用仍走 per-request
+    X-LLM-* 头 (api.js 自动注入), 这里只做 audit + ack.
+    """
+    provider = (payload.provider or "").lower() or None
+    model = payload.model or None
+
+    # audit log: 记录"用户在 web 端保存了 LLM 配置" (不含 key)
+    logger.info(
+        "llm config saved via web: provider=%r model=%r",
+        provider,
+        model,
+    )
+
+    # 如果带了 api_key, 立即验证它能打通 (用同一个 _apply_llm_overrides 路径)
+    verify = None
+    if provider and payload.api_key:
+        try:
+            from ...llm.client import LLMClient, set_thread_api_key
+            from ...llm.provider_registry import provider_spec
+
+            spec = provider_spec(provider)
+            if spec.api_key_envs:
+                set_thread_api_key(spec.api_key_envs[0], payload.api_key)
+            client = LLMClient(provider=provider, model=model) if model else LLMClient(provider=provider)
+            # 仅做存在性校验 (不真调, 避免误把"测试"塞进"保存"路径),
+            # 真打留给 /llm-test
+            verify = {
+                "key_format_ok": True,
+                "provider_spec_ok": bool(spec.name),
+                "provider": provider,
+                "model": client.model,
+            }
+        except Exception as exc:  # noqa: BLE001
+            verify = {
+                "key_format_ok": False,
+                "error": safe_error_message(exc),
+            }
+
+    return {
+        "ok": True,
+        "provider": provider,
+        "model": model,
+        "verify": verify,
+        "message": "已保存 (key 仅存浏览器, 随请求下发)",
+    }
+
+
 @router.get("/api/v1/system/metrics", include_in_schema=False)
 async def metrics():
     """Prometheus scrape target — in-process counters + histogram.

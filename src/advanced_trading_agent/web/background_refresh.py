@@ -56,10 +56,12 @@ _REFRESHED_DATES: set[str] = set()
 
 def background_refresh_enabled() -> bool:
     """True unless ``ATA_BACKGROUND_REFRESH`` is 0/false/no/off (default on)."""
-    return (
-        os.environ.get("ATA_BACKGROUND_REFRESH", "1").strip().lower()
-        not in {"0", "false", "no", "off"}
-    )
+    return os.environ.get("ATA_BACKGROUND_REFRESH", "1").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
 
 
 def start_background_refresh() -> threading.Thread | None:

@@ -526,33 +526,30 @@ export function isChatEmpty() {
 
 export function renderWelcome() {
   const prompts = [
-    { icon: 'chart',  text: '当前有哪些热门板块值得关注？',   sub: '基于今日资金流向 + 板块动量' },
-    { icon: 'bolt',   text: '新能源 ETF 现在还能上车吗？',     sub: '圆桌 5 Agent 同步分析' },
-    { icon: 'clock',  text: '复盘一下上周三的圆桌结论',         sub: '历史会话 + 实际市场走势对照' },
-    { icon: 'shield', text: '解释一下硬风控的 3 层规则',         sub: '仓位 / 集中度 / 波动率 阈值' },
+    { title: '证券板块今天是否值得关注？', sub: 'Roundtable · 资金 / 事件 / 风控', prompt: '分析一下证券板块今天的表现，看看是否值得关注' },
+    { title: '资金流入但价格没涨，怎么看？', sub: '资金价格背离 · 宽度验证', prompt: '那资金有流入、但板块没涨的板块，是不是反而值得关注？' },
+    { title: '帮我找今天的 ETF 观察池', sub: '盘后扫描 · 硬风控过滤', prompt: '帮我找今天值得放进观察池的板块 ETF，并说明排除理由' },
+    { title: '复盘上一次圆桌结论', sub: '记忆 / 会话 · 决策归因', prompt: '复盘一下上一次圆桌结论，看看后续市场有没有验证' },
   ];
-  const iconSvg = (kind) => {
-    if (kind === 'chart')  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="20"/><rect x="6" y="13" width="3" height="7"/><rect x="11" y="9" width="3" height="11"/><rect x="16" y="5" width="3" height="15"/></svg>';
-    if (kind === 'bolt')   return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>';
-    if (kind === 'clock')  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
-    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
-  };
   const promptHtml = prompts.map((p) => `
-    <button class="welcome-prompt" data-prompt="${p.text.replace(/"/g, '&quot;')}">
-      <span class="welcome-prompt-icon">${iconSvg(p.icon)}</span>
-      <span class="welcome-prompt-body">
-        <span class="welcome-prompt-text">${p.text}</span>
-        <span class="welcome-prompt-sub">${p.sub}</span>
-      </span>
+    <button class="template-card welcome-prompt" type="button" data-prompt="${p.prompt.replace(/"/g, '&quot;')}">
+      <span class="template-kicker">模板</span>
+      <strong>${escapeHtml(p.title)}</strong>
+      <small>${escapeHtml(p.sub)}</small>
     </button>`).join('');
 
   return `
     <section class="welcome-block" data-welcome>
-      <div class="welcome-hero">
-        <div class="welcome-badge">v6.6 · 单租户 · 研究辅助</div>
-        <h1 class="welcome-title">你好，我是 <span class="welcome-accent">钱盾</span></h1>
+      <div class="template-shell glass">
+        <div class="template-head">
+          <span class="template-icon">盾</span>
+          <div>
+            <h1>问一个板块或 ETF 问题</h1>
+            <p>选择模板，或直接在下方空白输入框里输入。</p>
+          </div>
+        </div>
+        <div class="template-grid">${promptHtml}</div>
       </div>
-      <div class="welcome-grid">${promptHtml}</div>
     </section>`;
 }
 

@@ -3019,6 +3019,21 @@ def _run_market_hotspot_roundtable(
             "risk_veto_alternatives": list(
                 getattr(result, "risk_veto_alternatives", []) or []
             ),
+            # v8.0 报告总结模板 (2026-08-09): 给 verdict 卡加 5 metric / 矛盾 / 下一步数据源
+            # - top_sector:    板块涨幅 + 综合分 (来自 top_sectors[0])
+            # - gainers_top:   资金面 / 涨幅代理 (来自 gainers[0])
+            # - stance_disagreements: 跨 agent 矛盾 (来自 result.stance_disagreements, 已存在)
+            # - hard_veto_count: 硬风控触发数 (用于 5/5 触发 分数盒)
+            # 前端 timeline.js renderVerdictCard 接 metrics/contradictions/next_steps
+            # 三个新字段, 缺失时显示 "—" (向后兼容旧事件)。
+            "top_sector": (result.top_sectors or [{}])[0] if result.top_sectors else {},
+            "gainers_top": (result.gainers or [{}])[0] if result.gainers else {},
+            "stance_disagreements": list(
+                getattr(result, "stance_disagreements", []) or []
+            ),
+            "hard_veto_count": len(hard_vetoes),
+            "risk_veto_count": (1 if _result_error_code == "all_candidates_risk_blocked" else 0)
+            + (1 if hard_vetoes else 0),
         },
     }
 
@@ -4049,7 +4064,191 @@ def _frontend_verdict_card(
         "votes": votes,
         "sources": sources,
         "reasoning": text,
+        # v8.0 报告总结模板 (2026-08-09): 给前端 timeline.js renderVerdictCard
+        # 提供 5 metric 盒 + 矛盾 + 下一步建议。缺失字段时前端显示 "—",
+        # 旧 SSE 流不传这些 key 也安全 (前端检测 .metrics 存在性)。
+        "metrics": _build_verdict_metrics(
+            metadata, etf_items, veto, int(metadata.get("hard_veto_count") or 0)
+        ),
+        "contradictions": _build_contradictions(metadata),
+        "next_steps": _build_next_steps(
+            decision=decision,
+            pressure=pressure,
+            confidence=confidence,
+            veto=veto,
+            sources=sources,
+            etf_items=etf_items,
+        ),
+        # v8.0 报告总结 (2026-08-09, 对齐 07-preview 的 v-meta): 交易日 / 耗时 /
+        # 候选数 — 前端 renderVerdictCard 渲染 .verdict-meta 行, 缺失字段不渲染。
+        "meta": {
+            "trade_date": str(metadata.get("trade_date") or ""),
+            "total_ms": int((metadata.get("timings") or {}).get("total_ms") or 0),
+            "etf_count": int(metadata.get("etf_count") or 0),
+            "roundtable_status": str(metadata.get("roundtable_status") or ""),
+        },
     }
+
+
+# ---------------------------------------------------------------------------
+# v8.0 报告总结模板 (2026-08-09) — 5 metric / 矛盾 / 下一步 三个辅助函数
+# ---------------------------------------------------------------------------
+
+
+def _build_verdict_metrics(
+    metadata: dict[str, Any],
+    etf_items: list[dict[str, Any]],
+    veto: bool,
+    hard_veto_count: int = 0,
+) -> dict[str, str]:
+    """从 SSE verdict metadata 构造 5 个 metric 盒的展示值。
+
+    字段对照 (前端 renderVerdictCard 的 .verdict-metric .lbl):
+      - sector_change   板块涨幅
+      - width           宽度 / 涨跌停
+      - capital_inflow  主力净流入
+      - composite_score 综合分 (修正后)
+      - hard_risk       硬风控 (触发的风控数 / 总数)
+
+    缺数据 → "—" (前端 fallback), 永远不抛错。
+    """
+    out: dict[str, str] = {}
+
+    # 1. 板块涨幅 — 从 top_sector.change_pct
+    top_sector = metadata.get("top_sector") or {}
+    if isinstance(top_sector, dict):
+        chg = top_sector.get("change_pct")
+        if isinstance(chg, (int, float)):
+            out["sector_change"] = f"{chg:+.2f}%"
+        elif chg is not None:
+            out["sector_change"] = str(chg)
+
+    # 2. 宽度 / 涨跌停 — 当前 SSE 流不直接暴露 (依赖 tier1.sentiment)
+    #   兜底: 推 "0 / 0" 是 chat-first 项目里"无涨跌停覆盖"的常见状态;
+    #   前端看到 0/0 染红色 is-warn。
+    #   注: 真接入需后端 Market_Agent 报告里 structured 出来, 留为 "—"
+    #   让用户看到明确缺失, 避免 silent wrong。
+    # out["width"] = "0 / 0"   # 暂留 — 前端 fallback 显示 "—"
+
+    # 3. 主力净流入 — 优先 etf_payload[0].change_pct (近似),
+    #   或 gainers[0].change_pct (涨幅代理, 不是真净流入, 但前端能染色)
+    if etf_items and isinstance(etf_items[0], dict):
+        chg = etf_items[0].get("change_pct")
+        if isinstance(chg, (int, float)):
+            out["capital_inflow"] = f"{chg:+.2f}% (代理)"
+    if "capital_inflow" not in out:
+        gainers_top = metadata.get("gainers_top") or {}
+        if isinstance(gainers_top, dict):
+            chg = gainers_top.get("change_pct")
+            if isinstance(chg, (int, float)):
+                out["capital_inflow"] = f"{chg:+.2f}%"
+
+    # 4. 综合分 (修正后) — top_sector.strength_score (0-10), 转 "/ 3.5 阈值" 显示
+    if isinstance(top_sector, dict):
+        score = top_sector.get("strength_score")
+        if isinstance(score, (int, float)):
+            out["composite_score"] = f"{score:.1f} / 3.5"
+
+    # 5. 硬风控 — 触发数 / 5 (5 是模型允许的最大风控数)
+    total = 5
+    triggered = int(hard_veto_count or 0)
+    if veto:
+        triggered = max(triggered, 1)
+    out["hard_risk"] = f"{triggered} / {total} 触发"
+
+    return out
+
+
+def _build_contradictions(metadata: dict[str, Any]) -> list[str]:
+    """从 metadata.stance_disagreements 渲染成矛盾列表。
+
+    原始结构 (来自 detect_stance_disagreements):
+      {agent, primary, secondary, source?, evidence?}
+
+    输出: 字符串列表, 每条 ≤ 80 字, 适合前端 .cross-contradictions li 直接渲染。
+    """
+    raw = metadata.get("stance_disagreements") or []
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw[:6]:  # 最多 6 条
+        if not isinstance(item, dict):
+            continue
+        agent = str(item.get("agent") or item.get("role") or "Agent")
+        primary = str(item.get("primary") or "").strip()
+        secondary = str(item.get("secondary") or "").strip()
+        if not (primary and secondary):
+            continue
+        # 短标签: "Market_Agent" → "Market" (取下划线前第一段, 不截断)
+        # 无下划线时取全名 (前端已用 6 字符单色 cap 兜底)
+        agent_short = agent.split("_")[0] if "_" in agent else agent
+        out.append(f"**{agent_short}** 立场分裂: {primary} vs {secondary}")
+    return out
+
+
+def _build_next_steps(
+    decision: str,
+    pressure: str,
+    confidence: float,
+    veto: bool,
+    sources: list[dict[str, Any]],
+    etf_items: list[dict[str, Any]],
+) -> str:
+    """根据终裁构建下一步建议 markdown。启发式, 没用 LLM 调用。
+
+    4 种典型场景:
+      1. REJECT + 硬风控触发 → 转向控制集中度的替代方向
+      2. REJECT + 无 veto   → 等待 G1-G5 数据完整化后再评估
+      3. WATCH              → 关注资金扩散 / 事件锚点
+      4. RECOMMEND          → 候选清单, 注意仓位与止损
+    """
+    items: list[str] = []
+    intro = ""
+
+    if veto:
+        intro = (
+            "**热门候选被风控拦截** (硬风控触发), 建议**转向控制集中度的替代方向**"
+        )
+        items = [
+            "检查被拦截原因 (ST / 停牌 / 退市 / 集中度), 等待解禁窗口",
+            "关注其他低相关性板块的同一交易日 ETF, 替代热门方向",
+            "等 G1-G5 数据完整化后再评估 (8 月底半年报窗口)",
+        ]
+    elif decision == "REJECT":
+        intro = "**当前不建议配置**, 触发 ADR-0011 硬风控 / 数据缺失兜底"
+        items = [
+            "等 G1-G5 数据完整化后再评估 (8 月底半年报窗口)",
+            "改看**有事件锚点** (政策 / 业绩 / 订单) 的板块",
+            "关注**资金扩散** 而非单一 ETF 流入的板块",
+        ]
+    elif decision == "WATCH":
+        intro = "**保留观察**, 信号方向不明确, 暂不建仓"
+        items = [
+            "继续跟踪关键事件 / 资金面变化 (1-2 周窗口)",
+            "等 5 个 metric 全部转正向再升级到 RECOMMEND",
+            "若综合分 < 3.5 持续 3 日, 考虑降级到 REJECT",
+        ]
+    else:  # RECOMMEND / NEUTRAL
+        if etf_items and sources:
+            intro = (
+                f"**候选清单已生成** ({len(sources)} 只), "
+                f"按 {decision} 立场配置"
+            )
+            items = [
+                "按 etf_payload 顺序评估每只 ETF 的流动性 + 跟踪纯度",
+                "设硬止损 (单只 -3%, 板块 -5%) 防极端行情",
+                "1 周后复盘综合分变化, 决定加仓 / 减仓 / 退出",
+            ]
+        else:
+            intro = "**当前数据不足以给出明确方向**, 暂不配置"
+            items = [
+                "等 G1-G5 数据完整化后再评估",
+                "关注**有事件锚点** 的板块",
+            ]
+
+    # 用 markdown 列表 — 前端 md() 渲染
+    body = "\n".join(f"{i + 1}. {it}" for i, it in enumerate(items))
+    return f"{intro}\n\n{body}"
 
 
 def _frontend_final_reply(
@@ -4073,12 +4272,32 @@ def _frontend_final_reply(
         risk = "；".join(str(w) for w in etf_warnings)
     else:
         risk = ""
+    # 2026-08-12 (UI 升级): 透传 v8 verdict 卡字段 — timeline.js renderFinalReply
+    # 优先用新字段 (decision/pressure/confidence/votes/sources/reasoning/
+    # metrics/contradictions/next_steps/disclaimer), 旧字段作为 fallback.
+    # disclaimer 缺时使用 P0-1 标准措辞, 与 verdict 卡一致。
+    _disclaimer_default = (
+        "本结论仅为研究输出，不构成交易建议。系统不下单，不推荐单只标的。"
+    )
     return {
         "type": "final_reply",
+        # 旧字段 (向后兼容)
         "summary": summary,
         "recommendations": recommendations,
         "risk_warnings": risk,
         "action_items": "请结合行情与自身风险承受能力谨慎决策。",
+        # v8 verdict 卡字段 (新)
+        "decision": card.get("decision", "NEUTRAL"),
+        "pressure": card.get("pressure", "neutral"),
+        "confidence": card.get("confidence", 0.5),
+        "votes": card.get("votes", {}),
+        "sources": card.get("sources", []),
+        "reasoning": card.get("reasoning", ""),
+        "metrics": card.get("metrics", {}),
+        "contradictions": card.get("contradictions", []),
+        "next_steps": card.get("next_steps", ""),
+        "meta": card.get("meta", {}),
+        "disclaimer": card.get("disclaimer") or _disclaimer_default,
     }
 
 

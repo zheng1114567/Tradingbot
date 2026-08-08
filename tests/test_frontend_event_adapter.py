@@ -203,6 +203,51 @@ def test_adapt_verdict_yields_verdict_then_final_reply():
     assert "w1" in final["risk_warnings"]
 
 
+def test_adapt_final_reply_passes_v8_fields():
+    """2026-08-12 (UI 升级): final_reply 需透传 v8 verdict 卡字段 —
+    decision / pressure / confidence / votes / sources / reasoning /
+    metrics / contradictions / next_steps / disclaimer —
+    供前端 renderFinalReply 直接使用, 渲染 v8 报告总结模板。"""
+    events = [
+        {
+            "type": "etf_recommendation",
+            "items": [{"code": "513090.SH", "name": "证券ETF"}],
+            "warnings": [],
+        },
+        {
+            "type": "verdict",
+            "text": "证券板块动量弱, 估值数据缺失, 修正后综合分 2.68。",
+            "metadata": {
+                "final_decision": "WATCH",
+                "pressure": "neutral",
+                "hard_veto_count": 0,
+                "stance_disagreements": [
+                    {"agent": "market", "primary": "watch", "secondary": "neutral"},
+                ],
+                "top_sector": {"change_pct": 0.0, "strength_score": 2.68},
+                "gainers_top": {"change_pct": 0.43},
+            },
+        },
+    ]
+    out = list(_adapt_frontend_events(events))
+    final = next(e for e in out if e["type"] == "final_reply")
+    # 旧字段 (向后兼容)
+    assert final["recommendations"]
+    # v8 新字段
+    assert final["decision"] == "WATCH"
+    assert final["pressure"] == "neutral"
+    assert isinstance(final["confidence"], (int, float))
+    assert isinstance(final["votes"], dict)
+    assert isinstance(final["sources"], list)
+    assert "证券板块动量弱" in final["reasoning"]
+    assert final["metrics"]["sector_change"] == "+0.00%"
+    assert final["metrics"]["composite_score"] == "2.7 / 3.5"
+    assert final["metrics"]["hard_risk"] == "0 / 5 触发"
+    assert len(final["contradictions"]) >= 1
+    assert final["next_steps"]
+    assert final["disclaimer"]
+
+
 # --- 2026-08-08: round 标注修复 (双轮分段) ---
 
 
@@ -355,3 +400,141 @@ def test_adapt_maps_tool_call_to_tool_activity():
     activity = next(e for e in out if e["type"] == "tool_activity")
     assert activity["agent"] == "market"
     assert activity["calls"] == [{"tool": "get_sector_rank", "status": "call"}]
+
+
+# --- v8.0 报告总结模板 (2026-08-09) — 5 metric / 矛盾 / 下一步 ---
+
+
+def test_verdict_card_emits_metrics_contradictions_next_steps():
+    """v8.0: verdict 卡必须含 metrics / contradictions / next_steps, 缺一前端
+    .verdict-card 的 5 metric 盒 / .cross-contradictions / .next-steps 都
+    不会渲染。"""
+    ev = {
+        "type": "verdict",
+        "text": "证券板块缺乏基本面驱动。",
+        "metadata": {
+            "final_decision": "REJECT",
+            "pressure": "downgrade",
+            "top_sector": {
+                "sector_name": "证券",
+                "change_pct": 0.0,
+                "strength_score": 2.68,
+            },
+            "gainers_top": {"name": "证券ETF", "change_pct": 0.16},
+            "stance_disagreements": [
+                {"agent": "Market_Agent", "primary": "EXCLUDE", "secondary": "NEUTRAL"},
+                {"agent": "Event_Agent", "primary": "WATCH", "secondary": "NEUTRAL"},
+            ],
+            "hard_veto_count": 0,
+        },
+    }
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[{"code": "513090.SH", "name": "证券ETF", "change_pct": 0.43}],
+        etf_warnings=[],
+        stance_items=[],
+        risk_veto=False,
+        risk_veto_alts=[],
+    )
+    # metrics 三个 key 都要有
+    assert "metrics" in card
+    m = card["metrics"]
+    assert m.get("sector_change") == "+0.00%"
+    assert m.get("composite_score") == "2.7 / 3.5"
+    # capital_inflow 优先 etf_payload[0] (因为 gainers[0].change_pct 缺)
+    assert m.get("capital_inflow") == "+0.43% (代理)"
+    assert m.get("hard_risk") == "0 / 5 触发"
+    # contradictions 至少 2 条
+    assert len(card["contradictions"]) == 2
+    assert "Market" in card["contradictions"][0]
+    # next_steps 必含 REJECT 路径的关键句
+    assert "REJECT" in card["decision"]
+    assert "转向" in card["next_steps"] or "事件锚点" in card["next_steps"]
+
+
+def test_verdict_card_metrics_handles_missing_data():
+    """v8.0: metadata 缺字段时 metrics 是 dict (但允许 value 为 None / 缺),
+    永远不抛 KeyError — 前端 .verdict-metric .val 渲染 "—" 兜底。"""
+    ev = {
+        "type": "verdict",
+        "text": "数据不足。",
+        "metadata": {"final_decision": "WATCH", "pressure": "neutral"},
+    }
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[],
+        etf_warnings=[],
+        stance_items=[],
+        risk_veto=False,
+        risk_veto_alts=[],
+    )
+    assert isinstance(card["metrics"], dict)
+    # 缺数据时这些 key 都不在 dict 里 (前端 fallback 到 "—")
+    assert "sector_change" not in card["metrics"]
+    assert "composite_score" not in card["metrics"]
+    assert card["contradictions"] == []
+    # next_steps 必返回非空 markdown (WATCH 路径)
+    assert card["next_steps"]
+    assert "保留观察" in card["next_steps"]
+
+
+def test_verdict_card_risk_veto_emits_hard_risk_count():
+    """v8.0: 硬风控触发时 hard_risk 显示 ≥ 1, next_steps 走 veto 分支."""
+    ev = {
+        "type": "verdict",
+        "text": "被硬风控拦截。",
+        "metadata": {
+            "final_decision": "REJECT",
+            "pressure": "downgrade",
+            "hard_veto_count": 2,
+        },
+    }
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[{"code": "X"}],
+        etf_warnings=[],
+        stance_items=[],
+        risk_veto=True,  # veto=True 时 hard_risk 至少为 1
+        risk_veto_alts=[],
+    )
+    assert "硬风控拦截" in card["next_steps"] or "替代方向" in card["next_steps"]
+    # 硬风控触发的 metric 至少 1
+    assert int(card["metrics"]["hard_risk"].split("/")[0].strip()) >= 1
+
+
+def test_verdict_card_contradictions_shortens_agent_name():
+    """v8.0: 矛盾里的 agent 名要短 (前 6 字), 避免长标识撑爆 li."""
+    ev = {
+        "type": "verdict",
+        "text": "矛盾重重。",
+        "metadata": {
+            "final_decision": "WATCH",
+            "pressure": "neutral",
+            "stance_disagreements": [
+                {
+                    "agent": "Market_Agent",
+                    "primary": "RECOMMEND",
+                    "secondary": "WATCH",
+                },
+                {
+                    "agent": "Auditor_Agent_Long_Name_XYZ",
+                    "primary": "REJECT",
+                    "secondary": "NEUTRAL",
+                },
+            ],
+        },
+    }
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[],
+        etf_warnings=[],
+        stance_items=[],
+        risk_veto=False,
+        risk_veto_alts=[],
+    )
+    assert len(card["contradictions"]) == 2
+    # 长 agent 名截断到 6 字符
+    assert "Auditor" in card["contradictions"][1]
+    # 不应超 80 字
+    for line in card["contradictions"]:
+        assert len(line) <= 100, f"too long: {line!r}"

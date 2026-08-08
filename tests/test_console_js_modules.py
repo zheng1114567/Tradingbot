@@ -117,6 +117,86 @@ def test_render_final_reply():
     assert _run("timeline.js", js).stdout.strip() == "ok"
 
 
+def test_render_final_reply_with_v8_fields():
+    """2026-08-12 (UI 升级): final_reply 接收 v8 字段 (decision/pressure/
+    confidence/votes/sources/reasoning/metrics/contradictions/next_steps)
+    后, 渲染报告总结模板 — header badge + 5 metric 盒 + 投票 + Moderator 推理
+    + 跨 agent 矛盾 + 下一步建议 + disclaimer. 与 renderVerdictCard 视觉一致.
+    """
+    js = """
+    const html = m.renderFinalReply({
+        decision: 'EXCLUDE', pressure: 'neutral', confidence: 0.9,
+        votes: { exclude: 1, watch: 2, reject: 1, neutral: 1 },
+        sources: [{ text: 'CONF 0.90', up: true }],
+        reasoning: '**证券板块** 动量弱, 估值数据缺失, 综合分 2.68.',
+        metrics: {
+            sector_change: '+0.00%',
+            width: '0 / 0',
+            capital_inflow: '+0.43 亿',
+            composite_score: '2.7 / 3.5',
+            hard_risk: '0 / 5 触发',
+        },
+        contradictions: [
+            'Market 资金微流入 vs Event 未定价',
+            'Event 传导链 indirect vs Market 宽度 0',
+        ],
+        next_steps: '1. 等数据完整化后重评\\n2. 改看有事件锚点的板块',
+        disclaimer: '不构成交易建议',
+    });
+    // 报告总结 header
+    if (!html.includes('EXCLUDE')) process.exit(1);
+    if (!html.includes('报告总结')) process.exit(1);
+    if (!html.includes('CONF 0.90')) process.exit(1);
+    // 5 metric 盒
+    for (const k of ['板块涨幅', '宽度', '主力净流入', '综合分', '硬风控']) {
+        if (!html.includes(k)) process.exit(1);
+    }
+    if (!html.includes('+0.00%')) process.exit(1);
+    if (!html.includes('2.7 / 3.5')) process.exit(1);
+    // 投票分布
+    if (!html.includes('vote-tally')) process.exit(1);
+    // Moderator 推理 callout
+    if (!html.includes('Moderator 推理')) process.exit(1);
+    if (!html.includes('证券板块')) process.exit(1);
+    // 跨 agent 矛盾
+    if (!html.includes('跨 agent 矛盾识别')) process.exit(1);
+    if (!html.includes('Market 资金微流入')) process.exit(1);
+    // 下一步建议
+    if (!html.includes('下一步建议')) process.exit(1);
+    if (!html.includes('改看有事件锚点')) process.exit(1);
+    // disclaimer
+    if (!html.includes('不构成交易建议')) process.exit(1);
+    // data-decision 属性 (前端可读)
+    if (!html.includes('data-decision="exclude"')) process.exit(1);
+    console.log('ok');
+    """
+    assert _run("timeline.js", js).stdout.strip() == "ok"
+
+
+def test_render_final_reply_legacy_fallback_to_v8():
+    """旧字段 (summary/recommendations/risk_warnings/action_items) 仍兼容 —
+    当 v8 字段为空时, fallback 到旧字段并映射到 reasoning/contradictions/
+    next_steps。"""
+    js = """
+    const html = m.renderFinalReply({
+        summary: '核心结论: 暂不关注',
+        recommendations: '513090.SH 证券ETF',
+        risk_warnings: '估值分位全缺失',
+        action_items: '改看有事件锚点的板块',
+    });
+    // summary 落入 reasoning (Moderator 推理)
+    if (!html.includes('核心结论')) process.exit(1);
+    // recommendations 追加到 reasoning 的"推荐"段
+    if (!html.includes('513090.SH 证券ETF')) process.exit(1);
+    // risk_warnings 落入 contradictions
+    if (!html.includes('估值分位全缺失')) process.exit(1);
+    // action_items 落入 next_steps
+    if (!html.includes('改看有事件锚点')) process.exit(1);
+    console.log('ok');
+    """
+    assert _run("timeline.js", js).stdout.strip() == "ok"
+
+
 # === popover.js ===
 def test_render_progress_step():
     js = """

@@ -1,12 +1,15 @@
 // src/advanced_trading_agent/web/static/utils.js
 // Pure JS helpers extracted from console.js. No side effects, no DOM access.
+//
+// v8.0 配色 (2026-08-09): 跟 app-refined.css 的 --st-* token 对齐,
+// 跟 07-real-2rounds.html 的暖米色调一致 (替换原冷绿/纯灰)。
 
 const ROLE_COLORS = {
-  market: '#5a7a8a',   // blue
-  event: '#7a5a7a',    // violet
-  analysis: '#4f7558', // green
-  risk: '#a85046',     // red
-  moderator: '#b48142', // amber
+  market: '#6B89A8',   // 钢蓝 (v8.0 — 跟预览 seat-market 一致)
+  event: '#8B73A8',    // 淡紫
+  analysis: '#B89048', // 琥珀金
+  risk: '#9E5A52',     // 暖红棕
+  moderator: '#6E9077',// 草绿
   unknown: '#9c8e7c',
 };
 
@@ -14,13 +17,15 @@ export function roleColor(role) {
   return ROLE_COLORS[role] || ROLE_COLORS.unknown;
 }
 
+// v8.0 状态色: 跟 .st-rec-fg / .st-watch-fg / .st-rej-fg / .st-neu-fg 一致
 const STANCE_STYLES = {
-  RECOMMEND: { bg: 'rgba(79,117,88,0.12)', color: '#4f7558', border: 'rgba(79,117,88,0.35)', mark: '▲' },
-  WATCH:     { bg: 'rgba(180,129,66,0.12)', color: '#b48142', border: 'rgba(180,129,66,0.35)', mark: '●' },
-  REJECT:    { bg: 'rgba(168,80,70,0.12)', color: '#a85046', border: 'rgba(168,80,70,0.35)', mark: '▼' },
-  NEUTRAL:   { bg: 'rgba(108,117,125,0.10)', color: '#6b5d4d', border: 'rgba(108,117,125,0.25)', mark: '—' },
-  DOWNGRADE: { bg: 'rgba(168,80,70,0.12)', color: '#a85046', border: 'rgba(168,80,70,0.35)', mark: '↓' },
-  VETO:      { bg: 'rgba(168,80,70,0.12)', color: '#a85046', border: 'rgba(168,80,70,0.35)', mark: '✕' },
+  RECOMMEND: { bg: '#E5EFE5', color: '#4A7C59', border: 'rgba(74,124,89,0.35)', mark: '▲' },
+  WATCH:     { bg: '#F5E8D5', color: '#A37034', border: 'rgba(163,112,52,0.35)',  mark: '●' },
+  REJECT:    { bg: '#F0DDD9', color: '#9E4F4A', border: 'rgba(158,79,74,0.35)',  mark: '▼' },
+  NEUTRAL:   { bg: '#ECE7DE', color: '#7B7670', border: 'rgba(123,118,112,0.25)', mark: '—' },
+  DOWNGRADE: { bg: '#F0DDD9', color: '#9E4F4A', border: 'rgba(158,79,74,0.35)',  mark: '↓' },
+  VETO:      { bg: '#F0DDD9', color: '#9E4F4A', border: 'rgba(158,79,74,0.35)',  mark: '✕' },
+  EXCLUDE:   { bg: '#E5E1D8', color: '#6B6660', border: 'rgba(107,102,96,0.25)',  mark: '⊘' },
 };
 
 export function formatStanceChip(stance) {

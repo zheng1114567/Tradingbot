@@ -189,10 +189,10 @@ export function initDrawer(onTabSwitch) {
   if (toggle) {
     toggle.addEventListener('click', () => {
       openDrawer();
-      if (onTabSwitch) {
-        const activeTab = document.querySelector('.drawer-tab.is-active');
-        if (activeTab && activeTab.dataset.tab) onTabSwitch(activeTab.dataset.tab);
-      }
+      const target = 'llm';
+      document.querySelectorAll('.drawer-tab').forEach(t => t.classList.toggle('is-active', t.dataset.tab === target));
+      document.querySelectorAll('.drawer-pane').forEach(p => p.classList.toggle('is-active', p.dataset.pane === target));
+      if (onTabSwitch) onTabSwitch(target);
     });
   }
   if (close) close.addEventListener('click', closeDrawer);

@@ -186,7 +186,9 @@ function bindSummarizeButton() {
     btn.textContent = '生成中…';
     if (statusEl) statusEl.textContent = '';
     try {
-      await apiFetch(`${SUMMARIZE_ENDPOINT}?max_groups=10&use_llm=false`, {
+      // 2026-08-08: use_llm=true 让后端真调 LLM 生成总结 (不再走 deterministic 降级)。
+      // 后端缺 key 时会返回 503 + 明确错误, 提示给用户去抽屉配 key。
+      await apiFetch(`${SUMMARIZE_ENDPOINT}?max_groups=10&use_llm=true`, {
         method: 'POST',
       });
       if (statusEl) statusEl.textContent = '总结生成完成';

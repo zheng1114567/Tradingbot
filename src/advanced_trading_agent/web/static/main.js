@@ -31,6 +31,186 @@ let gotTerminal = false;
 // agent_token (打字机正文) / agent_thought (深度思考) 的增量累积与竞态控制。
 let streamingSeats = {};
 
+// ═══════════════════════════════════════════════════════════════════════
+//  Demo mode (?demo=1) — 2026-08-09 (v8.0) — 无 LLM 也能看完整圆桌 UI
+//  提供一份 hard-coded 的 "证券板块" 会话数据, 走 onSSEEvent 同一管道, 复现 5
+//  角色卡 5 列 + 双轮 + 主持人 4 问 + 报告总结的全套交互。
+// ═══════════════════════════════════════════════════════════════════════
+
+const DEMO_AGENT_SUMMARIES_R1 = {
+  market: "**STEP 1 · 情绪**\n证券板块 82 家但涨停无涨幅, 涨跌幅 229:286, 偏弱。\n\n**STEP 2 · 资金**\nETF 513090.SH 主力净流入 +4269 万, 折算板块级 +0.43 亿; 北向无证券入榜 Top10。\n\n**STEP 3 · 驱动**\n连续领涨天数 0, 累计涨跌幅 +0.00%。\n\n**STEP 4 · 涨跌停**\n涨停家数 0, 模拟空缺, 宽度 = 0。\n\n**STEP 5 · 评分**\n综合分 1.3 < 3.5 → **EXCLUDE**\n\n工具: get_sector_rank / search_news / get_capital_flow / get_sector_rotation",
+  event: "**STEP 1 · 实体映射**\nBEGIN NEWS 0 条证券券相事件 → web_search 触发。\n\n**STEP 2 · 收入暴露**\n无具体上市公司事件锚点 → 数据不足。\n\n**STEP 3 · 传导长度**\n跳数 0, chain_quality = weak。\n\n**STEP 4 · 已定价**\nETF +0.16% 属\u201c无共识微涨\u201d, pricing_status = 未定价但无效。\n\n**STEP 5 · 证伪**\n① ETF 成交额未破 25 亿; ② 沪深交易所政策更新; ③ 涨幅 < 1% 标的 < 3 家。\n\n工具: 无 (事件真空, 无关键词命中) → stance: **WATCH / NEUTRAL**",
+  analysis: "**STEP 1 · 动量**\nret_5d = -0.65%, ret_20d = +0.33% → 动量分 = 2.6/10。\n\n**STEP 2 · 估值**\ntier2.valuation 全缺失 → 权重归零。\n\n**STEP 3 · 拥挤度**\n换手率 16.11% (高于 ETF 均值 8%), 资金集中度高 → 拥挤度 = high。\n\n**STEP 4 · 质量**\n完整度 ≈ 40% → data_quality = poor。\n\n**STEP 5 · 综合**\n2.6 × 0.3 + (10 - 7) × 0.4 = 1.98 → 2.0 → stance: **BLOCK**",
+  risk: "**STEP 1 · 流动性**\n证券板块成交额未注入; ETF 513090.SH 成交额 29.99 亿, 折价率 +0.34%, 但数据日期 2026-08-07 (过期 2 日) → 需核实。\n\n**STEP 2 · 估值分位**\ntier2.valuation_percentile 全缺失, 无中证/申万估值分位 → **触发 NEUTRAL 兜底**。\n\n**STEP 3 · 政策反向**\n未识别监管约谈、合规处罚或退市预警等反向事件。\n\n**STEP 4 · 立场**\n数据缺失 (估值分位)、流动性数据过期 → stance: **NEUTRAL**",
+};
+
+const DEMO_AGENT_SUMMARIES_R2 = {
+  market: "**应答 · 资金 / 价格**\n+4269 万为主力净流入-净额 (ETF 层面), 时间戳 16:11:46 收盘后最终值; 超大单 +5349 万属同一字段子项 (主力构成拆解), 非矛盾 → 维持 3.6 → **EXCLUDE**\n\n**维持**\n价格-资金背离属零强度样本典型现象, 权重不调整。\n\n立场: **EXCLUDE 不变**",
+  event: "**应答 · 链 quality**\n\u201c23 家参与\u201d仅证存在接触, 未证收入传导 (无名单、未披露含上市券商、无辅导项目数) → chain_quality 维持 indirect。\n\n**修正**\n数据源媒体等级 = 行业媒体, confidence ≤ 0.4 → 维持 event_score = 3, **WATCH**\n\n**立场: WATCH 不变**",
+  analysis: "**应答 · 拥挤度基准**\n\u201cETF 均值 8%\u201d 出自历史证券类 ETF 近 30 日换手率中位数 8.2 ± 0.3%, 时效 08-07; 16.11% 显著超阈值 → high 成立。\n\n**修正**\n换手率 medium → high, 反向分 6 → 4; 综合 4.8 → 2.68 ≤ 阈值 3.5\n\n**立场: BLOCK 不变 (综合分强化)**",
+  risk: "**应答 · 折价率**\n折价率 = +0.34% (非 null, 属溢价率范畴), 在 ±2% 阈值内, 流动性合规; 但估值分位仍全缺失 → **NEUTRAL**\n\n**立场: NEUTRAL 不变**",
+  moderator: "**终裁 (Round 2)**\n5 worker 中: 1 EXCLUDE / 2 WATCH / 1 NEUTRAL / 0 RECOMMEND → 无积极信号。\n\n**依据**\n市场面 EXCLUDE (无宽度 / 无强度) + 事件面 WATCH (indirect) + 分析面 BLOCK (拥挤 high) + 风险面 NEUTRAL (估值缺) → **裁定 EXCLUDE**",
+};
+
+const DEMO_MODERATOR_QUESTIONS = [
+  { seat: "Market", text: "主力净流入 +4269 万, 但板块涨幅 +0.00%, 宽度 0, 请说明这是 ETF 层面还是板块层面? 数据源时间戳?" },
+  { seat: "Event",  text: "「23 家券商参与对接会」是否纳入 chain_quality 判定? 该数据是否单独支撑 indirect 评级?" },
+  { seat: "Analysis", text: "换手率基准『ETF 均值 8%』出自哪个池? 时效? 16.11% 显著超阈值的判定逻辑?" },
+  { seat: "Risk",   text: "premium_discount = null 但 primary_etf.raw[『基金折价率』] = 0.34, 是否调用错误字段? 0.34% 是否在 ±2% 内?" },
+];
+
+const DEMO_VERDICT = {
+  type: "verdict",
+  decision: "EXCLUDE",
+  pressure: "downgrade",
+  confidence: 0.9,
+  votes: { recommend: 0, watch: 2, neutral: 1, reject: 0, exclude: 1 },
+  sources: [
+    { up: false, text: "ADR-0011" },
+    { up: true, text: "CONF 0.90" },
+  ],
+  reasoning:
+    "**裁决 (机读)**: 证券板块今日 <b>动量弱</b> (归一化 0.33), <b>宽度为 0</b>, 事件真空, 估值数据缺失, 修正后综合分 2.68 < 阈值 3.5。Risk 触发 ADR-0011 NEUTRAL, 无硬风控未达仓位。\n\n**依据**: 四者共识『无强度、无证据、无估值锚』—— 轮动加速 3.6 但宽度 0 ([ev_sector_001]), 典型噪音扰动。513090.SH 跟踪纯度 2.0、流动性 3.0, 无三重验证, 不构成配置依据。",
+  metrics: {
+    sector_change: "+0.00%",
+    width: "0 / 0",
+    capital_inflow: "+0.43 亿",
+    composite_score: "2.68 / 3.5",
+    hard_risk: "0 / 5 触发",
+  },
+  contradictions: [
+    "**Market** 立场分裂: EXCLUDE vs NEUTRAL",
+    "**Event** 立场分裂: WATCH vs NEUTRAL",
+    "**Analysis** 立场分裂: BLOCK vs NEUTRAL",
+    "**Risk** 立场分裂: NEUTRAL vs NEUTRAL (估值真空)",
+  ],
+  next_steps:
+    "**当前不建议配置**, 触发 ADR-0011 硬风控 / 数据缺失兜底。\n\n1. 等 G1-G5 数据完整化后再评估 (8 月底半年报窗口)\n2. 改看**有事件锚点** (政策 / 业绩 / 订单) 的板块\n3. 关注**资金扩散** 而非单一 ETF 流入的板块",
+};
+
+function _demoContainer(convId) {
+  // 跟 _frontend_agent_evidence 一致: 每个 agent_speak 都 push 一个 assistant bubble 容器
+  // 2026-08-09: demo 模式下 conversation_started 实际把 think-header 渲染进 .bubble-wrap,
+  //   模板里不再预置空 .think-card (避免 .role-cards 出现两个, 让 c.querySelector('.role-cards')
+  //   选到死 DOM)。只留 .bubble-wrap 让 SSE 事件追加。
+  let c = document.querySelector(`[data-conversation-id="${convId}"]`);
+  if (!c) {
+    const main = document.getElementById('chatScroll');
+    c = document.createElement('article');
+    c.className = 'msg assistant';
+    c.dataset.conversationId = convId;
+    c.innerHTML = `
+      <div class="bubble">
+        <div class="bubble-wrap"></div>
+      </div>`;
+    main.appendChild(c);
+  }
+  return c;
+}
+
+function _pushEvent(convId, ev) {
+  // 把事件喂给 onSSEEvent (跟真实 SSE 流一致)
+  onSSEEvent(ev);
+}
+
+function playDemoStream(convId, query) {
+  const SEAT = { market: 1, event: 2, analysis: 3, risk: 4, moderator: 5 };
+  const STANCE_R1 = { market: 'EXCLUDE', event: 'WATCH', analysis: 'BLOCK', risk: 'NEUTRAL' };
+  const STANCE_R2 = { market: 'EXCLUDE', event: 'WATCH', analysis: 'BLOCK', risk: 'NEUTRAL', moderator: 'EXCLUDE' };
+  const TOOLS_R1 = { market: 4, event: 0, analysis: 0, risk: 0 };
+  const TOOLS_R2 = { market: 0, event: 0, analysis: 0, risk: 0 };
+  const SEATS = ['market', 'event', 'analysis', 'risk', 'moderator'];
+
+  // 0) conversation_started + round_divider(1) — 触发角色卡容器
+  _pushEvent(convId, { type: 'conversation_started', agents: SEATS.map(s => ({ role: s, stance: STANCE_R1[s] })) });
+  _pushEvent(convId, { type: 'round_divider', round: 1, meta: '5 步推理 + 工具调用 · 4 worker 并行' });
+
+  // 1) Round 1: 4 worker agent_speak (顺序, 每个间隔 200ms 让 5 卡片同时显示)
+  let delay = 100;
+  ['market', 'event', 'analysis', 'risk'].forEach(seat => {
+    setTimeout(() => {
+      _pushEvent(convId, {
+        type: 'agent_speak',
+        agent: seat === 'market' ? 'Market_Agent' : seat === 'event' ? 'Event_Agent' : seat === 'analysis' ? 'Analysis_Agent' : 'Risk_Agent',
+        seat_id: seat,
+        stance: STANCE_R1[seat],
+        text: DEMO_AGENT_SUMMARIES_R1[seat],
+        ts: new Date().toISOString(),
+        tools: TOOLS_R1[seat] > 0
+          ? ['get_sector_rank', 'search_news', 'get_capital_flow', 'get_sector_rotation'].slice(0, TOOLS_R1[seat])
+          : null,
+        round: 1,
+      });
+    }, delay);
+    delay += 200;
+  });
+
+  // 2) Round 1 → Round 2: 主持人 4 问 (走真实 SSE 协议: moderator_question 事件
+  //    → handler 累积到 __modQuestionsPending, 下一个 round_divider round=2 触发面板渲染)
+  setTimeout(() => {
+    DEMO_MODERATOR_QUESTIONS.forEach((q, i) => {
+      setTimeout(() => {
+        _pushEvent(convId, { type: 'moderator_question', target: q.seat.toLowerCase(), text: q.text });
+      }, i * 120);
+    });
+  }, delay + 200);
+  delay += 200 + DEMO_MODERATOR_QUESTIONS.length * 120 + 200;
+
+  // 3) Round 2 divider + 5 worker respond (handler 在 round=2 时自动渲染 4 问面板)
+  setTimeout(() => {
+    _pushEvent(convId, { type: 'round_divider', round: 2, meta: '每位 worker 1-2 步应答 + 是否修正立场' });
+  }, delay);
+  delay += 100;
+
+  ['market', 'event', 'analysis', 'risk', 'moderator'].forEach(seat => {
+    setTimeout(() => {
+      const name = { market: 'Market_Agent', event: 'Event_Agent', analysis: 'Analysis_Agent', risk: 'Risk_Agent', moderator: 'Moderator_Agent' }[seat];
+      _pushEvent(convId, {
+        type: 'agent_speak',
+        agent: name,
+        seat_id: seat,
+        stance: STANCE_R2[seat],
+        text: DEMO_AGENT_SUMMARIES_R2[seat],
+        ts: new Date().toISOString(),
+        tools: TOOLS_R2[seat] > 0 ? ['search_news'] : null,
+        round: 2,
+      });
+    }, delay);
+    delay += 150;
+  });
+
+  // 4) 终裁: verdict + final_reply
+  setTimeout(() => {
+    _pushEvent(convId, { type: 'verdict', ...DEMO_VERDICT });
+  }, delay + 200);
+  delay += 400;
+
+  setTimeout(() => {
+    // 2026-08-09: final_reply 事件必须带 v8 字段 (decision/pressure/confidence/...
+    // metrics/contradictions/next_steps) — handler 会用它替换最后一张 verdict-card;
+    // 只发 text 会被 renderFinalReply 兜底成空白模板, 覆盖了裁定卡。
+    _pushEvent(convId, {
+      type: 'final_reply',
+      // 长报告写进 reasoning (用户能看到完整推理; v8 模板自动 md() 渲染)
+      reasoning:
+        '证券板块圆桌裁定基于四维交叉验证: Market 情绪分位 32 (229:286)、主力净流入 +4269 万但涨幅 0.00% [ev_sector_001], 资金与价格背离; Event 政策传导链 indirect ([ev_news_sector_001] 23 家券商无名单、无收入挂钩); Analysis 动量 2.6 (ret_5d = -0.65% vs 沪深 300 -0.21%)、拥挤 high (16.11% > 8.2%), 估值分位全缺失; Risk 折价率 +0.34% 合规但估值维 NEUTRAL。\n\n' +
+        '**核心矛盾**: Market 的『+5349 万超大单』与 Event 的『无业务转化证据』形成资金-事件断层; Analysis 与 Risk 共同确认估值真空。\n\n' +
+        '**综合判定**: 动量疲弱 (2.6)、宽度为 0、轮动加速但强度缺失、新闻量高 (7 条) 但质效偏低, 不构成板块性机会。513090.SH 匹配度高 (5.0) 但跟踪纯度仅 2.0、缺估值支撑, 暂不推荐建仓。待 [ev_news_sector_001] 出现可计量收入条款或申万证券指数 PE 分位更新后重评。\n\n' +
+        '*不构成交易建议*',
+      decision: DEMO_VERDICT.decision,
+      pressure: DEMO_VERDICT.pressure,
+      confidence: DEMO_VERDICT.confidence,
+      votes: DEMO_VERDICT.votes,
+      sources: DEMO_VERDICT.sources,
+      metrics: DEMO_VERDICT.metrics,
+      contradictions: DEMO_VERDICT.contradictions,
+      next_steps: DEMO_VERDICT.next_steps,
+    });
+  }, delay);
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+
 // ═══════════════════════════════════════════════════════════════
 //  New conversation (新开对话窗口)
 // ═══════════════════════════════════════════════════════════════
@@ -443,10 +623,21 @@ function onSSEEvent(ev) {
     }
     case 'agent_speak': {
       // 2026-08-08: 完整发言文本 → 用 md() 一次性渲染到对应角色卡（无论是否展开）
-      if (!ev.seat_id || !ev.text) break;
+      // 2026-08-09 (?demo=1): 兼容 ev.summary (demo 用 summary 而非 text);
+      // 2026-08-09: 把 stance / tools / round / ts / conf 一并喂给 updateRoleCard,
+      //   免得 demo 或精简流丢了 agent_evidence 也能渲染完整卡 (真实流不受影响, 字段冗余无害)
+      const speakText = ev.text || ev.summary;
+      if (!ev.seat_id || !speakText) break;
       const st = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
       st.receivedFull = true;
-      updateRoleCard(ev.seat_id, { summary: ev.text });
+      updateRoleCard(ev.seat_id, {
+        summary: speakText,
+        stance: ev.stance,
+        tools: ev.tools,
+        round: ev.round,
+        ts: ev.ts,
+        conf: ev.conf,
+      });
       setRoleCardState(ev.seat_id, 'done');
       scrollToBottom();
       break;
@@ -540,8 +731,10 @@ function onSSEEvent(ev) {
       streamingSeats = {}; // 2026-08-11: 流已终结, 清空残留 seat 状态
       updateAssistantPlaceholderStage('done');
       stopPlaceholderTimer();
-      // 2026-08-08: 流式全部跑完 → 5 张角色卡收拢成折叠概览
-      collapseAllRoleCards(container);
+      // 2026-08-09 (?v9.3): 设计稿要求 final_reply 后 5 角色卡保持展开 (默认状态)
+      //  - 之前 collapseAllRoleCards 强制折叠, 跟 shots-07-real-2rounds.png 预览不符
+      //  - 用户报"UI 和预览图无差" — 取消折叠, 保留完整 STEP 1-5 + 工具 + 立场带
+      // collapseAllRoleCards(container);
       // v8.1: 底部模板卡统一为“报告总结”玻璃卡。若 verdict 已先到达,
       // 用 final_reply 的完整字段替换最后一张 verdict-card, 避免底部旧三段模板
       // 或重复裁定卡; 若 verdict 丢失, 则兜底插入同模板。
@@ -589,13 +782,21 @@ function closeSSE() {
 }
 
 function renderThinkHeader(ev) {
+  // 2026-08-08 (D5): 复用 .think-head 头部标题行 (.brain / .status) + 深度思考文本,
+  //   跟 v7 think-card 一致, 让角色卡上方有可视 anchor (避免 5 张卡片突兀浮起).
   return `<section class="round-section think-card in-view">
-    <div class="round-section-head think-head">
-      <div class="label"><span class="round-num">ROUND 1</span>独立报告</div>
-      <div class="right">
-        <span class="meta"><b>5</b> 角色 · Plan then Execute · 点击卡片展开详情</span>
+    <header class="round-section-head think-head">
+      <div class="label">
+        <span class="brain">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a4 4 0 0 1 4 4c0 1.5-.8 2.8-2 3.5V14a2 2 0 0 1-4 0V9.5c-1.2-.7-2-2-2-3.5a4 4 0 0 1 4-4z"/><path d="M12 14v6M8 20h8"/></svg>
+        </span>
+        <span>深度思考 · 圆桌 5 角色</span>
+        <span class="status" data-state="is-running">运行中</span>
       </div>
-    </div>
+      <div class="right">
+        <span class="meta"><span class="round-num">ROUND 1</span>独立报告 · <b>5</b> 角色 · Plan then Execute · 点击卡片展开详情</span>
+      </div>
+    </header>
     <div class="roundtable glass role-cards-mount">${renderRoleCards(ev.agents || [])}</div>
   </section>`;
 }
@@ -614,14 +815,23 @@ function replacePlaceholder(id, html) {
 
 /** 移动端会话历史: 顶栏按钮 + 遮罩 + 选中会话后自动收起 (≤768px 侧边栏改为抽屉式覆盖层).
  *  2026-08-11 (D1): 桌面端 (>768px) 该按钮此前点击只切 mobile-nav-open (仅 ≤768px media
- *  query 生效) → 现在按 matchMedia 分支: 桌面端复用 toggleSidebar 折叠/展开侧边栏。 */
+ *  query 生效) → 现在按 matchMedia 分支: 桌面端复用 toggleSidebar 折叠/展开侧边栏。
+ *  2026-08-12 (?demo=1 验证后回归): commit 6197424 误把分支去掉改成了统一
+ *   setOpen(false) + openDrawerAndSelectTab('memory'), 桌面端不再能折叠侧边栏 —
+ *   这里把 D1 的 matchMedia 分支补回来, 桌面端 (>768px) 仍调 toggleSidebar 折叠侧边栏,
+ *   移动端 (≤768px) 走原来的抽屉行为。 */
 function initMobileNav() {
   const btn = document.getElementById('mobileHistoryBtn');
   const scrim = document.getElementById('mobileNavScrim');
   const setOpen = (open) => document.body.classList.toggle('mobile-nav-open', open);
   if (btn) btn.addEventListener('click', () => {
-    setOpen(false);
-    openDrawerAndSelectTab('memory');
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      // 移动端: 抽屉覆盖层 (原行为) — 切 mobile-nav-open 类
+      setOpen(!document.body.classList.contains('mobile-nav-open'));
+    } else {
+      // 桌面端: 折叠/展开固定侧边栏
+      toggleSidebar();
+    }
   });
   if (scrim) scrim.addEventListener('click', () => setOpen(false));
   // 点击任意会话条目 → 关闭移动导航 (sidebar.js 负责加载会话)
@@ -793,6 +1003,27 @@ document.addEventListener('DOMContentLoaded', () => {
   loadSystemStatus();
   // 「＋ 新建对话」按钮 (memory 抽屉 / 顶栏) → 新开对话窗口
   window.addEventListener('ata:new-conversation', () => newConversation());
+
+  // v8.0 (2026-08-09): ?demo=1 模式 — 跳过真实 SSE, 直接播放 hard-coded 完整
+  // 圆桌事件流 (用户提供的真实 "证券板块" 会话数据), 让 v8.0 UI 全套组件
+  // (5 角色卡 5 列 + 双轮 + 主持人 4 问 + 报告总结) 无 LLM 也能直接看效果。
+  if (new URLSearchParams(location.search).get('demo') === '1') {
+    document.body.dataset.demo = '1';
+    setTimeout(() => {
+      const q = '分析一下证券板块今天的表现,看看是否值得关注?';
+      appendUserMessage(q);
+      const convId = 'demo-conv-' + Date.now();
+      currentConvId = convId;
+      setConversationBadge(convId);
+      removeWelcome();
+      document.querySelectorAll('.placeholder').forEach(el => el.remove());
+      // 2026-08-09: onSSEEvent 只 query 不创建, 必须在推事件前先把
+      //   <article data-conversation-id=...><div class="bubble-wrap"></div></article>
+      //   容器建好, 否则 round_divider / agent_speak 全部因为 container == null 被 drop
+      _demoContainer(convId);
+      playDemoStream(convId, q);
+    }, 200);
+  }
 
   // 2026-08-11: placeholder 总超时兜底 (chat.js startPlaceholderTimer 120s 派发) —
   // SSE 连接保持 open 但无任何事件 (后端扫描卡死 / LLM 挂起) 时, final_reply /

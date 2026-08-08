@@ -27,6 +27,47 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/data", tags=["data"])
 
 
+def _build_cache_readiness_snapshot(trade_date: str | None) -> dict[str, Any]:
+    """Return the local market-wide cache readiness snapshot.
+
+    The shallow vendor probes in ``run_data_source_health`` answer "can the
+    route get representative data?".  Market-hotspot analysis also needs a
+    fuller local cache (sector ranking, risk snapshot, daily parquet coverage).
+    Keep that second check explicit so a single successful daily probe cannot
+    make an incomplete cache look production-ready.
+    """
+    from ...data_agent.cache_readiness import build_local_cache_readiness
+
+    return build_local_cache_readiness(trade_date)
+
+
+def _apply_cache_readiness(payload: dict[str, Any], readiness: dict[str, Any]) -> None:
+    """Merge market-wide local-cache readiness into the data health payload."""
+    payload["cache_readiness"] = readiness
+    coverage = payload.setdefault("coverage", {})
+    status = str(readiness.get("status") or "unknown")
+    coverage["cache_readiness_status"] = status
+    coverage["cache_readiness_score"] = int(readiness.get("score") or 0)
+
+    daily_item = next(
+        (
+            item
+            for item in readiness.get("items", []) or []
+            if isinstance(item, dict) and item.get("id") == "daily_manifest"
+        ),
+        {},
+    )
+    if daily_item:
+        coverage["daily_cache_files"] = int(daily_item.get("count") or 0)
+        coverage["daily_cache_detail"] = str(daily_item.get("detail") or "")
+
+    current = str(payload.get("overall_status") or "unavailable")
+    if status == "missing_required":
+        payload["overall_status"] = "insufficient"
+    elif status == "degraded" and current == "ok":
+        payload["overall_status"] = "degraded"
+
+
 class CacheRefreshRequest(BaseModel):
     trade_date: str | None = None
     cache_days: int | str | None = None
@@ -124,11 +165,30 @@ async def api_data_health(trade_date: str | None = Query(None)):
         payload["probe_timeout_s"] = HEALTH_PROBE_TIMEOUT_S
     if probe_error:
         payload["probe_error"] = safe_error_message(probe_error)
+
+    try:
+        _apply_cache_readiness(
+            payload,
+            _build_cache_readiness_snapshot(
+                str(payload.get("trade_date") or trade_date or "")
+            ),
+        )
+    except Exception as exc:  # pragma: no cover - defensive; probes already ran
+        logger.warning("cache readiness snapshot failed: %s", exc)
+        payload["cache_readiness"] = {
+            "status": "unknown",
+            "score": 0,
+            "items": [],
+            "remediation": [f"cache readiness failed: {safe_error_message(exc)}"],
+        }
     # chat-first popover 契约 (main.js + popover.js): steps / failures / top_n.
     coverage = payload.get("coverage") or {}
     probes = payload.get("probes") or {}
     overall = str(payload.get("overall_status") or "unavailable")
     daily_rows = int(coverage.get("daily_probe_rows") or 0)
+    daily_cache_files = int(coverage.get("daily_cache_files") or 0)
+    cache_status = str(coverage.get("cache_readiness_status") or "unknown")
+    cache_ready = cache_status == "ready"
     news_total = int(coverage.get("news_probe_count") or 0)
     news_good = int(coverage.get("news_ok_count") or 0)
     news_ok = (
@@ -144,13 +204,19 @@ async def api_data_health(trade_date: str | None = Query(None)):
         _step(
             2,
             "Top 板块",
-            "done" if daily_rows else ("wait" if overall == "checking" else "fail"),
+            "done"
+            if cache_ready
+            else ("wait" if overall in ("checking", "fetching") else "fail"),
         ),
         _step(
             3,
             "ETF 池",
-            "done" if daily_rows else ("wait" if overall == "checking" else "fail"),
-            str(daily_rows) if daily_rows else "",
+            "done"
+            if cache_ready
+            else ("wait" if overall in ("checking", "fetching") else "fail"),
+            str(daily_cache_files or daily_rows)
+            if (daily_cache_files or daily_rows)
+            else "",
         ),
         _step(
             4,
@@ -180,6 +246,18 @@ async def api_data_health(trade_date: str | None = Query(None)):
                 "fallback": str(probe.get("fallback") or "")
                 if probe.get("fallback")
                 else "",
+            }
+        )
+    for item in (payload.get("cache_readiness") or {}).get("items", []) or []:
+        if not isinstance(item, dict):
+            continue
+        if not item.get("required") or item.get("status") == "ok":
+            continue
+        failures.append(
+            {
+                "vendor": str(item.get("label") or item.get("id") or "cache"),
+                "message": str(item.get("detail") or item.get("status") or "cache gap"),
+                "fallback": "run build-cache / refresh cache",
             }
         )
     payload["failures"] = failures

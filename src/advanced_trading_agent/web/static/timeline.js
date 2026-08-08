@@ -16,26 +16,37 @@ const ROLE_NAMES = {
   risk: 'Risk', moderator: 'Moderator',
 };
 
+const ROLE_NAMES_EN = {
+  market: 'market', event: 'event', analysis: 'analysis',
+  risk: 'risk', moderator: 'moderator',
+};
+
 // 2026-08-11 (D8): 证据来源友好名 — ev_xxx ID 命中则显示中文, 其余保持原样
 // (保留证据可追溯性, 不做过滤删除)。
 const EVIDENCE_SOURCE_LABELS = {
   ev_roundtable_dialogue: '圆桌对话记录',
 };
 
-// ── think-card 5 角色卡 (2026-08-08) ─────────────────────────────────
+// ── think-card 5 角色卡 (v8.0) ────────────────────────────────────
+// 立场色: 跟 utils.js STANCE_STYLES + app-refined.css --st-* 一致
 
 const STANCE_STYLES_RC = {
-  RECOMMEND: { bg: 'var(--green-soft)', color: 'var(--green)', mark: '▲', label: 'RECOMMEND' },
-  WATCH:     { bg: 'var(--amber-soft)', color: 'var(--amber)', mark: '●', label: 'WATCH' },
-  REJECT:    { bg: 'var(--red-soft)',   color: 'var(--red)',   mark: '▼', label: 'REJECT' },
-  NEUTRAL:   { bg: 'var(--bg-3)',       color: 'var(--ink-2)', mark: '—', label: 'NEUTRAL' },
-  DOWNGRADE: { bg: 'var(--red-soft)',   color: 'var(--red)',   mark: '↓', label: 'DOWNGRADE' },
-  VETO:      { bg: 'var(--red-soft)',   color: 'var(--red)',   mark: '✕', label: 'VETO' },
+  RECOMMEND: { bg: 'var(--st-rec-bg)',  color: 'var(--st-rec-fg)',  mark: '▲', label: 'RECOMMEND' },
+  WATCH:     { bg: 'var(--st-watch-bg)', color: 'var(--st-watch-fg)', mark: '●', label: 'WATCH' },
+  REJECT:    { bg: 'var(--st-rej-bg)',  color: 'var(--st-rej-fg)',  mark: '▼', label: 'REJECT' },
+  NEUTRAL:   { bg: 'var(--st-neu-bg)',  color: 'var(--st-neu-fg)',  mark: '—', label: 'NEUTRAL' },
+  DOWNGRADE: { bg: 'var(--st-rej-bg)',  color: 'var(--st-rej-fg)',  mark: '↓', label: 'DOWNGRADE' },
+  VETO:      { bg: 'var(--st-rej-bg)',  color: 'var(--st-rej-fg)',  mark: '✕', label: 'VETO' },
+  EXCLUDE:   { bg: 'var(--st-ex-bg)',   color: 'var(--st-ex-fg)',   mark: '⊘', label: 'EXCLUDE' },
+  // 2026-08-09 (?demo=1): Analysis 立场 (BLOCK) — 综合分 < 阈值 但不达 NEUTRAL/REJECT。
+  //   用拒绝色但更柔和的标记, 区别于 REJECT (▼) / VETO (✕) / EXCLUDE (⊘)。
+  BLOCK:     { bg: 'var(--st-rej-bg)',  color: 'var(--st-rej-fg)',  mark: '◐', label: 'BLOCK' },
 };
 
 /**
- * 渲染 5 张角色卡（默认全部折叠）
- * @param {{role: string, stance?: string}[]} agents
+ * 渲染 5 张角色卡（默认全部折叠）— v8.0 结构
+ * 卡内 3 段: .rc-steps (结构化步骤) + .rc-tools (工具列表) + .rc-foot (立场 + 置信度)
+ * @param {{role: string, stance?: string, round?: number}[]} agents
  */
 export function renderRoleCards(agents = []) {
   // 2026-08-08: 后端 conversation_started 的 agents 可能为空数组 —
@@ -47,23 +58,28 @@ export function renderRoleCards(agents = []) {
     const seat = a.role || '';
     const icon = ROLE_ICONS[seat] || '';
     const name = ROLE_NAMES[seat] || seat || 'Agent';
+    const seatEn = ROLE_NAMES_EN[seat] || seat || 'agent';
     const stance = (a.stance || 'NEUTRAL').toUpperCase();
     const s = STANCE_STYLES_RC[stance] || STANCE_STYLES_RC.NEUTRAL;
     const round = a.round || 1;
     return `
-      <article class="role-card" data-seat="${escapeHtml(seat)}" data-expanded="false">
-        <div class="role-card-head">
-          <span class="role-icon ${escapeHtml(seat)}">${icon}</span>
-          <span class="role-card-name">${escapeHtml(name)}</span>
+      <article class="role-card" data-seat="${escapeHtml(seat)}" data-round="${round}" data-expanded="true">
+        <div class="role-card-head rc-head">
+          <div class="rc-id">
+            <span class="role-icon rc-icon ${escapeHtml(seat)}">${icon}</span>
+            <div class="rc-name-stack">
+              <span class="rc-name">${escapeHtml(name)}</span>
+              <span class="rc-seat">SEAT ${escapeHtml(seatEn.toUpperCase())} · ROUND ${round}</span>
+              <span class="role-card-status-text">等待输入</span>
+            </div>
+          </div>
           <span class="stance ${stance.toLowerCase()}" style="background:${s.bg};color:${s.color}">${s.mark} ${s.label}</span>
-          <span class="role-card-state">
-            <span class="round-tag">${round === 1 ? '1st' : (round === 2 ? '2nd' : round)}</span>
-            <span class="role-card-status-text">等待输入</span>
-            <span class="role-card-chevron">▸</span>
-          </span>
+          <span class="role-card-chevron chev">▾</span>
         </div>
-        <div class="role-card-body">
+        <div class="role-card-body rc-body">
           <div class="role-card-summary"></div>
+          <div class="rc-steps"></div>
+          <div class="rc-tools" hidden></div>
           <div class="role-card-meta" hidden>
             <span class="role-card-sources"></span>
             <span class="role-card-confidence" hidden>
@@ -73,15 +89,115 @@ export function renderRoleCards(agents = []) {
           </div>
           <div class="role-card-extras"></div>
         </div>
+        <div class="rc-foot">
+          <span class="foot-l">立场 <b class="rc-foot-stance">${escapeHtml(s.label)}</b></span>
+          <span class="foot-r">置信度 <b class="rc-foot-conf">—</b></span>
+        </div>
       </article>`;
   }).join('');
-  return `<div class="role-cards">${cards}</div>`;
+  return `<div class="role-cards rt-grid">${cards}</div>`;
 }
 
 /**
- * 局部更新某角色卡的完整报告（不重渲染整个 card，保持折叠态）
+ * 把 summary markdown 解析成结构化步骤 — 跟 07-preview 的 "STEP 1 · 情绪" 格式对齐
+ * 兼容三种 step 标记:
+ *   - "STEP 1: 情绪" / "STEP 1 · 情绪" / "STEP 1：情绪"
+ *   - markdown heading "### 1. 情绪" / "## STEP 1: 情绪"
+ *   - 纯加粗 "**STEP 1** 情绪"
+ * 解析失败时兜底: 整段作为单一步骤 (label="推理", body=全文)
+ *
+ * @param {string} summary
+ * @returns {{label: string, body: string}[]}
+ */
+export function parseSummaryToSteps(summary) {
+  if (!summary) return [];
+  const text = String(summary).replace(/\r\n/g, '\n').trim();
+  const lines = text.split('\n');
+  const matches = [];
+
+  const normalizeMarkerLine = (line) => String(line || '')
+    .replace(/^\s*[│|>•\-–—]\s*/, '')
+    .trim();
+
+  const matchStepLine = (line) => {
+    const clean = normalizeMarkerLine(line);
+    let m = clean.match(/^(?:#{1,4}\s*)?(?:\*\*)?\s*STEP\s*(\d+)\s*(?:[\(（]([^\)）\n]+)[\)）])?\s*(?:(?:[:：·\.]|[\-–—])\s*(.*?))?\s*(?:\*\*)?\s*$/i);
+    if (!m) {
+      m = clean.match(/^#{1,4}\s*(\d+)[\.、]\s*(.+?)\s*$/);
+      if (!m) return null;
+      return { num: parseInt(m[1], 10), label: m[2].trim(), firstBody: '' };
+    }
+
+    const num = parseInt(m[1], 10);
+    const parenLabel = (m[2] || '').trim();
+    const rest = (m[3] || '').replace(/\*+$/, '').trim();
+    if (parenLabel) return { num, label: parenLabel, firstBody: rest };
+    if (!rest) return { num, label: '推理', firstBody: '' };
+
+    const labelBody = rest.match(/^([^:：]{1,18})\s*[:：]\s*(.+)$/);
+    if (labelBody) {
+      return { num, label: labelBody[1].trim(), firstBody: labelBody[2].trim() };
+    }
+    const isBodyLike = rest.length > 18 || /[，,；;。]|→|=|>|<|%|\[ev_/i.test(rest);
+    return isBodyLike
+      ? { num, label: '推理', firstBody: rest }
+      : { num, label: rest, firstBody: '' };
+  };
+
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const hit = matchStepLine(lines[i]);
+    if (hit) {
+      matches.push({
+        line: i,
+        index: offset,
+        num: hit.num,
+        label: hit.label,
+        firstBody: hit.firstBody,
+      });
+    }
+    offset += lines[i].length + 1;
+  }
+  if (matches.length === 0) {
+    // 兜底: 整段作为单步
+    return [{ label: '推理', body: md(text) }];
+  }
+
+  // 切片: 每段从当前 step 后一行开始到下一个 step 之前; header 同行正文并入 body。
+  return matches.map((s, i) => {
+    const startLine = s.line + 1;
+    const endLine = i + 1 < matches.length ? matches[i + 1].line : lines.length;
+    const bodyParts = [];
+    if (s.firstBody) bodyParts.push(s.firstBody);
+    bodyParts.push(lines.slice(startLine, endLine).join('\n').trim());
+    const body = bodyParts.filter(Boolean).join('\n').trim();
+    return {
+      label: `STEP ${s.num} · ${s.label}`,
+      body: body ? md(body) : '',
+    };
+  });
+}
+
+/**
+ * 渲染工具列表 (跟 07-preview 的 get_xxx_spot_detail 列表对齐)
+ * @param {string[]} tools
+ * @returns {string}
+ */
+function renderToolList(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) {
+    return `<div class="tools-list"><div class="tool-item is-empty">未触发 (事件真空 / 无关键词命中)</div></div>`;
+  }
+  return `<div class="tools-list">${
+    tools.map(t => `<div class="tool-item"><span class="tool-icon">⚙</span><span>${escapeHtml(t)}</span><span class="status">✓</span></div>`).join('')
+  }</div>`;
+}
+
+/**
+ * 局部更新某角色卡的完整报告（不重渲染整个 card，保持折叠态）— v8.0
+ * 把 summary 解析为结构化步骤; 工具列表 / 立场带单独渲染
  * @param {string} seat
- * @param {{stance?: string, summary?: string, sources?: string[], conf?: number, ts?: string, round?: number}} evidence
+ * @param {{stance?: string, summary?: string, sources?: string[], conf?: number,
+ *          ts?: string, round?: number, tools?: string[]}} evidence
  */
 export function updateRoleCard(seat, evidence = {}) {
   const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
@@ -91,28 +207,58 @@ export function updateRoleCard(seat, evidence = {}) {
   const sourcesEl = card.querySelector('.role-card-sources');
   const confWrap = card.querySelector('.role-card-confidence');
   const tsEl = card.querySelector('.role-card-ts');
+  const summaryEl = card.querySelector('.role-card-summary');
+  const stepsEl = card.querySelector('.rc-steps');
+  const toolsEl = card.querySelector('.rc-tools');
+  const footStance = card.querySelector('.rc-foot-stance');
+  const footConf = card.querySelector('.rc-foot-conf');
 
-  // 立场
+  // 立场 — 头部 chip + 立场带
   if (evidence.stance) {
-    const stanceEl = card.querySelector('.stance');
     const key = evidence.stance.toUpperCase();
     const s = STANCE_STYLES_RC[key] || STANCE_STYLES_RC.NEUTRAL;
-    stanceEl.className = `stance ${key.toLowerCase()}`;
-    stanceEl.style.background = s.bg;
-    stanceEl.style.color = s.color;
-    stanceEl.textContent = `${s.mark} ${s.label}`;
+    const headChip = card.querySelector('.role-card-head .stance');
+    if (headChip) {
+      headChip.className = `stance ${key.toLowerCase()}`;
+      headChip.style.background = s.bg;
+      headChip.style.color = s.color;
+      headChip.textContent = `${s.mark} ${s.label}`;
+    }
+    if (footStance) footStance.textContent = s.label;
   }
 
   // Round
   if (evidence.round) {
-    const tag = card.querySelector('.round-tag');
-    tag.textContent = evidence.round === 1 ? '1st' : (evidence.round === 2 ? '2nd' : evidence.round);
+    card.dataset.round = String(evidence.round);
+    const seat = card.querySelector('.rc-seat');
+    if (seat) seat.textContent = `SEAT ${(ROLE_NAMES_EN[card.dataset.seat] || '').toUpperCase()} · ROUND ${evidence.round}`;
   }
 
-  // 完整报告
-  const summaryEl = card.querySelector('.role-card-summary');
+  // 结构化步骤 — 把 summary markdown 切分
   if (evidence.summary != null) {
-    summaryEl.innerHTML = md(evidence.summary);
+    const steps = parseSummaryToSteps(evidence.summary);
+    if (summaryEl) {
+      summaryEl.innerHTML = md(evidence.summary);
+      summaryEl.hidden = steps.length > 0;
+    }
+    if (stepsEl) {
+      stepsEl.hidden = steps.length === 0;
+      stepsEl.innerHTML = steps.length === 0
+        ? '<div class="rc-step"><div class="rc-step-body">暂无推理</div></div>'
+        : steps.map(s => `<div class="rc-step"><div class="rc-step-label">${escapeHtml(s.label)}</div><div class="rc-step-body">${s.body}</div></div>`).join('');
+    }
+  }
+
+  // 工具列表 (v8.0 新)
+  if (toolsEl) {
+    if (Array.isArray(evidence.tools)) {
+      toolsEl.innerHTML = renderToolList(evidence.tools);
+      toolsEl.hidden = false;
+    } else if (evidence.tools === null) {
+      // 后端明确说不调工具
+      toolsEl.innerHTML = renderToolList([]);
+      toolsEl.hidden = false;
+    }
   }
 
   // sources
@@ -122,13 +268,14 @@ export function updateRoleCard(seat, evidence = {}) {
       .join('');
   }
 
-  // 置信度
+  // 置信度 — 头部 meta + 立场带
   const confNum = card.querySelector('.role-card-conf-num');
   const confBar = card.querySelector('.conf-bar');
   if (typeof evidence.conf === 'number') {
-    confWrap.hidden = false;
-    confNum.textContent = evidence.conf.toFixed(2);
-    confBar.style.setProperty('--c', evidence.conf);
+    if (confWrap) confWrap.hidden = false;
+    if (confNum) confNum.textContent = evidence.conf.toFixed(2);
+    if (confBar) confBar.style.setProperty('--c', evidence.conf);
+    if (footConf) footConf.textContent = evidence.conf.toFixed(2);
   }
 
   // 时间戳 (后端 ts 为带时区 ISO 串 → new Date 解析并转本地时区 HH:MM:SS; 解析失败留空)
@@ -178,6 +325,7 @@ export function toggleRoleCard(seat) {
   if (!card) return false;
   const expanded = card.dataset.expanded === 'true';
   card.dataset.expanded = expanded ? 'false' : 'true';
+  card.classList.toggle('collapsed', expanded);
   return !expanded;
 }
 
@@ -193,7 +341,10 @@ export function bindRoleCardClicks(container = document) {
 /** 收拢容器内全部角色卡 (流式全部跑完 → 折叠成概览)。 */
 export function collapseAllRoleCards(container = document) {
   const cards = container.querySelectorAll('.role-card');
-  cards.forEach((card) => { card.dataset.expanded = 'false'; });
+  cards.forEach((card) => {
+    card.dataset.expanded = 'false';
+    card.classList.add('collapsed');
+  });
 }
 
 export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, round = 1 }) {
@@ -223,9 +374,42 @@ export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, 
     </div>`;
 }
 
-export function renderRoundDivider(round) {
-  const label = round === 1 ? '独立报告' : round === 2 ? 'Moderator 追问' : `Round ${round}`;
-  return `<div class="round-divider" data-round="${round}"><span class="badge">ROUND ${round} · ${label}</span></div>`;
+export function renderRoundDivider(round, meta) {
+  const label = round === 1 ? '独立报告' : round === 2 ? '回应追问 + 修正' : `Round ${round}`;
+  const metaHtml = meta
+    ? `<span class="meta">${escapeHtml(meta)}</span>`
+    : (round === 1
+        ? '<span class="meta">5 步推理 + 工具调用 · 4 worker 并行</span>'
+        : '<span class="meta">每位 worker 1-2 步应答 + 是否修正立场</span>');
+  return `
+    <div class="round-divider" data-round="${round}">
+      <span class="badge"><span class="round-num">ROUND ${round}</span>${escapeHtml(label)}</span>
+      ${metaHtml}
+    </div>`;
+}
+
+/**
+ * 渲染主持人 4 问面板 (Round 1 → Round 2 桥) — 跟 07-preview 一致
+ * @param {Array<{seat: string, text: string}>} questions
+ * @param {string} [headMeta] 顶部右侧说明, 默认 "Round 1 → Round 2 之间"
+ */
+export function renderModeratorQuestions(questions = [], headMeta) {
+  if (!Array.isArray(questions) || questions.length === 0) return '';
+  const list = questions.map((q) => {
+    const seat = q.seat || 'moderator';
+    return `<div class="mod-question mq-item">
+      <span class="seat-tag target ${escapeHtml(seat)}">${escapeHtml(seat)}</span>
+      <div class="q-body q">${md(q.text || '')}</div>
+    </div>`;
+  }).join('');
+  return `
+    <section class="mod-questions glass in-view" aria-label="主持人追问">
+      <header class="mod-questions-head mq-head">
+        <span class="label">Moderator questions</span>
+        <span class="meta">${escapeHtml(headMeta || 'Round 1 → Round 2 之间')}</span>
+      </header>
+      <div class="mod-questions-list mq-grid">${list}</div>
+    </section>`;
 }
 
 // ── 流式输出: agent 正在发言 (深度思考实时反馈) ─────────────────
@@ -292,47 +476,161 @@ export function renderModeratorQuestion(text, ts) {
     </div>`;
 }
 
-export function renderVerdictCard({ decision, pressure, confidence, votes = {}, sources = [], reasoning }) {
+/**
+ * 渲染终裁卡 → 报告总结模板 (v8.0)
+ * 跟 07-real-2rounds.html 的"暂不关注"裁决卡视觉一致:
+ * 头 (decision + pressure + confidence) + 5 metric 盒
+ * + 投票分布 + 跨 agent 矛盾 + Moderator 推理 + 下一步建议 + disclaimer
+ *
+ * @param {{
+ *   decision?: string, pressure?: string, confidence?: number,
+ *   votes?: {recommend?: number, watch?: number, neutral?: number, reject?: number, exclude?: number},
+ *   sources?: Array<{text: string, up?: boolean}>,
+ *   reasoning?: string,
+ *   metrics?: {sector_change?: string, width?: string, capital_inflow?: string,
+ *              composite_score?: string, hard_risk?: string},
+ *   contradictions?: string[],
+ *   next_steps?: string,
+ *   disclaimer?: string,
+ *   meta?: {trade_date?: string, total_ms?: number, etf_count?: number, roundtable_status?: string}
+ * }} payload
+ */
+export function renderVerdictCard({
+  decision = 'NEUTRAL',
+  pressure = 'neutral',
+  confidence = 0,
+  votes = {},
+  sources = [],
+  reasoning,
+  metrics = {},
+  contradictions = [],
+  next_steps,
+  disclaimer,
+  meta = {},
+} = {}) {
+  const decisionKey = (decision || 'NEUTRAL').toLowerCase();
   const arrow = pressure === 'upgrade' ? '↑' : pressure === 'downgrade' ? '↓' : '→';
-  const arrowColor = pressure === 'upgrade' ? 'var(--green)' : pressure === 'downgrade' ? 'var(--red)' : 'var(--ink-2)';
-  const sourcesHtml = sources.map(s =>
-    `<span class="src ${s.up ? 'up' : 'down'}">${escapeHtml(s.text)}</span>`
-  ).join('');
-  const total = (votes.recommend || 0) + (votes.watch || 0) + (votes.neutral || 0);
-  const tallies = total > 0 ? `${votes.recommend || 0} REC · ${votes.watch || 0} WAT · ${votes.neutral || 0} NEU` : '';
-  return `
-    <article class="verdict-card">
-      <header class="verdict-head">
-        <div class="icon-wrap">🎯</div>
-        <div>
-          <h3 style="margin-bottom:2px">圆桌裁定</h3>
-          <div style="font-size:11px;color:var(--ink-3);font-family:ui-monospace,monospace">Moderator final</div>
-        </div>
-        <span class="badge-large">▲ ${decision}</span>
-      </header>
-      <div class="vote-tally">
-        <span class="label">投票</span>
-        <div class="vote-bars">
-          ${votes.recommend ? `<div class="vote-tally-bar recommend" style="flex:${votes.recommend}">${votes.recommend}</div>` : ''}
-          ${votes.watch ? `<div class="vote-tally-bar watch" style="flex:${votes.watch}">${votes.watch}</div>` : ''}
-          ${votes.neutral ? `<div class="vote-tally-bar neutral" style="flex:${votes.neutral}">${votes.neutral}</div>` : ''}
-        </div>
-        <span style="font-family:ui-monospace,monospace;font-size:11px;color:var(--ink-2);font-variant-numeric:tabular-nums">${tallies}</span>
-      </div>
-      <div class="verdict-row">
-        <span class="lbl">置信度</span>
-        <div class="gauge"><div class="fill" style="width:${(confidence || 0) * 100}%"></div></div>
-        <span class="val">${(confidence || 0).toFixed(2)}</span>
-      </div>
-      <div class="verdict-callout">
+  const arrowClass = pressure === 'upgrade' ? 'up' : pressure === 'downgrade' ? 'down' : '';
+
+  // ── 中文结论 headline (跟 07-preview 的 "暂不关注." 对齐) ──
+  const headline = {
+    recommend: '值得关注',
+    watch: '保留观察',
+    reject: '暂不关注',
+    neutral: '数据不足，暂不下结论',
+  }[decisionKey] || '暂不关注';
+
+  // ── 投票分布 (5 档) ──
+  const v = {
+    recommend: votes.recommend || 0,
+    watch:     votes.watch || 0,
+    reject:    votes.reject || 0,
+    neutral:   votes.neutral || 0,
+    exclude:   votes.exclude || 0,
+  };
+  const totalVotes = v.recommend + v.watch + v.reject + v.neutral + v.exclude;
+  const counterOrder = ['recommend', 'watch', 'reject', 'neutral', 'exclude'];
+  const counterLabels = { recommend: 'RECOMMEND', watch: 'WATCH', reject: 'REJECT', neutral: 'NEUTRAL', exclude: 'EXCLUDE' };
+  const voteBarsHtml = counterOrder
+    .filter(k => v[k] > 0)
+    .map(k => `<div class="vote-tally-bar ${k}" style="flex:${v[k]}" title="${counterLabels[k]} × ${v[k]}"></div>`)
+    .join('');
+  const voteCountersHtml = counterOrder
+    .filter(k => v[k] > 0)
+    .map(k => `<span class="vote-tally-counter ${k}"><span class="swatch"></span><span class="num">${v[k]}</span><span class="name">${counterLabels[k]}</span></span>`)
+    .join('');
+
+  // ── 5 metric 盒 (核心: 跟用户真实会话数据对齐) ──
+  const m = metrics || {};
+  const metricTone = (explicit, fallback = '') => explicit || fallback || '';
+  const numericScore = parseFloat(m.composite_score);
+  const metricCells = [
+    { lbl: '板块涨幅',  val: m.sector_change   || '—', tone: metricTone(m.sector_change_tone, (m.sector_change || '').startsWith('+') ? 'good' : 'warn') },
+    { lbl: '宽度 / 涨跌停', val: m.width      || '—', tone: metricTone(m.width_tone, (m.width && /0\s*\/\s*0|0\s*家/.test(m.width)) ? 'warn' : '') },
+    { lbl: '主力净流入',    val: m.capital_inflow || '—', tone: metricTone(m.capital_inflow_tone, (m.capital_inflow || '').startsWith('+') ? 'good' : '') },
+    { lbl: '综合分 (修正后)', val: m.composite_score || '—', tone: metricTone(m.composite_score_tone, Number.isFinite(numericScore) ? (numericScore < 3.5 ? 'warn' : 'good') : 'warn') },
+    { lbl: '硬风控',        val: m.hard_risk  || '—', tone: metricTone(m.hard_risk_tone, (m.hard_risk && /^0\s*\//.test(m.hard_risk)) ? 'good' : 'warn') },
+  ];
+  const metricsHtml = metricCells.map(c => `
+    <div class="verdict-metric ${c.tone ? 'is-' + c.tone : ''}">
+      <span class="lbl">${escapeHtml(c.lbl)}</span>
+      <span class="val">${escapeHtml(c.val)}</span>
+    </div>`).join('');
+
+  // ── 跨 agent 矛盾 ──
+  const contradictionsHtml = (Array.isArray(contradictions) && contradictions.length > 0)
+    ? `<div class="cross-contradictions">
+        <div class="head">跨 agent 矛盾识别</div>
+        <ul>${contradictions.map(c => `<li>${md(c)}</li>`).join('')}</ul>
+      </div>`
+    : '';
+
+  // ── 下一步建议 ──
+  const nextStepsHtml = next_steps
+    ? `<div class="next-steps">
+        <div class="head">下一步建议</div>
+        <div>${md(next_steps)}</div>
+      </div>`
+    : '';
+
+  // ── 来源 + 压力 ──
+  const sourcesHtml = (Array.isArray(sources) ? sources : [])
+    .map(s => `<span class="src ${s.up ? 'up' : (s.down ? 'down' : '')}">${escapeHtml(s.text || s)}</span>`)
+    .join('');
+
+  // ── 推理 (callout) ──
+  const reasoningHtml = reasoning
+    ? `<div class="verdict-callout">
         <div class="head">Moderator 推理</div>
         <div>${md(reasoning)}</div>
-      </div>
+      </div>`
+    : '';
+
+  // ── Disclaimer (P0-1, 不可绕过) ──
+  const disclaimerText = disclaimer
+    || '本结论仅为研究输出, 不构成交易建议。系统不下单, 不推荐单只标的。';
+
+  // ── meta 行 (跟 07-preview 的 v-meta 对齐: 交易日 / 耗时 / 候选数) ──
+  const metaItems = [];
+  if (meta && meta.trade_date) metaItems.push(`交易日 <b>${escapeHtml(String(meta.trade_date))}</b>`);
+  if (meta && Number(meta.total_ms) > 0) metaItems.push(`耗时 <b>${(Number(meta.total_ms) / 1000).toFixed(1)}s</b>`);
+  if (meta && Number(meta.etf_count) > 0) metaItems.push(`候选 ETF <b>${Number(meta.etf_count)}</b>`);
+  const metaHtml = metaItems.length > 0
+    ? `<div class="verdict-meta">${metaItems.map(s => `<span>${s}</span>`).join('')}</div>`
+    : '';
+
+  return `
+    <article class="verdict-card" data-decision="${escapeHtml(decisionKey)}">
+      <header class="verdict-head">
+        <div class="icon-wrap">⛯</div>
+        <div>
+          <h3>报告总结</h3>
+          <small>Moderator final · ${escapeHtml(pressure || 'neutral')}</small>
+        </div>
+        <div class="head-meta">
+          <span class="dot">●</span>
+          <span>CONF ${(confidence || 0).toFixed(2)} · PRESSURE ${escapeHtml(pressure || 'neutral').toUpperCase()}</span>
+        </div>
+        <span class="badge-large ${escapeHtml(decisionKey)}">${escapeHtml(decision)}</span>
+      </header>
+      <div class="verdict-headline ${escapeHtml(decisionKey)}">${escapeHtml(headline)}<span class="punct">.</span></div>
+      ${metricsHtml ? `<div class="verdict-metrics">${metricsHtml}</div>` : ''}
+      ${totalVotes > 0 ? `
+        <div class="vote-tally">
+          <span class="label">投票</span>
+          <div class="vote-bars">${voteBarsHtml}</div>
+          <span class="vote-tally-counters">${voteCountersHtml}</span>
+        </div>` : ''}
+      ${reasoningHtml}
+      ${contradictionsHtml}
+      ${nextStepsHtml}
       <div class="pressure-row">
-        <span class="arrow-up" style="color:${arrowColor}">${arrow}</span>
-        <strong style="color:var(--ink-1)">${pressure || 'neutral'}</strong>
+        <span class="arrow-up ${arrowClass}">${arrow}</span>
+        <strong>${escapeHtml(pressure || 'neutral')}</strong>
         <span class="src-list">${sourcesHtml}</span>
       </div>
+      ${metaHtml}
+      <div class="verdict-disclaimer">${escapeHtml(disclaimerText)}</div>
     </article>`;
 }
 
@@ -347,24 +645,49 @@ export function renderCallout(type, title, body, iconHtml) {
     </div>`;
 }
 
-export function renderFinalReply({ summary, recommendations, risk_warnings, action_items }) {
-  const callouts = [];
-  if (summary) callouts.push(renderCallout('point', '关键观点', summary,
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 7h7l-5.5 4.5L18 22l-6-4.5L6 22l1.5-8.5L2 9h7z"/></svg>'));
-  if (risk_warnings) callouts.push(renderCallout('warn', '风险提示', risk_warnings,
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.7 3.86a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12" y2="17.01"/></svg>'));
-  if (action_items) callouts.push(renderCallout('action', '行动建议', action_items,
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'));
-  return `
-    <article class="final-reply assistant-message">
-      <header class="final-head">
-        <span class="icon-wrap">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-        </span>
-        <span>钱盾 · 助手回复</span>
-      </header>
-      ${callouts.join('')}
-    </article>`;
+// 2026-08-12 (UI 升级): final_reply 模板改成 v8 报告总结卡 (跟 08-v8-report-summary.html
+// preview 一致, 跟 verdict 卡视觉对齐)。旧字段 (summary/recommendations/risk_warnings/
+// action_items) 仍兼容 — 映射到 v8 卡的 reasoning/contradictions/next_steps 字段, 由
+// console.py 透传 v8 字段时优先使用新字段。
+export function renderFinalReply(ev = {}) {
+  // ── 字段映射: 旧 shape → v8 shape ──
+  // 优先使用新 v8 字段 (decision/pressure/confidence/votes/sources/reasoning/
+  // metrics/contradictions/next_steps/disclaimer), 旧字段作为 fallback.
+  const legacy = {
+    summary: (ev && ev.summary) || '',
+    recommendations: (ev && ev.recommendations) || '',
+    risk_warnings: (ev && ev.risk_warnings) || '',
+    action_items: (ev && ev.action_items) || '',
+  };
+  const v8 = {
+    decision: (ev && ev.decision) || 'NEUTRAL',
+    pressure: (ev && ev.pressure) || 'neutral',
+    confidence: (ev && typeof ev.confidence === 'number') ? ev.confidence : 0.5,
+    votes: (ev && ev.votes) || {},
+    sources: (ev && ev.sources) || [],
+    reasoning: (ev && ev.reasoning) || '',
+    metrics: (ev && ev.metrics) || {},
+    contradictions: (ev && ev.contradictions) || [],
+    next_steps: (ev && ev.next_steps) || '',
+    disclaimer: (ev && ev.disclaimer) || '',
+    meta: (ev && ev.meta) || {},
+  };
+
+  // 旧字段 fallback 合并 (新字段为空时填入)
+  if (!v8.reasoning && legacy.summary) {
+    let r = String(legacy.summary).trim();
+    if (legacy.recommendations) r += `\n\n**推荐**\n${legacy.recommendations}`;
+    v8.reasoning = r;
+  }
+  if ((!v8.contradictions || v8.contradictions.length === 0) && legacy.risk_warnings) {
+    v8.contradictions = [String(legacy.risk_warnings)];
+  }
+  if (!v8.next_steps && legacy.action_items) {
+    v8.next_steps = String(legacy.action_items);
+  }
+
+  // 委托给 v8 报告总结卡渲染 — 跟 renderVerdictCard 同模板, 视觉完全一致
+  return renderVerdictCard(v8);
 }
 
 // ════════════════════════════════════════════════════════════════════

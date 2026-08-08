@@ -5,6 +5,7 @@ Split from web/console.py (2026-08-07). Live market scan streaming endpoint.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -36,9 +37,45 @@ async def api_scan_stream(
         auto_refresh_cache=False,
     )
 
-    def event_stream():
+    # 用 asyncio 超时包装同步 generator, 防止 baostock 死连接导致
+    # 线程池永久阻塞 (WinError 10054 死循环场景).
+    SCAN_STREAM_TIMEOUT_S = 30.0
+
+    # Python 3.11 已知坑: asyncio.to_thread(next, gen) 里生成器抛 StopIteration
+    # 时, wait_for 取消的 Future 链会报
+    #   TypeError: StopIteration interacts badly with generators
+    # 修复: 用哨兵包装, 把 StopIteration 转成普通返回值, 不走 Future 异常链.
+    _STOP = object()
+
+    async def event_stream():
         try:
-            for event in scanner.scan_streaming(trade_date=trade_date, top_n=top_n):
+            # 同步 generator 跑在线程池中; 用 timeout 防止 baostock
+            # 死连接时 scanner.scan_streaming() 无限阻塞.
+            gen = iter(scanner.scan_streaming(trade_date=trade_date, top_n=top_n))
+
+            def _safe_next():
+                try:
+                    return next(gen)
+                except StopIteration:
+                    return _STOP
+
+            while True:
+                try:
+                    event = await asyncio.wait_for(
+                        asyncio.to_thread(_safe_next), timeout=SCAN_STREAM_TIMEOUT_S
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "scan stream timed out after %ss", SCAN_STREAM_TIMEOUT_S
+                    )
+                    error_event = {
+                        "event": "error",
+                        "message": f"扫描超时 ({SCAN_STREAM_TIMEOUT_S}s), 可能数据源不可用",
+                    }
+                    yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+                    break
+                if event is _STOP:
+                    break
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except Exception as exc:
             logger.error("scan stream failed: %s", exc)

@@ -1,24 +1,25 @@
-"""Base AutoGen roundtable shared by single-ticker / sector / watchlist paths.
+"""LangGraph 圆桌引擎 (ADR-0023/0025), 替代 AutoGen 圆桌。
 
-Architecture (post-refactor)
+Architecture (post-migration)
 ---------------------------
-All three analysis paths (single ticker, single sector, batch ETF watchlist)
-reuse this base. Subclasses override:
+三个分析路径 (单 ETF / 板块 / 热点) 复用本基类。子类覆盖:
 
-* :meth:`_build_agents`        - prompt + agent roster
-* :meth:`_build_task_prompt`   - opening task sent to the team
-* :meth:`_build_moderator_contract` - JSON contract Moderator must emit
-* :meth:`_parse_output`        - subclass-specific result coercion
+* :meth:`_worker_prompt`       - 每个 worker 的 (system, user) prompt
+* :meth:`_moderator_questions_prompt` - Moderator 提问 prompt
+* :meth:`_moderator_finalize_prompt`  - Moderator 终裁 prompt
+* :meth:`_parse_output`        - 子类特定结果 coercion
 
 Shared behaviour:
 
-* :meth:`_serialize_event`   - includes ``ts`` / ``model`` / ``latency_ms``
-* :meth:`_number_rounds`     - segment 5 agent messages per round
-* :meth:`_parse_agent_json_block` - read trailing stance JSON block
-* :meth:`_extract_stance_with_llm` - cheap LLM re-extraction (double-check)
-* AutoGen failure & Moderator JSON failure **raise**
-  :class:`RoundtableRunError` (ADR-0019): LLM/圆桌失败直接报错, 不再返回
-  fallback result. (Red lines 1 & 2)
+* LangGraph supervisor 拓扑: 主 Agent 路由 → round1 4 worker 并行 →
+  Moderator 提问 → round2 回应 → Moderator 终裁 (ADR-0023/0025)
+* :meth:`_stream_llm_for_agent` - 调 LLMClient.chat_stream, 转发
+  speaking / token / thought / speak 事件
+* :meth:`_number_rounds`     - 按 agent 消息分轮
+* :meth:`_parse_agent_json_block` - 读尾部 stance JSON 块
+* :meth:`_extract_stance_with_llm` - 廉价 LLM 二次提取 (double-check)
+* 失败 (worker / timeout / Moderator JSON 缺失) **raise**
+  :class:`RoundtableRunError` (ADR-0019): 直接报错, 不返回 fallback result.
 """
 
 from __future__ import annotations
@@ -26,60 +27,47 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import operator
 import re
-import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
+from typing import Annotated, Any, TypedDict
 
 from ..data_agent.etf_watchlist import RoundtableAgentOutput, RoundtableDialogueTurn
 from ..llm.client import (
-    openai_compatible_model_info,
-    require_llm_api_key,
-    resolve_openai_compatible_settings,
+    LLMClient,
 )
 from .skills import RoundtableSkill
 
 logger = logging.getLogger(__name__)
 
-# 2026-08-08 (ADR-0022): GraphFlow + 工具集成 — autogen 的 GraphFlowManager.
-# update_message_thread 用 messages[-1].source 推进图, 工具调用消息
-# (ToolCallExecutionEvent / FunctionExecutionResultMessage, source=角色) 也会
-# 推进 → 角色报告还没出就轮到下一位 → 乱序/提前到 Moderator。monkeypatch:
-# 只有 TextMessage (角色正式发言) 才推进图, 工具消息只存历史。
-_GRAPHFLOW_PATCHED = False
+
+# ── LangGraph state (ADR-0023/0025) ────────────────────────────────────
+def _merge_dict(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str, Any]:
+    """LangGraph reducer: 并行节点把 {key: value} 合并进共享 dict."""
+    return {**(a or {}), **(b or {})}
 
 
-def _patch_graphflow_tool_propagation() -> None:
-    """包装 GraphFlowManager.update_message_thread: 工具消息不推进图.
+class RoundtableState(TypedDict, total=False):
+    """LangGraph 圆桌 state (supervisor → workers → moderator → finalize)."""
 
-    仅在 autogen 结构匹配时生效 (try/except 静默降级, 版本变化不崩)。
-    """
-    global _GRAPHFLOW_PATCHED
-    if _GRAPHFLOW_PATCHED:
-        return
-    try:
-        from autogen_agentchat.messages import TextMessage
-        from autogen_agentchat.teams._group_chat._graph._digraph_group_chat import (
-            GraphFlowManager,
-        )
-        from autogen_agentchat.teams._group_chat._manager import BaseGroupChatManager
-    except ImportError:  # pragma: no cover - autogen 版本变化
-        return
-
-    _orig = GraphFlowManager.update_message_thread
-
-    async def _patched(self, messages) -> None:
-        if messages and not isinstance(messages[-1], TextMessage):
-            # 工具/状态消息: 只存历史 (父类), 不推进图
-            await BaseGroupChatManager.update_message_thread(self, messages)
-            return
-        await _orig(self, messages)
-
-    GraphFlowManager.update_message_thread = _patched  # type: ignore[method-assign]
-    _GRAPHFLOW_PATCHED = True
+    question: str
+    trade_date: str
+    top_sectors: list[dict[str, Any]]
+    gainers: list[dict[str, Any]]
+    etf_pool: list[dict[str, Any]]
+    conversation_history: list[dict[str, Any]]
+    route_decision: dict[str, Any] | None
+    force_neutral: bool
+    reports: Annotated[dict[str, str], _merge_dict]
+    stances: Annotated[dict[str, str], _merge_dict]
+    data_status: Annotated[dict[str, str], _merge_dict]
+    moderator_questions: str
+    round2: Annotated[dict[str, str], _merge_dict]
+    final_decision: dict[str, Any] | None
+    raw_messages: Annotated[list[dict[str, Any]], operator.add]
 
 
 # ============================================================
@@ -87,12 +75,50 @@ def _patch_graphflow_tool_propagation() -> None:
 # ============================================================
 
 
+def _strip_markdown_code_fence(content: str) -> str:
+    """剥离 Markdown 代码围栏 (```json ... ```) 和前后多余文字.
+
+    LLM 经常把 JSON 包在 ```json ... ``` 里, 或者在 JSON 前后加说明文字.
+    本函数做轻量预处理: 如果整段被一个围栏包裹, 直接提取围栏内容;
+    否则原样返回 (后续 balanced-brace 会处理).
+    """
+    # 匹配 ```json ... ``` 或 ``` ... ```
+    fence_match = re.search(r"```(?:json)?\s*\n?(.*?)\n?\s*```", content, re.DOTALL)
+    if fence_match:
+        inner = fence_match.group(1).strip()
+        # 只有当内部看起来像 JSON 时才替换
+        if inner.startswith("{"):
+            return inner
+    return content
+
+
+def _extract_balanced_json(content: str) -> list[str]:
+    """从 content 中提取所有完整的 JSON 对象 (balanced-brace walk).
+
+    处理字符串内的 {}、转义字符等. 返回按出现顺序排列的 JSON 字符串列表.
+    """
+    results: list[str] = []
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r"\{", content):
+        start = m.start()
+        try:
+            obj, end_idx = decoder.raw_decode(content, start)
+            if isinstance(obj, dict):
+                # raw_decode 返回的 end_idx 是绝对位置, 不是相对偏移
+                results.append(content[start:end_idx])
+        except json.JSONDecodeError:
+            continue
+    return results
+
+
 def _is_moderator_final_json(messages: list[Any]) -> bool:
     """检查最后一条消息是不是 Moderator 输出的含 final_decision 的 JSON.
 
     严格判定:
     - 必须 source == "Moderator" / "Auditor_Agent" / "System_Moderator"
-    - content 含 `"final_decision"` 和 `"pressure"` 字段的合法 JSON
+    - content 含 `"final_decision"` / `"pressure"` /
+      `"etf_recommendations"` 字段的合法 JSON
+    - 使用 balanced-brace 解析 (支持嵌套对象, 如 etf_recommendations 数组)
 
     同时接受 AutoGen 消息对象 (``msg.source``) 和序列化 dict
     (``msg["source"]``), 供 GraphFlow 边条件与主路径收敛判定共用.
@@ -116,20 +142,44 @@ def _is_moderator_final_json(messages: list[Any]) -> bool:
     ) or ""
     if not isinstance(content, str):
         return False
-    if not all(k in content for k in _MODERATOR_FINAL_FIELDS):
+    # 2026-08-08 fix: LLM may use Chinese labels instead of English field names.
+    _CN_ALIASES = ("\u6700\u7ec8\u51b3\u7b56", "\u538b\u529b", "\u63a8\u8350")
+    has_en = all(k in content for k in _MODERATOR_FINAL_FIELDS)
+    has_cn = all(a in content for a in _CN_ALIASES)
+    if not has_en and not has_cn:
         return False
-    match = re.search(
-        r"\{[^{}]*\"final_decision\"[^{}]*\"pressure\"[^{}]*\}",
-        content,
-        re.DOTALL,
-    )
-    if not match:
-        return False
-    try:
-        obj = json.loads(match.group(0))
-        return "final_decision" in obj and "pressure" in obj
-    except (json.JSONDecodeError, ValueError):
-        return False
+    # -- JSON parse path (English fields) --
+    if has_en:
+        cleaned = _strip_markdown_code_fence(content)
+        candidates = _extract_balanced_json(cleaned)
+        for snippet in candidates:
+            try:
+                obj = json.loads(snippet)
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if isinstance(obj, dict) and all(k in obj for k in _MODERATOR_FINAL_FIELDS):
+                return True
+        if cleaned == content:
+            for snippet in _extract_balanced_json(content):
+                try:
+                    obj = json.loads(snippet)
+                except (json.JSONDecodeError, ValueError):
+                    continue
+                if isinstance(obj, dict) and all(
+                    k in obj for k in _MODERATOR_FINAL_FIELDS
+                ):
+                    return True
+    # -- Markdown prose path (Chinese field names) --
+    if has_cn:
+        _d_pat = r"(?:\u6700\u7ec8\u51b3\u7b56|final_decision)[\*\*]*\s*[:=]\s*(RECOMMEND|WATCH|REJECT)"
+        _p_pat = (
+            r"(?:\u538b\u529b|pressure)[\*\*]*\s*[:=]\s*(upgrade|neutral|downgrade)"
+        )
+        if re.search(_d_pat, content, re.IGNORECASE) and re.search(
+            _p_pat, content, re.IGNORECASE
+        ):
+            return True
+    return False
 
 
 class RoundtableRunError(RuntimeError):
@@ -207,7 +257,7 @@ class BaseRoundtableResult:
       ``failed`` / ``deterministic``.  Records *why* the run stopped.
     """
 
-    provider: str = "autogen"
+    provider: str = "langgraph"
     mode: str = "roundtable"
     summary: str = ""
     agent_outputs: list[RoundtableAgentOutput] = field(default_factory=list)
@@ -338,12 +388,19 @@ def _speaker_label(source: str) -> str:
     return AGENT_SPEAKERS.get(source, source)
 
 
-# ADR-0018 PR-2b: 结构化终止边界常量 — Moderator 最终裁定 JSON 的关键字段
-_MODERATOR_FINAL_FIELDS = ("final_decision", "pressure")
+# ADR-0018/ADR-0019: 结构化终止边界常量 — Moderator 最终裁定 JSON 的关键字段。
+# ``etf_recommendations`` is part of the market-hotspot SSE contract; accepting
+# only final_decision/pressure lets GraphFlow stop on an incomplete final and
+# then fail later in the parser.
+_MODERATOR_FINAL_FIELDS = ("final_decision", "pressure", "etf_recommendations")
 
 
-class BaseAutoGenRoundtable(ABC):
+class BaseRoundtableEngine(ABC):
     """Reusable AutoGen 4-agent + Moderator roundtable base."""
+
+    # 默认 TEAM_SIZE = 5 (4 专才 + 1 Moderator).
+    # 子类可覆盖 (如 MarketHotspotAutogenRoundtable).
+    TEAM_SIZE = TEAM_SIZE
 
     def __init__(
         self,
@@ -361,23 +418,24 @@ class BaseAutoGenRoundtable(ABC):
         self.timeout_seconds = (
             timeout_seconds
             if timeout_seconds is not None
-            else cfg.get("autogen_timeout", 120.0)
+            else cfg.get("roundtable_timeout", 120.0)
         )
-        self.max_turns = max_turns or cfg.get("autogen_max_turns", 20)
-        # 发言模式: 第一轮 5 人轮流独立发言 (轮流发言), 之后自由讨论至多
-        # ``max_discussion_messages`` 条 (默认 3), 由 MaxMessageTermination 精确封顶.
-        self.max_discussion_messages = int(cfg.get("autogen_discussion_messages", 3))
+        self.max_turns = max_turns or cfg.get("roundtable_max_turns", 20)
+        # 发言模式: 第一轮 4 角色并行独立分析, Moderator 提问, 第二轮回应.
+        # LangGraph supervisor 编排 (ADR-0023/0025), 不再使用 autogen 的
+        # MaxMessageTermination / 自由讨论消息数上限。
+        self.max_discussion_messages = int(cfg.get("roundtable_discussion_messages", 3))
 
     # ------------------------------------------------------------------
     # Subclass contract
     # ------------------------------------------------------------------
-    @abstractmethod
     def _build_agents(self, model_client: Any, **kwargs: Any) -> list[Any]:
-        """Return the [Market, Event, Analysis, Risk, Moderator] roster."""
+        """[LEGACY] 旧 AutoGen 契约, 已废弃 — LangGraph 引擎用 _worker_prompt 等."""
+        raise NotImplementedError("legacy AutoGen contract; use _worker_prompt")
 
-    @abstractmethod
     def _build_task_prompt(self, **kwargs: Any) -> str:
-        """The initial user-style task sent to the GraphFlow team."""
+        """[LEGACY] 旧 AutoGen 契约, 已废弃."""
+        raise NotImplementedError("legacy AutoGen contract")
 
     @abstractmethod
     def _build_moderator_contract(self) -> str:
@@ -498,206 +556,6 @@ class BaseAutoGenRoundtable(ABC):
             parts.extend(["", section])
         return "\n".join(parts)
 
-    # ------------------------------------------------------------------
-    # ADR-0018 PR-2b: GraphFlow 双轮拓扑 (Plan-then-Execute)
-    # ------------------------------------------------------------------
-    def _build_team(self, agents: list[Any], task: str) -> Any:
-        """GraphFlow (默认双轮) — 工具模式亦走 GraphFlow (patch 已让工具消息
-        不推进图, 见 ``_patch_graphflow_tool_propagation``).
-
-        2026-08-08 (ADR-0022): GraphFlow + 工具调用原乱序 (autogen 用
-        messages[-1].source 推进图, 工具消息也推进) → patch 只对 TextMessage
-        推进; 工具模式 (ATA_ROUNDTABLE_TOOLS=1) 不再走 RoundRobin (实测
-        RoundRobin 长上下文下角色漂移明显)。
-        """
-        _patch_graphflow_tool_propagation()
-        return self._build_graph_flow(agents, task=task)
-
-    async def _isolated_team_stream(self, agents: list[Any], task: str) -> Any:
-        """隔离上下文双轮编排 (2026-08-08, ADR-0022).
-
-        用户方向: 主 agent (Moderator) 提问模式, 每 agent **不共享聊天记录** —
-        只看自己的视图 + Moderator 的问题。实验证据: 共享上下文 qwen 0 次
-        function call + 角色漂移; 独立上下文 6s 双 agent 稳定真调工具。
-
-        产出与 ``team.run_stream`` 兼容的事件 (TextMessage / ToolCall*),
-        供 run_stream 现有事件循环原样处理 (speak / tool_call 转发不变)。
-
-        双轮: Round 1 四角色独立报告 → Moderator 整合逐人提问 → Round 2
-        各自回应 (自己的报告 + 提问) → Moderator 终裁 JSON。
-        """
-        from autogen_agentchat.messages import TextMessage
-
-        specialists = list(agents[: self.TEAM_SIZE - 1])
-        moderator = agents[self.TEAM_SIZE - 1]
-        reports: dict[str, str] = {}
-        responses: dict[str, str] = {}
-        questions_text = ""
-
-        def _runner() -> tuple[Any, dict[str, str]]:
-            """闭包: 流式 yield 事件 + 收集该 agent 最终 TextMessage 作报告."""
-            holder: dict[str, str] = {"content": ""}
-
-            async def _run(agent: Any, content: str) -> Any:
-                async for ev in agent.on_messages_stream(
-                    [TextMessage(content=content, source="user")], None
-                ):
-                    if isinstance(ev, TextMessage):
-                        holder["content"] = str(ev.content or "")
-                    yield ev
-
-            return _run, holder
-
-        # Round 1: 四角色独立报告
-        for agent in specialists:
-            run, holder = _runner()
-            async for ev in run(agent, task):
-                yield ev
-            reports[agent.name] = holder["content"]
-
-        # Moderator 整合 + 逐人提问
-        mod_task = (
-            "你是 Auditor/Moderator。整合以下 4 份第一轮报告, 对每个 agent "
-            "给出 1 个针对性提问 (引用具体数字)。不要输出终裁 JSON。\n\n"
-            + "\n\n".join(f"## {k}\n{v}" for k, v in reports.items() if v)
-        )
-        run, holder = _runner()
-        async for ev in run(moderator, mod_task):
-            if isinstance(ev, TextMessage):
-                questions_text = holder["content"]
-            yield ev
-
-        # Round 2: 各自回应提问 (自己的报告 + Moderator 提问)
-        for agent in specialists:
-            r2_task = (
-                f"你的第一轮报告:\n{reports.get(agent.name, '')}\n\n"
-                f"Moderator 提问 (找针对你的部分):\n{questions_text}\n\n"
-                "请回应针对你的提问 (修正/补充/澄清), 只输出你的回应。"
-            )
-            run, holder = _runner()
-            async for ev in run(agent, r2_task):
-                yield ev
-            responses[agent.name] = holder["content"]
-
-        # Moderator 终裁 JSON
-        final_task = (
-            "你收到 4 份第一轮报告 + 4 份第二轮回应。现在做最终裁定, "
-            "**必须输出合法 JSON** (不要 Markdown 包装), 含 final_decision "
-            "(RECOMMEND/WATCH/REJECT) + pressure (upgrade/neutral/downgrade) "
-            "+ etf_recommendations 数组。\n\n"
-            + "\n\n".join(
-                f"## {k} 第一轮\n{reports.get(k, '')}\n## {k} 第二轮\n{responses.get(k, '')}"
-                for k in reports
-            )
-        )
-        run, _holder = _runner()
-        async for ev in run(moderator, final_task):
-            yield ev
-
-    def _build_graph_flow(self, agents: list[Any], *, task: str) -> Any:
-        """Build the Plan-then-Execute GraphFlow team (ADR-0018 §2.3).
-
-        拓扑 (双轮 + Moderator 介入):
-        ```
-        START → Market.report → Event.report → Analysis.report → Risk.report
-                                                                    ↓
-                                                      Moderator.questions
-                                                  ┌───────────────┴───────────────┐
-                                     (不含 final JSON)                     (含 final JSON)
-                                                  ↓                               ↓
-                                            Market.respond ...        System_End (leaf → 终止)
-                                            → Moderator.finalize
-        ```
-
-        GraphFlow 约束 (autogen-agentchat 0.7.5 DiGraphBuilder):
-        - 节点按 agent.name 去重 → 同一个 agent 对象在两轮里复用 = 环形边
-          (Moderator → Market 回流), 不是两个节点
-        - 环必须有条件边: Moderator 的出边必须带 condition (否则 graph_validate 报错)
-        - 节点出边不能混用条件/无条件边 → Moderator 两条出边都要有 condition
-        - 必须有 leaf node → 追加 System_End 哨兵 (收到 final JSON 后自然终止)
-
-        终止三层 (ADR-0018 §2.4):
-        1. 结构化 JSON: Moderator 输出含 final_decision + pressure → 条件边走向
-           System_End → GraphFlow 自然终止
-        2. max_turns: 消息数超上限 → MaxMessageTermination 兜底
-        3. (备用) 文本标记 FINAL_DECISION: 兼容旧路径 (由调用方检测)
-
-        roster 约定: 前 4 个是 4 专才 (Market/Event/Analysis/Risk), 最后 1 个是
-        Moderator (子类 _build_agents 的返回顺序, 与现有 RoundRobin 路径一致).
-        """
-        from autogen_agentchat.conditions import MaxMessageTermination
-        from autogen_agentchat.teams import DiGraphBuilder, GraphFlow
-
-        if len(agents) < TEAM_SIZE:
-            raise ValueError(
-                f"GraphFlow 需要至少 {TEAM_SIZE} 个 agent, 实际 {len(agents)}"
-            )
-
-        # roster 前 5 个: 4 专才 + Moderator; 其余 (若有) 保留在 participants 里
-        # 但图拓扑只连前 5 个 (与现有 RoundRobin 行为对齐).
-        specialists = list(agents[: TEAM_SIZE - 1])
-        moderator = agents[TEAM_SIZE - 1]
-
-        # ---- System_End 哨兵: leaf node, 收到 final JSON 后自然终止 ----
-        from autogen_agentchat.agents import AssistantAgent
-
-        end_agent = AssistantAgent(
-            name="System_End",
-            model_client=moderator._model_client,
-            system_message=(
-                "你是圆桌 END 哨兵。收到 Moderator 的最终裁定 JSON 后, "
-                "只回复一个字: END。不要讨论、不要补充。"
-            ),
-        )
-        all_agents = specialists + [moderator, end_agent]
-
-        def _is_moderator_final(msg: Any) -> bool:
-            """边条件: 消息是否已是 Moderator 最终裁定 (含 final_decision+pressure).
-
-            2026-08-08 修复: 必须确认消息来自 Moderator 本身 — 工具化后
-            角色工具结果 (FunctionExecutionResultMessage) 也可能携带含
-            'final_decision' 的 JSON 片段, 不加 source 检查会误触发 →
-            System_End 提前终止 (实测圆桌只 1 条 moderator evidence)。
-            """
-            src = str(getattr(msg, "source", "") or "")
-            if src and "moderator" not in src.lower() and "auditor" not in src.lower():
-                return False
-            content = getattr(msg, "content", "") or ""
-            if not isinstance(content, str):
-                return False
-            return all(k in content for k in _MODERATOR_FINAL_FIELDS)
-
-        builder = DiGraphBuilder()
-        for agent in all_agents:
-            builder.add_node(agent)
-
-        # 第一轮线性链: Market → Event → Analysis → Risk → Moderator
-        for src, dst in zip(specialists, specialists[1:]):
-            builder.add_edge(src, dst)
-        builder.add_edge(specialists[-1], moderator)
-
-        # Moderator 条件出边 (必须全条件, 满足 graph_validate):
-        #   - 含 final JSON → System_End (leaf, 终止)
-        #   - 不含 → 回 Market (第二轮)
-        builder.add_edge(
-            moderator, end_agent, condition=lambda m: _is_moderator_final(m)
-        )
-        builder.add_edge(
-            moderator, specialists[0], condition=lambda m: not _is_moderator_final(m)
-        )
-        builder.set_entry_point(specialists[0])
-
-        graph = builder.build()
-        # 双轮 5 发言 + Moderator 提问 + 回流 4 + 裁定 + END ≈ 12 条;
-        # 上限 20 条 = 2 轮 + 余量, 避免异常情况无限回流.
-        return GraphFlow(
-            all_agents,
-            graph,
-            termination_condition=MaxMessageTermination(
-                max_messages=max(20, 4 * len(all_agents))
-            ),
-        )
-
     def _build_participant_contract(self) -> str:
         """Common participant rules — overridable but rarely needed.
 
@@ -762,107 +620,389 @@ class BaseAutoGenRoundtable(ABC):
             loop = None
         if loop and loop.is_running():
             raise RuntimeError(
-                "AutoGen roundtable cannot run inside an active event loop"
+                "LangGraph roundtable cannot run inside an active event loop"
             )
-        return asyncio.run(self._run_autogen_roundtable(**kwargs))
+        return asyncio.run(self._run_langgraph_roundtable(**kwargs))
 
-    async def _run_autogen_roundtable(self, **kwargs: Any) -> Any:
-        """Async core: build team, stream events, parse result.
+    async def _run_langgraph_roundtable(self, **kwargs: Any) -> Any:
+        """Async core (ADR-0023/0025): run LangGraph graph, then parse result.
 
-        Red line 1 (ADR-0019, 2026-08-06): any failure inside AutoGen is
-        **raised** as :class:`RoundtableRunError` — build error / stream
-        error / timeout / 未收敛 / 解析失败一律直接报错, 不再返回
-        fallback result (用户决策: 不静默降级, 用户必须看到明确错误).
-        Callers (console SSE) catch it and yield an error event.
-
-        Phase 2 audit trail: the run is wrapped in
-        :func:`asyncio.timeout`; every failure path carries a structured
-        ``error_code`` on the raised exception.
-
-        ADR-0018 PR-2b (Plan-then-Execute): GraphFlow 是**唯一**决策路径
-        (双轮 + Moderator 介入). 用户决策 (2026-08-06): 删掉 RoundRobin
-        单轮圆桌, 不再降级 — GraphFlow 构建失败 / 超时 / 未收敛 / 解析失败
-        一律抛 :class:`RoundtableRunError` (ADR-0019).
+        ADR-0019: 失败直接抛 :class:`RoundtableRunError` (不静默降级)。
         """
-        from autogen_agentchat.conditions import MaxMessageTermination  # noqa: F401
-
-        # Tone AutoGen's log noise down before importing anything else.
-        for noisy in ("autogen_core", "autogen_core.events", "autogen_agentchat"):
-            logging.getLogger(noisy).setLevel(logging.WARNING)
-
-        model_client = self._build_model_client()
-        agents = self._build_agents(model_client, **kwargs)
-        task = self._build_task_prompt(**kwargs)
-
-        agent_started_at: dict[str, float] = {}
-        try:
-            team = self._build_team(agents, task=task)
-        except Exception as exc:
-            logger.error("GraphFlow build failed: %s", exc)
-            raise RoundtableRunError(
-                reason=f"graphflow_build_error: {type(exc).__name__}: {exc}",
-                error_code="graphflow_build_error",
-            ) from exc
-
-        graph_msgs, graph_error = await self._collect_team_messages(
-            team, task, agents, agent_started_at
-        )
-        if graph_error is not None:
-            raise RoundtableRunError(
-                reason=graph_error,
-                error_code=graph_error.split(":", 1)[0].strip(),
-                raw_messages=graph_msgs,
-            )
-
-        # GraphFlow 跑完但 Moderator 没出 final JSON → 未收敛, 直接报错
-        # (不再降级 RoundRobin, 用户决策; ADR-0019 不再返回 fallback result).
-        if not _is_moderator_final_json(
-            [m for m in graph_msgs if m.get("type") == "TextMessage"]
-        ):
-            logger.warning("GraphFlow 未收敛: Moderator 没有输出 final JSON")
-            raise RoundtableRunError(
-                reason="moderator_final_json_missing",
-                error_code="moderator_final_json_missing",
-                raw_messages=graph_msgs,
-            )
-
-        # Red line 2 (ADR-0019): Moderator JSON parse failure raises
-        # RoundtableRunError instead of returning a fallback result.
-        return self._parse_output_or_raise(
-            graph_msgs, reason_prefix="graphflow", **kwargs
-        )
-
-    async def _collect_team_messages(
-        self,
-        team: Any,
-        task: str,
-        agents: list[Any],
-        agent_started_at: dict[str, float],
-    ) -> tuple[list[dict[str, Any]], str | None]:
-        """Stream one team run and serialize events into raw_messages.
-
-        Returns ``(raw_messages, error_or_None)``.  Timeout and stream
-        failures are folded into the error string so callers can decide
-        whether to fall back.
-        """
+        graph = self._build_graph()
+        state = self._initial_state(**kwargs)
+        config = self._graph_config(**kwargs)
         raw_messages: list[dict[str, Any]] = []
         try:
             async with asyncio.timeout(self.timeout_seconds):
-                async for event in team.run_stream(task=task):
-                    raw_messages.append(
-                        self._serialize_event(
-                            event,
-                            agent_started_at=agent_started_at,
-                            team_agents=agents,
-                        )
-                    )
+                async for _chunk in graph.astream(
+                    state, config=config, stream_mode="custom"
+                ):
+                    pass
+            final = await graph.aget_state(config)
+            raw_messages = list((final.values or {}).get("raw_messages") or [])
         except asyncio.TimeoutError:
-            logger.error("AutoGen roundtable timeout after %ss", self.timeout_seconds)
-            return raw_messages, f"timeout_{int(self.timeout_seconds)}s"
-        except Exception as exc:  # pragma: no cover - exercised via tests
-            logger.error("AutoGen roundtable stream failed: %s", exc)
-            return raw_messages, f"autogen_stream_error: {type(exc).__name__}: {exc}"
-        return raw_messages, None
+            raise RoundtableRunError(
+                reason=f"timeout_{int(self.timeout_seconds)}s",
+                error_code="timeout",
+                raw_messages=raw_messages,
+            ) from None
+        except RoundtableRunError:
+            raise
+        except Exception as exc:
+            raise RoundtableRunError(
+                reason=f"langgraph_stream_error: {type(exc).__name__}: {exc}",
+                error_code="langgraph_stream_error",
+                raw_messages=raw_messages,
+            ) from exc
+        return self._parse_output_or_raise(
+            raw_messages, reason_prefix="langgraph", **kwargs
+        )
+
+    # ------------------------------------------------------------------
+    # LangGraph supervisor 引擎 (ADR-0023/0025)
+    # ------------------------------------------------------------------
+    # 拓扑: supervisor(主 Agent 路由) → round1 4 worker 并行 → Moderator
+    # 提问 → round2 回应 → Moderator 终裁 → END。节点内用
+    # ``get_stream_writer(config).emit((kind, payload))`` 发事件,
+    # ``run_stream`` 以 stream_mode="custom" 收集后 yield 给 console。
+    # 子类需提供 worker 的 prompt 构建 (``_worker_prompt`` 等)。
+
+    WORKER_KEYS = ("market", "event", "analysis", "risk")
+
+    def _build_llm(self) -> LLMClient:
+        """LLM client honoring per-request provider/model overrides."""
+        return LLMClient(provider=self.provider, model=self.model)
+
+    def _graph_config(self, **kwargs: Any) -> dict[str, Any]:
+        """LangGraph run config; thread_id 由 conversation_id 决定 (多轮延续)."""
+        return {
+            "configurable": {
+                "thread_id": str(kwargs.get("conversation_id") or "default")
+            }
+        }
+
+    def _initial_state(self, **kwargs: Any) -> dict[str, Any]:
+        """Build the initial LangGraph state from run kwargs."""
+        return {
+            "question": str(kwargs.get("question") or ""),
+            "trade_date": str(kwargs.get("trade_date") or ""),
+            "top_sectors": list(kwargs.get("top_sectors") or []),
+            "gainers": list(kwargs.get("gainers") or []),
+            "etf_pool": list(kwargs.get("etf_pool") or []),
+            "conversation_history": list(kwargs.get("conversation_history") or []),
+            "route_decision": None,
+            "reports": {},
+            "stances": {},
+            "data_status": {},
+            "moderator_questions": "",
+            "round2": {},
+            "final_decision": None,
+            "raw_messages": [],
+        }
+
+    def _build_graph(self):
+        """LangGraph StateGraph (supervisor → workers → moderator → finalize).
+
+        MemorySaver checkpointer: thread_id = conversation_id, 支持多轮追问
+        (ADR-0025)。单租户内存版足够; 需要持久化时换 SQLiteSaver。
+        """
+        from langgraph.checkpoint.memory import MemorySaver
+        from langgraph.graph import END, START, StateGraph
+
+        builder = StateGraph(RoundtableState)
+        builder.add_node("supervisor", self._node_supervisor)
+        builder.add_node("dispatch_round1", self._node_dispatch_round1)
+        for key in self.WORKER_KEYS:
+            builder.add_node(f"worker_{key}", self._node_worker(key))
+        builder.add_node("collect_round1", self._node_collect_round1)
+        builder.add_node("moderator_questions", self._node_moderator_questions)
+        builder.add_node("dispatch_round2", self._node_dispatch_round2)
+        for key in self.WORKER_KEYS:
+            builder.add_node(f"round2_{key}", self._node_round2(key))
+        builder.add_node("collect_round2", self._node_collect_round2)
+        builder.add_node("moderator_finalize", self._node_moderator_finalize)
+
+        builder.add_edge(START, "supervisor")
+        builder.add_edge("supervisor", "dispatch_round1")
+        builder.add_conditional_edges(
+            "dispatch_round1",
+            self._fanout_round1,
+            {f"worker_{k}": f"worker_{k}" for k in self.WORKER_KEYS},
+        )
+        for key in self.WORKER_KEYS:
+            builder.add_edge(f"worker_{key}", "collect_round1")
+        builder.add_edge("collect_round1", "moderator_questions")
+        builder.add_edge("moderator_questions", "dispatch_round2")
+        builder.add_conditional_edges(
+            "dispatch_round2",
+            self._fanout_round2,
+            {f"round2_{k}": f"round2_{k}" for k in self.WORKER_KEYS},
+        )
+        for key in self.WORKER_KEYS:
+            builder.add_edge(f"round2_{key}", "collect_round2")
+        builder.add_edge("collect_round2", "moderator_finalize")
+        builder.add_edge("moderator_finalize", END)
+        return builder.compile(checkpointer=MemorySaver())
+
+    # ── Supervisor (主 Agent 路由) ────────────────────────────────────
+    def _node_supervisor(self, state: RoundtableState) -> dict[str, Any]:
+        """主 Agent (System Agent): 分析问题 → 决定派发哪些 worker."""
+        from langgraph.config import get_stream_writer
+
+        from .schemas import SupervisorRouteDecision
+
+        writer = get_stream_writer()
+        question = str(state.get("question") or "")
+        history = state.get("conversation_history") or []
+        decision: dict[str, Any] = {
+            "intent": "full_analysis",
+            "workers": list(self.WORKER_KEYS),
+            "mode": "full_analysis",
+        }
+        try:
+            llm = self._build_llm()
+            sys_msg = (
+                "你是钱盾·圆桌的编排主 Agent (System Agent)。你的职责是分析用户"
+                "问题、决定派发哪些分析 worker, **不做投资决策**。\n"
+                "可用 worker 与视角:\n"
+                "- market: 市场情绪/资金面/板块轮动\n"
+                "- event: 新闻/政策/事件催化\n"
+                "- analysis: ETF 技术面/因子/动量\n"
+                "- risk: 风控否决 (流动性/溢价/停牌)\n"
+                "路由规则:\n"
+                "1. 综合类问题 (今日市场热点/哪些板块强/选 ETF) → workers 全 4 个, mode=full_analysis\n"
+                "2. 单 ETF/技术面问题 → analysis + risk\n"
+                "3. 政策/新闻类 → event (+ market)\n"
+                "4. 追问 (有历史对话) → 只派与追问相关的 worker, mode=followup\n"
+                "5. 不确定 → 全派 (mode=full_analysis)"
+            )
+            user_msg = f"用户问题: {question}"
+            if history:
+                user_msg += f"\n\n历史对话摘要 (前一轮结论, 供追问参考):\n{history}"
+            decision_obj = llm.chat(
+                [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                response_format=SupervisorRouteDecision,
+            )
+            if decision_obj is not None:
+                decision = decision_obj.model_dump()
+        except Exception as exc:  # noqa: BLE001 — 路由失败降级全派
+            logger.warning("supervisor LLM route failed (%s); fallback to all", exc)
+            decision = {
+                "intent": "full_analysis",
+                "workers": list(self.WORKER_KEYS),
+                "mode": "full_analysis",
+            }
+        writer(
+            (
+                "supervisor_decision",
+                {
+                    "intent": decision.get("intent", "full_analysis"),
+                    "workers": list(decision.get("workers") or self.WORKER_KEYS),
+                    "mode": decision.get("mode", "full_analysis"),
+                },
+            )
+        )
+        return {"route_decision": decision}
+
+    def _select_workers(self, state: RoundtableState) -> list[str]:
+        """Route workers (supervisor 决策, 兜底全派)."""
+        decision = state.get("route_decision") or {}
+        workers = list(decision.get("workers") or [])
+        valid = tuple(w for w in workers if w in self.WORKER_KEYS)
+        return list(valid) or list(self.WORKER_KEYS)
+
+    def _fanout_round1(self, state: RoundtableState):
+        from langgraph.types import Send
+
+        return [Send(f"worker_{k}", {"worker": k}) for k in self._select_workers(state)]
+
+    def _fanout_round2(self, state: RoundtableState):
+        from langgraph.types import Send
+
+        return [Send(f"round2_{k}", {"worker": k}) for k in self._select_workers(state)]
+
+    @staticmethod
+    def _node_dispatch_round1(state: RoundtableState) -> dict[str, Any]:
+        return {}
+
+    @staticmethod
+    def _node_dispatch_round2(state: RoundtableState) -> dict[str, Any]:
+        return {}
+
+    # ── Worker 节点 (round1 并行) ─────────────────────────────────────
+    def _node_worker(self, key: str):
+        def _run(state: RoundtableState) -> dict[str, Any]:
+            agent_name = self._worker_agent_name(key)
+            system_message, user_message = self._worker_prompt(key, state)
+            raw_msgs: list[dict[str, Any]] = []
+            try:
+                content, _thought, usage, model = self._stream_llm_for_agent(
+                    agent_name,
+                    system_message,
+                    user_message,
+                    raw_msgs,
+                    max_tokens=self._worker_max_tokens(key),
+                )
+            except Exception as exc:
+                raise RoundtableRunError(
+                    reason=f"worker_{key}_error: {type(exc).__name__}: {exc}",
+                    error_code=f"worker_{key}_error",
+                    raw_messages=list(state.get("raw_messages") or []),
+                ) from exc
+            stance, data_status = self._extract_worker_meta(content)
+            if stance:
+                logger.info(
+                    "worker %s stance=%s data_status=%s", key, stance, data_status
+                )
+            return {
+                "reports": {key: content},
+                "stances": {key: stance},
+                "data_status": {key: data_status},
+                "raw_messages": raw_msgs,
+            }
+
+        return _run
+
+    # ── Moderator 提问 + round2 + 终裁 ────────────────────────────────
+    def _node_collect_round1(self, state: RoundtableState) -> dict[str, Any]:
+        """合并 round1 报告; ADR-0011 NEUTRAL 强制路径标记."""
+        stances = state.get("stances") or {}
+        data_status = state.get("data_status") or {}
+        force_neutral = any(
+            str(stances.get(k) or "").lower() == "neutral"
+            and str(data_status.get(k) or "").lower() == "insufficient"
+            for k in self.WORKER_KEYS
+        )
+        return {"force_neutral": force_neutral}
+
+    def _node_moderator_questions(self, state: RoundtableState) -> dict[str, Any]:
+        agent_name = "Auditor_Agent"
+        if not (state.get("reports") or {}):
+            return {"moderator_questions": ""}
+        system_message, user_message = self._moderator_questions_prompt(state)
+        raw_msgs: list[dict[str, Any]] = []
+        content, _thought, _usage, _model = self._stream_llm_for_agent(
+            agent_name, system_message, user_message, raw_msgs, max_tokens=4096
+        )
+        return {"moderator_questions": content, "raw_messages": raw_msgs}
+
+    def _node_round2(self, key: str):
+        def _run(state: RoundtableState) -> dict[str, Any]:
+            agent_name = self._worker_agent_name(key)
+            system_message, user_message = self._round2_prompt(key, state)
+            raw_msgs: list[dict[str, Any]] = []
+            content, _thought, _usage, _model = self._stream_llm_for_agent(
+                agent_name,
+                system_message,
+                user_message,
+                raw_msgs,
+                max_tokens=self._worker_max_tokens(key),
+            )
+            return {"round2": {key: content}, "raw_messages": raw_msgs}
+
+        return _run
+
+    @staticmethod
+    def _node_collect_round2(state: RoundtableState) -> dict[str, Any]:
+        return {}
+
+    def _node_moderator_finalize(self, state: RoundtableState) -> dict[str, Any]:
+        agent_name = "Auditor_Agent"
+        system_message, user_message = self._moderator_finalize_prompt(state)
+        raw_msgs: list[dict[str, Any]] = []
+        content, _thought, usage, model = self._stream_llm_for_agent(
+            agent_name, system_message, user_message, raw_msgs, max_tokens=8192
+        )
+        final = self._parse_final_decision(content, state, raw_msgs)
+        return {"final_decision": final, "raw_messages": raw_msgs}
+
+    # ── 子类契约: worker prompt / 元数据提取 ──────────────────────────
+    def _worker_agent_name(self, key: str) -> str:
+        """Return the SSE agent name for a worker key."""
+        raise NotImplementedError
+
+    def _worker_max_tokens(self, key: str) -> int:
+        return 4096
+
+    def _worker_prompt(self, key: str, state: RoundtableState) -> tuple[str, str]:
+        """Return (system_message, user_message) for a round1 worker."""
+        raise NotImplementedError
+
+    def _round2_prompt(self, key: str, state: RoundtableState) -> tuple[str, str]:
+        """Return (system_message, user_message) for a round2 worker."""
+        raise NotImplementedError
+
+    def _moderator_questions_prompt(self, state: RoundtableState) -> tuple[str, str]:
+        """Return (system_message, user_message) for Moderator 提问."""
+        raise NotImplementedError
+
+    def _moderator_finalize_prompt(self, state: RoundtableState) -> tuple[str, str]:
+        """Return (system_message, user_message) for Moderator 终裁."""
+        raise NotImplementedError
+
+    def _parse_final_decision(
+        self,
+        content: str,
+        state: RoundtableState,
+        raw_messages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """解析 Moderator 终裁 JSON; ADR-0011 NEUTRAL 强制覆盖; 失败抛错."""
+        from .schemas import ModeratorFinalVerdict
+
+        payload: dict[str, Any] = {}
+        for candidate in _extract_balanced_json(_strip_markdown_code_fence(content)):
+            try:
+                obj = json.loads(candidate)
+                if isinstance(obj, dict) and obj.get("final_decision"):
+                    payload = obj
+                    break
+            except json.JSONDecodeError:
+                continue
+        missing: list[str] = []
+        final_decision = str(payload.get("final_decision") or "").strip().upper()
+        pressure = str(payload.get("pressure") or "").strip().lower()
+        recs = payload.get("etf_recommendations")
+        if not payload:
+            missing.append("Auditor_Agent JSON object")
+        if final_decision not in {"RECOMMEND", "WATCH", "REJECT"}:
+            missing.append("final_decision(RECOMMEND|WATCH|REJECT)")
+        if pressure not in {"upgrade", "neutral", "downgrade"}:
+            missing.append("pressure(upgrade|neutral|downgrade)")
+        if not isinstance(recs, list):
+            missing.append("etf_recommendations(list)")
+        if missing:
+            raise RoundtableRunError(
+                "Auditor final JSON missing or invalid; missing/invalid fields: "
+                + ", ".join(missing),
+                error_code="moderator_json_missing",
+                raw_messages=raw_messages,
+            )
+        # ADR-0011: NEUTRAL 强制 — round1 任一 worker stance=neutral 且
+        # data_status=insufficient → final_decision 强制 WATCH + pressure=neutral。
+        if bool(state.get("force_neutral")):
+            final_decision = "WATCH"
+            pressure = "neutral"
+            payload["final_decision"] = "WATCH"
+            payload["pressure"] = "neutral"
+            # 同步改写 Auditor 的 speak 记录, 保证 _parse_output / 前端
+            # verdict 卡拿到的是强制后的裁定 (而不是 Moderator 原始输出)。
+            for rec in reversed(raw_messages or []):
+                if rec.get("source") == "Auditor_Agent":
+                    rec["content"] = json.dumps(payload, ensure_ascii=False)
+                    break
+        try:
+            verdict = ModeratorFinalVerdict.model_validate(payload)
+            return verdict.model_dump(mode="json")
+        except Exception as exc:
+            raise RoundtableRunError(
+                reason=f"moderator_parse_error: {type(exc).__name__}: {exc}",
+                error_code="moderator_parse_error",
+                raw_messages=raw_messages,
+            ) from exc
 
     def _parse_output_or_raise(self, raw_messages, *, reason_prefix: str, **kwargs):
         """Parse output; on failure raise :class:`RoundtableRunError` (red line 2).
@@ -889,241 +1029,61 @@ class BaseAutoGenRoundtable(ABC):
             ) from exc
 
     async def run_stream(self, **kwargs: Any):
-        """Streaming variant of :meth:`run` that yields events as they happen.
+        """LangGraph supervisor stream (ADR-0023/0025).
 
-        Yields ``(kind, payload)`` tuples. ``kind`` is one of:
+        Yields ``(kind, payload)`` tuples:
+        * ``supervisor_decision`` — 主 Agent 派发决策 (workers 列表)
+        * ``speaking`` / ``token`` / ``thought`` / ``speak`` — worker 流式事件
+          (token = 正文增量, thought = 推理增量, speak = 完整发言)
+        * ``tool_call`` — worker 工具调用日志 (预留)
+        * ``status`` / ``result`` — run 级结束标记 (ADR-0019: 失败抛
+          :class:`RoundtableRunError`, 不再返回 fallback result)。
 
-        * ``"speaking"`` — payload ``{"agent": source}``: this agent just
-          started producing tokens. Use to render a "正在发言" pulse on the
-          UI so the user knows which seat is currently generating.
-        * ``"done_speaking"`` — payload ``{"agent": source}``: the agent's
-          generation finished. The next ``"speak"`` event carries the full
-          message text.
-        * ``"speak"`` — payload ``{"agent": source, "text": ..., "call_id":
-          ...}``: complete message for the agent. Web console forwards this
-          as ``agent_speak`` SSE.
-        * ``"status"`` — payload ``{"status": "completed"|"timeout"|"failed",
-          ...}``: run-level status, emitted at the end.
-        * ``"result"`` — payload: the parsed :class:`BaseRoundtableResult`
-          (or subclass-specific result). Emitted last.
-
-        ADR-0019: on failure (build / timeout / stream / parse) a ``"status"``
-        marker is yielded first, then :class:`RoundtableRunError` is **raised**
-        — no fallback ``"result"`` is emitted. The console ``_drive()`` catches
-        it and forwards an SSE error event.
-
-        Internally temporarily flips each agent's ``model_client_stream`` to
-        ``True`` so the LLM client emits token-stream chunks. The flag is
-        restored on exit so the blocking :meth:`run` keeps its original
-        behaviour. If a model client does not support streaming, the
-        ``"speaking"`` markers are silently skipped and ``"speak"`` markers
-        still fire on the resulting ``TextMessage``.
+        节点内 emit 的事件经 stream_mode="custom" 原样转发; ``speak`` 事件
+        同时写入 ``raw_messages`` (与旧 autogen 序列兼容, ``_parse_output``
+        继续消费)。checkpointer 用 conversation_id 作 thread_id, 支持多轮追问。
         """
-        # Tone AutoGen's log noise down before importing anything else.
-        for noisy in ("autogen_core", "autogen_core.events", "autogen_agentchat"):
-            logging.getLogger(noisy).setLevel(logging.WARNING)
-
-        model_client = self._build_model_client()
-        agents = self._build_agents(model_client, **kwargs)
-
-        # Temporarily enable token streaming on every agent that supports it
-        # so the UI can show "正在发言" while the LLM is generating.
-        prev_stream_states: list[tuple[Any, bool]] = []
-        for agent in agents:
-            if hasattr(agent, "_model_client_stream"):
-                prev_stream_states.append((agent, agent._model_client_stream))
-                agent._model_client_stream = True
-
-        task = self._build_task_prompt(**kwargs)
-        # ADR-0018 PR-2b: GraphFlow 是唯一决策路径 (用户决策删 RoundRobin).
-        # ADR-0019: 构建失败 → yield failed 状态后抛 RoundtableRunError (不再
-        # 返回 fallback result; console _drive() 的 except BaseException 兜底
-        # 转 SSE error 事件).
-        try:
-            import os as _os
-
-            _tools_on = str(_os.environ.get("ATA_ROUNDTABLE_TOOLS", "0")).strip() in (
-                "1",
-                "true",
-                "yes",
-                "on",
-            )
-            if _tools_on:
-                # 隔离上下文双轮 (2026-08-08): 每 agent 独立, 不看别人聊天记录
-                stream = self._isolated_team_stream(agents, task)
-            else:
-                team = self._build_team(agents, task=task)
-                stream = team.run_stream(task=task)
-        except Exception as exc:
-            logger.error("GraphFlow build failed: %s", exc)
-            for agent, prev in prev_stream_states:
-                agent._model_client_stream = prev
-            yield ("status", {"status": "failed", "error": str(exc)})
-            # ADR-0019: 失败直接报错 (run_stream 抛 RoundtableRunError,
-            # console 的 _drive() except BaseException 转 SSE error 事件).
-            raise RoundtableRunError(
-                reason=f"graphflow_build_error: {type(exc).__name__}: {exc}",
-                error_code="graphflow_build_error",
-            ) from exc
-
-        agent_started_at: dict[str, float] = {}
+        graph = self._build_graph()
+        state = self._initial_state(**kwargs)
+        config = self._graph_config(**kwargs)
         raw_messages: list[dict[str, Any]] = []
-        last_speaking_source: str | None = None
-        _STREAMING_CHUNK = "ModelClientStreamingChunkEvent"
-
-        # ADR-0018 PR-2b: System_End 是 GraphFlow 的内部终止哨兵, 不向 UI
-        # 转发它的发言 (它不是业务圆桌成员).
-        _END_SENTINEL = "System_End"
-
-        def _flush_speaker() -> Any:
-            nonlocal last_speaking_source
-            if last_speaking_source:
-                payload = {"agent": last_speaking_source}
-                last_speaking_source = None
-                return ("done_speaking", payload)
-            return None
-
-        # 只转发圆桌 roster 内的业务 agent; HumanMessage(任务 prompt)/System/
-        # Tool 等非业务成员不转发 (2026-08-08 修复: task 被当作第一条
-        # agent_evidence 泄漏给 UI, role 落 analysis)。
-        team_names = {str(a.name).lower() for a in agents}
-
-        def _should_forward_agent(source: str) -> bool:
-            return (
-                bool(source)
-                and source != _END_SENTINEL
-                and (
-                    str(source).lower() in team_names
-                    or source in BUSINESS_SPEAKER_SOURCES
-                )
-            )
-
         try:
             async with asyncio.timeout(self.timeout_seconds):
-                async for event in stream:
-                    source = str(getattr(event, "source", "") or "")
-                    event_type = type(event).__name__
-                    serialized = self._serialize_event(
-                        event,
-                        agent_started_at=agent_started_at,
-                        team_agents=agents,
-                    )
-                    raw_messages.append(serialized)
-
-                    if event_type == _STREAMING_CHUNK and source:
-                        # First chunk from a new source = "started speaking"
-                        if source != last_speaking_source:
-                            flushed = _flush_speaker()
-                            if flushed is not None:
-                                yield flushed
-                            last_speaking_source = source
-                            if _should_forward_agent(source):
-                                yield ("speaking", {"agent": source})
-                        # Drop chunk content; we only need the start signal
+                async for chunk in graph.astream(
+                    state, config=config, stream_mode="custom"
+                ):
+                    if chunk is None:
                         continue
-
-                    if event_type == "TextMessage" and source:
-                        if source == last_speaking_source:
-                            flushed = _flush_speaker()
-                            if flushed is not None:
-                                yield flushed
-                        content = (serialized.get("content") or "").strip()
-                        if (
-                            content
-                            and content != "TERMINATE"
-                            and _should_forward_agent(source)
-                        ):
-                            yield (
-                                "speak",
-                                {
-                                    "agent": source,
-                                    "text": content,
-                                    "call_id": serialized.get("call_id", ""),
-                                    "model": serialized.get("model", ""),
-                                    "token_usage": serialized.get("token_usage", {}),
-                                    "ts": serialized.get("ts", ""),
-                                },
-                            )
-                        continue
-
-                    # ToolCall 事件 — 工具(function call)日志 (2026-08-08):
-                    # 转发给 UI, 但**不暴露具体内容** (工具名 + 发起/成功/失败,
-                    # 不含参数/返回值 — 防敏感数据入对话 + 保持简洁)。
-                    # Request (LLM 发起 function call) + Execution (结果) 都转发,
-                    # 否则执行失败/被吞时 function call 会漏报。
-                    if event_type in ("ToolCallRequestEvent", "ToolCallExecutionEvent"):
-                        if source and _should_forward_agent(source):
-                            payload: dict[str, Any] = {
-                                "agent": source,
-                                "ts": serialized.get("ts", ""),
-                            }
-                            if event_type == "ToolCallRequestEvent":
-                                calls = []
-                                for r in getattr(event, "content", None) or []:
-                                    name = str(getattr(r, "name", "") or "")
-                                    if name:
-                                        calls.append({"tool": name, "status": "call"})
-                                if calls:
-                                    payload["calls"] = calls
-                                    yield ("tool_call", payload)
-                            else:
-                                calls = []
-                                for r in getattr(event, "content", None) or []:
-                                    name = str(getattr(r, "name", "") or "")
-                                    if not name:
-                                        continue
-                                    calls.append(
-                                        {
-                                            "tool": name,
-                                            "status": (
-                                                "ok"
-                                                if not bool(
-                                                    getattr(r, "is_error", None)
-                                                )
-                                                else "error"
-                                            ),
-                                        }
-                                    )
-                                if calls:
-                                    payload["calls"] = calls
-                                    yield ("tool_call", payload)
-                        continue
-
-                    # Other event types (ToolCallRequest*, ModelClientStreaming*, etc.)
-                    # — intentionally not forwarded: too noisy and not user-facing.
+                    if isinstance(chunk, tuple) and len(chunk) == 2:
+                        kind, payload = chunk
+                        if kind == "speak":
+                            raw_messages.append(self._event_to_record(payload))
+                        yield (kind, payload)
+                    else:
+                        logger.debug("ignoring non-event stream chunk: %r", chunk)
+            final = await graph.aget_state(config)
+            state_raw = list((final.values or {}).get("raw_messages") or [])
+            if state_raw:
+                raw_messages = state_raw
         except asyncio.TimeoutError:
-            logger.error("AutoGen roundtable timeout after %ss", self.timeout_seconds)
-            flushed = _flush_speaker()
-            if flushed is not None:
-                yield flushed
+            logger.error("LangGraph roundtable timeout after %ss", self.timeout_seconds)
             yield ("status", {"status": "timeout"})
             raise RoundtableRunError(
                 reason=f"timeout_{int(self.timeout_seconds)}s",
                 error_code="timeout",
                 raw_messages=raw_messages,
             )
-        except (
-            Exception
-        ) as exc:  # pragma: no cover - exercised via tests via monkeypatch
-            logger.error("AutoGen roundtable stream failed: %s", exc)
-            flushed = _flush_speaker()
-            if flushed is not None:
-                yield flushed
+        except RoundtableRunError:
+            yield ("status", {"status": "failed", "error": "roundtable error"})
+            raise
+        except Exception as exc:  # pragma: no cover - via tests
+            logger.error("LangGraph roundtable stream failed: %s", exc)
             yield ("status", {"status": "failed", "error": str(exc)})
             raise RoundtableRunError(
-                reason=f"autogen_stream_error: {type(exc).__name__}: {exc}",
-                error_code="autogen_stream_error",
+                reason=f"langgraph_stream_error: {type(exc).__name__}: {exc}",
+                error_code="langgraph_stream_error",
                 raw_messages=raw_messages,
             ) from exc
-        finally:
-            # Restore agents' original model_client_stream setting so the
-            # blocking :meth:`run` keeps its previous behaviour.
-            for agent, prev in prev_stream_states:
-                agent._model_client_stream = prev
-
-        flushed = _flush_speaker()
-        if flushed is not None:
-            yield flushed
 
         try:
             result = self._parse_output(raw_messages, **kwargs)
@@ -1137,6 +1097,21 @@ class BaseAutoGenRoundtable(ABC):
                 raw_messages=raw_messages,
             ) from exc
         yield ("result", result)
+
+    @staticmethod
+    def _event_to_record(payload: dict[str, Any]) -> dict[str, Any]:
+        """Convert a ``speak`` payload into the raw_messages record shape."""
+        return {
+            "type": "TextMessage",
+            "source": str(payload.get("agent") or ""),
+            "ts": str(payload.get("ts") or _now_iso()),
+            "model": str(payload.get("model") or ""),
+            "latency_ms": 0,
+            "content": str(payload.get("text") or ""),
+            "call_id": str(payload.get("call_id") or ""),
+            "token_usage": payload.get("token_usage") or {},
+            "input_turn_ids": [],
+        }
 
     def _build_fallback_result(
         self,
@@ -1182,70 +1157,98 @@ class BaseAutoGenRoundtable(ABC):
     # ------------------------------------------------------------------
     # Model client + event serialisation
     # ------------------------------------------------------------------
-    def _build_model_client(self) -> Any:
-        from autogen_ext.models.openai import OpenAIChatCompletionClient
-
-        settings = resolve_openai_compatible_settings(self.provider)
-        model_info = openai_compatible_model_info()
-        api_key, _env = require_llm_api_key(self.provider)
-        kwargs: dict[str, Any] = {
-            "model": self.model,
-            "api_key": api_key,
-            "model_info": model_info,
-        }
-        if settings.base_url:
-            kwargs["base_url"] = settings.base_url
-        return OpenAIChatCompletionClient(**kwargs)
-
-    def _serialize_event(
+    # ── LLM 流式辅助 (ADR-0024 chat_stream) ───────────────────────────
+    def _stream_llm_for_agent(
         self,
-        event: Any,
+        agent_name: str,
+        system_message: str,
+        user_message: str,
+        raw_msgs: list[dict[str, Any]],
         *,
-        agent_started_at: dict[str, float],
-        team_agents: list[Any],
-    ) -> dict[str, Any]:
-        """Convert an AutoGen event into the wire envelope.
+        max_tokens: int = 4096,
+    ) -> tuple[str, str, dict[str, int], str]:
+        """调 ``LLMClient.chat_stream``, 转发 speaking/token/thought/speak 事件.
 
-        Red line 5: every event MUST carry ``ts`` / ``model`` / ``latency_ms``.
-
-        Phase 2: also read the real ``id`` / ``models_usage`` /
-        ``metadata.input_turn_ids`` fields from AutoGen's
-        :class:`TextMessage` so the front-end can correlate turns and
-        display token accounting.  All reads are best-effort
-        (``getattr`` with empty defaults) so older AutoGen versions and
-        custom event types still serialise cleanly.
+        Returns ``(content, thought, usage, model)``。失败原样抛出 (由节点
+        包成 :class:`RoundtableRunError`)。
         """
-        now = time.time()
-        source = getattr(event, "source", "") or ""
-        ts = _now_iso()
-        model = _model_for_source(source, team_agents)
-        prev = agent_started_at.get(source, now)
-        latency_ms = max(0, int((now - prev) * 1000))
-        agent_started_at[source] = now
-        content = _stringify(getattr(event, "content", ""))
-        call_id = getattr(event, "id", "") or ""
-        token_usage = _usage_to_dict(getattr(event, "models_usage", None))
-        metadata = getattr(event, "metadata", None) or {}
-        if not isinstance(metadata, dict):
-            metadata = {}
-        input_turn_ids = metadata.get("input_turn_ids") or []
-        if not isinstance(input_turn_ids, list):
-            input_turn_ids = list(input_turn_ids)
-        return {
-            "type": type(event).__name__,
-            "source": source,
-            "ts": ts,
-            "model": model,
-            "latency_ms": latency_ms,
-            "content": content,
-            "call_id": call_id,
-            "token_usage": token_usage,
-            "input_turn_ids": input_turn_ids,
-        }
+        from langgraph.config import get_stream_writer
 
-    # ------------------------------------------------------------------
-    # Round numbering + agent output extraction
-    # ------------------------------------------------------------------
+        writer = get_stream_writer()
+        llm = self._build_llm()
+        writer(("speaking", {"agent": agent_name}))
+        messages = [
+            {"role": "system", "content": system_message},
+            {"role": "user", "content": user_message},
+        ]
+        texts: list[str] = []
+        thoughts: list[str] = []
+        usage: dict[str, int] = {}
+        model = str(getattr(llm, "model", "") or "")
+        try:
+            gen = llm.chat_stream(messages, max_tokens=max_tokens)
+            while True:
+                try:
+                    channel, chunk = next(gen)
+                except StopIteration as exc:
+                    summary = exc.value or {}
+                    usage = summary.get("usage") or {}
+                    model = summary.get("model") or model
+                    break
+                if not chunk:
+                    continue
+                if channel == "thought":
+                    thoughts.append(chunk)
+                    writer(
+                        ("thought", {"agent": agent_name, "text": chunk, "delta": True})
+                    )
+                else:
+                    texts.append(chunk)
+                    writer(("token", {"agent": agent_name, "text": chunk}))
+        except Exception:
+            logger.error("LLM stream failed for %s", agent_name)
+            raise
+        content = "".join(texts)
+        ts = _now_iso()
+        writer(
+            (
+                "speak",
+                {
+                    "agent": agent_name,
+                    "text": content,
+                    "call_id": "",
+                    "model": model,
+                    "ts": ts,
+                    "token_usage": usage,
+                },
+            )
+        )
+        raw_msgs.append(
+            {
+                "type": "TextMessage",
+                "source": agent_name,
+                "ts": ts,
+                "model": model,
+                "latency_ms": 0,
+                "content": content,
+                "call_id": "",
+                "token_usage": usage,
+                "input_turn_ids": [],
+            }
+        )
+        return content, "".join(thoughts), usage, model
+
+    def _extract_worker_meta(self, content: str) -> tuple[str, str]:
+        """从 worker 报告尾部 JSON 块提取 (stance, data_status)."""
+        block = self._parse_agent_json_block(content)
+        if not block:
+            return "", "ok"
+        stance = str(block.get("stance") or "").lower()
+        if stance not in {"support", "caution", "block", "neutral"}:
+            stance = ""
+        data_status = str(block.get("data_status") or "ok").lower()
+        return stance, data_status
+
     def _number_rounds(
         self,
         raw_messages: list[dict[str, Any]],

@@ -1,0 +1,305 @@
+"""LangGraph 圆桌引擎测试 (ADR-0023/0025).
+
+覆盖:
+- supervisor 主 Agent 派发决策 (supervisor_decision 事件)
+- round1 / round2 4 worker 并行 fan-out (speaking 交错 + 事件计数)
+- ADR-0011 NEUTRAL 强制: round1 任一 worker stance=neutral 且
+  data_status=insufficient → 终裁强制 WATCH + pressure=neutral
+- 终裁 JSON 缺失 → RoundtableRunError (moderator_json_missing)
+- SSE 事件词汇: _adapt_frontend_events 透传 agent_token / agent_thought
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from advanced_trading_agent.roundtable.market_hotspot import (
+    DISCLAIMER,
+    MarketHotspotRoundtable,
+)
+from advanced_trading_agent.roundtable.roundtable_engine import RoundtableRunError
+from advanced_trading_agent.roundtable.schemas import SupervisorRouteDecision
+
+
+def _verdict_json(
+    final_decision: str = "RECOMMEND",
+    pressure: str = "upgrade",
+    codes: list[str] | None = None,
+) -> str:
+    return json.dumps(
+        {
+            "summary": "综合评估",
+            "verdict": f"裁定说明 不构成交易建议 {DISCLAIMER}",
+            "final_decision": final_decision,
+            "pressure": pressure,
+            "etf_recommendations": [
+                {"code": c, "name": f"ETF-{c[:6]}", "reason": "测试"}
+                for c in (codes or ["512480.SH"])
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+
+class _MockLLM:
+    """mock LLM: chat 返回全派路由, chat_stream 按 user 关键词分支."""
+
+    model = "mock-model"
+
+    def __init__(self, provider: str | None = None, model: str | None = None) -> None:
+        self.provider = provider or "mock"
+        self.model = model or "mock-model"
+        # 测试可注入: 某 worker 的 stance / data_status / 终裁行为
+        self.neutral_worker: str | None = None
+        self.verdict_json: str | None = None
+
+    def chat(self, messages, response_format=None, **kwargs):
+        if response_format is SupervisorRouteDecision:
+            return SupervisorRouteDecision(
+                intent="market_hotspot",
+                workers=["market", "event", "analysis", "risk"],
+                mode="full_analysis",
+            )
+        return "mock-chat"
+
+    def chat_stream(self, messages, max_tokens: int = 4096):
+        user = messages[-1]["content"] if messages else ""
+
+        def gen():
+            if "最终裁定" in user:
+                body = self.verdict_json or _verdict_json()
+                yield ("text", body)
+                return {
+                    "content": body,
+                    "thought": "权衡",
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                    "model": self.model,
+                }
+            if "整合以下" in user:
+                yield (
+                    "text",
+                    "Market: 请说明资金流入持续性? Event: 请量化新闻影响天数?",
+                )
+                return {
+                    "content": "提问",
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+            body = '{"agent":"test","stance":"support","data_status":"ok","summary":"mock"}'
+            if self.neutral_worker and "你的第一轮独立报告" in user:
+                # 用 worker 名标记无法区分时, 直接让指定 worker 输出 neutral
+                pass
+            if "第一轮独立报告" in user:
+                yield ("thought", "分析中 ")
+                yield ("text", "mock 第一轮 " + body)
+                return {
+                    "content": "mock 第一轮 " + body,
+                    "thought": "分析中",
+                    "usage": {},
+                    "model": self.model,
+                }
+            yield ("text", "mock 回应")
+            return {
+                "content": "mock 回应",
+                "thought": "",
+                "usage": {},
+                "model": self.model,
+            }
+
+        return gen()
+
+
+def _make_rt(llm: _MockLLM | None = None) -> MarketHotspotRoundtable:
+    rt = MarketHotspotRoundtable(provider="mock", model="mock-model")
+    rt._build_llm = lambda: llm or _MockLLM()
+    return rt
+
+
+async def _collect(rt, **kwargs):
+    events = []
+    async for kind, payload in rt.run_stream(
+        question="今日市场热点分析",
+        trade_date="2026-08-08",
+        top_sectors=[{"sector": "半导体", "score": 8}],
+        gainers=[],
+        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+        conversation_id="test-1",
+        **kwargs,
+    ):
+        events.append((kind, payload))
+    return events
+
+
+# ── supervisor 派发 + 并行 fan-out ────────────────────────────────────
+def test_supervisor_decision_and_parallel_workers():
+    events = asyncio.run(_collect(_make_rt()))
+    kinds = [k for k, _ in events]
+    assert "supervisor_decision" in kinds
+    decision = next(p for k, p in events if k == "supervisor_decision")
+    assert set(decision["workers"]) == {"market", "event", "analysis", "risk"}
+    # 10 次 speak = 4 r1 + 1 提问 + 4 r2 + 1 终裁
+    assert kinds.count("speak") == 10, kinds.count("speak")
+    # round1 并行: 每个 worker 的 speaking 应出现在其 speak 之前; 且首个
+    # speak 前应有 ≥2 个 worker 的 speaking (证明 fan-out 并行而非串行)。
+    # 注意: LangGraph 并行分支的事件顺序不保证全局交错, 只保证 per-worker 顺序。
+    speak_pairs = [(i, p) for i, (k, p) in enumerate(events) if k == "speak"]
+    for i, p in speak_pairs:
+        agent = str(p.get("agent") or "")
+        spoke_at = i
+        speaking_seen = any(
+            k == "speaking" and pp.get("agent") == agent for k, pp in events[:spoke_at]
+        )
+        assert speaking_seen, f"{agent} speak 前缺少 speaking 事件"
+    first_speak_at = speak_pairs[0][0]
+    speaking_before = {
+        p.get("agent")
+        for i, (k, p) in enumerate(events)
+        if k == "speaking" and i < first_speak_at
+    }
+    assert len(speaking_before) >= 2, f"round1 未并行启动: {speaking_before}"
+    # token / thought 流存在
+    assert "token" in kinds and "thought" in kinds
+    # result 完成
+    result = next(p for k, p in events if k == "result")
+    assert result.status.value == "completed"
+    assert result.final_decision == "RECOMMEND"
+    assert result.etf_recommendations[0].code == "512480.SH"
+
+
+# ── ADR-0011: NEUTRAL 强制路径 ───────────────────────────────────────
+def test_neutral_force_when_worker_reports_insufficient():
+    """round1 某 worker stance=neutral + data_status=insufficient → 终裁强制 WATCH/neutral."""
+
+    class _NeutralLLM(_MockLLM):
+        def chat_stream(self, messages, max_tokens: int = 4096):
+            user = messages[-1]["content"] if messages else ""
+            if "最终裁定" in user:
+                body = _verdict_json(final_decision="RECOMMEND", pressure="upgrade")
+                yield ("text", body)
+                return {
+                    "content": body,
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+            if "整合以下" in user:
+                yield ("text", "Market: 请说明资金流入持续性?")
+                return {
+                    "content": "提问",
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+            body = '{"agent":"test","stance":"neutral","data_status":"insufficient","summary":"数据不足"}'
+            if "第一轮独立报告" in user:
+                yield ("text", "mock 第一轮 " + body)
+                return {
+                    "content": "mock 第一轮 " + body,
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+            yield ("text", "mock 回应")
+            return {
+                "content": "mock 回应",
+                "thought": "",
+                "usage": {},
+                "model": self.model,
+            }
+
+    events = asyncio.run(_collect(_make_rt(_NeutralLLM())))
+    result = next(p for k, p in events if k == "result")
+    # ADR-0011: 即使 Moderator 输出 RECOMMEND/upgrade, 也被强制覆盖
+    assert result.final_decision == "WATCH"
+    assert result.pressure == "neutral"
+
+
+# ── ADR-0019: 终裁 JSON 缺失 → fail fast ─────────────────────────────
+def test_missing_final_json_raises():
+    class _NoJSONLLM(_MockLLM):
+        def chat_stream(self, messages, max_tokens: int = 4096):
+            user = messages[-1]["content"] if messages else ""
+            if "最终裁定" in user:
+                yield ("text", "我认为市场整体偏中性, 建议观望。")  # 非 JSON
+                return {
+                    "content": "散文",
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+            if "整合以下" in user:
+                yield ("text", "Market: 请说明资金流入持续性?")
+                return {
+                    "content": "提问",
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+            body = '{"agent":"test","stance":"support","data_status":"ok","summary":"mock"}'
+            if "第一轮独立报告" in user:
+                yield ("text", "mock 第一轮 " + body)
+                return {
+                    "content": "mock 第一轮 " + body,
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+            yield ("text", "mock 回应")
+            return {
+                "content": "mock 回应",
+                "thought": "",
+                "usage": {},
+                "model": self.model,
+            }
+
+    with pytest.raises(RoundtableRunError) as ei:
+        asyncio.run(_collect(_make_rt(_NoJSONLLM())))
+    assert "moderator_json_missing" in str(ei.value.error_code)
+    # ADR-0019: 失败不产 result 事件
+    assert ei.value.error_code == "moderator_json_missing"
+
+
+# ── SSE 事件词汇: _adapt_frontend_events 透传 ────────────────────────
+def test_frontend_adapter_passes_through_token_and_thought():
+    from advanced_trading_agent.web.console import _adapt_frontend_events
+
+    raw = [
+        {
+            "type": "agent_token",
+            "agent": "Market Agent",
+            "seat_id": "market",
+            "text": "半",
+        },
+        {
+            "type": "agent_token",
+            "agent": "Market Agent",
+            "seat_id": "market",
+            "text": "导体",
+        },
+        {
+            "type": "agent_thought",
+            "agent": "Market Agent",
+            "seat_id": "market",
+            "text": "思考",
+            "delta": True,
+        },
+        {
+            "type": "supervisor_decision",
+            "workers": ["market"],
+            "intent": "market_hotspot",
+            "mode": "full_analysis",
+        },
+    ]
+    out = list(_adapt_frontend_events(iter(raw)))
+    types = [ev["type"] for ev in out]
+    assert "agent_token" in types
+    assert "agent_thought" in types
+    assert "supervisor_decision" in types
+    token_evs = [ev for ev in out if ev["type"] == "agent_token"]
+    assert "".join(ev["text"] for ev in token_evs) == "半导体"
+    # 首次事件前应 kickstart (conversation_started / round_divider)
+    assert out[0]["type"] == "conversation_started"

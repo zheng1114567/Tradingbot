@@ -92,3 +92,44 @@ class ContradictionRecord(BaseModel):
     evidence_pair: tuple[str, str] = Field(
         description="矛盾双方证据 ID, 如 (ev_market_001, ev_event_003)"
     )
+
+
+class SupervisorRouteDecision(BaseModel):
+    """主 Agent (System Agent) 的路由决策 (ADR-0025)。
+
+    决定派发哪些分析 worker 以及本轮模式。LLM 结构化输出;
+    失败时引擎降级为全 4 个 worker + full_analysis。
+    """
+
+    intent: str = Field(
+        description="意图: 如 market_hotspot / single_etf / policy_news / followup"
+    )
+    workers: list[str] = Field(
+        description="要派发的 worker 子集, 可选: market / event / analysis / risk"
+    )
+    mode: Literal["full_analysis", "followup"] = Field(
+        description="full_analysis=完整分析(含 Moderator 终裁); followup=追问(增量)"
+    )
+    note: str = Field(
+        description="简短说明为什么这么派发 (≤ 80 字)", default=""
+    )
+
+
+class ModeratorFinalVerdict(BaseModel):
+    """Moderator 终裁 JSON (ADR-0018/0023)。
+
+    字段与旧文本契约逐字对齐 (summary / verdict / final_decision /
+    pressure / etf_recommendations), 保证 SSE verdict 卡与测试不破。
+    """
+
+    summary: str = Field(description="≤60 字裁定总结")
+    verdict: str = Field(description="2-3 句裁定说明, 末尾必须含「不构成交易建议」")
+    final_decision: Literal["RECOMMEND", "WATCH", "REJECT"] = Field(
+        description="最终推荐方向"
+    )
+    pressure: Literal["upgrade", "neutral", "downgrade"] = Field(
+        description="压力方向"
+    )
+    etf_recommendations: list[dict[str, str]] = Field(
+        description="ETF 推荐列表, 每项含 code/name/reason", default_factory=list
+    )

@@ -43,6 +43,7 @@ _RT_PATHS = frozenset(
         "/api/v1/roundtable/run",
         "/api/v1/roundtable/preview",
         "/api/v1/roundtable/audit",
+        "/api/v1/reflection/audit",  # 反思审计 — 同为贵 LLM 调用, 共用 15/min 配额
     }
 )
 _DATA_PATHS = frozenset(

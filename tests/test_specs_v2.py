@@ -37,6 +37,7 @@ EXPECTED_AGENT_KEYS = {
     "analysis",
     "risk",
     "moderator",
+    "reflection_audit",  # 2026-08-08 新增 — 反思审计 (用户主动触发, 不参与圆桌)
 }
 
 
@@ -45,7 +46,7 @@ def test_registry_matches_production_agents() -> None:
     assert set(AGENT_SKILLS.keys()) == EXPECTED_AGENT_KEYS, (
         f"expected {EXPECTED_AGENT_KEYS}, got {set(AGENT_SKILLS.keys())}"
     )
-    assert len(AGENT_SKILLS) == 7
+    assert len(AGENT_SKILLS) == 8
 
 
 def test_agent_keys_are_unique() -> None:

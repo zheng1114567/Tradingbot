@@ -111,3 +111,21 @@ def test_set_role_card_state_speaking():
     """)
     assert '深度思考' in result['text'], result
     assert 'is-speaking' in result['classes'], result
+
+
+def test_toggle_role_card_click_toggles_expanded():
+    if not (REPO / "test_runner.mjs").exists():
+        pytest.skip("test_runner.mjs not yet created")
+    result = _run_node("""
+        const { renderRoleCards, toggleRoleCard } = await import('./src/advanced_trading_agent/web/static/timeline.js');
+        const host = document.createElement('div');
+        host.innerHTML = renderRoleCards([{role: 'market', stance: 'neutral'}]);
+        document.body.appendChild(host);
+        toggleRoleCard('market');
+        const after1 = document.querySelector('.role-card[data-seat="market"]').dataset.expanded;
+        toggleRoleCard('market');
+        const after2 = document.querySelector('.role-card[data-seat="market"]').dataset.expanded;
+        return { after1, after2 };
+    """)
+    assert result['after1'] == 'true', result
+    assert result['after2'] == 'false', result

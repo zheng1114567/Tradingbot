@@ -152,6 +152,27 @@ export function setRoleCardState(seat, status = 'waiting', extra = '') {
   return true;
 }
 
+/**
+ * 切换某角色卡的展开/折叠状态
+ * @param {string} seat
+ */
+export function toggleRoleCard(seat) {
+  const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
+  if (!card) return false;
+  const expanded = card.dataset.expanded === 'true';
+  card.dataset.expanded = expanded ? 'false' : 'true';
+  return !expanded;
+}
+
+/** 绑定整张卡片点击 → 切换展开（在 main.js 渲染后调用一次） */
+export function bindRoleCardClicks(container = document) {
+  container.addEventListener('click', (e) => {
+    const card = e.target.closest('.role-card');
+    if (!card) return;
+    toggleRoleCard(card.dataset.seat);
+  });
+}
+
 export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, round = 1 }) {
   const icon = ROLE_ICONS[role] || '';
   const name = ROLE_NAMES[role] || role;

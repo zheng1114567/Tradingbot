@@ -6,6 +6,14 @@
 ## [Unreleased]
 
 ### Changed
+- **refactor(roundtable): AutoGen 全量迁移到 LangGraph supervisor (ADR-0023/0025)** —
+  删 `base_autogen_roundtable.py` / `market_hotspot_autogen.py` / GraphFlow 测试；新引擎
+  `roundtable/roundtable_engine.py`：主 Agent（System Agent）LLM 路由派发 → round1 4 worker
+  **并行** → Moderator 提问 → round2 回应 → 终裁 JSON；MemorySaver checkpointer 支持多轮追问
+  （conversation_id ↔ thread_id）；`LLMClient.chat_stream()` text/thought 双通道；
+  SSE 新增 `agent_token`/`agent_thought`/`supervisor_decision` 事件 + 25s 心跳 +
+  `Last-Event-ID` 断线幂等续传；前端打字机渲染 + 🧠 深度思考折叠区；
+  `pyproject.toml`/`requirements.lock`/venv 全部移除 autogen（源码 0 import）
 - **refactor(code-hygiene): 清理屎山死代码 −553 行 (2026-08-08)** —
   ① 删零引用函数: `specs.build_roundtable_system_message` (GraphFlow 圆桌替代),
   `memory_agent` 延迟反思子系统 (`resolve_pending`/`recall_conversation`/`_build_reflection`
@@ -19,6 +27,35 @@
   行为不变; 全仓测试 726 passed (3 个 pre-existing 失败与本次无关); 详见 `review-report.md`
 
 ### Fixed
+- **fix(roundtable): Auditor 终裁无效时 fail-fast, 不再用候选池伪造推荐 (2026-08-08)** —
+  `market_hotspot_autogen._parse_output` 现在强制 Auditor JSON 同时包含 `final_decision` / `pressure` /
+  `etf_recommendations`; 缺字段或 Markdown-only 终裁会抛 `RoundtableRunError(error_code=moderator_json_missing)`,
+  SSE 输出 `error` 并停止, 不再发送 ETF 推荐卡或启发式 RECOMMEND。
+- **fix(roundtable): agent_evidence.sources 证据链闭环 (2026-08-08)** —
+  市场热点上下文注入 `[ev_sector_*]` / `[ev_gainer_*]` / `[ev_etf_*]` / `[ev_news_*]` / `[ev_kline_*]` 证据 ID;
+  SSE 适配层从正文提取证据 ID, 模型漏引时按角色补稳定上下文 ID, 避免 sources 空数组。
+- **fix(system): LLM 运行态配置透明 + 缺 key readiness 失败 (2026-08-08)** —
+  `/api/v1/system/llm-config` 现在显示 active provider 的 provider-specific `api_key_env`、masked key、key source 与 env override 状态;
+  `/readyz` 的 `llm` 检查要求当前 provider key 存在, 缺 key 返回清晰原因。
+- **fix(data): 数据 ready 阈值从演示阈值收紧为上线阈值 (2026-08-08)** —
+  `build_local_cache_readiness` 默认逐票日线覆盖阈值从 80 提高到 500, 可用 `ATA_CACHE_MIN_DAILY_FILES` 继续提高;
+  `/api/v1/data/health` 将覆盖不足但非零标为 `degraded`, 不再把浅探针成功当成数据全面。
+- **fix(config): 默认 LLM 模型改为 qwen3.7plus (2026-08-08)** —
+  默认 provider/model 改为 `qwen/qwen3.7plus`; MiniMax 默认候选显示为 `MiniMax-M2.7-highspeed` 供慢 e2e/交互式场景切换。
+- **fix(packaging): dev extra 纳入 build (2026-08-08)** —
+  `pyproject.toml` 的 `[project.optional-dependencies].dev` 增加 `build>=1.2.0`, 本地上线检查可直接运行 `python -m build --wheel`。
+- **fix(memory): 记忆全文总结默认要求 LLM, 缺失直接报错 (2026-08-08)** —
+  清理 `web/routers/memory.py` 重复 `/summarize`/`/summaries` 路由; `POST /api/v1/memory/summarize`
+  默认 `use_llm=true`, 无 API key / LLM 禁用 / 调用失败均返回 503, 不静默写 deterministic summary;
+  `use_llm=false` 仅保留给显式离线 smoke/CI。
+- **fix(data): `/api/v1/data/health` 纳入全量缓存就绪度 (2026-08-08)** —
+  在代表性探针之外合并 `build_local_cache_readiness`, 暴露 cache_readiness_status/score/daily_cache_files;
+  必需缓存缺失时降为 `insufficient`, 避免 1 条日线探针成功误报数据完整。
+- **fix(roundtable): GraphFlow 圆桌流转发真实业务席位 (2026-08-08)** —
+  AutoGen stub/运行时 agent 名与业务 source 不一致时, 仍转发 Market/Event/Analysis/Risk/Auditor 发言;
+  继续过滤 System_End/工具/system 噪声。
+- **fix(scripts): smoke 对齐当前 GraphFlow 五角色契约 (2026-08-08)** —
+  `scripts/smoke.ps1` / `smoke.sh` 不再导入已删除的 Round 2 聚合模块, 改为验证五角色 seat、Auditor 终裁 JSON 与 pressure 终止契约。
 - **fix(web): sidebar 收起后 toggle 按钮被通用折叠规则隐藏 (2026-08-08)** —
   app.css 通用折叠规则 `.is-collapsed > *:not(...)` 把 `.sidebar-head` (含折叠按钮)
   一起 display:none → 收起后按钮消失、历史记录拉不回来; 白名单补 `.sidebar-head`

@@ -132,22 +132,22 @@ class Config:
             ),
             # LLM
             "llm_provider": "qwen",
-            "llm_model": "qwen-flash",
-            "deep_think_llm": "qwen-flash",
-            "quick_think_llm": "qwen-flash",
+            "llm_model": "qwen3.7plus",
+            "deep_think_llm": "qwen3.7plus",
+            "quick_think_llm": "qwen3.7plus",
             "temperature": 0.1,
             # 运行时
             "max_debate_rounds": 2,
             "max_risk_discuss_rounds": 2,
             "output_language": "Chinese",
             # 圆桌发言模式: 第一轮流轮独立发言后, 自由讨论至多 N 条 (MaxMessageTermination)
-            "autogen_discussion_messages": 5,
+            "roundtable_discussion_messages": 3,
             # 圆桌整场超时: 5 agent × 2 轮 = 10 次 LLM 调用; 用推理模型时每次
             # 15-30s (deepseek/MiniMax 带 <think>), 120s 只够一轮多就被截断 (用户反馈
             # "圆桌只转了一轮就停")。300s 给两轮 + 余量; LLM 真卡住仍会超时兜底。
             # 2026-08-08 (ADR-0022): 角色获得工具后轮次增加 (工具调用 + 搜索网络
             # 时间), MiniMax 实测 300s 超时 → 提到 600s。
-            "autogen_timeout": 600.0,
+            "roundtable_timeout": 600.0,
             # 数据
             # v3.1: 2026-08-03 应急调整 — 东财 push2 整段 IP 被反爬 ban, akshare 接口 404, sina 403.
             # 处置: 把能用的放前面, 死掉的挪到 fallback 链最末位, 让 cache miss 时快速失败

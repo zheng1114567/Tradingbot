@@ -26,7 +26,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
              │
 数据层     data_agent/data_agent.py (6 阶段: input→raw→cleaned→analysis→payload→final)
              │
-决策层     roundtable/ (AutoGen GraphFlow 圆桌 5 角色: market/event/analysis/risk/moderator)
+决策层     roundtable/ (LangGraph supervisor: 主 Agent 派发 4 worker 并行 + Moderator 终裁)
              │
 风控层     risk/hard_risk.py (代码层) + risk/soft_risk.py (LLM 软风控)
              │
@@ -88,6 +88,24 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 ---
 
 ## 6. 当前状态（最近 3 次重要改动）
+
+### 2026-08-08 · LangGraph 圆桌迁移 (ADR-0023/0025) + 流式/思考/心跳
+- **AutoGen 全量移除**：`roundtable/base_autogen_roundtable.py` + `market_hotspot_autogen.py`
+  物理删除；`pyproject.toml` autogen extra / `requirements.lock` / venv 包全部清掉；
+  `config.py` 配置键改 `roundtable_*`；源码 0 处 `import autogen`
+- **新引擎 `roundtable/roundtable_engine.py`（LangGraph supervisor）**：主 Agent（System
+  Agent）LLM 路由派发 → round1 4 worker **并行**（market/event/analysis/risk）→
+  Moderator 逐人提问 → round2 并行回应 → Moderator 终裁 JSON；MemorySaver checkpointer
+  （conversation_id → thread_id，支持多轮追问）；worker 失败/终裁 JSON 缺失抛
+  `RoundtableRunError`（ADR-0019 不变）
+- **`LLMClient.chat_stream()`**（ADR-0024）：text/thought 双通道，`<think>`/`reasoning_content`
+  状态机拆分；`_parse_structured` 不再丢弃推理
+- **SSE 增强**：新增 `agent_token`（打字机）/ `agent_thought`（深度思考折叠区）/
+  `supervisor_decision`（主 Agent 派发）事件；25s `:ping` 心跳；`id:` 序号 + 事件缓冲
+  + `Last-Event-ID` 断线幂等续传（不重跑 LLM）
+- **前端**：timeline.js/main.js 打字机渲染 + 🧠 深度思考折叠区（agent_evidence 到达时清理临时卡片）
+- 测试：`test_roundtable_langgraph.py` 新增（NEUTRAL 强制/并行 fan-out/SSE 词汇）；
+  6 个旧测试文件适配新引擎
 
 ### 2026-08-08 · 接口缺陷修复 (两轮 15 项)
 - **硬风控接入 market_hotspot 主路径**：`_collect_market_hotspot_data` 用 cache-only scanner 采 ST/停牌/退市列表, 圆桌推荐 emit 前对每个 ETF 执行 `hard_risk.check_all`, HARD_VETO 剔除并进 warnings (AGENTS.md §3.1)
@@ -171,10 +189,17 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 - 每个 Agent 第一行必须写 `role=XXX`（与 display_name 一致）
 - 引用证据必须用 `[ev_xxxxx]` ID；裸字符串引用 → 拒答
 - Risk Manager 只能输出 `neutral / downgrade / veto`
-- **ADR-0018（2026-08-06）**：AutoGen 圆桌 = GraphFlow 双轮 Plan-then-Execute（`_build_graph_flow`），**RoundRobin 单轮已删**；Moderator 终裁 JSON 必须含 `final_decision + pressure`（`_is_moderator_final_json` 终止判定）；失败 → **抛 `RoundtableRunError`**（ADR-0019：直接报错，不静默降级，不再返回 fallback result）
+- **ADR-0018/0023/0025（2026-08-08）**：圆桌 = **LangGraph supervisor**（`roundtable/roundtable_engine.py`），
+  AutoGen 已全量删除。拓扑：主 Agent（System Agent）LLM 路由派发 → round1 4 worker 并行
+  → Moderator 逐人提问 → round2 回应 → Moderator 终裁 JSON（`final_decision + pressure`）；
+  `LLMClient.chat_stream()` 流式；MemorySaver checkpointer 支持多轮追问；失败 → 抛
+  `RoundtableRunError`（ADR-0019：直接报错，不静默降级）
+- **ADR-0011**：任一 Round 1 evidence Agent 报 `stance=neutral` 且 `data_status=insufficient`
+  → 终裁强制 WATCH + pressure=neutral（collect_round1 节点确定性判定 + 终裁记录同步改写）
 - **2026-08-07（chat-first 审计）**：市场热点数据准备段**不再停在 `confirmation_requested`** — 前端无确认按钮，数据就绪自动续流圆桌；`insufficient` 直接报 error。`session_token` 机制保留（API 调用方仍可两段式），但 Web 主链路自动续流
-- **2026-08-07（chat-first 审计）**：聊天主链路 = 两步契约 —— `POST /api/v1/roundtable/run` 返回 JSON accepted（conversation_id），`GET /api/v1/roundtable/stream` 以 SSE 流式执行并翻译成前端事件词汇（conversation_started / agent_evidence / verdict / final_reply / error，见 `_adapt_frontend_events`）
+- **2026-08-07（chat-first 审计）**：聊天主链路 = 两步契约 —— `POST /api/v1/roundtable/run` 返回 JSON accepted（conversation_id），`GET /api/v1/roundtable/stream` 以 SSE 流式执行并翻译成前端事件词汇（conversation_started / agent_token / agent_thought / supervisor_decision / agent_evidence / verdict / final_reply / error，见 `_adapt_frontend_events`）
 - 5 个 skill 文件在 `roundtable/skills/`（market/event/analysis/risk/moderator，moderator 用 integrate/question/finalize 三模板）
+- SSE 事件带 `id:` 序号 + `_SSE_EVENT_BUFFER`（200 条/会话）+ `Last-Event-ID` 幂等续传；25s `:ping` 心跳
 
 ### 7.5 状态
 - LangGraph state 字段白名单：`agent_evidence` / `agent_tool_calls` / `agent_self_checks`
@@ -245,4 +270,4 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 
 ---
 
-**最后更新**：2026-08-08（§6 加接口缺陷修复/死代码清理；§7.4 加 GraphFlow 双轮与 chat-first 审计口径）· 维护人：Mavis + author
+**最后更新**：2026-08-08（§6/§7.4 加 LangGraph 圆桌迁移 ADR-0023/0025 + 流式/思考/心跳/续传）· 维护人：Mavis + author

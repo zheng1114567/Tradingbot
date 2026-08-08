@@ -1,6 +1,6 @@
 # 钱盾 · 圆桌 · API 文档
 
-> **版本**：v1.0.0 · **最后更新**：2026-08-07
+> **版本**：v1.0.1 · **最后更新**：2026-08-08
 > **基础 URL**：`http://127.0.0.1:8766`
 > **源码**：`src/advanced_trading_agent/web/`
 
@@ -182,8 +182,8 @@ K8s readiness 探针 — 依赖可达检查。运行三项本地探测（memory 
 ```json
 {
   "status": "ok",
-  "llm_provider": "minimax",
-  "llm_model": "MiniMax-Text-01"
+  "llm_provider": "qwen",
+  "llm_model": "qwen3.7plus"
 }
 ```
 
@@ -199,12 +199,21 @@ K8s readiness 探针 — 依赖可达检查。运行三项本地探测（memory 
 **响应**（200）：
 ```json
 {
-  "active_provider": "minimax",
+  "active_provider": "qwen",
   "api_key_masked": "**************abcd",
-  "base_url": "https://api.minimax.chat/v1",
-  "model": "MiniMax-Text-01",
+  "api_key_env": "DASHSCOPE_API_KEY",
+  "api_key_source": "environment",
+  "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "model": "qwen3.7plus",
+  "env_overrides": {
+    "ATA_LLM_PROVIDER": true,
+    "ATA_LLM_MODEL": true,
+    "dotenv_override": false
+  },
+  "config_note": "process environment overrides .env because python-dotenv loads with override=False",
   "providers": [
-    { "id": "minimax",   "name": "MiniMax",   "default_model": "MiniMax-Text-01" },
+    { "id": "minimax",   "name": "MiniMax",   "default_model": "MiniMax-M2.7-highspeed" },
+    { "id": "qwen",      "name": "通义千问",  "default_model": "qwen3.7plus" },
     { "id": "openai",    "name": "OpenAI",    "default_model": "gpt-4o" },
     { "id": "anthropic", "name": "Anthropic", "default_model": "claude-3-5-sonnet" },
     { "id": "deepseek",  "name": "DeepSeek",  "default_model": "deepseek-r1" }
@@ -213,6 +222,7 @@ K8s readiness 探针 — 依赖可达检查。运行三项本地探测（memory 
 ```
 
 > API key 掩码规则：长度 ≤ 4 全掩码（`****`）；> 4 时仅保留末 4 位（`****abcd`）。
+> `.env` 不覆盖已存在的进程环境变量；排障时以 `active_provider`、`model`、`api_key_env`、`api_key_source` 为准。
 
 ---
 
@@ -474,6 +484,10 @@ SSE 流 — 订阅圆桌执行结果（chat-first 两步契约第二步）。后
   "coverage": {
     "daily_probe_rows": 15,
     "daily_coverage_status": "ok",
+    "cache_readiness_status": "ready",
+    "cache_readiness_score": 100,
+    "daily_cache_files": 512,
+    "daily_cache_detail": "512/603 个日线缓存覆盖 2026-08-07，目标至少 500 个",
     "news_probe_count": 5,
     "news_ok_count": 5,
     "news_coverage_status": "ok",
@@ -492,6 +506,8 @@ SSE 流 — 订阅圆桌执行结果（chat-first 两步契约第二步）。后
 }
 ```
 
+> 数据完整性：除代表性探针外, 响应还包含 `cache_readiness` 与 `coverage.cache_readiness_status/cache_readiness_score/daily_cache_files`。逐票日线默认至少要求 500 个覆盖文件（可用 `ATA_CACHE_MIN_DAILY_FILES` 提高），若必需缓存缺失则 `overall_status=insufficient`；覆盖不足但非零则 `overall_status=degraded`，不再因单只日线探针成功而误报 `ok`。
+>
 > 超时保护：内部每探针 15s 超时，外层 25s 兜底。超时返回 `overall_status=unavailable` + `probe_timed_out=true`。
 
 ---
@@ -572,15 +588,61 @@ SSE 流 — 订阅圆桌执行结果（chat-first 两步契约第二步）。后
 
 #### `GET /api/v1/memory/conversations`
 
----
-
-#### `GET /api/v1/memory/conversations`
-
 返回对话分组列表（供历史抽屉使用）。
 
 **响应**（200）：
 ```json
 { "items": [ ... ] }
+```
+
+---
+
+#### `POST /api/v1/memory/summarize`
+
+对最近的记忆分组做全文总结并追加写入 JSONL（`kind="summary"`）。默认要求已配置 LLM；没有 API key、LLM 被禁用或调用失败时直接返回 503，不静默降级。
+
+**Query 参数**：
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `max_groups` | int | ❌ | 10 | 最多总结的记忆分组数（1-50）|
+| `use_llm` | bool | ❌ | true | true=必须调用 LLM；false=显式离线 deterministic summary（仅用于 CI/smoke 或人工指定）|
+
+**响应**（200）：
+```json
+{
+  "items": [
+    {
+      "kind": "summary",
+      "target_type": "sector",
+      "target": "半导体",
+      "summary": "...",
+      "used_llm": true,
+      "entry_count": 3,
+      "fingerprint": "abc123def456",
+      "created_at": "2026-08-08T10:00:00"
+    }
+  ],
+  "count": 1,
+  "used_llm": true
+}
+```
+
+**错误**：
+- 503 — `E_SERVICE_UNAVAILABLE`：未配置 LLM API key、LLM 被禁用、LLM 调用失败或返回空摘要
+
+---
+
+#### `GET /api/v1/memory/summaries`
+
+返回已生成的记忆总结记录（按创建时间倒序）。
+
+**响应**（200）：
+```json
+{
+  "items": [ ... ],
+  "count": 1
+}
 ```
 
 ---
@@ -665,10 +727,20 @@ data: {"event": "stream_close"}\n\n
 |----------|------|
 | `conversation_started` | 流开始（含 agents 列表）|
 | `round_divider` | 轮次分隔线（round 编号）|
+| `thinking_progress` | 意图分析/数据路由实时进度（stage / message）|
+| `supervisor_decision` | 主 Agent 派发决策（workers / intent / mode）|
+| `agent_token` | 某 agent 正文 token 增量（打字机；seat_id / text）|
+| `agent_thought` | 某 agent 推理过程（深度思考折叠区；seat_id / text / delta）|
 | `agent_evidence` | 角色节点（role / stance / summary / sources / ts / round）|
 | `verdict` | 裁定卡（decision / pressure / confidence / votes / sources / reasoning）|
 | `final_reply` | 最终回复（summary / recommendations / risk_warnings / action_items）|
 | `error` | 错误（message）|
+
+> 流式与可靠性：SSE 事件带 `id:` 递增序号，服务端按 conversation 缓冲最近 200 条；
+> 客户端断线重连（EventSource 自动发 `Last-Event-ID`）时幂等补发未收到事件，**不重跑 LLM**；
+> 静默超 25s 发 `:ping` 注释保活连接。
+
+约束：`agent_evidence.sources` 必须包含 `[ev_xxxxx]` 证据 ID 或角色级上下文 ID；Auditor 最终裁定缺少 `final_decision` / `pressure` / `etf_recommendations` 任一字段时，流输出 `error`，不会发送 ETF 推荐或最终裁定卡。
 
 ### 扫描流（`GET /api/v1/scan/stream`）
 
@@ -741,222 +813,9 @@ curl -X POST \
 | 15 | POST | `/api/v1/data/cache/refresh` | 刷新本地缓存 | data.py |
 | 16 | GET | `/api/v1/memory/decisions` | 历史决策记录 | memory.py |
 | 17 | GET | `/api/v1/memory/conversations` | 记忆对话 | memory.py |
-| 18 | DELETE | `/api/v1/memory/clear` | 清除记忆 | memory.py |
-| 19 | GET | `/api/v1/scan/stream` | 实时市场扫描（SSE）| scan.py |
+| 18 | POST | `/api/v1/memory/summarize` | 生成记忆全文总结 | memory.py |
+| 19 | GET | `/api/v1/memory/summaries` | 读取记忆总结 | memory.py |
+| 20 | DELETE | `/api/v1/memory/clear` | 清除记忆 | memory.py |
+| 21 | GET | `/api/v1/scan/stream` | 实时市场扫描（SSE）| scan.py |
 
-**共覆盖 19 个 API 端点**（不含 7 个前端 HTML 页面路由 + 11 个旧路径 301 重定向）。
-# 钱盾 · 圆桌 · API 文档
-
-> 版本：v0.4.0 · 最后更新：2026-08-02
-> 基础 URL：`http://127.0.0.1:8766`
-> 鉴权 (v7)：项目本身无内置 token 鉴权；生产环境必须用反向代理做 TLS + 鉴权。所有 `/api/*` 在 loopback 上直接可访问。
-
-## 响应格式
-
-### 成功
-```json
-{
-  "ok": true,
-  "data": { ... },
-  "meta": { "request_id": "req_abc123", "took_ms": 12.34 }
-}
-```
-
-### 失败
-```json
-{
-  "ok": false,
-  "error": {
-    "code": "E_VALIDATION",
-    "message": "missing required field: code",
-    "details": { "detail": "..." }
-  },
-  "meta": { "request_id": "req_abc123", "took_ms": 1.23 }
-}
-```
-
-> 注：`/healthz` `/readyz` `/docs` `/redoc` `/openapi.json` `/` 路径**不**走 envelope，保持原生形状。
-
-## 错误码
-
-| Code | HTTP | 含义 |
-|------|------|------|
-| `E_AUTH_MISSING` | 401 | 未带 token |
-| `E_AUTH_INVALID` | 403 | token 错误 |
-| `E_RATE_LIMITED` | 429 | 触发限流 |
-| `E_VALIDATION` | 400 / 422 | 入参不合法 |
-| `E_NOT_FOUND` | 404 | 资源不存在 |
-| `E_RISK_HARD_VETO` | 403 | 硬风控阻断 |
-| `E_RISK_SOFT_VETO` | 200 | 软风控触发（业务警告）|
-| `E_LLM_TIMEOUT` | 504 | LLM 超时 |
-| `E_LLM_CIRCUIT_OPEN` | 503 | LLM 熔断器开 |
-| `E_DATA_INSUFFICIENT` | 422 | 数据不足 |
-| `E_IDEMPOTENT_REPLAY` | 200 | 幂等命中（重放旧响应）|
-| `E_INTERNAL` | 500 | 内部错误 |
-| `E_SERVICE_UNAVAILABLE` | 503 | 依赖不可用 |
-
-> 完整定义在 `web/errors.py::ErrorCode`。
-
-## 端点
-
-### 系统
-
-| 方法 | 路径 | 说明 | 鉴权 |
-|------|------|------|------|
-| GET | `/healthz` | K8s liveness（进程活）| no |
-| GET | `/readyz` | K8s readiness（依赖可达）| no |
-| GET | `/openapi.json` | OpenAPI schema | no |
-| GET | `/docs` | Swagger UI | no |
-| GET | `/redoc` | ReDoc UI | no |
-| GET | `/api/v1/system/status` | 运行时 provider / model | yes |
-| GET | `/api/v1/system/metrics` | Prometheus 指标 | yes |
-
-`/api/v1/system/status` 响应：
-```json
-{
-  "provider": "qwen",
-  "model": "qwen-flash",
-  "version": "0.3.0",
-  "uptime_seconds": 1234.5
-}
-```
-
-`/api/v1/system/metrics` 响应：text/plain (Prometheus exposition format)
-
-### 圆桌
-
-| 方法 | 路径 | 说明 | 限流 |
-|------|------|------|------|
-| GET | `/api/v1/roundtable/preview?q=...&trade_date=...` | 圆桌预演（不调 LLM）| rt (6/min) |
-| POST | `/api/v1/roundtable/run` | 提交问题 → JSON accepted（conversation_id）| rt (6/min) |
-| GET | `/api/v1/roundtable/stream?conversation_id=...` | 圆桌 SSE 流（chat-first 前端事件）| rt (6/min) |
-| POST | `/api/v1/roundtable/confirm` | 确认数据就绪 → 解锁续流（幂等）| rt (6/min) |
-| POST | `/api/v1/roundtable/audit` | 数据源审计 | rt (6/min) |
-| GET | `/api/v1/roundtable/conversations` | 对话列表 | default |
-| GET | `/api/v1/roundtable/conversations/{id}` | 单条对话 | default |
-| DELETE | `/api/v1/roundtable/conversations/{id}` | 删对话 | default |
-
-`/api/v1/roundtable/run` 请求（chat-first 两步契约）：
-```json
-{
-  "message": "半导体为什么最近强势",
-  "trade_date": "2026-07-30",
-  "conversation_id": "conv_abc123"
-}
-```
-`q` 仍作为旧别名兼容；`live_confirmed` 不再阻塞普通聊天请求（前端无 Live 勾选框）。
-
-响应是 JSON（走 envelope）：
-```json
-{ "ok": true, "data": { "conversation_id": "conv_abc123", "type": "accepted" }, "meta": { "request_id": "...", "took_ms": 2 } }
-```
-
-随后用 `GET /api/v1/roundtable/stream?conversation_id=conv_abc123` 订阅 SSE 流（重活在该流上执行）。
-
-### 数据
-
-| 方法 | 路径 | 说明 | 限流 |
-|------|------|------|------|
-| GET | `/api/v1/data/health` | 数据源健康度探针 | default |
-| POST | `/api/v1/data/cache/refresh` | 刷新本地缓存 | default（**支持 Idempotency-Key**）|
-
-### 记忆
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/api/v1/memory/decisions` | 历史决策记录 |
-| GET | `/api/v1/memory/conversations` | 记忆对话 |
-
-## 旧路径重定向
-
-| 旧 | 新 | 状态 |
-|----|----|------|
-| `/api/status` | `/api/v1/system/status` | 301 |
-| `/api/conversations` | `/api/v1/roundtable/conversations` | 301 |
-| `/api/conversations/{id}` | `/api/v1/roundtable/conversations/{id}` | 301 |
-| `/api/rt/preview` | `/api/v1/roundtable/preview` | 301 |
-| `/api/rt` | `/api/v1/roundtable/run` | 301 |
-| `/api/rt/audit` | `/api/v1/roundtable/audit` | 301 |
-| `/api/data/health` | `/api/v1/data/health` | 301 |
-| `/api/cache/refresh` | `/api/v1/data/cache/refresh` | 301 |
-| `/api/memory/decisions` | `/api/v1/memory/decisions` | 301 |
-| `/api/memory/conversations` | `/api/v1/memory/conversations` | 301 |
-| `/api/health` | (已删除，与 /healthz 重复) | — |
-
-> 2026-08-08：`/api/v1/portfolio/*`、`/api/v1/risk/*`、`/api/v1/simulator/*` 端点已随 chat-first 清理删除（前端无引用、无测试依赖），对应的 `/api/account`、`/api/positions`、`/api/orders`、`/api/pnl`、`/api/risk/current` 旧路径 301 一并移除。
-
-> 6 个月后（2027-01-31）将删除所有 redirect。
-
-## 幂等键
-
-POST 端点支持 `Idempotency-Key` header。相同 key + 相同 payload 在 24 小时内返回缓存响应。
-
-**当前支持**：
-- `POST /api/v1/data/cache/refresh`
-
-**推荐用法**：
-```bash
-curl -X POST \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Idempotency-Key: $(uuidgen)" \
-  /api/v1/data/cache/refresh
-```
-
-实现：`web/idempotency.py`（基于 JSON 文件 + SHA256，24h TTL）
-
-## 限流
-
-| 端点类别 | 限制 |
-|---------|------|
-| 默认 | 60 次/分钟/IP |
-| 贵端点（`/api/v1/roundtable/*`）| 6 次/分钟/IP |
-
-触发限流时返回 `E_RATE_LIMITED` (HTTP 429)，并带 `Retry-After` header。
-
-## 鉴权
-
-v7 起项目无内置 token 鉴权。生产环境部署请用反向代理：
-
-- nginx / Caddy / cloud LB 在外层做 TLS 终止
-- 代理层加 Basic Auth / OIDC / mTLS（任选）
-- 默认绑定 `127.0.0.1`，对外必须经过代理
-
-**已配置反向代理时**：
-- 代理层负责拦截 / 重定向未授权请求
-- web console 本身无鉴权逻辑，直接接受代理放行的请求
-
-## 限流（细节）
-
-实现：`web/security.py::RateLimiter`（基于 IP + 路径家族）
-- 失败响应含 `Retry-After` header
-- 记录到 `/api/v1/system/metrics` 的 `rate_limit_drops_total` 计数器
-
-## SSE 协议（chat-first 圆桌流）
-
-`GET /api/v1/roundtable/stream?conversation_id=...` 返回 SSE stream（text/event-stream，跳过 envelope）。后端把原生圆桌事件（`intent_meta` / `data_*` / `agent_speak` / `agent_stance` / `etf_recommendation` / `verdict` / `error`）经 `web/console.py::_adapt_frontend_events` 翻译成前端渲染词汇：
-
-| event | 含义 |
-|-------|------|
-| `conversation_started` | 流开始（agents 列表，chat-first 当前为空数组）|
-| `round_divider` | 轮次分隔（round）|
-| `agent_evidence` | 角色节点（role / stance / summary / sources / ts / round）|
-| `verdict` | 裁定卡（decision / pressure / confidence / votes / sources / reasoning）|
-| `final_reply` | 最终回复（summary / recommendations / risk_warnings / action_items）|
-| `error` | 错误（message）|
-
-`POST /api/v1/roundtable/run` 只负责排队（返回 conversation_id），不再直接吐 SSE；真正的圆桌执行发生在 `GET /stream` 上。
-
-## 启动
-
-```bash
-# 设置 LLM api_key (v7 删除了 ATA_WEB_AUTH_TOKEN)
-export DASHSCOPE_API_KEY="..."  # 或 DEEPSEEK_API_KEY / OPENAI_API_KEY
-
-# 起服务
-python -m advanced_trading_agent.web.console --host 127.0.0.1 --port 8766
-
-# 验证
-curl http://127.0.0.1:8766/healthz
-curl http://127.0.0.1:8766/readyz
-curl -H "Authorization: Bearer $ATA_WEB_AUTH_TOKEN" http://127.0.0.1:8766/api/v1/system/status
-```
+**共覆盖 21 个 API 端点**（不含 7 个前端 HTML 页面路由 + 11 个旧路径 301 重定向）。

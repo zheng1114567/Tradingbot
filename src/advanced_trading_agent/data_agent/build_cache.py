@@ -162,6 +162,7 @@ def build(
     compute_signals: bool = True,
     refresh_news: bool = True,
     force_news: bool = False,
+    prune_days: int | None = None,
 ) -> Path:
     """Build complete local cache. Returns path to cache directory."""
     # 2026-08-08: 交易日归一 — 非交易日 (周末/节假日) 调 build 时, 供应商返回
@@ -182,6 +183,7 @@ def build(
             except Exception as exc:  # pragma: no cover - network dependent
                 logger.warning("news batch failed (best-effort): %s", exc)
         _print_cache_gaps(cache_dir, td)
+        _safe_prune_cache(cache_dir, prune_days)
         _print_summary(cache_dir)
         return cache_dir
 
@@ -263,6 +265,12 @@ def build(
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("northbound proxy failed (best-effort): %s", exc)
 
+    # 7.6 Sector valuation (tushare daily_basic: 全市场 PE/PB → 行业聚合分位).
+    try:
+        _cache_sector_valuation(cache_dir, td)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("sector valuation failed (best-effort): %s", exc)
+
     # 8. Compute short-term signals from cached data (batch mode)
     if compute_signals:
         _safe_run_signal_computation(cache_dir, td)
@@ -273,6 +281,7 @@ def build(
 
     logger.info("=== Cache complete: %s ===", cache_dir)
     _print_cache_gaps(cache_dir, td)
+    _safe_prune_cache(cache_dir, prune_days)
     _print_summary(cache_dir)
 
     return cache_dir
@@ -578,13 +587,16 @@ def cache_risk_snapshot(
     return path
 
 
-def _cache_etf_data(cache_dir: Path, trade_date: str, days_back: int = 60) -> None:
+def _cache_etf_data(cache_dir: Path, trade_date: str, days_back: int = 270) -> None:
     """预拉 ETF spot 快照 + 活跃 ETF 日线缓存 (best-effort).
 
     圆桌的 SectorETFSelector 依赖 ETF spot (选池) 与 ETF daily (趋势质量);
     build 前不预拉 → 每次圆桌实时拉 akshare 全市场 spot + ETF 日线, 慢且
     限流。预拉后 local_cache 命中秒读。日线预拉数量 ATA_ETF_PRECACHE_N 可调
     (默认 30, 按成交额降序)。
+
+    2026-08-08: days_back 60 → 270 (≈185 交易日), 覆盖 tier2.factors 的
+    6M (≈126 交易日) 动量窗口 (此前 60 天只够 ~3M, 6M 永远缺失)。
     """
     import os as _os
 
@@ -1333,11 +1345,160 @@ def _print_summary(cache_dir: Path) -> None:
             print(f"  {f.relative_to(cache_dir)} ({f.stat().st_size / 1024:.0f} KB)")
 
 
-def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
-    """Build northbound proxy from daily cache: top-20 by turnover (成交额).
+def prune_local_cache(
+    cache_dir: Path,
+    retention_days: int | None = None,
+    *,
+    now: str | None = None,
+) -> dict[str, int]:
+    """Delete expired dated cache snapshots (best-effort, never raises).
 
-    Real northbound flow data requires akshare; this proxy uses the
-    highest-turnover stocks as a reasonable approximation for scan scoring.
+    保留窗口 (``retention_days`` 自然日, 默认 env ``ATA_CACHE_RETENTION_DAYS``=15,
+    约 10 个交易日; 传 ``0`` 禁用)。清理对象:
+
+      - ``news/<date>/`` 与 ``sector_news/<date>/`` 日期目录: 日期早于窗口的删;
+        ``YYYYMMDD`` 紧凑目录 (旧版命名遗留, 当前代码无任何读取路径) 一律删。
+      - ``northbound_top10_<date>.json`` / ``northbound_<date>.json`` /
+        ``risk_<date>.json``: 内嵌日期早于窗口的删。
+
+    安全护栏 (与 ``_nearest_cache_file`` 的 point-in-time 语义对齐):
+      - 只删文件名/目录名里能解析出日期的条目; 非日期文件
+        (如 ``risk_blacklist.json``) 不动;
+      - 未来日期条目不动;
+      - daily/etf/financial/board_index/industry_map 等非快照缓存不动。
+
+    Args:
+        cache_dir: ``data/results/local_cache`` 目录。
+        retention_days: 保留窗口 (自然日); ``None`` 读 env
+            ``ATA_CACHE_RETENTION_DAYS`` (默认 15); ``0`` 禁用清理。
+        now: 锚定日期 (``YYYY-MM-DD``), 测试用; 默认今天。
+
+    Returns:
+        ``{"files": int, "dirs": int}`` 删除统计。
+    """
+    import os
+    import shutil
+
+    from .local_cache import _parse_cache_date
+
+    if retention_days is None:
+        try:
+            retention_days = int(os.environ.get("ATA_CACHE_RETENTION_DAYS", "15"))
+        except ValueError:
+            retention_days = 15
+    if retention_days <= 0 or not cache_dir.is_dir():
+        return {"files": 0, "dirs": 0}
+
+    anchor = _parse_cache_date(now) or date.today()
+    cutoff = anchor - timedelta(days=retention_days)
+
+    deleted_files = 0
+    deleted_dirs = 0
+
+    def _delete_file(path: Path) -> None:
+        nonlocal deleted_files
+        try:
+            path.unlink()
+            deleted_files += 1
+            logger.info("prune_local_cache: 删除过期快照 %s", path)
+        except OSError as exc:
+            logger.warning("prune_local_cache: 删除 %s 失败: %s", path, exc)
+
+    def _delete_dir(path: Path) -> None:
+        nonlocal deleted_dirs
+        try:
+            shutil.rmtree(path)
+            deleted_dirs += 1
+            logger.info("prune_local_cache: 删除过期快照目录 %s", path)
+        except OSError as exc:
+            logger.warning("prune_local_cache: 删除目录 %s 失败: %s", path, exc)
+
+    # ── news / sector_news 日期目录 ──
+    for root in ("news", "sector_news"):
+        base = cache_dir / root
+        if not base.is_dir():
+            continue
+        for sub in base.iterdir():
+            if not sub.is_dir():
+                continue
+            name = sub.name
+            # 旧版紧凑 YYYYMMDD 命名遗留目录: 当前无任何读取路径, 一律删
+            if len(name) == 8 and name.isdigit():
+                _delete_dir(sub)
+                continue
+            sub_date = _parse_cache_date(name)
+            if sub_date is None or sub_date > anchor:
+                continue  # 非日期目录 / 未来目录, 不动
+            if sub_date < cutoff:
+                _delete_dir(sub)
+
+    # ── northbound / risk 每日快照文件 ──
+    for pattern in (
+        "northbound_top10_*.json",
+        "northbound_*.json",
+        "risk_*.json",
+    ):
+        prefix, suffix = pattern.split("*", 1)
+        for path in cache_dir.glob(pattern):
+            if not path.is_file():
+                continue
+            name = path.name
+            if not name.startswith(prefix) or not name.endswith(suffix):
+                continue
+            embedded = name[len(prefix) : len(name) - len(suffix)]
+            file_date = _parse_cache_date(embedded)
+            if file_date is None or file_date > anchor:
+                continue  # risk_blacklist.json 等非日期文件 / 未来文件, 不动
+            if file_date < cutoff:
+                _delete_file(path)
+
+    return {"files": deleted_files, "dirs": deleted_dirs}
+
+
+def _safe_prune_cache(cache_dir: Path, prune_days: int | None) -> None:
+    """Best-effort cache retention; failures must never break the build."""
+    try:
+        stats = prune_local_cache(cache_dir, retention_days=prune_days)
+        if stats["files"] or stats["dirs"]:
+            logger.info(
+                "prune_local_cache: 删除 %d 个文件 / %d 个目录",
+                stats["files"],
+                stats["dirs"],
+            )
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("cache prune failed (best-effort): %s", exc)
+
+
+_INDEX_CODE_PREFIXES = {"000", "999", "399"}
+
+
+def _is_index_code(code: str) -> bool:
+    """True when ``code`` looks like an index rather than a stock.
+
+    指数特征: 沪指/沪基 000xxx/999xxx.SH, 深证指数 399xxx.SZ (深证成指/创业板指等)。
+    daily 缓存混入指数时, 成交额 proxy 会误把指数当个股 (e2e 实证:
+    000001.SH 上证指数“净买入”1.2 万亿 = 全市场成交额)。
+    """
+    code = (code or "").strip().upper()
+    digits = code.split(".")[0]
+    if code.endswith(".SH") and digits.startswith(("000", "999")):
+        return True
+    if code.endswith(".SZ") and digits.startswith("399"):
+        return True
+    return False
+
+
+def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
+    """缓存"资金面 Top20"快照 (文件保持 ``northbound_top10_<date>.json`` 命名兼容)。
+
+    Real northbound flow data is no longer published (2024-08 起沪深港通实时
+    数据监管停披, akshare 汇总接口返回全 0)。因此按优先级取真实资金数据:
+
+    1. **龙虎榜资金净买 Top20** (``dragon_tiger_<date>.json``, 真实 net_buy,
+       带 name) — ``_source = "dragon_tiger"``
+    2. **成交额 Top20 兜底** (旧 proxy 逻辑, 修正: 排除指数代码) —
+       ``_source = "turnover_proxy"``, 由注入层标注"非真实北向"
+
     SQLite 主读 (旧 parquet 全量迁移)。
     """
     path = cache_dir / f"northbound_top10_{trade_date}.json"
@@ -1345,6 +1506,42 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
         logger.debug("Northbound proxy already cached for %s", trade_date)
         return
 
+    # ── 优先: 龙虎榜真实资金净买 (最近可用日期, 含 fallback) ──
+    from .local_cache import get_cached_dragon_tiger
+
+    top20: list[dict[str, Any]] = []
+    try:
+        dt_rows = get_cached_dragon_tiger(trade_date) or []
+    except Exception as exc:  # pragma: no cover - 采集增强, 失败走兜底
+        logger.debug("dragon_tiger read failed for %s: %s", trade_date, exc)
+        dt_rows = []
+    dt_valid = [
+        r
+        for r in dt_rows
+        if isinstance(r, dict)
+        and r.get("code")
+        and not _is_index_code(str(r.get("code")))
+    ]
+    dt_valid.sort(key=lambda x: float(x.get("net_buy") or 0), reverse=True)
+    if dt_valid:
+        top20 = [
+            {
+                "code": str(r.get("code")),
+                "name": str(r.get("name") or "").strip(),
+                "net_buy": float(r.get("net_buy") or 0),
+                "date": str(r.get("date") or trade_date),
+                "_source": "dragon_tiger",
+            }
+            for r in dt_valid[:20]
+        ]
+        atomic_write_text(path, json.dumps(top20, ensure_ascii=False, indent=2))
+        logger.info(
+            "Northbound snapshot: %d stocks from dragon_tiger (real net_buy)",
+            len(top20),
+        )
+        return
+
+    # ── 兜底: 成交额 Top20 proxy (修正: 排除指数, 标注 _source) ──
     import pandas as pd
 
     store = DailyStore(cache_dir)
@@ -1357,6 +1554,8 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
     target = pd.to_datetime(trade_date).date()
     top_stocks: list[dict[str, Any]] = []
     for ticker, grp in df.groupby("ticker"):
+        if _is_index_code(str(ticker)):
+            continue
         grp = grp.sort_values("trade_date").reset_index(drop=True)
         target_rows = grp[grp["trade_date"].dt.date == target]
         if target_rows.empty:
@@ -1383,7 +1582,8 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
             {
                 "code": str(row.get("ticker") or ticker),
                 "name": "",
-                "net_buy": amount,  # proxy: turnover amount as pseudo northbound interest
+                "net_buy": amount,  # proxy: turnover amount, 注入层标注非真实净买入
+                "_source": "turnover_proxy",
             }
         )
 
@@ -1392,10 +1592,185 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
 
     if top20:
         atomic_write_text(path, json.dumps(top20, ensure_ascii=False, indent=2))
-        logger.info("Northbound proxy: %d stocks saved (top turnover)", len(top20))
+        logger.info(
+            "Northbound proxy: %d stocks saved (top turnover, no dragon_tiger)",
+            len(top20),
+        )
     else:
         logger.debug("No stocks found for northbound proxy")
     return not _cache_gaps(cache_dir, trade_date)
+
+
+def _load_industry_map(cache_dir: Path, pro: Any):
+    """读个股→证监会行业映射 (stock_basic, industry 字段含「证券」等 90+ 行业)。
+
+    文件 ``industry_map.json`` 统一为 ``{ts_code: industry}`` dict (与 baostock
+    版 ``_cache_industry_map`` 同格式, 2026-08-08 修复此前 tushare 版写
+    ``{"_cached_at", "data"}`` 包装造成的格式冲突)。
+
+    - 文件已存在且为**细分粒度** (industry 含「证券」/「银行」等, 非门类代码) → 复用
+    - 文件为 baostock 粗粒度 (全部 ``^[A-Z]\d`` 门类代码, 如 「J67资本市场服务」) →
+      用 tushare ``stock_basic`` 拉细分覆盖 (证券估值/涨停板块视图需要细分粒度)
+    - 无文件 → tushare 拉全市场, 写同格式
+
+    返回 ``pd.DataFrame(ts_code, industry)``。
+    """
+    import re as _re
+    import pandas as pd
+
+    map_path = cache_dir / "industry_map.json"
+    if map_path.exists():
+        try:
+            raw = json.loads(map_path.read_text(encoding="utf-8"))
+        except Exception:
+            raw = None
+        if isinstance(raw, dict) and raw:
+            rows = None
+            if "data" in raw and isinstance(raw["data"], list) and raw["data"]:
+                rows = raw["data"]
+            elif "data" not in raw:
+                rows = [{"ts_code": k, "industry": v} for k, v in raw.items()]
+            if rows:
+                sample = [
+                    str(r.get("industry") or "")
+                    for r in rows[:60]
+                    if isinstance(r, dict)
+                ]
+                coarse = bool(sample) and all(_re.match(r"^[A-Z]\d", s) for s in sample)
+                if not coarse:
+                    return pd.DataFrame(rows)[["ts_code", "industry"]]
+                logger.info(
+                    "industry_map 为 baostock 门类粒度 (%d 行业), 用 tushare 细分覆盖",
+                    len(set(sample)),
+                )
+    sb = pro.stock_basic(exchange="", list_status="L", fields="ts_code,name,industry")
+    if sb is None or sb.empty:
+        return pd.DataFrame(columns=["ts_code", "industry"])
+    keep = sb[["ts_code", "industry"]].dropna()
+    try:
+        atomic_write_text(
+            map_path,
+            json.dumps(
+                dict(zip(keep["ts_code"], keep["industry"])), ensure_ascii=False
+            ),
+        )
+    except Exception:  # pragma: no cover - 缓存写失败不影响主流程
+        pass
+    return keep
+
+
+def _aggregate_sector_valuation(daily_basic, industry_map) -> dict[str, Any]:
+    """纯函数: daily_basic × industry_map → 行业估值聚合 (可离线单测).
+
+    ``daily_basic``: ts_code / pe_ttm / pb; ``industry_map``: ts_code / industry。
+    每行业输出 pe_ttm_median / pe_ttm_mean / pb_median / sample_count /
+    pe_percentile (行业间横截面分位)。
+    """
+    import pandas as pd
+
+    merged = daily_basic.merge(industry_map, on="ts_code", how="left")
+    merged = merged[merged["industry"].notna() & merged["industry"].astype(str).ne("")]
+    out: dict[str, Any] = {}
+    pe_medians: dict[str, float] = {}
+    for industry, grp in merged.groupby("industry"):
+        name = str(industry)
+        pe = pd.to_numeric(grp["pe_ttm"], errors="coerce").dropna()
+        pb = pd.to_numeric(grp["pb"], errors="coerce").dropna()
+        rec: dict[str, Any] = {"sample_count": int(len(grp))}
+        if not pe.empty:
+            rec["pe_ttm_median"] = float(pe.median())
+            rec["pe_ttm_mean"] = float(pe.mean())
+            pe_medians[name] = float(pe.median())
+        if not pb.empty:
+            rec["pb_median"] = float(pb.median())
+        out[name] = rec
+    if pe_medians:
+        ordered = sorted(pe_medians.values())
+        for industry, m in pe_medians.items():
+            out[industry]["pe_percentile"] = round(
+                ordered.index(m) / max(len(ordered) - 1, 1), 4
+            )
+    return out
+
+
+def _cache_sector_valuation(cache_dir: Path, trade_date: str) -> None:
+    """Tushare 全市场板块估值缓存 (2026-08-08, tier2.valuation 数据源)。
+
+    流程 (确定性采集, LLM 介入前就绪):
+
+    1. ``daily_basic(trade_date)`` — 全市场个股 PE(TTM)/PB (一个请求)
+    2. ``stock_basic`` — 个股 → 证监会行业 (industry 字段, 如「证券」50 只)
+    3. 按行业聚合: PE/PB 中位数 + 行业间横截面分位 (valuation_percentile)
+
+    输出 ``sector_valuation_<trade_date>.json``。无 ``TUSHARE_API_TOKEN`` /
+    接口失败 → 不写缓存, 注入层走诚实降级标注 (不伪造估值)。
+    """
+    path = cache_dir / f"sector_valuation_{trade_date}.json"
+    if path.exists():
+        logger.debug("Sector valuation already cached for %s", trade_date)
+        return
+    token = config.get("tushare_token", "")
+    if not token:
+        logger.info("TUSHARE_API_TOKEN 未配置, 跳过板块估值采集")
+        return
+    try:
+        import tushare as ts
+        import pandas as pd
+        from datetime import datetime
+
+        pro = ts.pro_api(token)
+        db = pro.daily_basic(
+            trade_date=trade_date.replace("-", ""), fields="ts_code,pe_ttm,pb"
+        )
+        if db is None or db.empty:
+            logger.debug("daily_basic empty for %s", trade_date)
+            return
+        industry_map = _load_industry_map(cache_dir, pro)
+        if industry_map.empty:
+            logger.debug("industry map empty, skipping sector valuation")
+            return
+    except Exception as exc:  # pragma: no cover - 采集增强, 失败不阻断 build
+        logger.warning("sector valuation failed (best-effort): %s", exc)
+        return
+
+    merged = db.merge(industry_map, on="ts_code", how="left")
+    merged = merged[merged["industry"].notna() & merged["industry"].astype(str).ne("")]
+    merged = db.merge(industry_map, on="ts_code", how="left")
+    merged = merged[merged["industry"].notna() & merged["industry"].astype(str).ne("")]
+    out: dict[str, Any] = {}
+    pe_medians: dict[str, float] = {}
+    for industry, grp in merged.groupby("industry"):
+        name = str(industry)
+        pe = pd.to_numeric(grp["pe_ttm"], errors="coerce").dropna()
+        pb = pd.to_numeric(grp["pb"], errors="coerce").dropna()
+        rec: dict[str, Any] = {"sample_count": int(len(grp))}
+        if not pe.empty:
+            rec["pe_ttm_median"] = float(pe.median())
+            rec["pe_ttm_mean"] = float(pe.mean())
+            pe_medians[name] = float(pe.median())
+        if not pb.empty:
+            rec["pb_median"] = float(pb.median())
+        out[name] = rec
+
+    if pe_medians:
+        ordered = sorted(pe_medians.values())
+        for industry, m in pe_medians.items():
+            out[industry]["pe_percentile"] = round(
+                ordered.index(m) / max(len(ordered) - 1, 1), 4
+            )
+
+    out["_meta"] = {
+        "trade_date": trade_date,
+        "data_source": "tushare_daily_basic",
+        "sector_count": sum(1 for k in out if k != "_meta"),
+        "cached_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    atomic_write_text(path, json.dumps(out, ensure_ascii=False, indent=2))
+    logger.info(
+        "Sector valuation saved: %d sectors (%s)",
+        out["_meta"]["sector_count"],
+        trade_date,
+    )
 
 
 def _cache_gaps(
@@ -1733,6 +2108,12 @@ def main() -> None:
         action="store_true",
         help="Re-fetch today's cached news files even if they already exist",
     )
+    parser.add_argument(
+        "--prune-days",
+        type=int,
+        default=None,
+        help="缓存保留窗口（自然日；默认 env ATA_CACHE_RETENTION_DAYS=15；0=禁用清理）",
+    )
     args = parser.parse_args()
 
     build(
@@ -1742,6 +2123,7 @@ def main() -> None:
         compute_signals=args.compute_signals,
         refresh_news=args.refresh_news,
         force_news=args.force_news,
+        prune_days=args.prune_days,
     )
 
 

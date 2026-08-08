@@ -1722,8 +1722,6 @@ def _etf_code_from_intent(
     return None
 
 
-
-
 def _persist_conversation_history(
     question: str,
     answer: str,
@@ -1780,7 +1778,6 @@ def _run_market_hotspot_roundtable_with_events(
     *,
     data_provider: str | None = None,
     data_model: str | None = None,
-
     scan_bundle: Any = None,
     scan_context: dict[str, Any] | None = None,
 ) -> Generator[dict, None, None]:
@@ -2786,6 +2783,8 @@ def _run_market_hotspot_roundtable(
                 "role": _agent_name,
                 "seat_id": _seat_id,
                 "status": "speaking",
+                # 2026-08-08: 结构化终裁 JSON (机读) 标记, 前端时间线跳过渲染
+                "machine_json": bool(_payload.get("machine_json")),
             }
             yield {
                 "type": "agent_done",
@@ -3942,7 +3941,7 @@ def _extract_evidence_ids(text: str) -> list[str]:
     return out
 
 
-def _frontend_agent_evidence(ev: dict[str, Any]) -> dict[str, Any]:
+def _frontend_agent_evidence(ev: dict[str, Any], round_no: int = 1) -> dict[str, Any]:
     raw_text = ev.get("text") or ev.get("summary") or ""
     text = _clean_agent_text(raw_text)
     role = _frontend_role(str(ev.get("role") or ev.get("agent") or ""))
@@ -3962,7 +3961,7 @@ def _frontend_agent_evidence(ev: dict[str, Any]) -> dict[str, Any]:
         "summary": text,
         "sources": sources,
         "ts": str(ev.get("ts") or ""),
-        "round": 1,
+        "round": int(round_no or 1),
     }
 
 
@@ -4098,6 +4097,26 @@ def _adapt_frontend_events(events):
     stance_items: list[dict[str, Any]] = []
     risk_veto = False
     risk_veto_alts: list[dict[str, Any]] = []
+    # 2026-08-08 (round 标注修复): 按"发言者重复出现且已见满一轮 → 新轮"分段,
+    # 与 roundtable_engine._number_rounds 的语义一致 (TEAM_SIZE=5: 4 worker + Moderator)。
+    # 只在完整发言 (agent_speak) 时推进: token/thought 是并行 worker 的交错增量流,
+    # 逐帧推进会把同一个发言拆成多次轮次切换 (实测 round_divider 刷屏)。
+    _ROUND_TEAM_SIZE = 5
+    _round_n = 1
+    _round_seen: list[str] = []
+
+    def _note_speaker(agent: str) -> bool:
+        """按完整发言者推进轮次; 返回是否进入新轮 (需要发 round_divider)。"""
+        nonlocal _round_n, _round_seen
+        agent = str(agent or "").strip()
+        if not agent or agent in _round_seen and len(_round_seen) < _ROUND_TEAM_SIZE:
+            return False  # 本轮内重复发言 (工具回注等), 不推进
+        if agent in _round_seen and len(_round_seen) >= _ROUND_TEAM_SIZE:
+            _round_n += 1
+            _round_seen = [agent]
+            return True
+        _round_seen.append(agent)
+        return False
 
     def _kickstart() -> list[dict[str, Any]]:
         nonlocal started
@@ -4121,16 +4140,24 @@ def _adapt_frontend_events(events):
                 "message": str(ev.get("message") or "正在分析问题…"),
             }
         elif t == "agent_speak":
+            # 2026-08-08: 结构化终裁 JSON (机读) 不进前端时间线 —
+            # 长报告已展示, 避免双通道出现两条 Moderator 终裁。
+            if ev.get("machine_json"):
+                continue
+            new_round = _note_speaker(str(ev.get("agent") or ""))
             yield from _kickstart()
-            yield _frontend_agent_evidence(ev)
+            if new_round:
+                yield {"type": "round_divider", "round": _round_n}
+            yield _frontend_agent_evidence(ev, _round_n)
         elif t == "agent_token":
-            # 2026-08-08 (ADR-0025): token 增量透传 (打字机渲染)
+            # 2026-08-08 (ADR-0025): token 增量透传 (打字机渲染); 附带当前 round
+            # (不推进轮次 — 并行 worker 的 token 交错, 推进只在 agent_speak)
             yield from _kickstart()
-            yield ev
+            yield {**ev, "round": _round_n}
         elif t == "agent_thought":
             # 2026-08-08 (ADR-0025): 推理过程透传 (深度思考折叠区)
             yield from _kickstart()
-            yield ev
+            yield {**ev, "round": _round_n}
         elif t == "supervisor_decision":
             # 2026-08-08 (ADR-0025): 主 Agent 派发决策透传
             yield from _kickstart()
@@ -4500,16 +4527,11 @@ async def api_roundtable_stream(
                 _resume_from = 0
             for _s, _ev in _buffer:
                 if _s >= _resume_from:
-                    yield (
-                        f"id: {_s}\n"
-                        f"data: {json.dumps(_ev, ensure_ascii=False)}\n\n"
-                    )
+                    yield (f"id: {_s}\ndata: {json.dumps(_ev, ensure_ascii=False)}\n\n")
             if not any(_ev.get("type") == "stream_end" for _, _ev in _buffer):
                 yield (
                     "data: "
-                    + json.dumps(
-                        {"type": "stream_end", "ok": True}, ensure_ascii=False
-                    )
+                    + json.dumps({"type": "stream_end", "ok": True}, ensure_ascii=False)
                     + "\n\n"
                 )
             return

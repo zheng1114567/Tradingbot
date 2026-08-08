@@ -877,6 +877,23 @@ def _build_market_tier1_context(trade_date: str) -> str:
     else:
         capital.append(f"({_MISSING_TIER1_MARK})")
 
+    # 2026-08-08 (review 修复): 板块资金代理 — get_capital_flow 的 sector_flow
+    # (涨幅榜 Top), 让 Market 第一轮就能看到板块资金面, 不必等调工具。
+    try:
+        from ..tool_nodes.roundtable_tools import get_capital_flow
+
+        cf = get_capital_flow(trade_date=trade_date, top_n=8)
+        if cf.get("ok") and cf.get("sector_flow"):
+            capital.append("  (板块资金代理 — 涨幅榜 Top, 非主力净流入):")
+            for item in cf["sector_flow"][:5]:
+                chg = item.get("change_pct")
+                chg_s = f"{chg:+.2f}%" if isinstance(chg, (int, float)) else "-"
+                rk = item.get("rank")
+                rk_s = f"rank {rk}" if rk is not None else ""
+                capital.append(f"    - {item.get('sector')}: {chg_s} {rk_s}")
+    except Exception as exc:  # pragma: no cover - 纯增强, 失败不影响圆桌
+        logger.debug("tier1 capital sector_flow failed: %s", exc)
+
     return "\n".join(sentiment + [""] + capital)
 
 
@@ -966,13 +983,17 @@ def _build_analysis_tier2_context(
 
 
 def _build_sector_rotation_context(
-    top_sectors: list[dict[str, Any]], trade_date: str
+    top_sectors: list[dict[str, Any]], trade_date: str, focus_sector: str | None = None
 ) -> str:
     """注入 tier1.sector_rotation (2026-08-08 补齐).
 
     复用 ``tool_nodes.roundtable_tools.get_sector_rotation`` (Market Agent 的
     白名单工具, 读近 N 日 sector_ranking 缓存算连续领涨天数/累计涨跌幅/
     is_new/is_exiting) — 注入层提前渲染同一实现, 不另造指标 (避免重复轮子)。
+
+    ``focus_sector`` (2026-08-08): 被问板块不在 Top10 榜单时, 显式注入
+    "未进榜单"状态, 避免 worker 误报"轮动数据不足" (e2e: 证券板块 0.00%
+    垫底不在 leaders, Market 第一轮只能报"连续领涨天数=数据不足")。
     """
     from ..tool_nodes.roundtable_tools import get_sector_rotation
 
@@ -998,6 +1019,14 @@ def _build_sector_rotation_context(
             f"- [ev_rotation_{idx:03d}] {item.get('sector')}: "
             f"连续上榜 {item.get('days_in_top')} 日 / 累计 "
             f"{item.get('total_change_pct')}% {tag_s}"
+        )
+    focus = (focus_sector or "").strip()
+    if focus and not any(
+        str(item.get("sector")) == focus for item in res.get("leaders") or []
+    ):
+        lines.append(
+            f"- [ev_rotation_focus] {focus}: 未进 Top10 榜单 "
+            "(连续领涨 0 日, 无轮动强度)"
         )
     days = res.get("days_covered")
     if days:
@@ -1148,22 +1177,22 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         self._trade_date: str = ""
 
     def _build_moderator_contract(self) -> str:  # type: ignore[override]
-        # v6.2 (issue 0002 S4): Auditor 兼任 Moderator: 强制 JSON + 免责声明
+        # v6.2 (issue 0002 S4): Auditor 兼任 Moderator
         # ADR-0018 PR-2b/PR-4: final_decision + pressure (终止信号)
-        # 2026-08-08: 精简 contract 减少 token 占用, 防止输出被截断
+        # 2026-08-08: 双通道终裁 — 本 contract 只约束人读长报告;
+        # 机读 JSON 由 _call_structured_moderator_verdict 用 response_format
+        # (ModeratorFinalVerdict schema) 单独结构化, 不再要求 LLM 手拼 JSON。
         return (
-            "【终裁 JSON (硬约束, 只输出纯 JSON, 不要 Markdown 包装)】\n"
-            "{\n"
-            '  "summary": "≤60 字",\n'
-            '  "verdict": "2-3 句, 末尾含「不构成交易建议」",\n'
-            '  "final_decision": "RECOMMEND|WATCH|REJECT",\n'
-            '  "pressure": "upgrade|neutral|downgrade",\n'
-            '  "etf_recommendations": [{"code": "5XXXXX.SH", "name": "...", "reason": "≤30 字"}]\n'
-            "}\n"
-            "规则: final_decision/pressure 是机器终止信号, 不可省略; "
-            "code 匹配 ^5\\d{5}\\.SH$ 或 ^1\\d{5}\\.SZ$; "
-            "选 1-3 只 ETF (全 block 则空数组 []); "
-            "数据不足 → REJECT+neutral+[]。"
+            "【终裁长报告 (硬约束)】\n"
+            "输出**完整论述** (300-500 字, 贵精不贵长):\n"
+            "  - **必须引用 4 位 agent 的核心数字** (如 Market 评分/资金量、"
+            "Analysis 动量/拥挤度、Event 事件链、Risk 风控结论), 标注各自立场\n"
+            "  - **必须引用 ev 证据 ID** (如 [ev_news_sector_xxx]/[ev_sector_xxx]), "
+            "不引用数字和证据 = 论述无效\n"
+            "  - 指出跨 agent 矛盾及你的裁定依据 (谁对谁错, 为什么)\n"
+            "  - 给出最终判断 + ETF 推荐理由 (选 1-3 只, 全否决则说明理由)\n"
+            "  - 末尾含「不构成交易建议」\n"
+            "不要输出 JSON (机读 JSON 由系统结构化通道获取)。"
         )
 
     # ----- LangGraph supervisor: worker prompt 构建 (ADR-0025) ----------
@@ -1336,7 +1365,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             + _build_market_tier1_context(trade_date)
             # 2026-08-08 补齐: tier1.sector_rotation (复用 get_sector_rotation 工具)
             + "\n\n"
-            + _build_sector_rotation_context(top_sectors, trade_date)
+            + _build_sector_rotation_context(
+                top_sectors, trade_date, focus_sector=focus_sector
+            )
             # 2026-08-08 补齐: tier1.limit_up_pool 板块视图 (industry_map 映射)
             + "\n\n"
             + _build_limit_up_by_sector(trade_date)
@@ -1531,12 +1562,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                 )
         user_msg = (
             "你收到 4 份第一轮报告 + 第二轮回应。现在做最终裁定。\n"
-            "**只输出纯 JSON, 不要任何前后文字, 不要用 Markdown 包装。**\n"
-            'JSON 模板: {"summary": "≤60 字", "verdict": "2-3 句, 末尾含'
-            '「不构成交易建议」", "final_decision": "RECOMMEND|WATCH|REJECT", '
-            '"pressure": "upgrade|neutral|downgrade", "etf_recommendations": '
-            '[{"code": "5XXXXX.SH 或 1XXXXX.SZ", "name": "...", "reason": "≤30 字"}]}\n\n'
-            + "\n\n".join(body)
+            "**输出完整论述 (300-500 字): 必须引用 4 位 agent 的核心数字"
+            "与 ev 证据 ID, 指出跨 agent 矛盾及裁定依据; 给出最终判断 + "
+            "ETF 推荐理由; 末尾含「不构成交易建议」。不要输出 JSON "
+            "(机读 JSON 由系统结构化通道单独获取)。**\n\n" + "\n\n".join(body)
         )
         return spec["sys"], user_msg
 
@@ -2093,15 +2122,38 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             lines.append("\n## 推荐 ETF\n- (本次未达成有效推荐)")
 
         # Append the auditor's free-form reasoning (last auditor message)
+        # 2026-08-08 双通道: raw_messages 末尾有一条结构化 JSON 消息
+        # (summary/verdict 机读), 跳过它, 找最后一条非 JSON 的长报告正文。
         for msg in reversed(raw_messages):
             source = _speaker_label(str(msg.get("source") or ""))
-            if source == "Auditor":
-                content = _stringify(msg.get("content", ""))
-                content = re.sub(r"```json[\s\S]*?```", "", content).strip()
-                content = content.replace("TERMINATE", "").strip()
-                if content:
-                    lines.append("\n## Auditor 总结\n" + content[:200])
-                break
+            if source != "Auditor":
+                continue
+            content = _stringify(msg.get("content", ""))
+            content = content.replace("TERMINATE", "").strip()
+            if not content:
+                continue
+            if content.startswith("{"):
+                try:
+                    json.loads(content)
+                    continue  # 结构化 JSON 消息, 跳过
+                except json.JSONDecodeError:
+                    pass
+            lines.append("\n## Auditor 总结\n" + content[:600])
+            break
+        else:
+            # 兜底: 只有 JSON 消息时, 取 summary/verdict 字段
+            for msg in reversed(raw_messages):
+                if _speaker_label(str(msg.get("source") or "")) != "Auditor":
+                    continue
+                try:
+                    block = json.loads(_stringify(msg.get("content", "")).strip())
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(block, dict):
+                    s = str(block.get("summary") or block.get("verdict") or "").strip()
+                    if s:
+                        lines.append("\n## Auditor 总结\n" + s[:200])
+                    break
 
         lines.append("\n" + DISCLAIMER)
         return "\n".join(lines)

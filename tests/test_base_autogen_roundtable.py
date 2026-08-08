@@ -18,7 +18,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from advanced_trading_agent.roundtable.roundtable_engine import (
-    AGENT_SPEAKERS,
     BaseRoundtableEngine,
     BaseRoundtableResult,
     RoundtableRunError,
@@ -93,9 +92,18 @@ class _MockLLM:
             raise RuntimeError("mock chat failure")
         if response_format is not None:
             from advanced_trading_agent.roundtable.schemas import (
+                ModeratorFinalVerdict,
                 SupervisorRouteDecision,
             )
 
+            if response_format is ModeratorFinalVerdict:
+                return ModeratorFinalVerdict(
+                    summary="测试裁定",
+                    verdict="测试。不构成交易建议。",
+                    final_decision="RECOMMEND",
+                    pressure="upgrade",
+                    etf_recommendations=[],
+                )
             return SupervisorRouteDecision(
                 intent="full_analysis",
                 workers=["market", "event", "analysis", "risk"],
@@ -223,7 +231,11 @@ def test_event_serialize_contract_shared_by_subclasses():
 # ------------------------------------------------------------------
 def test_round_numbering_uses_team_size_5():
     rt = _MinimalRoundtable()
-    speakers = list(AGENT_SPEAKERS.keys())
+    # 固定 5 角色 (4 worker + Moderator), 不依赖 AGENT_SPEAKERS 长度 —
+    # 2026-08-08 给 AGENT_SPEAKERS 补了 "Auditor_Agent" 后 keys() 变 6 个。
+    speakers = [
+        "Market_Agent", "Event_Agent", "Analysis_Agent", "Risk_Agent", "Auditor_Agent",
+    ]
     raw_messages = [
         {"source": speakers[i % len(speakers)], "content": f"msg {i}"}
         for i in range(15)  # 3 full rounds

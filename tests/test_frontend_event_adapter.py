@@ -203,12 +203,126 @@ def test_adapt_verdict_yields_verdict_then_final_reply():
     assert "w1" in final["risk_warnings"]
 
 
+# --- 2026-08-08: round 标注修复 (双轮分段) ---
+
+
+def test_adapt_rounds_advance_after_full_team_speaks():
+    # Round 1: 5 个不同 agent 发言 → 全部 round=1
+    agents = [
+        "Market Agent",
+        "Event Agent",
+        "Analysis Agent",
+        "Risk Agent",
+        "Auditor Agent",
+    ]
+    events = [
+        {
+            "type": "agent_speak",
+            "agent": a,
+            "role": a,
+            "text": f"发言 {a}",
+            "ts": f"t{i}",
+        }
+        for i, a in enumerate(agents)
+    ]
+    # Round 2: Market 再次发言 → 应推进到 round=2
+    events.append(
+        {
+            "type": "agent_speak",
+            "agent": "Market Agent",
+            "role": "Market Agent",
+            "text": "二轮回应",
+            "ts": "t9",
+        }
+    )
+    out = list(_adapt_frontend_events(events))
+    evs = [e for e in out if e["type"] == "agent_evidence"]
+    assert len(evs) == 6
+    assert all(e["round"] == 1 for e in evs[:5])
+    assert evs[5]["round"] == 2  # 第二轮 Market 回应
+    dividers = [e for e in out if e["type"] == "round_divider"]
+    assert [d["round"] for d in dividers] == [1, 2]  # 两个 divider
+
+
+def test_adapt_token_stream_attaches_round():
+    events = [
+        {"type": "agent_token", "agent": "Market Agent", "text": "市"},
+        {"type": "agent_token", "agent": "Market Agent", "text": "场"},
+        {
+            "type": "agent_speak",
+            "agent": "Market Agent",
+            "role": "Market Agent",
+            "text": "市场",
+            "ts": "t1",
+        },
+        {"type": "agent_token", "agent": "Event Agent", "text": "事"},
+        {
+            "type": "agent_speak",
+            "agent": "Event Agent",
+            "role": "Event Agent",
+            "text": "事件",
+            "ts": "t2",
+        },
+    ]
+    out = list(_adapt_frontend_events(events))
+    toks = [e for e in out if e["type"] == "agent_token"]
+    assert all(e["round"] == 1 for e in toks)  # 第一轮 token 均 round=1
+    evs = [e for e in out if e["type"] == "agent_evidence"]
+    assert evs[0]["round"] == 1
+
+
+def test_adapt_interleaved_tokens_do_not_spam_dividers():
+    # 并行 worker 的 token 交错出现: 轮次只由 agent_speak 推进,
+    # token 不触发 round_divider (曾实测刷屏 200+ 次 round=2)。
+    agents = ["Market Agent", "Event Agent", "Analysis Agent", "Risk Agent", "Auditor Agent"]
+    events: list[dict] = []
+    for i, a in enumerate(agents):
+        events += [
+            {"type": "agent_token", "agent": a, "text": "x"},
+            {"type": "agent_token", "agent": a, "text": "y"},
+            {"type": "agent_speak", "agent": a, "role": a, "text": f"发言{i}", "ts": f"t{i}"},
+        ]
+    # Round 2: Market 再次完整发言
+    events.append(
+        {"type": "agent_token", "agent": "Market Agent", "text": "z"}
+    )
+    events.append(
+        {"type": "agent_speak", "agent": "Market Agent", "role": "Market Agent", "text": "二轮", "ts": "t9"}
+    )
+    out = list(_adapt_frontend_events(events))
+    dividers = [e for e in out if e["type"] == "round_divider"]
+    assert [d["round"] for d in dividers] == [1, 2]  # 恰好两个, 不刷屏
+    evs = [e for e in out if e["type"] == "agent_evidence"]
+    assert evs[0]["round"] == 1 and evs[-1]["round"] == 2
+
+
 def test_adapt_error_passthrough():
     out = list(_adapt_frontend_events([{"type": "error", "message": "boom"}]))
     assert out[-1] == {"type": "error", "message": "boom"}
     # 未知事件静默丢弃 (agent_done / intent_meta 等不进前端)
     out = list(_adapt_frontend_events([{"type": "agent_done", "agent": "x"}]))
     assert out == []
+
+
+def test_adapt_skips_machine_json_speak():
+    # 2026-08-08: 结构化终裁 JSON (机读) 不渲染 agent_evidence —
+    # 双通道下避免两条 Moderator 终裁 (长报告 + JSON summary 重复)。
+    events = [
+        {"type": "agent_speak", "agent": "Market Agent", "role": "Market Agent", "text": "第一轮", "ts": "t1"},
+        {
+            "type": "agent_speak",
+            "agent": "Auditor Agent",
+            "role": "Auditor Agent",
+            "text": '{"summary": "机读"}',
+            "ts": "t2",
+            "machine_json": True,  # 结构化终裁
+        },
+    ]
+    out = list(_adapt_frontend_events(events))
+    evs = [e for e in out if e["type"] == "agent_evidence"]
+    assert len(evs) == 1
+    assert evs[0]["role"] == "market"  # machine_json 的 Auditor 被跳过
+    assert all(e["type"] != "agent_evidence" or "机读" not in e.get("summary", "") for e in out)
 
 
 def test_adapt_maps_build_cache_progress_to_data_prep():

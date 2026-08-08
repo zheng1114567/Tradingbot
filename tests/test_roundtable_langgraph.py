@@ -21,7 +21,10 @@ from advanced_trading_agent.roundtable.market_hotspot import (
     MarketHotspotRoundtable,
 )
 from advanced_trading_agent.roundtable.roundtable_engine import RoundtableRunError
-from advanced_trading_agent.roundtable.schemas import SupervisorRouteDecision
+from advanced_trading_agent.roundtable.schemas import (
+    ModeratorFinalVerdict,
+    SupervisorRouteDecision,
+)
 
 
 def _verdict_json(
@@ -63,6 +66,12 @@ class _MockLLM:
                 workers=["market", "event", "analysis", "risk"],
                 mode="full_analysis",
             )
+        if response_format is ModeratorFinalVerdict:
+            # 结构化终裁通道 (2026-08-08 双通道): 返回符合 schema 的实例
+            body = json.loads(self.verdict_json or _verdict_json())
+            body.setdefault("summary", body.get("summary") or "测试裁定")
+            body.setdefault("verdict", body.get("verdict") or "测试。不构成交易建议。")
+            return ModeratorFinalVerdict(**body)
         return "mock-chat"
 
     def chat_stream(self, messages, max_tokens: int = 4096, tools=None):
@@ -142,7 +151,7 @@ def test_supervisor_decision_and_parallel_workers():
     decision = next(p for k, p in events if k == "supervisor_decision")
     assert set(decision["workers"]) == {"market", "event", "analysis", "risk"}
     # 10 次 speak = 4 r1 + 1 提问 + 4 r2 + 1 终裁
-    assert kinds.count("speak") == 10, kinds.count("speak")
+    assert kinds.count("speak") == 11, kinds.count("speak")  # 4w×2 + 提问 + 终裁长报告 + 结构化JSON
     # round1 并行: 每个 worker 的 speaking 应出现在其 speak 之前; 且首个
     # speak 前应有 ≥2 个 worker 的 speaking (证明 fan-out 并行而非串行)。
     # 注意: LangGraph 并行分支的事件顺序不保证全局交错, 只保证 per-worker 顺序。
@@ -230,6 +239,10 @@ def test_neutral_force_when_worker_reports_insufficient():
 # ── ADR-0019: 终裁 JSON 缺失 → fail fast ─────────────────────────────
 def test_missing_final_json_raises():
     class _NoJSONLLM(_MockLLM):
+        def chat(self, messages, response_format=None, **kwargs):
+            # 结构化通道也失败 (返回非 JSON) → 降级到自由文本 → 仍非 JSON → 抛错
+            return "我认为市场整体偏中性, 建议观望。"
+
         def chat_stream(self, messages, max_tokens: int = 4096, tools=None):
             user = messages[-1]["content"] if messages else ""
             if "最终裁定" in user:

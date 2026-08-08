@@ -221,6 +221,10 @@ AGENT_SPEAKERS = {
     "Analysis_Agent": "Analysis",
     "Risk_Agent": "Risk",
     "System_Moderator": "Moderator",
+    # 2026-08-08: market_hotspot 圆桌的 Moderator 用 Auditor_Agent 名 — 映射缺失
+    # 导致 _build_verdict_text 找 source == "Auditor" 永远不匹配,
+    # LLM 的 Moderator 总结进不了最终报告 (verdict 只剩模板)。
+    "Auditor_Agent": "Auditor",
 }
 
 # Known business speakers that may appear in serialized AutoGen events.  Most
@@ -743,9 +747,7 @@ class BaseRoundtableEngine(ABC):
                     q = str(entry.get("question") or "").strip()
                     a = str(entry.get("answer") or "").strip()
                     if q or a:
-                        conversation_history.append(
-                            f"问: {q[:80]}\n答: {a[:200]}"
-                        )
+                        conversation_history.append(f"问: {q[:80]}\n答: {a[:200]}")
             except Exception as exc:  # noqa: BLE001 — 历史注入失败不影响分析
                 logger.debug("conversation_history load failed: %s", exc)
         return {
@@ -965,11 +967,100 @@ class BaseRoundtableEngine(ABC):
         agent_name = "Auditor_Agent"
         system_message, user_message = self._moderator_finalize_prompt(state)
         raw_msgs: list[dict[str, Any]] = []
+        # 1) 长报告 (流式, 人读): 只写报告正文 (引用 4 agent 数字 + ev ID),
+        #    不输出 JSON — JSON 由结构化通道单独负责。
         content, _thought, usage, model = self._stream_llm_for_agent(
             agent_name, system_message, user_message, raw_msgs, max_tokens=8192
         )
-        final = self._parse_final_decision(content, state, raw_msgs)
+        # 2) 结构化终裁 JSON (机读): response_format 约束 (2026-08-08, 业界
+        #    structured outputs 标准) — 此前长报告 + 自由 JSON 导致 Moderator
+        #    省略 summary/verdict, 解析兜底链越写越长 (balanced brace / keyword
+        #    anchor / Markdown 提取 / 缺字段补值), 治标不治本。
+        structured_text = self._call_structured_moderator_verdict(
+            system_message, user_message, raw_msgs, usage, model
+        )
+        final = self._parse_final_decision(structured_text, state, raw_msgs)
         return {"final_decision": final, "raw_messages": raw_msgs}
+
+    def _call_structured_moderator_verdict(
+        self,
+        system_message: str,
+        user_message: str,
+        raw_msgs: list[dict[str, Any]],
+        usage: dict[str, int],
+        model: str,
+    ) -> str:
+        """结构化终裁 JSON 调用 (LLMClient.chat + response_format).
+
+        用 Pydantic schema 约束 Moderator 终裁 JSON (summary/verdict/
+        final_decision/pressure/etf_recommendations 全字段必填), 从源头消灭
+        格式漂移; 失败时降级为自由文本提取 (原解析兜底链仍然可用)。
+        """
+        from langgraph.config import get_stream_writer
+
+        from .schemas import ModeratorFinalVerdict
+
+        writer = get_stream_writer()
+        llm = self._build_llm()
+        messages = [
+            {"role": "system", "content": system_message},
+            {
+                "role": "user",
+                "content": user_message
+                + "\n\n(结构化通道: 只输出机读 JSON, 严格符合 schema, "
+                "不要 Markdown 围栏, 不要任何前后文字)",
+            },
+        ]
+        writer(("speaking", {"agent": "Auditor_Agent"}))
+        try:
+            obj = llm.chat(
+                messages, response_format=ModeratorFinalVerdict, max_tokens=2048
+            )
+        except Exception as exc:  # pragma: no cover - 结构化失败降级到自由文本
+            logger.warning(
+                "structured moderator verdict failed (%s); falling back to free text",
+                type(exc).__name__,
+            )
+            try:
+                text = str(llm.chat(messages, max_tokens=2048))
+            except Exception:
+                text = "{}"
+        else:
+            if hasattr(obj, "model_dump"):
+                text = json.dumps(obj.model_dump(mode="json"), ensure_ascii=False)
+            else:
+                text = str(obj)
+        ts = _now_iso()
+        writer(
+            (
+                "speak",
+                {
+                    "agent": "Auditor_Agent",
+                    "text": text,
+                    "call_id": "",
+                    "model": model,
+                    "ts": ts,
+                    "token_usage": usage,
+                    # 2026-08-08: 结构化终裁 JSON (机读), 前端应跳过渲染
+                    # (长报告已展示, 避免双通道出现两条终裁)。
+                    "machine_json": True,
+                },
+            )
+        )
+        raw_msgs.append(
+            {
+                "type": "TextMessage",
+                "source": "Auditor_Agent",
+                "ts": ts,
+                "model": model,
+                "latency_ms": 0,
+                "content": text,
+                "call_id": "",
+                "token_usage": usage,
+                "input_turn_ids": [],
+            }
+        )
+        return text
 
     # ── 子类契约: worker prompt / 元数据提取 ──────────────────────────
     def _worker_agent_name(self, key: str) -> str:
@@ -1049,6 +1140,24 @@ class BaseRoundtableEngine(ABC):
             verdict = ModeratorFinalVerdict.model_validate(payload)
             return verdict.model_dump(mode="json")
         except Exception as exc:
+            # 2026-08-08 长报告模式兜底: LLM 先写完整报告再附 JSON 时, 可能
+            # 省略 summary/verdict (内容已在报告正文)。用 content 里剥离 JSON
+            # 后的报告正文补默认值, 而不是直接抛 moderator_parse_error。
+            if "summary" not in payload or "verdict" not in payload:
+                report = re.sub(r"```json[\s\S]*?```", "", content or "").strip()
+                if not report or report.startswith("{"):
+                    report = (content or "")[:400]
+                payload.setdefault("summary", report[:60] or "裁定见上方报告")
+                payload.setdefault("verdict", report[:200] or "不构成交易建议")
+                try:
+                    verdict = ModeratorFinalVerdict.model_validate(payload)
+                    return verdict.model_dump(mode="json")
+                except Exception as exc2:
+                    raise RoundtableRunError(
+                        reason=f"moderator_parse_error: {type(exc2).__name__}: {exc2}",
+                        error_code="moderator_parse_error",
+                        raw_messages=raw_messages,
+                    ) from exc2
             raise RoundtableRunError(
                 reason=f"moderator_parse_error: {type(exc).__name__}: {exc}",
                 error_code="moderator_parse_error",

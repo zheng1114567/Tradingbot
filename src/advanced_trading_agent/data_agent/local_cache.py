@@ -416,43 +416,6 @@ class LocalCache:
             record["_cache_status"] = status
         return records
 
-    def build_full_cache(self, trade_date: str | None = None) -> str:
-        """Build complete local cache: industry index + sector rankings.
-
-        Downloads data from baostock for all A-share stocks and caches
-        to local parquet files. One-time operation, takes ~5-10 min.
-        """
-        td = trade_date or date.today().isoformat()
-        logger.info("Building full local cache for %s...", td)
-
-        # 1. Industry index (stock → industry mapping)
-        industry_map = self._fetch_industry_map()
-        ind_path = self.cache_dir / "industry_map.json"
-        atomic_write_text(ind_path, json.dumps(industry_map, ensure_ascii=False))
-        logger.info(
-            "Industry map: %d stocks → %d industries cached",
-            len(industry_map),
-            len(set(industry_map.values())),
-        )
-
-        # 2. Build sector ranking from recent daily data
-        sector_data = self._build_sector_cache(td)
-        sec_path = self.cache_dir / f"sector_cache_{td}.json"
-        atomic_write_text(
-            sec_path, json.dumps(sector_data, ensure_ascii=False, indent=2)
-        )
-        logger.info(
-            "Sector cache: %d sectors ranked", len(sector_data.get("sectors", []))
-        )
-
-        # 3. Compute and cache daily data for top stocks
-        daily_dir = self.cache_dir / "daily"
-        daily_dir.mkdir(parents=True, exist_ok=True)
-        cached_count = self._cache_daily_batch(td, industry_map)
-        logger.info("Daily data: %d stocks cached", cached_count)
-
-        return str(self.cache_dir)
-
     # ------------------------------------------------------------------
     # Builders
     # ------------------------------------------------------------------
@@ -1344,6 +1307,34 @@ def get_cached_financial(ticker: str) -> list[dict[str, Any]]:
     return []
 
 
+def get_cached_sector_valuation(
+    sector_name: str, trade_date: str | None = None
+) -> dict[str, Any]:
+    """Read cached sector valuation (tushare daily_basic aggregation, 2026-08-08).
+
+    返回 ``sector_valuation_<date>.json`` 里该行业的聚合记录:
+    ``pe_ttm_median / pe_ttm_mean / pb_median / sample_count / pe_percentile``
+    (pe_percentile 为行业间横截面分位)。无缓存/文件损坏 → {}。
+    """
+    td = trade_date or date.today().isoformat()
+    path = LocalCache().cache_dir / f"sector_valuation_{td}.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    rec = data.get(sector_name) if isinstance(data, dict) else None
+    if not isinstance(rec, dict) or not rec:
+        return {}
+    meta = data.get("_meta") or {}
+    return {
+        **rec,
+        "trade_date": str(meta.get("trade_date") or td),
+        "data_source": str(meta.get("data_source") or ""),
+    }
+
+
 def save_cached_financial(ticker: str, records: list[dict[str, Any]]) -> str:
     """Persist financial records for one ticker into local cache."""
     candidates = [
@@ -1364,15 +1355,6 @@ def save_cached_financial(ticker: str, records: list[dict[str, Any]]) -> str:
     if last_error is not None:
         raise last_error
     raise PermissionError("failed to persist cached financial records")
-
-
-def get_cached_risk_blacklist() -> list[dict[str, str]]:
-    """Read cached risk blacklist (delisted/ST/suspended)."""
-    cache = LocalCache()
-    path = cache.cache_dir / "risk_blacklist.json"
-    if path.exists():
-        return json.loads(path.read_text("utf-8"))
-    return []
 
 
 def get_cached_risk_snapshot(trade_date: str | None = None) -> dict[str, Any]:

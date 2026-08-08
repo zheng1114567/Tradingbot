@@ -37,6 +37,8 @@ _ENV_OVERRIDES = {
     "ATA_DATA_CACHE_DIR": "data_cache_dir",
     "ATA_RESULTS_DIR": "results_dir",
     "ATA_MEMORY_PATH": "memory_path",
+    # Tushare (2026-08-08): 板块估值分位采集用 (env key 与 .env.example 的 TUSHARE_TOKEN 对齐)
+    "TUSHARE_TOKEN": "tushare_token",
     # 兼容旧前缀
     "TRADINGAGENTS_LLM_PROVIDER": "llm_provider",
     "TRADINGAGENTS_DEEP_THINK_LLM": "deep_think_llm",
@@ -130,6 +132,9 @@ class Config:
                 "ATA_STRATEGY_AUDIT_QUEUE_PATH",
                 str(_ATA_HOME / "memory" / "strategy_audit_queue.jsonl"),
             ),
+            # Tushare (2026-08-08): daily_basic 全市场 PE/PB + stock_basic 行业成分,
+            # 供板块估值分位采集 (tier2.valuation); 无 token 时估值注入层走诚实降级标注。
+            "tushare_token": os.getenv("TUSHARE_TOKEN", ""),
             # LLM
             "llm_provider": "qwen",
             "llm_model": "qwen-plus",

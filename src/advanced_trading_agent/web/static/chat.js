@@ -1,12 +1,81 @@
 // src/advanced_trading_agent/web/static/chat.js
 // Chat container — user/assistant message rendering + composer.
+// 2026-08-08: chat UI 升级,借鉴 Flowbite Chat Bubble 设计 (chat-first v6.10+):
+//   - 品牌 "盾" 头像 (替代普通 "AI"/"U" 字母)
+//   - 消息 name + time 头部 (更像真实对话)
+//   - 自动 URL → 链接预览卡片
+//   - ai-progress-card 增加同名头部,与正式消息风格统一
+
+import { md, escapeHtml, formatTime } from './utils.js';
+
+const SHIELD_SVG = `
+<svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
+  <path d="M12 2L4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z"/>
+</svg>`;
+
+/** 用户头像 (品牌色渐变 + 首字母) */
+function _userAvatar(text) {
+  const initial = String(text || 'U').trim()[0] || 'U';
+  return `<div class="avatar user" aria-label="用户">${escapeHtml(initial.toUpperCase())}</div>`;
+}
+
+/** AI 头像 (钱盾 logo - 渐变色 + 盾) */
+function _botAvatar() {
+  return `<div class="avatar bot" aria-label="钱盾·圆桌">${SHIELD_SVG}</div>`;
+}
+
+/** 抽取消息中的 URL (http/https), 最多 3 个, 渲染成预览卡片 */
+function _extractUrls(text) {
+  if (!text) return [];
+  const matches = String(text).match(/https?:\/\/[^\s)<>"']+/g) || [];
+  return matches.slice(0, 3).map((u) => u.replace(/[.,;:!?)]+$/, ''));
+}
+
+/** 简单 link preview 卡片 (没有 OG metadata, 用 hostname + 路径) */
+function _renderLinkPreviews(urls) {
+  if (!urls || urls.length === 0) return '';
+  return `<div class="link-previews">${urls
+    .map((u) => {
+      try {
+        const parsed = new URL(u);
+        const host = parsed.hostname.replace(/^www\./, '');
+        const path = (parsed.pathname || '').slice(0, 30);
+        return `
+          <a href="${escapeHtml(u)}" target="_blank" rel="noopener" class="link-preview">
+            <div class="link-preview-favicon">
+              <span class="link-preview-initial">${escapeHtml(host[0] || '?').toUpperCase()}</span>
+            </div>
+            <div class="link-preview-body">
+              <div class="link-preview-host">${escapeHtml(host)}</div>
+              <div class="link-preview-title">${escapeHtml((parsed.host || '') + path)}</div>
+            </div>
+            <svg class="link-preview-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M7 17 17 7M8 7h9v9"/>
+            </svg>
+          </a>`;
+      } catch (e) {
+        return '';
+      }
+    })
+    .join('')}</div>`;
+}
 
 export function renderUserMessage(text) {
   const safe = String(text || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const urls = _extractUrls(safe);
+  const textHtml = md(safe);
+  const linksHtml = _renderLinkPreviews(urls);
   return `
     <div class="msg user">
-      <div class="avatar user">U</div>
-      <div class="bubble">${safe}</div>
+      ${_userAvatar(safe)}
+      <div class="bubble-wrap user">
+        <div class="msg-head">
+          <span class="msg-name">你</span>
+          <span class="msg-time">${formatTime(new Date())}</span>
+        </div>
+        <div class="bubble">${textHtml}</div>
+        ${linksHtml}
+      </div>
     </div>`;
 }
 
@@ -27,20 +96,26 @@ const PLACEHOLDER_STAGES = {
 export function renderAssistantPlaceholder(conversationId) {
   return `
     <div class="msg bot" data-conversation-id="${conversationId}">
-      <div class="avatar bot">AI</div>
-      <div class="bubble placeholder ai-progress-card" data-stage="thinking">
-        <div class="ai-progress-head">
-          <span class="ai-progress-icon">💭</span>
-          <span class="ai-progress-label">正在分析问题…</span>
-          <span class="ai-progress-spinner"></span>
+      ${_botAvatar()}
+      <div class="bubble-wrap bot">
+        <div class="msg-head">
+          <span class="msg-name">钱盾·圆桌 <span class="msg-bot-sub">5 角色 · AutoGen</span></span>
+          <span class="msg-time">${formatTime(new Date())}</span>
         </div>
-        <div class="ai-progress-stages">
-          <span class="stage" data-stage-key="data_prep">📊 数据</span>
-          <span class="stage" data-stage-key="market">📈 市场</span>
-          <span class="stage" data-stage-key="event">📰 事件</span>
-          <span class="stage" data-stage-key="analysis">🔬 技术</span>
-          <span class="stage" data-stage-key="risk">🛡️ 风控</span>
-          <span class="stage" data-stage-key="moderator">🎯 终裁</span>
+        <div class="bubble placeholder ai-progress-card" data-stage="thinking">
+          <div class="ai-progress-head">
+            <span class="ai-progress-icon">💭</span>
+            <span class="ai-progress-label">正在分析问题…</span>
+            <span class="ai-progress-spinner"></span>
+          </div>
+          <div class="ai-progress-stages">
+            <span class="stage" data-stage-key="data_prep">📊 数据</span>
+            <span class="stage" data-stage-key="market">📈 市场</span>
+            <span class="stage" data-stage-key="event">📰 事件</span>
+            <span class="stage" data-stage-key="analysis">🔬 技术</span>
+            <span class="stage" data-stage-key="risk">🛡️ 风控</span>
+            <span class="stage" data-stage-key="moderator">🎯 终裁</span>
+          </div>
         </div>
       </div>
     </div>`;
@@ -72,6 +147,26 @@ export function updateAssistantPlaceholderStage(stage) {
       el.classList.remove('is-active', 'is-done');
     }
   }
+}
+
+/** 渲染标准 AI 消息 (替代 final_reply 内部 HTML,保持风格统一) */
+export function renderAssistantMessage({ text = '', name = '钱盾·圆桌', sub = '5 角色 · AutoGen', ts = null } = {}) {
+  const urls = _extractUrls(text);
+  const textHtml = md(text);
+  const linksHtml = _renderLinkPreviews(urls);
+  const time = ts || new Date();
+  return `
+    <div class="msg bot assistant-message">
+      ${_botAvatar()}
+      <div class="bubble-wrap bot">
+        <div class="msg-head">
+          <span class="msg-name">${escapeHtml(name)} <span class="msg-bot-sub">${escapeHtml(sub)}</span></span>
+          <span class="msg-time">${formatTime(time)}</span>
+        </div>
+        <div class="bubble assistant-bubble">${textHtml}</div>
+        ${linksHtml}
+      </div>
+    </div>`;
 }
 
 export function appendUserMessage(text) {

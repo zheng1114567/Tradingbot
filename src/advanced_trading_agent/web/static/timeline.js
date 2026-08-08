@@ -48,13 +48,16 @@ export function renderRoundDivider(round) {
   return `<div class="round-divider" data-round="${round}"><span class="badge">ROUND ${round} · ${label}</span></div>`;
 }
 
-// 工具调用日志 (2026-08-08): 可折叠, 只显示工具名 + 成功/失败, 不展开参数。
+// 工具调用日志 (2026-08-08): 可折叠, 只显示工具名 + 状态 (发起/成功/失败),
+// 不展开参数。status: 'call' (LLM 发起 function call) | 'ok' | 'error'。
 export function renderToolActivity({ agent, calls = [], ts }) {
   const name = ROLE_NAMES[agent] || agent || 'Agent';
   const items = calls
     .map(c => {
-      const ok = c.ok !== false;
-      return `<li class="tool-item ${ok ? 'ok' : 'err'}"><span class="tool-mark">${ok ? '✓' : '✕'}</span>${escapeHtml(c.tool || '?')}</li>`;
+      const st = c.status || (c.ok === false ? 'error' : 'ok');
+      const mark = st === 'ok' ? '✓' : st === 'error' ? '✕' : '⚡';
+      const label = st === 'ok' ? '成功' : st === 'error' ? '失败' : '发起';
+      return `<li class="tool-item ${st}"><span class="tool-mark">${mark}</span>${escapeHtml(c.tool || '?')}<span class="tool-status">${label}</span></li>`;
     })
     .join('');
   return `
@@ -144,7 +147,7 @@ export function renderFinalReply({ summary, recommendations, risk_warnings, acti
   if (action_items) callouts.push(renderCallout('action', '行动建议', action_items,
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'));
   return `
-    <article class="final-reply">
+    <article class="final-reply assistant-message">
       <header class="final-head">
         <span class="icon-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>

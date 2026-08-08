@@ -6593,6 +6593,187 @@ textarea:focus-visible,
 .pct.na { color: var(--ink-3, #b8b0a4); }
 
 /* ═══════════════════════════════════════════════════════════════
+   Chat UI v6.10+ (2026-08-08) — 借鉴 Flowbite Chat Bubble 设计
+   - name + time 头部 (让消息更像真实对话)
+   - 品牌 "盾" 头像 (替代普通 AI 字母)
+   - 链接预览卡片 (消息里的 URL 自动渲染)
+   - ai-progress-card 与正式消息风格统一
+   ═══════════════════════════════════════════════════════════════ */
+.msg-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-1, #2a2418);
+}
+.msg-bot-sub {
+  font-weight: 400;
+  color: var(--ink-3, #b8b0a4);
+  font-size: 10.5px;
+  margin-left: 4px;
+}
+.msg-time {
+  font-size: 10.5px;
+  color: var(--ink-3, #b8b0a4);
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding: 0 2px;
+}
+.bubble-wrap {
+  display: flex;
+  flex-direction: column;
+  max-width: 720px;
+  min-width: 60px;
+}
+.bubble-wrap.user { align-items: flex-end; }
+.bubble-wrap.bot { align-items: flex-start; }
+
+/* 链接预览卡片 (Flowbite OG-card 风格) */
+.link-previews {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  max-width: 480px;
+}
+.link-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: rgba(120, 120, 120, 0.05);
+  border: 1px solid var(--line, rgba(0,0,0,0.08));
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--ink-1, #2a2418);
+  transition: background 0.15s ease;
+}
+.link-preview:hover { background: rgba(120, 120, 120, 0.10); }
+.link-preview-favicon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--brand, #c75f3c), #f7931e);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-weight: 700;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.link-preview-body { flex: 1; min-width: 0; }
+.link-preview-host {
+  font-size: 10.5px;
+  color: var(--ink-3, #b8b0a4);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.link-preview-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-1, #2a2418);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-preview-arrow {
+  color: var(--ink-3, #b8b0a4);
+  flex-shrink: 0;
+}
+
+/* 优化用户/AI 头像 (品牌色 + 盾图标) */
+.avatar.user {
+  background: linear-gradient(135deg, #5a7a8a, #4a6fa5);
+  color: #faf6ed;
+  box-shadow: 0 2px 6px rgba(90, 122, 138, 0.3);
+}
+.avatar.bot {
+  background: linear-gradient(135deg, var(--brand, #c75f3c), #f7931e);
+  color: #faf6ed;
+  border: none;
+  box-shadow: 0 2px 6px var(--brand-glow, rgba(199, 95, 60, 0.3));
+}
+.avatar.bot svg { display: block; }
+
+/* AI 消息 markdown 排版优化 */
+.assistant-bubble h1, .assistant-bubble h2, .assistant-bubble h3 {
+  margin: 12px 0 6px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-1, #2a2418);
+}
+.assistant-bubble h1 { font-size: 18px; }
+.assistant-bubble h2 { font-size: 16px; }
+.assistant-bubble h3 { font-size: 14px; }
+.assistant-bubble p { margin: 6px 0; }
+.assistant-bubble ul, .assistant-bubble ol {
+  margin: 6px 0 6px 20px;
+  padding-left: 4px;
+}
+.assistant-bubble li { margin: 3px 0; }
+.assistant-bubble blockquote {
+  border-left: 3px solid var(--brand, #c75f3c);
+  padding: 4px 10px;
+  margin: 8px 0;
+  color: var(--ink-2, #6b5d4d);
+  font-style: italic;
+  background: rgba(199, 95, 60, 0.04);
+  border-radius: 0 4px 4px 0;
+}
+.assistant-bubble code {
+  background: rgba(120, 120, 120, 0.10);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  color: var(--brand, #c75f3c);
+}
+.assistant-bubble pre {
+  background: rgba(31, 24, 18, 0.92);
+  color: #faf6ed;
+  padding: 10px 14px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 8px 0;
+  font-size: 12px;
+}
+.assistant-bubble pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: 12px;
+}
+.assistant-bubble strong { color: var(--ink-1, #2a2418); font-weight: 600; }
+
+/* AI 消息气泡更柔和 (Flowbite 风格: 浅色底 + 极细边) */
+.msg.bot .bubble-wrap .bubble.assistant-bubble {
+  background: linear-gradient(180deg, var(--bg-2, #f5efe2), var(--bg-1, #faf6ed));
+  border: 1px solid var(--line, rgba(199, 95, 60, 0.12));
+  border-left: 3px solid var(--brand, #c75f3c);
+  border-radius: 4px 14px 14px 14px;
+  box-shadow: 0 1px 3px rgba(31, 24, 18, 0.04);
+  color: var(--ink-1, #2a2418);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+/* 用户气泡保持品牌色但更克制 */
+.msg.user .bubble-wrap .bubble {
+  background: linear-gradient(135deg, var(--brand, #c75f3c), #f7931e);
+  color: #faf6ed;
+  border: none;
+  border-radius: 14px 4px 14px 14px;
+  box-shadow: 0 2px 8px var(--brand-glow, rgba(199, 95, 60, 0.25));
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+/* ═══════════════════════════════════════════════════════════════
    AI 实时进度卡 (2026-08-08) — 用户发问后立即出现,跟着 SSE 阶段切换,
    数据采集/工具调用/圆桌讨论/终裁 全程可见,绝不让用户面对空白。
    ═══════════════════════════════════════════════════════════════ */
@@ -6747,3 +6928,8 @@ textarea:focus-visible,
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.6; transform: scale(1.3); }
 }
+/* 工具状态 (发起/成功/失败) */
+.tool-item .tool-status { margin-left: 8px; font-size: 10px; opacity: 0.75; }
+.tool-item.call .tool-mark { color: #b48142; }
+.tool-item.error .tool-mark { color: #a85046; }
+.tool-item.error { color: #a85046; }

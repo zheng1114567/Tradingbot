@@ -39,6 +39,15 @@ export function formatElapsed(seconds) {
   return `${s}s`;
 }
 
+/** 聊天消息时间戳 (HH:MM) — 2026-08-08: Flowbite chat bubble 头部用 */
+export function formatTime(date) {
+  const d = date instanceof Date ? date : new Date(date || Date.now());
+  if (isNaN(d.getTime())) return '';
+  const h = String(d.getHours()).padStart(2, '0');
+  const m = String(d.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
 export function escapeHtml(s) {
   if (s == null) return '';
   return String(s)

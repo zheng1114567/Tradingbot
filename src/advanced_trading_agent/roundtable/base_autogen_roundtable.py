@@ -44,6 +44,43 @@ from .skills import RoundtableSkill
 
 logger = logging.getLogger(__name__)
 
+# 2026-08-08 (ADR-0022): GraphFlow + 工具集成 — autogen 的 GraphFlowManager.
+# update_message_thread 用 messages[-1].source 推进图, 工具调用消息
+# (ToolCallExecutionEvent / FunctionExecutionResultMessage, source=角色) 也会
+# 推进 → 角色报告还没出就轮到下一位 → 乱序/提前到 Moderator。monkeypatch:
+# 只有 TextMessage (角色正式发言) 才推进图, 工具消息只存历史。
+_GRAPHFLOW_PATCHED = False
+
+
+def _patch_graphflow_tool_propagation() -> None:
+    """包装 GraphFlowManager.update_message_thread: 工具消息不推进图.
+
+    仅在 autogen 结构匹配时生效 (try/except 静默降级, 版本变化不崩)。
+    """
+    global _GRAPHFLOW_PATCHED
+    if _GRAPHFLOW_PATCHED:
+        return
+    try:
+        from autogen_agentchat.messages import TextMessage
+        from autogen_agentchat.teams._group_chat._graph._digraph_group_chat import (
+            GraphFlowManager,
+        )
+        from autogen_agentchat.teams._group_chat._manager import BaseGroupChatManager
+    except ImportError:  # pragma: no cover - autogen 版本变化
+        return
+
+    _orig = GraphFlowManager.update_message_thread
+
+    async def _patched(self, messages) -> None:
+        if messages and not isinstance(messages[-1], TextMessage):
+            # 工具/状态消息: 只存历史 (父类), 不推进图
+            await BaseGroupChatManager.update_message_thread(self, messages)
+            return
+        await _orig(self, messages)
+
+    GraphFlowManager.update_message_thread = _patched  # type: ignore[method-assign]
+    _GRAPHFLOW_PATCHED = True
+
 
 # ============================================================
 # ADR-0018 PR-2b: 结构化终止条件
@@ -455,6 +492,18 @@ class BaseAutoGenRoundtable(ABC):
     # ------------------------------------------------------------------
     # ADR-0018 PR-2b: GraphFlow 双轮拓扑 (Plan-then-Execute)
     # ------------------------------------------------------------------
+    def _build_team(self, agents: list[Any], task: str) -> Any:
+        """GraphFlow (默认双轮) — 工具模式亦走 GraphFlow (patch 已让工具消息
+        不推进图, 见 ``_patch_graphflow_tool_propagation``).
+
+        2026-08-08 (ADR-0022): GraphFlow + 工具调用原乱序 (autogen 用
+        messages[-1].source 推进图, 工具消息也推进) → patch 只对 TextMessage
+        推进; 工具模式 (ATA_ROUNDTABLE_TOOLS=1) 不再走 RoundRobin (实测
+        RoundRobin 长上下文下角色漂移明显)。
+        """
+        _patch_graphflow_tool_propagation()
+        return self._build_graph_flow(agents, task=task)
+
     def _build_graph_flow(self, agents: list[Any], *, task: str) -> Any:
         """Build the Plan-then-Execute GraphFlow team (ADR-0018 §2.3).
 
@@ -654,7 +703,7 @@ class BaseAutoGenRoundtable(ABC):
 
         agent_started_at: dict[str, float] = {}
         try:
-            team = self._build_graph_flow(agents, task=task)
+            team = self._build_team(agents, task=task)
         except Exception as exc:
             logger.error("GraphFlow build failed: %s", exc)
             raise RoundtableRunError(
@@ -798,7 +847,7 @@ class BaseAutoGenRoundtable(ABC):
         # 返回 fallback result; console _drive() 的 except BaseException 兜底
         # 转 SSE error 事件).
         try:
-            team = self._build_graph_flow(agents, task=task)
+            team = self._build_team(agents, task=task)
         except Exception as exc:
             logger.error("GraphFlow build failed: %s", exc)
             for agent, prev in prev_stream_states:

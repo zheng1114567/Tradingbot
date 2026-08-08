@@ -612,10 +612,32 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         gainers_block = _build_gainers_context(self._gainers)
         etf_block = _build_etf_pool_context(self._etf_pool, self._trade_date)
 
+        # 2026-08-08 (ADR-0022): 工具模式 — 在任务 prompt (GraphFlow 每轮可见)
+        # 强化工具触发: 4 个分析角色第一轮发言前必须调自己的白名单工具核实数据。
+        import os as _os
+
+        tool_directive = ""
+        if str(_os.environ.get("ATA_ROUNDTABLE_TOOLS", "0")).strip() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
+            tool_directive = (
+                "\n【工具强制 (第一轮发言前)】\n"
+                "Market_Agent 必须先调用 get_sector_rank / search_news / web_search 之一核实数据;\n"
+                "Event_Agent 必须先调用 search_news / web_search 核实新闻;\n"
+                "Analysis_Agent 必须先调用 get_daily_bars / web_search 核实日线或行业背景;\n"
+                "Risk_Agent 必须先调用 get_etf_spot_detail 核实候选 ETF 流动性/溢价;\n"
+                "每个分析角色第一轮报告前**必须**调用至少 1 次自己的工具, 基于工具返回写报告;\n"
+                "工具返回 ok=False 时明确说「数据不足」, 不要编造。Auditor 不调工具。\n"
+            )
+
         return (
             f"请召开「市场热点 + ETF 推荐」圆桌。\n"
             f"用户问题: {question}\n"
-            f"交易日: {trade_date}\n\n"
+            f"交易日: {trade_date}\n"
+            f"{tool_directive}\n"
             f"## Top 板块 (按评分)\n{sectors_block}\n\n"
             f"## 涨幅榜 (按涨跌幅)\n{gainers_block}\n\n"
             f"## ETF 候选池 (优先从这里挑; 为空时用通用 A 股 ETF 知识补)\n{etf_block}\n\n"

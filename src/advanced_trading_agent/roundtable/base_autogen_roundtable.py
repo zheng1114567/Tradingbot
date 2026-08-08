@@ -356,6 +356,7 @@ class BaseAutoGenRoundtable(ABC):
         system_context: str = "",
         extra_contract: str = "",
         extra_after: tuple[str, ...] = (),
+        include_tool_workflow: bool = True,
     ) -> str:
         """把 RoundtableSkill 字段拼成 AssistantAgent 的 system_message.
 
@@ -417,7 +418,11 @@ class BaseAutoGenRoundtable(ABC):
             skill.role_contract,
             "",
             "## 工作范式 (ADR-0022: 工具核实)",
-            skill.tool_workflow or "(无工具约束; 基于注入 context 输出)",
+            (
+                skill.tool_workflow
+                if include_tool_workflow
+                else "(无工具约束; 基于注入 context 输出)"
+            ),
             "",
             "## 你要看",
             skill.input_contract,
@@ -570,6 +575,9 @@ class BaseAutoGenRoundtable(ABC):
             "不要虚构外部行情。\n"
             "  后续轮为自由讨论: 只针对前序发言的实质分歧进行反驳或补充; 无新观点就简短附"
             "和, 不重复他人已说内容。\n"
+            "  **禁止复述**: 你的发言只包含你角色的独立分析, 不得把其他 agent 的报告"
+            " (如 '## Market Agent 第一轮报告') 原样贴进自己的输出 — 团队上下文里已有"
+            "他人发言, 复述 = 冗余 + 污染 UI。引用他人观点用一句话概括, 不要整段照搬。\n"
             "\n"
             "【限长 + 总结/全文分离 (硬约束)】\n"
             "  全文 text 字段 ≤ 200 中文字符, 关键信息前置, 结论先行, 不寒暄。\n"

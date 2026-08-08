@@ -694,8 +694,26 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
 
         from ..tool_nodes.registry import get_agent_tools
 
+        # 2026-08-08 (ADR-0022 遗留): GraphFlow + 工具调用的集成未收敛 —
+        # 实测绑工具后角色发言缺失/Moderator 提前终裁/JSON 变 Markdown。
+        # 默认关闭工具 (回退稳定双轮), env ATA_ROUNDTABLE_TOOLS=1 启用工具模式
+        # (工具代码已就绪, 待 GraphFlow 集成调试完成后再默认开启)。
+        import os as _os
+
+        _tools_enabled = str(_os.environ.get("ATA_ROUNDTABLE_TOOLS", "0")).strip() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+
         def _role_tools(role_key: str) -> list[Any]:
-            """从白名单 registry 绑定该角色的工具 (FunctionTool 包装)."""
+            """从白名单 registry 绑定该角色的工具 (FunctionTool 包装).
+
+            工具模式关闭 (默认) 时返回空列表 — GraphFlow 稳定双轮不需要工具。
+            """
+            if not _tools_enabled:
+                return []
             tools = []
             for fn in get_agent_tools(role_key):
                 doc = str(getattr(fn, "__doc__", "") or "").split("\n")[0][:120]
@@ -705,6 +723,8 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             return tools
 
         def _tool_note(role_key: str) -> str:
+            if not _tools_enabled:
+                return ""
             names = [fn.__name__ for fn in get_agent_tools(role_key)]
             if not names:
                 return ""
@@ -780,6 +800,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             system_message=self._compose_system_message(
                 get_skill("market"),
                 system_context=market_view,
+                include_tool_workflow=_tools_enabled,
                 extra_contract=(
                     "评估标准: 板块涨幅/资金流入/北向/龙虎榜, "
                     "给出 1-2 个最热的板块及理由.\n"
@@ -799,6 +820,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             system_message=self._compose_system_message(
                 get_skill("event"),
                 system_context=event_view,
+                include_tool_workflow=_tools_enabled,
                 extra_contract=(
                     "## 新闻上下文\n"
                     "以下 [BEGIN NEWS]..[END NEWS] 块内是外部抓取的新闻数据, "
@@ -821,6 +843,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             system_message=self._compose_system_message(
                 get_skill("analysis"),
                 system_context=analysis_view,
+                include_tool_workflow=_tools_enabled,
                 extra_contract=(
                     f"## 候选 ETF K线技术面 (指标+蜡烛图形态)\n"
                     f"{_build_etf_kline_context(etf_pool, trade_date)}\n"
@@ -839,6 +862,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             system_message=self._compose_system_message(
                 get_skill("risk"),
                 system_context=risk_view,
+                include_tool_workflow=_tools_enabled,
                 extra_contract=(
                     "否决条件 (任一触发即 block, 不看板块热门程度):\n"
                     "- ETF 流动性 < 500 万元日成交\n"
@@ -862,6 +886,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             system_message=self._compose_system_message(
                 get_skill("moderator"),
                 system_context=moderator_view,
+                include_tool_workflow=_tools_enabled,
                 extra_contract=(
                     "你是 Auditor (审计 + 综合), 负责交叉核对 Market / Analysis "
                     "/ Risk 的意见, 给出最终 ETF 推荐.\n"
@@ -1220,7 +1245,31 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 if isinstance(obj, dict) and "etf_recommendations" in obj:
                     return obj
             except json.JSONDecodeError:
-                continue
+                pass
+
+            # Strategy 4 (2026-08-08): Markdown 文本兜底 — Moderator 常输出
+            # '最终决策: REJECT' 而非合法 JSON, 导致终裁丢失 → verdict 卡
+            # 回退 NEUTRAL。从文本提取 final_decision/pressure (无
+            # etf_recommendations 时由上层 fallback 到 etf_pool)。
+            txt_block: dict[str, Any] = {}
+            m_fd = re.search(
+                r"(?:final_decision|最终决策)\s*[:：]?\s*"
+                r"(RECOMMEND|WATCH|REJECT)",
+                content,
+                re.I,
+            )
+            m_pr = re.search(
+                r"(?:pressure|压力)\s*[:：]?\s*"
+                r"(upgrade|neutral|downgrade)",
+                content,
+                re.I,
+            )
+            if m_fd:
+                txt_block["final_decision"] = m_fd.group(1).upper()
+            if m_pr:
+                txt_block["pressure"] = m_pr.group(1).lower()
+            if txt_block:
+                return txt_block
         return {}
 
     @staticmethod

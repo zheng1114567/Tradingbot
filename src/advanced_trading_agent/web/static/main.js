@@ -3,7 +3,7 @@
 
 import { connectSSE } from './sse.js';
 import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail } from './chat.js';
-import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech } from './timeline.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
 import { initSidebar, loadConversationList } from './sidebar.js';
@@ -24,6 +24,9 @@ const SSE_ENDPOINT = '/api/v1/roundtable/stream';
 let currentConvId = null;
 let sseHandle = null;
 let lastMessage = ''; // 最近一次提问 — 供错误重试卡片复用
+// 2026-08-11: 流式 seat 状态 — seat_id → {agent,label,icon,speechBodyEl,thoughtEl,receivedFull}.
+// agent_token (打字机正文) / agent_thought (深度思考) 的增量累积与竞态控制。
+let streamingSeats = {};
 
 // ═══════════════════════════════════════════════════════════════
 //  New conversation (新开对话窗口)
@@ -40,6 +43,7 @@ function newConversation() {
     sseHandle = null;
   }
   currentConvId = null;
+  streamingSeats = {}; // 2026-08-11: 新会话清空流式状态
   // 会话编号 badge 重置
   const badge = document.getElementById('conversationBadge');
   if (badge) badge.textContent = '—';
@@ -193,6 +197,41 @@ function updateSseStatus(state) {
   }
 }
 
+// ═══════════════════════════════════════════════════════════════
+//  流式打字机辅助 (agent_token / agent_thought) — 2026-08-11
+// ═══════════════════════════════════════════════════════════════
+
+function _cssEsc(s) {
+  if (window.CSS && window.CSS.escape) return window.CSS.escape(String(s));
+  return String(s).replace(/["\\]/g, '\\$&');
+}
+
+/** 新建 seat 流式状态 (seat_id → {agent,label,icon,speechBodyEl,thoughtEl,receivedFull}). */
+function newSeatState(ev) {
+  return {
+    agent: ev.agent || '',
+    label: ev.label || '',
+    icon: ev.icon || '',
+    speechBodyEl: null,
+    thoughtEl: null,
+    receivedFull: false,
+  };
+}
+
+/** 把 HTML 节点插到该 seat 的 speaking/思考卡片之后 (发言卡片上方); 无锚点则追加到末尾. */
+function insertHtmlAfterSeat(container, seat_id, html) {
+  const tmp = document.createElement('template');
+  tmp.innerHTML = html;
+  const node = tmp.content.firstElementChild;
+  if (!node) return null;
+  const q = _cssEsc(seat_id);
+  const anchors = container.querySelectorAll(`.tl-item.speaking[data-seat="${q}"], .thought-block[data-seat="${q}"]`);
+  const anchor = anchors[anchors.length - 1];
+  if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(node, anchor.nextSibling);
+  else container.appendChild(node);
+  return node;
+}
+
 function onSSEEvent(ev) {
   const container = document.querySelector(`[data-conversation-id="${currentConvId}"]`);
   if (!container) return;
@@ -249,12 +288,61 @@ function onSSEEvent(ev) {
     case 'agent_speaking':
       // 流式: 某 agent 开始深度思考 — 显示"正在发言"脉冲 (用户不再干等)
       container.insertAdjacentHTML('beforeend', renderAgentSpeaking(ev));
+      // 2026-08-11: 初始化该 seat 流式状态 (agent_token / agent_thought 打字机消费)
+      if (ev.seat_id && !streamingSeats[ev.seat_id]) {
+        streamingSeats[ev.seat_id] = newSeatState(ev);
+      }
       scrollToBottom();
       break;
-    case 'agent_speak':
-      // 流式: agent 发言文本 (完整消息; 后续可升级为逐 token 增量)
-      container.insertAdjacentHTML('beforeend', renderAgentSpeech(ev));
+    case 'agent_token': {
+      // 2026-08-11: 打字机 token 流 — 纯文本追加到发言卡片正文, 不做 md 渲染 (性能)。
+      // agent_speak 已到 (receivedFull) 后到达的迟到 token 直接忽略 (竞态)。
+      if (!ev.seat_id || !ev.text) break;
+      const st = streamingSeats[ev.seat_id];
+      if (st && st.receivedFull) break;
+      const cur = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
+      cur.speechBodyEl = getOrCreateSpeechCard(ev.seat_id, ev.agent, ev.label, ev.icon, container);
+      appendTokenToSeat(ev.seat_id, ev.text);
       scrollToBottom();
+      break;
+    }
+    case 'agent_thought': {
+      // 2026-08-11: 深度思考 — 可折叠 <details> 区块, 位于发言卡片上方。
+      // delta=true 向现有区块追加; delta=false (或首次) 整体渲染/替换。
+      if (!ev.seat_id || !ev.text) break;
+      const st = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
+      const existing = container.querySelector(`.thought-block[data-seat="${_cssEsc(ev.seat_id)}"] .thought-body`);
+      if (ev.delta && existing) {
+        appendThoughtText(ev.seat_id, ev.text);
+        st.thoughtEl = existing;
+      } else {
+        if (existing) existing.closest('.thought-block').remove();
+        const node = insertHtmlAfterSeat(container, ev.seat_id, renderThoughtBlock(ev));
+        st.thoughtEl = node ? node.querySelector('.thought-body') : null;
+      }
+      scrollToBottom();
+      break;
+    }
+    case 'agent_speak': {
+      // 流式: agent 发言完整文本。若打字机已累积内容 → md() 渲染替换 (防重复/半截);
+      // 无打字机内容 (兼容旧后端/已适配路径) → 沿用原有 renderAgentSpeech 插入。
+      const st = streamingSeats[ev.seat_id];
+      if (st && st.speechBodyEl && st.speechBodyEl.isConnected) {
+        renderFinalSpeech(ev.seat_id, ev.text);
+        st.receivedFull = true;
+      } else {
+        container.insertAdjacentHTML('beforeend', renderAgentSpeech(ev));
+        if (ev.seat_id) {
+          const cur = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
+          cur.receivedFull = true; // 迟到 token 一律忽略
+        }
+      }
+      scrollToBottom();
+      break;
+    }
+    case 'agent_done':
+      // 2026-08-11: 该 seat 流结束 — 清理流式状态 (幂等, 不破坏其他事件路径)
+      if (ev.seat_id) delete streamingSeats[ev.seat_id];
       break;
     case 'moderator_question':
       container.insertAdjacentHTML('beforeend', renderModeratorQuestion(ev.text, ev.timestamp));
@@ -297,6 +385,7 @@ function onSSEEvent(ev) {
       });
       break;
     case 'final_reply':
+      streamingSeats = {}; // 2026-08-11: 流已终结, 清空残留 seat 状态
       updateAssistantPlaceholderStage('done');
       stopPlaceholderTimer();
       container.insertAdjacentHTML('beforeend', renderFinalReply(ev));
@@ -305,6 +394,7 @@ function onSSEEvent(ev) {
       closeSSE(); // 流已终结, 关闭连接, 防止 EventSource 重连重跑圆桌
       break;
     case 'error':
+      streamingSeats = {}; // 2026-08-11: 异常终止, 清空残留 seat 状态
       stopPlaceholderTimer();
       container.insertAdjacentHTML('beforeend', `
         <div class="callout warn retry-callout">⚠ ${escapeHtml(ev.message || 'Unknown error')}

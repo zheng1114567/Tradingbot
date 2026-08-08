@@ -298,3 +298,84 @@ export function renderDataTable({ title, icon, columns, rows, footer }) {
       </table>
     </article>`;
 }
+
+// ════════════════════════════════════════════════════════════════════
+// 流式打字机 + 深度思考折叠区 (2026-08-11)
+// 消费 SSE: agent_token (正文增量, 打字机) / agent_thought (推理过程)。
+// 原则: 增量一律纯文本追加 (textContent, 不做 md 重渲染 — 性能);
+//       完整文本 (agent_speak) 才用 md() 一次性渲染替换。
+// ════════════════════════════════════════════════════════════════════
+
+function _cssEsc(s) {
+  if (window.CSS && window.CSS.escape) return window.CSS.escape(String(s));
+  return String(s).replace(/["\\]/g, '\\$&');
+}
+
+/** 深度思考折叠区 HTML (首次创建 / delta=false 整体替换用). */
+export function renderThoughtBlock({ agent = '', seat_id = '', text = '' }) {
+  return `
+    <details class="thought-block" data-seat="${escapeHtml(seat_id)}">
+      <summary>🧠 深度思考</summary>
+      <div class="thought-body">${escapeHtml(text)}</div>
+    </details>`;
+}
+
+/** 向已存在的 thought-body 追加纯文本增量 (不重跑 md, 性能). 找不到返回 null. */
+export function appendThoughtText(seat_id, text) {
+  const body = document.querySelector(`.thought-block[data-seat="${_cssEsc(seat_id)}"] .thought-body`);
+  if (!body) return null;
+  body.appendChild(document.createTextNode(text == null ? '' : String(text)));
+  return body;
+}
+
+/** 向 seat 的 speech-body 追加正文 token 增量 (打字机, 纯文本). 找不到返回 null. */
+export function appendTokenToSeat(seat_id, text) {
+  const body = document.querySelector(`.tl-item.speech[data-seat="${_cssEsc(seat_id)}"] .speech-body`);
+  if (!body) return null;
+  body.appendChild(document.createTextNode(text == null ? '' : String(text)));
+  return body;
+}
+
+/**
+ * 查找或创建 seat 的发言卡片 (.tl-item.speech[data-seat]), 复用 renderAgentSpeech 的
+ * 结构, 返回 speech-body 元素. container 为可选挂载根 (未传则自动探测).
+ */
+export function getOrCreateSpeechCard(seat_id, agent = '', label = '', icon = '', container = null) {
+  const seat = String(seat_id || '');
+  const existing = document.querySelector(`.tl-item.speech[data-seat="${_cssEsc(seat)}"]`);
+  if (existing) return existing.querySelector('.speech-body');
+  const role = seat || agent.toLowerCase().replace(/_agent$/, '').replace(/\s+/g, '_');
+  const name = label || agent || role || 'Agent';
+  const ic = icon || (ROLE_ICONS[role] || '');
+  const roleHtml = ic
+    ? `<span class="role-icon ${_cssEsc(role)}">${ic}</span>${escapeHtml(name)}`
+    : `<span class="role-icon ${_cssEsc(role)}">${escapeHtml(name)}</span>`;
+  const el = document.createElement('div');
+  el.className = 'tl-item speech';
+  el.dataset.seat = seat;
+  el.innerHTML = `
+    <div class="tl-row1">
+      <span class="tl-role">${roleHtml}发言</span>
+    </div>
+    <div class="tl-sum speech-body speech-streaming"></div>`;
+  const body = el.querySelector('.speech-body');
+  // 插到该 seat 的 speaking/thought 卡片之后; 无锚点时追加到容器末尾
+  const root = container || document.querySelector('[data-conversation-id]') || document.getElementById('chatScroll');
+  if (root) {
+    const q = _cssEsc(seat);
+    const anchors = root.querySelectorAll(`.tl-item.speaking[data-seat="${q}"], .thought-block[data-seat="${q}"], .tl-item.speech[data-seat="${q}"]`);
+    const anchor = anchors[anchors.length - 1];
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(el, anchor.nextSibling);
+    else root.appendChild(el);
+  }
+  return body;
+}
+
+/** agent_speak 完整文本到达: 用 md() 一次性渲染替换打字机内容 (防重复/半截). */
+export function renderFinalSpeech(seat_id, text) {
+  const body = document.querySelector(`.tl-item.speech[data-seat="${_cssEsc(seat_id)}"] .speech-body`);
+  if (!body) return null;
+  body.classList.remove('speech-streaming');
+  body.innerHTML = md(text);
+  return body;
+}

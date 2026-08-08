@@ -7304,3 +7304,48 @@ textarea:focus-visible,
   vertical-align: -3px;
   color: var(--brand, #00965E);
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   流式打字机 + 深度思考折叠区 (2026-08-11)
+   SSE: agent_token (正文增量, 打字机) / agent_thought (推理过程)
+   ═══════════════════════════════════════════════════════════════ */
+.thought-block {
+  margin: 4px 0 8px;
+  border: 1px dashed var(--line-strong, #cccccc);
+  border-left: 2px solid var(--ink-3, #9ca3af);
+  border-radius: 8px;
+  background: rgba(120, 120, 120, 0.05);
+  max-width: 100%;
+}
+.thought-block summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3, #9ca3af);
+  user-select: none;
+}
+.thought-block summary::-webkit-details-marker { display: none; }
+.thought-block summary::before { content: '▸'; transition: transform 0.15s; color: var(--ink-3, #9ca3af); }
+.thought-block[open] summary::before { transform: rotate(90deg); }
+.thought-body {
+  padding: 4px 12px 10px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-2, #6b5d4d);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+/* 打字机正文: 流式期间保留换行 (pre-wrap) + 最小占位高度; md 渲染后移除该类 */
+.tl-item.speech .speech-body.speech-streaming {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  min-height: 1.6em;
+}

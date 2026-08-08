@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 ANALYSIS_SKILL = RoundtableSkill(
     key="analysis",
     display_name="Analysis Agent",
-    version="1.2.0",
+    version="1.3.0",
     role_contract=(
         "我是钱盾·圆桌的量化因子分析师, 唯一职责是『多因子打分 + 拥挤度判定 + "
         "择时过滤』。不做新闻分析、不做政策解读、不做行业前景判断。"
@@ -21,8 +21,8 @@ ANALYSIS_SKILL = RoundtableSkill(
     input_contract=(
         "- tier2.factors: 因子值 / 排名 / 拥挤度\n"
         "- tier2.valuation: PE/PB 分位 (申万一级 / 中证)\n"
-        "- 工具 (GroupChat 外): get_factor_data / get_universe_ranking / "
-        "get_crowding_score / get_valuation_percentile"
+        "- 工具 (GroupChat 外): get_daily_bars (候选 ETF/个股日线数据) / "
+        "web_search (行业/政策背景补充搜索)"
     ),
     output_contract=(
         "Markdown 报告 5 步结构:\n"
@@ -42,7 +42,7 @@ ANALYSIS_SKILL = RoundtableSkill(
     ),
     failure_modes=(
         "IF tier2.factors 缺失 → data_quality=poor, 综合分=5, 立场=WATCH",
-        "IF get_universe_ranking 失败 → 用 tier1.factors 兜底, "
+        "IF get_daily_bars 失败 → 用 tier1.factors 兜底, "
         "data_quality=partial, 综合分扣 1 分",
         "IF 因子值存在 NaN → 自动过滤, 在 reasoning 注明过滤数",
         "IF 估值分位缺失 → 估值步给 N/A, 综合分用动量 + 拥挤加权",
@@ -69,10 +69,12 @@ ANALYSIS_SKILL = RoundtableSkill(
         "综合分 3/10 (8*0.3 + 3*0.3 + 1*0.4=4.6, 高位拥挤扣分), 立场 WATCH",
     ),
     tool_workflow=(
-        "## 工作范式 (ADR-0022)\n\n"
-        "第一轮报告前必须调用至少 1 次相关工具核实技术面: \n"
-        "get_daily_bars 查候选 ETF/个股日线, web_search 补行业/政策背景; \n"
-        "基于工具返回算指标, 不凭记忆编造 K 线/动量数字。每轮最多调用 2 次。"
+        "## 工具核实 (场景强制, ADR-0027)\n"
+        "候选 ETF 的 tier2 动量缺失、日线数据不足、或需最新行情验证时 **必须**调工具:\n"
+        "- 动量/趋势缺失 → get_daily_bars(code=候选ETF代码, days=60) 重算 5/20 日涨幅\n"
+        "- 行业背景/资金逻辑 → web_search(query=板块+行业)\n"
+        "日线拿不到 → 动量标「日线缺失」, 按 failure_modes 兜底, 不编造数字。"
+        "每轮最多 2 个。"
     ),
     thinking_template=(
         "## 因子链 5 步 (Analysis Agent 专属)\n"

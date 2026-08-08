@@ -230,6 +230,64 @@ def test_event_skill_has_chain_quality_rule() -> None:
 
 
 # ============================================================
+# 6.5 tool_workflow 场景强制 (ADR-0027)
+# ============================================================
+
+
+TOOL_WORKFLOW_EXPECTATIONS = {
+    "market": {
+        "version": "1.2.0",
+        "tools": ("get_capital_flow", "get_sector_rotation", "get_sector_rank"),
+    },
+    "event": {
+        "version": "1.3.0",
+        "tools": ("search_news", "web_search"),
+    },
+    "analysis": {
+        "version": "1.3.0",
+        "tools": ("get_daily_bars", "web_search"),
+    },
+    "risk": {
+        "version": "1.4.0",
+        "tools": ("get_etf_spot_detail", "web_search"),
+    },
+}
+
+
+@pytest.mark.parametrize("key", sorted(TOOL_WORKFLOW_EXPECTATIONS))
+def test_role_skill_tool_workflow_scene_forced(key: str) -> None:
+    """4 角色 tool_workflow 必须按场景强制模式写 (ADR-0027):
+    when(什么场景触发) → what(调什么工具) → how(参数) → fallback(核实不到怎么办),
+    含『必须』强制语 + 各自白名单工具名 + 兜底语义。"""
+    skill = get_skill(key)
+    assert "场景强制" in skill.tool_workflow, (
+        f"{key} tool_workflow 应标注场景强制 (ADR-0027)"
+    )
+    assert "必须" in skill.tool_workflow, (
+        f"{key} tool_workflow 缺少强制语『必须』: {skill.tool_workflow[:80]}"
+    )
+    for tool in TOOL_WORKFLOW_EXPECTATIONS[key]["tools"]:
+        assert tool in skill.tool_workflow, (
+            f"{key} tool_workflow 应含白名单工具 {tool}"
+        )
+    # fallback 语义: 核实不到才兜底, 不编造
+    assert "兜底" in skill.tool_workflow or "核实不到" in skill.tool_workflow, (
+        f"{key} tool_workflow 应含『核实不到→兜底』fallback 语义"
+    )
+
+
+@pytest.mark.parametrize("key", sorted(TOOL_WORKFLOW_EXPECTATIONS))
+def test_role_skill_version_bump_for_0027(key: str) -> None:
+    """ADR-0027 tool_workflow 重写为场景强制 → version +0.1 (AGENTS.md §3.3)."""
+    skill = get_skill(key)
+    expected = TOOL_WORKFLOW_EXPECTATIONS[key]["version"]
+    assert skill.version == expected, (
+        f"{key} version 应升到 {expected} (tool_workflow 破坏性重写), "
+        f"got {skill.version}"
+    )
+
+
+# ============================================================
 # 7. to_dict 完整性 (JSON-friendly)
 # ============================================================
 

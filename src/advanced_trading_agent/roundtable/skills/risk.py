@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.3.0",
+    version="1.4.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -68,11 +68,14 @@ RISK_SKILL = RoundtableSkill(
         "stance=downgrade (双重阻断)",
     ),
     tool_workflow=(
-        "## 工作范式 (ADR-0022)\n\n"
-        "第一轮报告前必须调用 get_etf_spot_detail 核实候选 ETF 的 \n"
-        "流动性/溢价率 (否决依据必须来自工具返回的数字); \n"
-        "web_search 可查政策/监管反向风险; 工具 ok=False 时 stance=neutral \n"
-        "并明说「数据不足」。每轮最多调用 2 次。"
+        "## 工具核实 (场景强制, ADR-0027) — 风控刚需\n"
+        "对候选池**每只 ETF** 的流动性/折溢价必须核实:\n"
+        "- 注入的成交额/折溢数据缺失(显示 '-')或疑似过期 → **必须** "
+        "get_etf_spot_detail(code=该ETF代码, trade_date=今日)\n"
+        "- 流动性/折溢价存疑 → 核实后再下 block/support 结论\n"
+        "- 个股/公司事件 → web_search(query=代码或公司名)\n"
+        "核实不到 → 该 ETF 标「流动性未核实」并按保守处理 (不进推荐 / 提示降权), "
+        "绝不臆断流动充足。每轮最多 2 个。"
     ),
     thinking_template=(
         "## 风控 3 步 (Risk Agent 专属)\n"

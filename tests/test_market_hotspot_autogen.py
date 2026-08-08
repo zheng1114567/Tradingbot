@@ -122,6 +122,30 @@ def test_is_valid_etf_code():
     assert _is_valid_etf_code("688981.SH") is False  # STAR market, not ETF
 
 
+def test_worker_specs_inject_scene_forced_tool_workflow():
+    """ADR-0027 接线: include_tool_workflow=True → 4 个分析角色 system prompt
+    注入 skill.tool_workflow (场景强制, when→what→how→fallback);
+    moderator 不注入 (不调工具, 白名单为空)."""
+    rt = MarketHotspotRoundtable()
+    specs = rt._worker_specs(
+        question="半导体板块怎么样",
+        trade_date="2026-08-08",
+        top_sectors=[{"sector": "半导体", "score": 8}],
+        gainers=[],
+        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+    )
+    for key in ("market", "event", "analysis", "risk"):
+        assert "场景强制" in specs[key]["sys"], (
+            f"{key} system prompt 应注入场景强制 tool_workflow"
+        )
+        assert "## 工作范式" in specs[key]["sys"], (
+            f"{key} system prompt 应含工作范式段落"
+        )
+    # moderator 不调工具 → include_tool_workflow=False, 注入占位文案
+    assert "场景强制" not in specs["moderator"]["sys"]
+    assert "无工具约束" in specs["moderator"]["sys"]
+
+
 def test_roundtable_with_mocked_stream(monkeypatch):
     """用 mock ``_build_llm`` 驱动 LangGraph 圆桌 (ADR-0023/0025),
     验证 parse + ETF 推荐流程端到端。"""

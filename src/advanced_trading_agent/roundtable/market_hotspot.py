@@ -1039,12 +1039,14 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             },
         }
         # 预编译 system message (一次), 供各轮 prompt 复用
+        # ADR-0027: 4 分析角色注入 skill.tool_workflow (场景强制, when→what→how→
+        # fallback); moderator 不调工具 (白名单为空), 保持 include_tool_workflow=False。
         for key, spec in specs.items():
             spec["sys"] = self._compose_system_message(
                 get_skill(spec["skill_key"]),
                 system_context=spec["view"],
                 extra_contract=spec["extra"],
-                include_tool_workflow=False,
+                include_tool_workflow=key != "moderator",
                 compact=True,
             )
         self._cached_specs = {**specs, "_key": (question, trade_date)}

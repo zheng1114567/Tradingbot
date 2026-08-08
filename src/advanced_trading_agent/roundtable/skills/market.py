@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 MARKET_SKILL = RoundtableSkill(
     key="market",
     display_name="Market Agent",
-    version="1.1.0",
+    version="1.2.0",
     role_contract=(
         "我是钱盾·圆桌的市场温度分析师。只评估『市场情绪 + 资金状态 + 板块轮动』,"
         "不做个股推荐、不做仓位计算、不做风控。"
@@ -60,10 +60,14 @@ MARKET_SKILL = RoundtableSkill(
         "无领涨 + 涨停 1 只 → 综合分 3/10, EXCLUDE",
     ),
     tool_workflow=(
-        "## 工作范式 (ADR-0022)\n\n"
-        "第一轮报告前必须调用至少 1 次相关工具核实数据 (get_sector_rank 查板块排名 / search_news 查市场新闻 / web_search 查宏观与情绪); \n"
-        "基于工具返回写报告, 不要只依赖注入摘要。工具 ok=False 时明确说「数据不足」, \n"
-        "不编造数字。每轮最多调用 2 次。"
+        "## 工具核实 (场景强制, ADR-0027)\n"
+        "以下场景**必须**调工具核实, 核实结果写进报告, 工具返回后才算数:\n"
+        "- tier1.capital 资金数据缺失或疑似过期 → get_capital_flow(trade_date=今日) + "
+        "get_sector_rotation(lookback_days=5)\n"
+        "- 板块排名存疑/数据陈旧 → get_sector_rank(top_n=10)\n"
+        "- 新闻佐证情绪 → search_news(keyword=热点板块名) 或 web_search(query=板块+行情)\n"
+        "核实不到 (工具 ok=False 或超时) → 才按 failure_modes 兜底, 并明确写「数据不足」; "
+        "绝不编造。每轮最多 2 个工具。"
     ),
     thinking_template=(
         "## 资金面 5 步 (Market Agent 专属)\n"

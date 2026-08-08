@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 EVENT_SKILL = RoundtableSkill(
     key="event",
     display_name="Event Agent",
-    version="1.2.0",
+    version="1.3.0",
     role_contract=(
         "我是钱盾·圆桌的事件分析师, 唯一职责是按反伪链条规则评估事件的交易价值。"
         "只关心『实体映射 / 收入暴露 / 传导长度 / 已定价 / 证据等级』5 个维度,"
@@ -21,9 +21,9 @@ EVENT_SKILL = RoundtableSkill(
     ),
     input_contract=(
         "- tier2.events: 候选事件列表 (政策/订单/业绩/合规/情绪/供给冲击)\n"
-        "- tier2.news: 财联社/东方财富新闻 (事件上下文)\n"
-        "- 工具 (GroupChat 外): search_cailianshe_news / search_eastmoney_news / "
-        "detect_entity / check_pricing_status"
+        "- tier2.news: 新闻源 (事件上下文)\n"
+        "- 工具 (GroupChat 外): search_news (板块/关键词新闻搜索) / "
+        "web_search (宏观政策/行业事件通用搜索)"
     ),
     output_contract=(
         "Markdown 报告 5 步结构:\n"
@@ -46,7 +46,7 @@ EVENT_SKILL = RoundtableSkill(
         "IF tier2.events 为空 → 返回 chain_quality=weak, event_score=2, "
         "立场=WATCH (数据不足)",
         "IF 工具全部失败 → 只读 tier2, evidence_level 强制 行业媒体, confidence ≤ 0.4",
-        "IF detect_entity 失败 → 退化为板块级映射, 标 chain_quality=indirect",
+        "IF search_news/web_search 全部失败 → 退化为板块级映射, 标 chain_quality=indirect",
         "IF 收入暴露数据缺失 → 在 Step 2 明说, event_score 扣 2 分",
     ),
     reject_phrases=(
@@ -69,14 +69,16 @@ EVENT_SKILL = RoundtableSkill(
         "→ event_score 2/10, EXCLUDE",
     ),
     tool_workflow=(
-        "## 工作范式 (ADR-0022)\n\n"
-        "第一轮报告前必须调用至少 1 次相关工具核实事件: \n"
-        "search_news 搜板块/关键词新闻, web_search 搜宏观政策/行业事件; \n"
-        "新闻不足时明确说「无新闻支撑」, 不凭板块名编造事件。每轮最多调用 2 次。"
+        "## 工具核实 (场景强制, ADR-0027)\n"
+        "新闻块为空、只有旧闻(超 3 天)、或需验证事件催化强度时 **必须**调工具:\n"
+        "- search_news(keyword=Top 板块名或事件关键词, trade_date=今日)\n"
+        "- 宏观/政策面 → web_search(query=板块+政策/事件)\n"
+        "核实不到 → 明说「无新闻支撑」+ event_score=2 + stance=neutral/WATCH "
+        "(不编造新闻)。每轮最多 2 个。"
     ),
     thinking_template=(
         "## 事件链 5 步 (Event Agent 专属)\n"
-        "Step 1 (实体映射): 事件主体 → 上市公司/板块, 用 detect_entity 验证, "
+        "Step 1 (实体映射): 事件主体 → 上市公司/板块, 用 search_news/web_search 验证, "
         "标记 chain_quality 候选 (direct/indirect/weak)\n"
         "Step 2 (收入暴露): 目标公司业务占比 % (年报/季报优先, 公告次之, 估算最后), "
         "必须标数据源 + 时效\n"
@@ -96,6 +98,10 @@ EVENT_SKILL = RoundtableSkill(
         "- Step 4: 近 5 日涨跌幅 + 龙头股表现 + pricing_status\n"
         "- Step 5: 2-3 个可观测证伪信号\n"
         "- 最终: event_score 0-10 + 立场\n"
+        "若新闻/事件数据为空, 不能只输出 JSON 或空代码块; 必须写出: "
+        "Step 1 无可验证事件主体, Step 2 收入暴露数据不足, "
+        "Step 3 chain_quality=weak, Step 4 仅能参考盘面已定价情况, "
+        "Step 5 给 2 个证伪观察点, 最终 event_score=2 + 立场=WATCH/neutral。\n"
         "证据等级必须明确 (公告/权威媒体/行业媒体/社交传闻), "
         "社交传闻 confidence ≤ 0.3"
     ),

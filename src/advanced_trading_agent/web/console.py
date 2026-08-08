@@ -4082,16 +4082,32 @@ def _frontend_verdict_card(
         else:
             decision, pressure, confidence = "NEUTRAL", "neutral", 0.5
 
-    votes = {"recommend": 0, "watch": 0, "neutral": 0}
+    # 2026-08-09 (v9.2 UI 对齐): 投票盒用 5 桶 (recommend/watch/reject/neutral/exclude)
+    # 跟 timeline.js renderVerdictCard 的 vote-tally-bar 完全一致; worker stance
+    # 映射 INCLUDE→recommend / WATCH→watch / EXCLUDE→exclude / 其他→neutral, 然后
+    # 加上 Moderator 终裁 decision: RECOMMEND→recommend / WATCH→watch /
+    # REJECT→reject。
+    votes = {"recommend": 0, "watch": 0, "reject": 0, "neutral": 0, "exclude": 0}
     for item in stance_items:
         s = str(item.get("stance") or "").strip().lower()
-        if s in ("support", "recommend"):
+        if s in ("include", "support", "recommend"):
             votes["recommend"] += 1
         elif s in ("caution", "watch"):
             votes["watch"] += 1
+        elif s in ("exclude", "downgrade"):
+            votes["exclude"] += 1
         else:
             votes["neutral"] += 1
-    if not stance_items:
+    # 终裁视为第 5 票 (Moderator decision 单独计), 避免重复 worker 已投过
+    if decision == "RECOMMEND":
+        votes["recommend"] += 1
+    elif decision == "WATCH":
+        votes["watch"] += 1
+    elif decision == "REJECT":
+        votes["reject"] += 1
+    elif decision == "NEUTRAL":
+        votes["neutral"] += 1
+    if not stance_items and not decision:
         votes["recommend"] = len(etf_items)
 
     sources: list[dict[str, Any]] = []

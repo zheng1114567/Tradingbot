@@ -30,6 +30,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import date, datetime
 from typing import Any, Generator
 
@@ -148,12 +149,34 @@ TEMPLATES = Environment(
     enable_async=False,
 )
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Startup hook: warm the local cache and schedule the after-hours refresh
+    (ADR-0028). Work runs on a daemon thread — never blocks startup.
+
+    Disabled in test environments via ``ATA_BACKGROUND_REFRESH=0`` (see
+    ``tests/conftest.py``); on by default for real deployments.
+    """
+    if os.environ.get("ATA_BACKGROUND_REFRESH", "1").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }:
+        from .background_refresh import start_background_refresh
+
+        start_background_refresh()
+    yield
+
+
 app = FastAPI(
     title="钱盾·圆桌",
     version="0.3.0",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     openapi_url="/openapi.json",
+    lifespan=lifespan,
 )
 
 # ──────────────────────────────────────────────────────────────────

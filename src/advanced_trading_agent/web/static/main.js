@@ -3,9 +3,9 @@
 
 import { connectSSE } from './sse.js';
 import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail, renderAssistantMessage, finishThinkingSteps } from './chat.js';
-import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech, renderRoleCards, updateRoleCard, setRoleCardState, bindRoleCardClicks, collapseAllRoleCards } from './timeline.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderModeratorQuestions, parseSummaryToSteps, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech, renderRoleCards, updateRoleCard, setRoleCardState, bindRoleCardClicks, collapseAllRoleCards } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
-import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
+import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer, openDrawerAndSelectTab } from './drawer.js';
 import { initSidebar, loadConversationList, toggleSidebar } from './sidebar.js';
 import { loadMemoryPane, loadSystemStatus, renderCacheRefreshButton, bindCacheRefresh } from './memory-panel.js';
 import { initScanProgress, renderScanProgress, getScanState, onScanStateChange } from './scan-progress.js';
@@ -41,6 +41,7 @@ let streamingSeats = {};
  * Triggered by the “＋ 新建对话” button in the memory drawer.
  */
 function newConversation() {
+  document.body.classList.remove('has-final-report');
   if (sseHandle) {
     try { sseHandle.close(); } catch (_) { /* ignore */ }
     sseHandle = null;
@@ -189,6 +190,7 @@ function initErrorBoundary() {
 // ═══════════════════════════════════════════════════════════════
 
 async function sendMessage(text) {
+  document.body.classList.remove('has-final-report');
   removeWelcome();
   appendUserMessage(text);
   const placeholderId = `conv-${Date.now()}`;
@@ -259,7 +261,7 @@ function updateSseStatus(state) {
     flushStreamingSeats();
     removePlaceholder();
     if (state === 'failed' && !gotTerminal) {
-      const container = document.querySelector(`[data-conversation-id="${currentConvId}"]`);
+      const container = document.querySelector(`[data-conversation-id="${currentConvId}"] .bubble-wrap`);
       if (container && lastMessage) {
         container.insertAdjacentHTML('beforeend', `
           <div class="callout warn retry-callout">⚠ 网络连接中断，圆桌响应未完成
@@ -326,7 +328,10 @@ function insertHtmlAfterSeat(container, seat_id, html) {
 }
 
 function onSSEEvent(ev) {
-  const container = document.querySelector(`[data-conversation-id="${currentConvId}"]`);
+  // 2026-08-09 fix: SSE 事件必须追加到 .bubble-wrap (column flex) 内部,
+  // 否则 .msg.bot 的 flex-row 布局会让 round-section / verdict-card 跟
+  // .bubble-wrap 水平并列, 圆桌"组件重叠" (用户报).
+  const container = document.querySelector(`[data-conversation-id="${currentConvId}"] .bubble-wrap`);
   if (!container) return;
 
   switch (ev.type) {
@@ -393,7 +398,10 @@ function onSSEEvent(ev) {
       // 全部跑完 (final_reply) 后统一收拢成折叠卡片。
       if (ev.seat_id) {
         const card = container.querySelector(`.role-card[data-seat="${_cssEsc(ev.seat_id)}"]`);
-        if (card) card.dataset.expanded = 'true';
+        if (card) {
+          card.dataset.expanded = 'true';
+          card.classList.remove('collapsed');
+        }
         setRoleCardState(ev.seat_id, 'speaking');
         if (!streamingSeats[ev.seat_id]) {
           streamingSeats[ev.seat_id] = newSeatState(ev);
@@ -456,12 +464,24 @@ function onSSEEvent(ev) {
       }
       break;
     case 'moderator_question':
-      // 2026-08-08: moderator 追问 — 更新 moderator 角色卡的状态文字（前 60 字）
+      // v8.0: moderator 追问 — 同时更新 moderator 角色卡状态 (历史兼容) + 累积到 4 问面板
       {
         const preview = (ev.text || '').slice(0, 60) + ((ev.text || '').length > 60 ? '…' : '');
         setRoleCardState('moderator', 'questioning', preview);
-        // 完整追问追加到 moderator 卡的折叠区
+        // 完整追问追加到 moderator 卡的折叠区 (兼容旧)
         updateRoleCard('moderator', { summary: (ev.text || '') + `\n\n_⏰ ${ev.timestamp || ''}_` });
+        // 2026-08-09: 累积 4 问 → 在下一个 round_divider (round=2) 前插入 .mod-questions 面板
+        if (Array.isArray(window.__modQuestionsPending)) {
+          window.__modQuestionsPending.push({
+            seat: ev.target || ev.seat || 'moderator',
+            text: ev.text || '',
+          });
+        } else {
+          window.__modQuestionsPending = [{
+            seat: ev.target || ev.seat || 'moderator',
+            text: ev.text || '',
+          }];
+        }
       }
       scrollToBottom();
       break;
@@ -477,7 +497,12 @@ function onSSEEvent(ev) {
       scrollToBottom();
       break;
     case 'round_divider':
-      container.insertAdjacentHTML('beforeend', renderRoundDivider(ev.round));
+      // v8.0: 在 Round 2 开始前, 渲染主持人 4 问面板 (累积的 moderator_question)
+      if (ev.round === 2 && Array.isArray(window.__modQuestionsPending) && window.__modQuestionsPending.length > 0) {
+        container.insertAdjacentHTML('beforeend', renderModeratorQuestions(window.__modQuestionsPending, ev.meta));
+        window.__modQuestionsPending = null;  // 重置 (每会话一次)
+      }
+      container.insertAdjacentHTML('beforeend', renderRoundDivider(ev.round, ev.meta));
       scrollToBottom();
       break;
     case 'verdict':
@@ -517,7 +542,17 @@ function onSSEEvent(ev) {
       stopPlaceholderTimer();
       // 2026-08-08: 流式全部跑完 → 5 张角色卡收拢成折叠概览
       collapseAllRoleCards(container);
-      container.insertAdjacentHTML('beforeend', renderFinalReply(ev));
+      // v8.1: 底部模板卡统一为“报告总结”玻璃卡。若 verdict 已先到达,
+      // 用 final_reply 的完整字段替换最后一张 verdict-card, 避免底部旧三段模板
+      // 或重复裁定卡; 若 verdict 丢失, 则兜底插入同模板。
+      {
+        const finalCard = renderFinalReply(ev);
+        const cards = container.querySelectorAll('.verdict-card');
+        const lastCard = cards[cards.length - 1];
+        if (lastCard) lastCard.outerHTML = finalCard;
+        else container.insertAdjacentHTML('beforeend', finalCard);
+      }
+      document.body.classList.add('has-final-report');
       scrollToBottom();
       removePlaceholder();
       closeSSE(); // 流已终结, 关闭连接, 防止 EventSource 重连重跑圆桌
@@ -554,19 +589,15 @@ function closeSSE() {
 }
 
 function renderThinkHeader(ev) {
-  // 2026-08-08: 5 角色 chip 横排改为 5 张可折叠角色卡（默认全部折叠）
-  // 2026-08-11 (D5): 补回头部标题行 — 复用 app-refined.css 孤儿样式
-  // (.think-head/.brain/.status), 零新 CSS。右侧 status 为静态提示, 不做运行时同步。
-  return `<article class="think-card">
-    <header class="think-head">
-      <span class="brain">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4c0 1.5-.8 2.8-2 3.5V14a2 2 0 0 1-4 0V9.5c-1.2-.7-2-2-2-3.5a4 4 0 0 1 4-4z"/><path d="M12 14v6M8 20h8"/></svg>
-      </span>
-      <h3>深度思考 · 圆桌 5 角色</h3>
-      <span class="status">点击卡片展开详情</span>
-    </header>
-    <div class="role-cards-mount">${renderRoleCards(ev.agents || [])}</div>
-  </article>`;
+  return `<section class="round-section think-card in-view">
+    <div class="round-section-head think-head">
+      <div class="label"><span class="round-num">ROUND 1</span>独立报告</div>
+      <div class="right">
+        <span class="meta"><b>5</b> 角色 · Plan then Execute · 点击卡片展开详情</span>
+      </div>
+    </div>
+    <div class="roundtable glass role-cards-mount">${renderRoleCards(ev.agents || [])}</div>
+  </section>`;
 }
 
 function removePlaceholder() {
@@ -574,6 +605,9 @@ function removePlaceholder() {
 }
 
 function replacePlaceholder(id, html) {
+  // .bubble.placeholder 是 .bubble-wrap 内部第一个子元素, 该 selector 仍然有效.
+  // 配合 onSSEEvent 改用 .bubble-wrap, 占位符替换与后续 SSE 内容都在
+  // .bubble-wrap 内部 (.msg.bot flex-row 不会把它们推挤到旁边).
   const el = document.querySelector(`[data-conversation-id="${id}"] .bubble.placeholder`);
   if (el) el.outerHTML = html;
 }
@@ -586,13 +620,8 @@ function initMobileNav() {
   const scrim = document.getElementById('mobileNavScrim');
   const setOpen = (open) => document.body.classList.toggle('mobile-nav-open', open);
   if (btn) btn.addEventListener('click', () => {
-    if (window.matchMedia('(max-width: 768px)').matches) {
-      // 移动端: 抽屉覆盖层 (原行为)
-      setOpen(!document.body.classList.contains('mobile-nav-open'));
-    } else {
-      // 桌面端: 折叠/展开固定侧边栏
-      toggleSidebar();
-    }
+    setOpen(false);
+    openDrawerAndSelectTab('memory');
   });
   if (scrim) scrim.addEventListener('click', () => setOpen(false));
   // 点击任意会话条目 → 关闭移动导航 (sidebar.js 负责加载会话)
@@ -634,6 +663,29 @@ function loadDrawerContent() {
   const drawerEl = document.getElementById('drawer');
   if (drawerEl && drawerEl.dataset.loaded === 'true') return;
   if (drawerEl) drawerEl.dataset.loaded = 'true';
+
+  const renderDataPaneFallback = (state = 'loading') => {
+    const dataPane = document.getElementById('dataPane');
+    if (!dataPane) return;
+    const fallbackDate = document.getElementById('dataDate')?.textContent || '';
+    dataPane.innerHTML = renderPopover({
+      date: fallbackDate && fallbackDate !== '—' ? fallbackDate : '',
+      topN: 10,
+      steps: [],
+      failures: [],
+      state,
+    }) + '<div id="scanProgressContainer"></div>'
+      + renderAuditPanel('auditResultContainer')
+      + renderCacheRefreshButton();
+    bindCacheRefresh();
+    const scanCtrl = initScanProgress('scanProgressContainer');
+    scanCtrl.stop();
+    const auditCtrl = initAudit('auditResultContainer');
+    bindAuditButton(auditCtrl);
+  };
+
+  // 数据 tab 不能空等接口：先渲染可用骨架，接口回来后刷新为真实状态。
+  renderDataPaneFallback('unknown');
 
   // Fetch LLM config (apiFetch 解包信封 → cfg 即 data 内层)
   apiFetch('/api/v1/system/llm-config')
@@ -710,25 +762,7 @@ function loadDrawerContent() {
         bindAuditButton(auditCtrl);
       }
     }).catch(() => {
-      const dataPane = document.getElementById('dataPane');
-      if (dataPane) {
-        // Fallback: use trade_date from topbar or system status
-        const fallbackDate = document.getElementById('dataDate')?.textContent || '';
-        dataPane.innerHTML = renderPopover({
-          date: fallbackDate,
-          topN: 10,
-          steps: [],
-          failures: [],
-          state: 'unknown',
-        }) + '<div id="scanProgressContainer"></div>'
-          + renderAuditPanel('auditResultContainer')
-          + renderCacheRefreshButton();
-        bindCacheRefresh();
-        const scanCtrl = initScanProgress('scanProgressContainer');
-        scanCtrl.stop();
-        const auditCtrl = initAudit('auditResultContainer');
-        bindAuditButton(auditCtrl);
-      }
+      renderDataPaneFallback('unknown');
     });
 
   // Load system status
@@ -771,7 +805,7 @@ document.addEventListener('DOMContentLoaded', () => {
     flushStreamingSeats();
     removePlaceholder();
     closeSSE();
-    const container = document.querySelector(`[data-conversation-id="${currentConvId}"]`);
+    const container = document.querySelector(`[data-conversation-id="${currentConvId}"] .bubble-wrap`);
     if (container && lastMessage) {
       container.insertAdjacentHTML('beforeend', `
         <div class="callout warn retry-callout">⚠ 响应超时 (120s 无进展)，圆桌响应未完成

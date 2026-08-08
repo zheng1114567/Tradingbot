@@ -305,6 +305,8 @@ function onSSEEvent(ev) {
       break;
     case 'conversation_started':
       container.insertAdjacentHTML('beforeend', renderThinkHeader(ev));
+      // 2026-08-08: 绑定角色卡点击 → 展开/折叠
+      bindRoleCardClicks(container);
       break;
     case 'data_prep_progress':
       // 2026-08-08: 切到"准备数据"阶段 + 显示后端推送的进度文案 + 实时秒数。
@@ -482,19 +484,8 @@ function closeSSE() {
 }
 
 function renderThinkHeader(ev) {
-  return `
-    <article class="think-card">
-      <header class="think-head">
-        <span class="brain"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="12" cy="18" r="1.5"/><path d="M12 7.5v3M10.5 13.5l1.5 3M13.5 13.5l-1.5 3"/></svg></span>
-        <h3>深度思考 · 圆桌会议</h3>
-        <span class="status">进行中</span>
-      </header>
-      <div class="vote-bar">${(ev.agents || []).map(renderVoteChip).join('')}</div>
-    </article>`;
-}
-
-function renderVoteChip({ role, stance }) {
-  return `<span class="vote-chip" data-role="${role}"><span class="role-dot">${role[0].toUpperCase()}</span>${role}<span class="stance-mark ${(stance || 'neutral').toLowerCase()}">●</span></span>`;
+  // 2026-08-08: 5 角色 chip 横排改为 5 张可折叠角色卡（默认全部折叠）
+  return `<article class="think-card"><div class="role-cards-mount">${renderRoleCards(ev.agents || [])}</div></article>`;
 }
 
 function removePlaceholder() {

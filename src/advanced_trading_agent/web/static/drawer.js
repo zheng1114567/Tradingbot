@@ -1,70 +1,149 @@
 // src/advanced_trading_agent/web/static/drawer.js
-// Right-side drawer — only 2 tabs: LLM API Key + 数据采集.
+// Left-side drawer — LLM API Key + 数据采集 + 系统 + 记忆.
+// 2026-08-08 v7.1: 重写 LLM pane
+//   - 去掉 data model (双模型槽), 只留一个分析模型
+//   - 模型改成 3 选 1 + 自定义 (provider 切换时刷新选项)
+//   - 加提醒: 不要选 thinking 模型 (不支持工具调用)
+//   - 测试连接 → POST /api/v1/system/llm-test (真打 LLM ping)
+//   - 保存配置 → POST /api/v1/system/llm-config (后端 audit + 校验)
 
 import { getLlmSettings, saveLlmSettings, clearLlmSettings } from './api.js';
 
-// 2026-08-08: provider 列表按 id 首字母排序 (an/anthropic, de/deepseek, gl/glm, ...).
-// 之前顺序硬编码 (minimax/openai/anthropic/...) 跟"按字母选"的习惯不一致。
-const PROVIDERS = [
-  { id: 'anthropic', name: 'Anthropic', meta: 'Claude',  bg: '#d97757' },
-  { id: 'deepseek',  name: 'DeepSeek',  meta: 'R1',      bg: '#4d6bfe' },
-  { id: 'glm',       name: '智谱 GLM',  meta: 'glm-4',   bg: '#e04f16' },
-  { id: 'kimi',      name: 'Kimi',      meta: 'moonshot', bg: '#1a1a2e' },
-  { id: 'minimax',   name: 'MiniMax',   meta: 'M3', bg: 'linear-gradient(135deg,#ff6b35,#f7931e)' },
-  { id: 'openai',    name: 'OpenAI',    meta: 'GPT-4o',  bg: '#10a37f' },
-  { id: 'qwen',      name: '通义千问',  meta: 'qwen-plus', bg: '#6236ff' },
-];
+// 每个 provider 暴露 3 个推荐模型 + 1 个 "自定义" 入口
+// thinking 模型 (deepseek-reasoner / qwen3-thinking) 故意不放 — 不支持工具调用,
+// DataPrep 阶段会失败. 用户在自定义里手填我们也不拦 (提示文案已写清).
+const PROVIDER_MODELS = {
+  minimax: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2'],
+  openai:  ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'],
+  anthropic:['claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022', 'claude-3-opus-20240229'],
+  deepseek:['deepseek-chat', 'deepseek-coder', 'deepseek-v3'],
+  qwen:    ['qwen-plus', 'qwen-turbo', 'qwen-max'],
+  kimi:    ['moonshot-v1-auto', 'moonshot-v1-32k', 'moonshot-v1-128k'],
+  glm:     ['glm-4-plus', 'glm-4-flash', 'glm-4-air'],
+};
 
-export function renderProviderChip({ id, name, meta, active }) {
-  const p = PROVIDERS.find(x => x.id === id) || { bg: '#9c8e7c' };
-  const cls = active ? 'provider-chip active' : 'provider-chip';
+const PROVIDER_META = {
+  anthropic: { name: 'Anthropic', bg: '#d97757' },
+  deepseek:  { name: 'DeepSeek',  bg: '#4d6bfe' },
+  glm:       { name: '智谱 GLM',  bg: '#e04f16' },
+  kimi:      { name: 'Kimi',      bg: '#1a1a2e' },
+  minimax:   { name: 'MiniMax',   bg: 'linear-gradient(135deg,#ff6b35,#f7931e)' },
+  openai:    { name: 'OpenAI',    bg: '#10a37f' },
+  qwen:      { name: '通义千问',  bg: '#6236ff' },
+};
+
+// 按 id 字母排序输出 (an / de / gl / ki / mi / op / qw)
+const PROVIDER_IDS = Object.keys(PROVIDER_META).sort();
+
+function _getModelOptions(providerId) {
+  return PROVIDER_MODELS[providerId] || [];
+}
+
+export function renderProviderChip({ id, active, defaultModel, name, meta, apiKeyMasked, apiKeyEnv }) {
+  const fallback = PROVIDER_META[id] || { name: id, bg: '#9c8e7c' };
+  const displayName = name || fallback.name;
+  const shownMeta = meta ?? defaultModel ?? '';
   return `
-    <div class="${cls}" data-provider="${id}">
-      <span class="logo" style="background:${p.bg}">${name[0]}</span>
-      <span>${name}</span>
-      <span class="meta">${meta || ''}</span>
+    <div class="provider-chip ${active ? 'active' : ''}" data-provider="${id}" data-default-model="${escapeAttr(shownMeta)}"
+         data-api-key-masked="${escapeAttr(apiKeyMasked)}" data-api-key-env="${escapeAttr(apiKeyEnv)}">
+      <span class="logo" style="background:${fallback.bg}">${displayName[0]}</span>
+      <span class="provider-name">${displayName}</span>
+      <span class="meta">${shownMeta}</span>
       ${active ? '<span class="check">✓</span>' : ''}
     </div>`;
 }
 
-export function renderApiKeySection({ providers = [], apiKey, model, dataModel = '' }) {
+function escapeAttr(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+/** 输入框 placeholder: 有 mask → 服务端已配置 (mask); 无 → 粘贴 API Key…（服务端未配置 env） */
+export function apiKeyPlaceholder(apiKeyMasked, apiKeyEnv) {
+  if (apiKeyMasked) return `服务端已配置 (${apiKeyMasked})`;
+  return apiKeyEnv ? `粘贴 API Key…（服务端未配置 ${apiKeyEnv}）` : '粘贴 API Key…';
+}
+
+export function renderApiKeySection({ providers = [], apiKey, model }) {
   const saved = getLlmSettings();
-  // 本地已保存配置优先高亮; 否则用服务端 active provider
-  const activeId = saved.provider || (providers.find(p => p.active) || {}).id || '';
-  // 2026-08-08: 字母排序 provider (后端给的服务商列表 + 内置 fallback),合并去重。
-  const providerMap = new Map(PROVIDERS.map(p => [p.id, p]));
-  for (const p of providers) {
-    if (!providerMap.has(p.id)) providerMap.set(p.id, p);
-  }
-  const sortedProviders = Array.from(providerMap.values())
-    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  const chipsHtml = sortedProviders
-    .map(p => renderProviderChip({ ...p, active: p.id === activeId }))
+  // 优先级: 本地已保存 > 后端 active provider
+  const activeId = (saved.provider || (providers.find(p => p.active) || {}).id || 'qwen').toLowerCase();
+  // 后端给的 provider 列表 (合并本地 PROVIDER_META, 字母排序)
+  const backendById = Object.fromEntries((providers || []).map(p => [p.id.toLowerCase(), p]));
+  const chipIds = Array.from(new Set([...PROVIDER_IDS, ...Object.keys(backendById)]));
+  const sortedChips = chipIds
+    .sort()
+    .map(id => {
+      const bp = backendById[id] || {};
+      return {
+        id,
+        defaultModel: bp.default_model || (PROVIDER_MODELS[id] && PROVIDER_MODELS[id][0]) || '',
+        // per-provider mask: 每个 chip 携带自己的服务端配置状态
+        apiKeyMasked: bp.api_key_masked || '',
+        apiKeyEnv: bp.api_key_env || '',
+      };
+    });
+  const chipsHtml = sortedChips
+    .map(p => renderProviderChip({
+      id: p.id,
+      defaultModel: p.defaultModel,
+      active: p.id === activeId,
+      apiKeyMasked: p.apiKeyMasked,
+      apiKeyEnv: p.apiKeyEnv,
+    }))
     .join('');
+  const modelOpts = _getModelOptions(activeId);
   const overridden = Boolean(saved.provider || saved.apiKey || saved.model);
+  // 当前生效的 model: 本地保存 > 后端默认 > 第一选项
+  const currentModel = saved.model || model || modelOpts[0] || '';
+  const isCustom = currentModel && !modelOpts.includes(currentModel);
+  // 初始 placeholder 取 activeId 对应 provider 条目的 mask (遗漏 2: activeId 可能
+  // 来自 localStorage 覆盖, 不等于服务端 active, 顶层 apiKey 此时是错的)。
+  // 旧后端兼容: 条目无新字段且该条目即服务端 active → 回退顶层 apiKey。
+  // mask 末 4 位来自真实 key, 可能含 " / < / & — 必须经 escapeAttr() 转义。
+  const activeEntry = backendById[activeId] || {};
+  const activeHasNewFields = Boolean(activeEntry.api_key_masked || activeEntry.api_key_env);
+  const legacyActive = !activeHasNewFields && activeEntry.active === true;
+  const placeholder = escapeAttr(
+    apiKeyPlaceholder(
+      legacyActive ? (apiKey || '') : (activeEntry.api_key_masked || ''),
+      legacyActive ? '' : (activeEntry.api_key_env || '')
+    )
+  );
+
   return `
     <div class="card">
       <div class="card-title">
         <span>PROVIDER 选择</span>
         <span class="${overridden ? 'status-warn' : 'status-ok'}" id="llmStatusBadge">${overridden ? '本地覆盖已启用' : '服务端配置'}</span>
       </div>
-      <div class="provider-grid">${chipsHtml}</div>
+      <div class="provider-grid" id="providerGrid">${chipsHtml}</div>
     </div>
     <div class="card">
-      <div class="card-title">API Key <span class="card-hint">仅存本浏览器，随请求下发，服务端不落盘</span></div>
+      <div class="card-title">API Key <span class="card-hint">仅存本浏览器, 随请求下发, 服务端不落盘</span></div>
       <div class="field-icon-wrap" style="margin-bottom:8px">
         <span class="field-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3M15 8l3 3"/></svg>
         </span>
         <input class="field-input with-icon" id="llmApiKeyInput" type="password" autocomplete="off"
-          placeholder="${apiKey ? `服务端已配置 (${apiKey})` : '粘贴 API Key…'}" value="" />
+          placeholder="${placeholder}" value="" />
       </div>
-      <div class="field-row" style="margin-bottom:8px">
-        <input class="field-input" id="llmModelInput" placeholder="分析模型 (圆桌/思考)，默认 ${model || '服务端配置'}" value="" />
-      </div>
-      <div class="field-row" style="margin-bottom:8px">
-        <input class="field-input" id="dataModelInput" placeholder="数据模型 (工具调用/非思考)，默认 ${dataModel || model || '服务端配置'}" value="" />
-        <div class="card-hint">思考模型不支持工具调用时，DataPrep 自动改用此模型执行数据准备</div>
+      <div class="field-row" style="margin-bottom:6px">
+        <label class="field-label" for="llmModelInput">分析模型 (圆桌/数据准备共用)</label>
+        <div class="model-select-row">
+          <select class="field-input field-select" id="llmModelSelect" data-provider="${escapeAttr(activeId)}">
+            ${modelOpts.map(m => `<option value="${escapeAttr(m)}" ${m === currentModel ? 'selected' : ''}>${escapeAttr(m)}</option>`).join('')}
+            <option value="__custom__" ${isCustom ? 'selected' : ''}>自定义…</option>
+          </select>
+          <input class="field-input field-custom" id="llmModelInput" type="text"
+            placeholder="自定义模型名 (例如 qwen3-235b)"
+            value="${isCustom ? escapeAttr(currentModel) : ''}"
+            style="display:${isCustom ? 'inline-block' : 'none'}" />
+        </div>
+        <div class="field-hint warn">
+          <span aria-hidden="true">⚠</span>
+          不要选 thinking / reasoning 模型 (如 <code>deepseek-reasoner</code>、<code>qwen3-thinking</code>) —
+          它们不支持 <code>tool_choice</code>, 圆桌准备数据阶段会失败. 默认列表里已避开.
+        </div>
       </div>
       <div class="field-row llm-save-row">
         <button class="llm-save-btn" id="llmSaveBtn" type="button">保存配置</button>
@@ -77,12 +156,11 @@ export function renderApiKeySection({ providers = [], apiKey, model, dataModel =
         </span>
         <span class="test-btn-label">测试连接</span>
       </button>
-      <div id="testConnectionResult"></div>
+      <div id="testConnectionResult" class="test-result"></div>
     </div>`;
 }
 
 export function openDrawerAndSelectTab(tab) {
-  // 打开控制台并切到指定 tab (data/system/memory/llm)
   openDrawer();
   const tabs = document.querySelectorAll('.drawer-tab');
   tabs.forEach((t) => {
@@ -111,7 +189,6 @@ export function initDrawer(onTabSwitch) {
   if (toggle) {
     toggle.addEventListener('click', () => {
       openDrawer();
-      // 首次打开: 触发当前 active tab 的内容加载 (否则 pane 永远"加载中")
       if (onTabSwitch) {
         const activeTab = document.querySelector('.drawer-tab.is-active');
         if (activeTab && activeTab.dataset.tab) onTabSwitch(activeTab.dataset.tab);
@@ -132,30 +209,29 @@ export function initDrawer(onTabSwitch) {
 
 /**
  * Bind interactive elements inside the LLM pane after it has been rendered.
- * - Provider chip selection → 写入本地配置 (与保存按钮联动)
- * - 保存/恢复按钮 → localStorage 持久化, api.js 随请求注入 X-LLM-* 头
- * - Test connection button → calls /readyz to verify LLM config
+ * - Provider chip selection → 记住选中的 provider, 切换时刷新 model 下拉选项
+ * - 模型下拉 → 3 选 1 + 自定义
+ * - 保存 → localStorage + POST /api/v1/system/llm-config (后端 audit)
+ * - Test → POST /api/v1/system/llm-test (真打 LLM ping)
  */
 export function bindLlmPane() {
   const llmPane = document.getElementById('llmPane');
   if (!llmPane) return;
+  if (llmPane.dataset.bound === '1') return;
+  llmPane.dataset.bound = '1';
 
   const saved = getLlmSettings();
   const keyInput = llmPane.querySelector('#llmApiKeyInput');
+  const modelSelect = llmPane.querySelector('#llmModelSelect');
   const modelInput = llmPane.querySelector('#llmModelInput');
   const saveBtn = llmPane.querySelector('#llmSaveBtn');
   const resetBtn = llmPane.querySelector('#llmResetBtn');
   const saveResult = llmPane.querySelector('#llmSaveResult');
   const badge = llmPane.querySelector('#llmStatusBadge');
 
-  // 回填已保存的非敏感字段 (api key 不回显, 避免明文驻留 DOM)
-  if (modelInput && saved.model) modelInput.value = saved.model;
-  const dataModelInput = llmPane.querySelector('#dataModelInput');
-  if (dataModelInput && saved.dataModel) dataModelInput.value = saved.dataModel;
-
   function refreshBadge() {
     const cfg = getLlmSettings();
-    const overridden = Boolean(cfg.provider || cfg.apiKey || cfg.model || cfg.dataModel);
+    const overridden = Boolean(cfg.provider || cfg.apiKey || cfg.model);
     if (badge) {
       badge.textContent = overridden ? '本地覆盖已启用' : '服务端配置';
       badge.className = overridden ? 'status-warn' : 'status-ok';
@@ -169,30 +245,77 @@ export function bindLlmPane() {
     saveResult.className = `llm-save-result ${ok ? 'ok' : 'error'}`;
     saveResult.removeAttribute('hidden');
     clearTimeout(flashSaveResult._t);
-    flashSaveResult._t = setTimeout(() => saveResult.setAttribute('hidden', ''), 4000);
+    flashSaveResult._t = setTimeout(() => saveResult.setAttribute('hidden', ''), 4500);
   }
 
-  // Provider chip selection → 记住选中的 provider (保存时落盘)
-  let selectedProvider = saved.provider || '';
+  /** 根据 provider 重建 select 选项 (保留已选自定义值) */
+  function rebuildModelSelect(providerId) {
+    if (!modelSelect) return;
+    const opts = _getModelOptions(providerId);
+    const currentVal = saved.model || '';
+    const currentIsCustom = currentVal && !opts.includes(currentVal);
+    modelSelect.innerHTML = opts
+      .map(o => `<option value="${escapeAttr(o)}" ${o === currentVal && !currentIsCustom ? 'selected' : ''}>${escapeAttr(o)}</option>`)
+      .join('') + `<option value="__custom__" ${currentIsCustom ? 'selected' : ''}>自定义…</option>`;
+    modelSelect.dataset.provider = providerId;
+    if (modelInput) {
+      modelInput.value = currentIsCustom ? currentVal : '';
+      modelInput.style.display = currentIsCustom ? 'inline-block' : 'none';
+    }
+  }
+
+  /** 当前生效的 model (select 选中的 + 自定义输入框合并) */
+  function getEffectiveModel() {
+    if (!modelSelect) return '';
+    if (modelSelect.value === '__custom__') {
+      return (modelInput && modelInput.value.trim()) || '';
+    }
+    return modelSelect.value || '';
+  }
+
+  // Provider chip 选择
+  let selectedProvider = (saved.provider || modelSelect?.dataset.provider || '').toLowerCase();
   llmPane.querySelectorAll('.provider-chip').forEach(chip => {
     chip.addEventListener('click', () => {
       llmPane.querySelectorAll('.provider-chip').forEach(c => c.classList.remove('active'));
       chip.classList.add('active');
-      selectedProvider = chip.dataset.provider || '';
-      const name = chip.querySelector('span:nth-child(2)')?.textContent || '';
-      flashSaveResult(`已选择 ${name} — 点“保存配置”生效`);
+      const newId = (chip.dataset.provider || '').toLowerCase();
+      selectedProvider = newId;
+      rebuildModelSelect(newId);
+      // per-provider mask: 切换 provider 时 placeholder 跟随该 provider 的服务端配置状态
+      if (keyInput) keyInput.placeholder = apiKeyPlaceholder(chip.dataset.apiKeyMasked || '', chip.dataset.apiKeyEnv || '');
+      const name = chip.querySelector('.provider-name')?.textContent || newId;
+      flashSaveResult(`已选择 ${name} — 点"保存配置"生效`);
     });
   });
 
-  // 保存 → localStorage (api.js 下次请求自动注入 X-LLM-* 头)
+  // Model select 切换
+  if (modelSelect) {
+    modelSelect.addEventListener('change', () => {
+      if (modelSelect.value === '__custom__') {
+        if (modelInput) {
+          modelInput.style.display = 'inline-block';
+          modelInput.focus();
+        }
+      } else {
+        if (modelInput) {
+          modelInput.style.display = 'none';
+          modelInput.value = '';
+        }
+      }
+    });
+  }
+
+  // 保存 → localStorage + 后端 audit
   if (saveBtn) {
-    saveBtn.addEventListener('click', () => {
+    saveBtn.addEventListener('click', async () => {
       const cfg = {};
       if (selectedProvider) cfg.provider = selectedProvider;
-      if (keyInput && keyInput.value.trim()) cfg.apiKey = keyInput.value.trim();
-      if (modelInput && modelInput.value.trim()) cfg.model = modelInput.value.trim();
-      if (dataModelInput && dataModelInput.value.trim()) cfg.dataModel = dataModelInput.value.trim();
-      if (!cfg.provider && !cfg.apiKey && !cfg.model && !cfg.dataModel) {
+      const enteredKey = keyInput && keyInput.value.trim();
+      if (enteredKey) cfg.apiKey = enteredKey;
+      const model = getEffectiveModel();
+      if (model) cfg.model = model;
+      if (!cfg.provider && !cfg.apiKey && !cfg.model) {
         flashSaveResult('没有可保存的内容 — 请选择 provider 或填写 Key/模型', false);
         return;
       }
@@ -200,10 +323,31 @@ export function bindLlmPane() {
         flashSaveResult('填写 API Key 时需同时选择 provider', false);
         return;
       }
+      // 1) 写 localStorage (api.js 下次请求自动注入 X-LLM-* 头)
       saveLlmSettings(cfg);
       if (keyInput) keyInput.value = '';
       refreshBadge();
-      flashSaveResult('✓ 已保存 — 后续圆桌请求将使用该配置');
+      // 2) 通知后端 audit + 校验 (不持久化, 只记录 + 验证格式)
+      try {
+        const resp = await fetch('/api/v1/system/llm-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: cfg.provider || null,
+            model: cfg.model || null,
+            api_key: cfg.apiKey || null,
+          }),
+        });
+        const json = await resp.json().catch(() => ({}));
+        if (json && json.ok) {
+          flashSaveResult(`✓ 已保存 — ${json.message || '后续圆桌请求将使用该配置'}`);
+        } else {
+          flashSaveResult(`✓ 已保存 (浏览器); 后端响应: ${json.detail || json.error || '未知'}`, false);
+        }
+      } catch (e) {
+        // 后端没响应不影响本地保存
+        flashSaveResult('✓ 已保存 (浏览器); 后端校验跳过');
+      }
     });
   }
 
@@ -213,53 +357,63 @@ export function bindLlmPane() {
       clearLlmSettings();
       selectedProvider = '';
       if (keyInput) keyInput.value = '';
-      if (modelInput) modelInput.value = '';
       llmPane.querySelectorAll('.provider-chip').forEach(c => c.classList.remove('active'));
+      // 重置到后端默认 (重新拉取并重渲)
+      llmPane.dataset.bound = '';
+      // 简化: 不重渲, 留给下次 loadDrawerContent
+      if (modelSelect) {
+        modelSelect.value = modelSelect.options[0]?.value || '';
+        if (modelInput) { modelInput.value = ''; modelInput.style.display = 'none'; }
+      }
       refreshBadge();
-      flashSaveResult('已恢复为服务端配置');
+      flashSaveResult('已恢复为服务端配置 — 重新打开抽屉会刷新');
     });
   }
 
   refreshBadge();
 
-  // Test connection button
-  // 2026-08-08: 之前 button.innerHTML = '...' 替换会清掉 SVG + 重新插入,
-  // 但 SVG 在 button 里可能吞 click (尤其 pointer-events 处理差异)。
-  // 修: 把 SVG 包在 span.test-btn-icon 里 (span 默认不挡 click),
-  // 用 span.test-btn-label 改文案, button 自身 type="button" 防 form submit。
+  // 测试连接 → POST /api/v1/system/llm-test (真打 LLM)
   const testBtn = document.getElementById('testConnectionBtn');
   const resultEl = document.getElementById('testConnectionResult');
   if (!testBtn || !resultEl) return;
-
   const testLabel = testBtn.querySelector('.test-btn-label');
 
   testBtn.addEventListener('click', async (e) => {
-    // 防 SVG 拦截: 如果 event.target 是 svg/path, 强制走 button handler
     e.stopPropagation();
-    testBtn.classList.add('testing');
+    const model = getEffectiveModel();
+    if (!selectedProvider) {
+      resultEl.className = 'test-result error';
+      resultEl.textContent = '请先选择 provider';
+      return;
+    }
+    testBtn.disabled = true;
     if (testLabel) testLabel.textContent = '测试中…';
     resultEl.className = 'test-result';
     resultEl.textContent = '';
-
     try {
-      const resp = await fetch('/readyz');
-      const json = await resp.json();
+      // 把 key 也带上 (如果有), 让后端能直接用 per-request 路径
+      const enteredKey = keyInput && keyInput.value.trim();
+      const body = { provider: selectedProvider, model: model || null };
+      // 如果用户刚改了 key 还没点保存, 这里也能临时测一次 (后端用完即丢)
+      if (enteredKey) body.api_key = enteredKey;
+      const resp = await fetch('/api/v1/system/llm-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await resp.json().catch(() => ({}));
       if (json.ok) {
         resultEl.className = 'test-result ok';
-        resultEl.textContent = '✓ 连接正常, LLM 配置有效';
+        resultEl.innerHTML = `✓ 连接正常 · ${escapeAttr(json.provider)} / ${escapeAttr(json.model)} · ${json.latency_ms}ms<br><span class="test-preview">"${escapeAttr(json.response_preview || '')}"</span>`;
       } else {
-        const failed = Object.entries(json.checks || {})
-          .filter(([, v]) => !v.ok)
-          .map(([k, v]) => `${k}: ${v.detail || 'failed'}`)
-          .join('; ');
         resultEl.className = 'test-result error';
-        resultEl.textContent = `✕ 连接异常: ${failed || '未知错误'}`;
+        resultEl.textContent = `✕ 失败: ${json.error || ''} ${json.detail || ''}`.trim();
       }
     } catch (e) {
       resultEl.className = 'test-result error';
       resultEl.textContent = `✕ 网络错误: ${e.message}`;
     } finally {
-      testBtn.classList.remove('testing');
+      testBtn.disabled = false;
       if (testLabel) testLabel.textContent = '测试连接';
     }
   });

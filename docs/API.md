@@ -212,16 +212,20 @@ K8s readiness 探针 — 依赖可达检查。运行三项本地探测（memory 
   },
   "config_note": "process environment overrides .env because python-dotenv loads with override=False",
   "providers": [
-    { "id": "minimax",   "name": "MiniMax",   "default_model": "MiniMax-M2.7-highspeed" },
-    { "id": "qwen",      "name": "通义千问",  "default_model": "qwen3.7plus" },
-    { "id": "openai",    "name": "OpenAI",    "default_model": "gpt-4o" },
-    { "id": "anthropic", "name": "Anthropic", "default_model": "claude-3-5-sonnet" },
-    { "id": "deepseek",  "name": "DeepSeek",  "default_model": "deepseek-r1" }
+    { "id": "minimax",   "name": "MiniMax",   "default_model": "MiniMax-M2.7-highspeed", "api_key_masked": "", "api_key_env": "MINIMAX_API_KEY" },
+    { "id": "qwen",      "name": "通义千问",  "default_model": "qwen3.7plus", "api_key_masked": "****abcd", "api_key_env": "QWEN_API_KEY" },
+    { "id": "openai",    "name": "OpenAI",    "default_model": "gpt-4o", "api_key_masked": "", "api_key_env": "OPENAI_API_KEY" },
+    { "id": "anthropic", "name": "Anthropic", "default_model": "claude-3-5-sonnet", "api_key_masked": "", "api_key_env": "ANTHROPIC_API_KEY" },
+    { "id": "deepseek",  "name": "DeepSeek",  "default_model": "deepseek-r1", "api_key_masked": "", "api_key_env": "DEEPSEEK_API_KEY" }
   ]
 }
 ```
 
 > API key 掩码规则：长度 ≤ 4 全掩码（`****`）；> 4 时仅保留末 4 位（`****abcd`）。
+> **per-provider 字段（2026-08-08）**：`providers[]` 每项新增 `api_key_masked` / `api_key_env`，
+> 表示**该 provider** 的服务端 key 状态（末 4 位掩码 + env 名）；未配置时 `api_key_masked` 为空串、
+> `api_key_env` 为候选 env 名（多 env 用 ` or ` 连接）。顶层 `api_key_masked` / `api_key_env` /
+> `api_key_source` 保留不变（向后兼容），仅反映 active provider。
 > `.env` 不覆盖已存在的进程环境变量；排障时以 `active_provider`、`model`、`api_key_env`、`api_key_source` 为准。
 
 ---

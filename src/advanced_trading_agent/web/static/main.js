@@ -580,6 +580,9 @@ function loadDrawerContent() {
           name: bp.name || fb.name,
           meta: bp.default_model || '',
           active: cfg.active_provider === fb.id,
+          // per-provider mask (drawer.js 按选中 provider 展示服务端配置状态)
+          apiKeyMasked: bp.api_key_masked || '',
+          apiKeyEnv: bp.api_key_env || '',
         };
       });
       const llmPane = document.getElementById('llmPane');

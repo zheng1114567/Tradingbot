@@ -143,6 +143,20 @@ def _mask_secret(raw_key: str) -> str:
     return ("*" * (len(raw_key) - 4)) + raw_key[-4:]
 
 
+def _provider_key_row(
+    provider: str, name: str, model: str
+) -> tuple[str, str, str, str, str]:
+    """Return ``(pid, name, model, masked_key, env_label)`` for a provider row.
+
+    Used to build the per-provider entries in ``/api/v1/system/llm-config``
+    so the frontend drawer can show each provider's server-side key status
+    independently (not just the active provider's). Masked values only —
+    the raw key never leaves the process.
+    """
+    masked, env, _source = _active_provider_key(provider)
+    return provider, name, model, masked, env
+
+
 def _active_provider_key(provider: str) -> tuple[str, str, str]:
     """Return ``(masked_key, env_label, source)`` for the active provider."""
     from ...llm.client import get_thread_api_key
@@ -204,29 +218,41 @@ async def api_llm_config():
             "dotenv_override": False,
         },
         "config_note": "process environment overrides .env because python-dotenv loads with override=False",
+        # per-provider mask: 每个 provider 条目带自己的 api_key_masked / api_key_env,
+        # 供 drawer.js 按选中 provider 展示服务端配置状态 (而非仅 active provider)。
+        # source 不下发, 避免噪音。7 次 dict 查找级成本, 无 IO。
         "providers": [
             {
-                "id": "minimax",
-                "name": "MiniMax",
-                "default_model": "MiniMax-M3",
-            },
-            {"id": "openai", "name": "OpenAI", "default_model": "gpt-4o"},
-            {
-                "id": "anthropic",
-                "name": "Anthropic",
-                "default_model": "claude-3-5-sonnet",
-            },
-            {"id": "deepseek", "name": "DeepSeek", "default_model": "deepseek-chat"},
-            {"id": "qwen", "name": "通义千问", "default_model": "qwen-plus"},
-            {"id": "kimi", "name": "Kimi", "default_model": "moonshot-v1-auto"},
-            {"id": "glm", "name": "智谱 GLM", "default_model": "glm-4-flash"},
+                "id": pid,
+                "name": name,
+                "default_model": model,
+                "api_key_masked": masked,
+                "api_key_env": env,
+            }
+            for pid, name, model, masked, env in (
+                _provider_key_row("minimax", "MiniMax", "MiniMax-M3"),
+                _provider_key_row("openai", "OpenAI", "gpt-4o"),
+                _provider_key_row("anthropic", "Anthropic", "claude-3-5-sonnet"),
+                _provider_key_row("deepseek", "DeepSeek", "deepseek-chat"),
+                _provider_key_row("qwen", "通义千问", "qwen-plus"),
+                _provider_key_row("kimi", "Kimi", "moonshot-v1-auto"),
+                _provider_key_row("glm", "智谱 GLM", "glm-4-flash"),
+            )
         ],
         # ADR-0026 双模型: 思考模型清单 (圆桌 worker 用, 输出 thought)。
         # 思考模型不支持 tool_choice — 工具调用 (DataPrep) 走 providers 的
         # chat 模型或请求的 data_model 槽。
         "thinking_providers": [
-            {"id": "deepseek", "name": "DeepSeek", "default_model": "deepseek-reasoner"},
-            {"id": "qwen", "name": "通义千问", "default_model": "qwen3-235b-a22b-thinking-2507"},
+            {
+                "id": "deepseek",
+                "name": "DeepSeek",
+                "default_model": "deepseek-reasoner",
+            },
+            {
+                "id": "qwen",
+                "name": "通义千问",
+                "default_model": "qwen3-235b-a22b-thinking-2507",
+            },
             {"id": "minimax", "name": "MiniMax", "default_model": "MiniMax-M3"},
             {"id": "qwen", "name": "通义千问", "default_model": "qwen-max"},
         ],

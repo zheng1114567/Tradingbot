@@ -138,6 +138,64 @@ def test_render_provider_chip():
     assert _run("drawer.js", js).stdout.strip() == "ok"
 
 
+def test_render_provider_chip_key_attrs():
+    """Chip 携带 per-provider mask / env (data-api-key-masked / data-api-key-env), 且转义."""
+    js = """
+    const html = m.renderProviderChip({ id: 'deepseek', name: 'DeepSeek', meta: 'deepseek-chat', apiKeyMasked: '****ab"c<d', apiKeyEnv: 'DEEPSEEK_API_KEY' });
+    if (!html.includes('data-api-key-masked')) process.exit(1);
+    if (!html.includes('****ab&quot;c&lt;d')) process.exit(1);
+    if (!html.includes('data-api-key-env="DEEPSEEK_API_KEY"')) process.exit(1);
+    // 不传时属性为空串 (向后兼容)
+    const plain = m.renderProviderChip({ id: 'openai', name: 'OpenAI' });
+    if (!plain.includes('data-api-key-masked=""')) process.exit(1);
+    if (!plain.includes('data-api-key-env=""')) process.exit(1);
+    console.log('ok');
+    """
+    assert _run("drawer.js", js).stdout.strip() == "ok"
+
+
+def test_api_key_placeholder():
+    """apiKeyPlaceholder: 有 mask → 服务端已配置; 无 mask 有 env → 粘贴 API Key + env; 都无 → 粘贴 API Key."""
+    js = """
+    const withMask = m.apiKeyPlaceholder('****abcd', 'DEEPSEEK_API_KEY');
+    if (!withMask.includes('服务端已配置') || !withMask.includes('****abcd')) process.exit(1);
+    if (withMask.includes('DEEPSEEK_API_KEY')) process.exit(1);
+    const noMaskWithEnv = m.apiKeyPlaceholder('', 'DEEPSEEK_API_KEY');
+    if (!noMaskWithEnv.includes('粘贴 API Key') || !noMaskWithEnv.includes('DEEPSEEK_API_KEY')) process.exit(1);
+    if (m.apiKeyPlaceholder('', '') !== '粘贴 API Key…') process.exit(1);
+    if (m.apiKeyPlaceholder('', null) !== '粘贴 API Key…') process.exit(1);
+    console.log('ok');
+    """
+    assert _run("drawer.js", js).stdout.strip() == "ok"
+
+
+def test_render_api_key_section_placeholder_per_provider():
+    """初始 placeholder 取 activeId 对应 provider 条目的 mask, 顶层 apiKey 只做旧格式 fallback."""
+    js = """
+    // 新后端: 条目自带 mask (即使与顶层不同也必须用它)
+    const html = m.renderApiKeySection({
+        providers: [{ id: 'deepseek', name: 'DeepSeek', active: true, api_key_masked: '****abcd', api_key_env: 'DEEPSEEK_API_KEY' }],
+        apiKey: '****zzzz',
+    });
+    if (!html.includes('服务端已配置 (****abcd)')) process.exit(1);
+    if (html.includes('****zzzz')) process.exit(1);
+    // 旧后端: 条目无新字段且即服务端 active → 顶层 apiKey 回退
+    const legacy = m.renderApiKeySection({
+        providers: [{ id: 'minimax', name: 'MiniMax', active: true }],
+        apiKey: '****old',
+    });
+    if (!legacy.includes('服务端已配置 (****old)')) process.exit(1);
+    // 未配置: 显示 env 提示
+    const missing = m.renderApiKeySection({
+        providers: [{ id: 'glm', name: '智谱 GLM', active: true, api_key_masked: '', api_key_env: 'GLM_API_KEY or ZHIPU_API_KEY' }],
+        apiKey: '',
+    });
+    if (!missing.includes('粘贴 API Key') || !missing.includes('GLM_API_KEY or ZHIPU_API_KEY')) process.exit(1);
+    console.log('ok');
+    """
+    assert _run("drawer.js", js).stdout.strip() == "ok"
+
+
 def test_render_api_key_section():
     js = """
     const html = m.renderApiKeySection({

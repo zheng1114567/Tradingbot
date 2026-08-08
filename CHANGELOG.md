@@ -5,7 +5,20 @@
 
 ## [Unreleased]
 
+### Added
+- **feat(data): 本地缓存保留/清理策略 (2026-08-08)** — `build_cache.prune_local_cache`
+  每次 `build()` 后自动清理过期快照: 旧版 `YYYYMMDD` 紧凑 news 目录一律删
+  (当前代码无读取路径), 早于保留窗口的 `news/` / `sector_news/` 日期目录与
+  `northbound_top10_*` / `northbound_*` / `risk_*` 快照删; 非日期文件
+  (`risk_blacklist.json`) 与未来日期文件保留; 窗口默认 env
+  `ATA_CACHE_RETENTION_DAYS` (15 自然日 ≈ 10 交易日), CLI `--prune-days N`, `0` 禁用
+
 ### Changed
+- **feat(ui): LLM 抽屉按 provider 显示服务端 key 状态 (2026-08-08)** —
+  `GET /api/v1/system/llm-config` 的 `providers[]` 每项新增 `api_key_masked` / `api_key_env`
+  (per-provider 末 4 位掩码, 明文不出进程); 抽屉 API Key 输入框 placeholder 改为跟随当前选中
+  provider (旧后端无新字段时回退顶层 api_key_masked); 切换 provider chip 时 placeholder 同步刷新;
+  所有 mask/env 插值过 `escapeAttr()` (含新增 `&` → `&amp;` 转义); 顶层字段向后兼容不变。
 - **refactor(roundtable): AutoGen 全量迁移到 LangGraph supervisor (ADR-0023/0025)** —
   删 `base_autogen_roundtable.py` / `market_hotspot_autogen.py` / GraphFlow 测试；新引擎
   `roundtable/roundtable_engine.py`：主 Agent（System Agent）LLM 路由派发 → round1 4 worker

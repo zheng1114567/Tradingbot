@@ -1722,50 +1722,6 @@ def _etf_code_from_intent(
     return None
 
 
-def _agent_text_for(state: dict[str, Any], kind: str) -> str:
-    """Pull a human-readable text snippet for the given agent from a final state."""
-    if not isinstance(state, dict):
-        return ""
-    if kind == "market":
-        obj = state.get("market_report_obj")
-        if obj is not None:
-            return str(
-                getattr(obj, "reasoning", "") or getattr(obj, "market_state", "") or ""
-            )
-        return str(state.get("market_report") or "")
-    if kind == "event":
-        obj = state.get("event_report_obj")
-        if obj is not None:
-            return str(getattr(obj, "reasoning", "") or "")
-        return str(state.get("event_report") or "")
-    if kind == "analysis":
-        obj = state.get("analysis_report_obj")
-        if obj is not None:
-            return str(getattr(obj, "reasoning", "") or "")
-        return str(state.get("analysis_report") or "")
-    if kind == "backtest":
-        obj = state.get("backtest_report_obj")
-        if obj is not None:
-            reasoning = getattr(obj, "reasoning", "")
-            sample = getattr(obj, "sample_size", 0) or 0
-            win_rate = getattr(obj, "win_rate", 0) or 0
-            return f"{reasoning}\n样本: {sample}, 胜率: {win_rate:.1%}"
-        return str(state.get("backtest_report") or "")
-    if kind == "decision":
-        obj = state.get("system_decision_obj")
-        if obj is None:
-            return ""
-        if hasattr(obj, "model_dump"):
-            data = obj.model_dump()
-        else:
-            data = obj if isinstance(obj, dict) else {}
-        decision = data.get("decision", "")
-        reasons = data.get("reasons", []) or []
-        text = f"裁定: {decision}"
-        if reasons:
-            text += "\n理由: " + "; ".join(str(r) for r in reasons)
-        return text
-    return ""
 
 
 def _persist_conversation_history(
@@ -2074,10 +2030,14 @@ def run_roundtable(
                 return
             try:
                 _persisted_sector = False
+                _ws_top, _ws_pool = _etf_override_to_worker_inputs(etf_override)
                 for ev in _run_market_hotspot_roundtable(
                     q,
                     trade_date=td,
                     etf_override=etf_override,
+                    top_sectors=_ws_top,
+                    gainers=[],
+                    etf_pool=_ws_pool,
                     provider=provider,
                     model=model,
                     api_key=api_key,
@@ -2546,6 +2506,23 @@ def _collect_market_hotspot_data(
     return top_sectors, gainers, etf_pool, risk_lists
 
 
+def _etf_override_to_worker_inputs(
+    etf_override: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """把 etf_override (单 ETF/板块查询) 转成 worker 数据注入 (top_sectors/etf_pool)."""
+    code = str(etf_override.get("code") or "")
+    name = str(etf_override.get("name") or "")
+    sector = str(etf_override.get("sector") or "")
+    score = float(etf_override.get("score") or 0)
+    etf_pool = [{"code": code, "name": name, "sector": sector, "score": score}]
+    top_sectors = (
+        [{"sector": sector, "score": score, "change_pct": 0.0, "members": []}]
+        if sector
+        else []
+    )
+    return top_sectors, etf_pool
+
+
 def _run_market_hotspot_roundtable(
     question: str,
     *,
@@ -2560,6 +2537,9 @@ def _run_market_hotspot_roundtable(
     etf_override: dict[str, Any] | None = None,
     scan_bundle: Any = None,
     scan_context: dict[str, Any] | None = None,
+    top_sectors: list[dict[str, Any]] | None = None,
+    gainers: list[dict[str, Any]] | None = None,
+    etf_pool: list[dict[str, Any]] | None = None,
 ) -> Generator[dict, None, None]:
     """Real AutoGen 4-agent roundtable for market hotspot + ETF recommendations.
 
@@ -3368,10 +3348,14 @@ def _run_single_etf_evaluation(
         "evidence": evidence,
     }
     try:
+        _ws_top, _ws_pool = _etf_override_to_worker_inputs(etf_override)
         for ev in _run_market_hotspot_roundtable(
             question,
             trade_date=trade_date,
             etf_override=etf_override,
+            top_sectors=_ws_top,
+            gainers=[],
+            etf_pool=_ws_pool,
             provider=provider,
             model=model,
             api_key=api_key,

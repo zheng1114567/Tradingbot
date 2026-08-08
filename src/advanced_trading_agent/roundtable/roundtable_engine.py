@@ -335,19 +335,6 @@ def _model_for_source(source: str, team_agents: list[Any]) -> str:
     return ""
 
 
-def _agent_system_message(agent: Any) -> str:
-    """Extract the system prompt from an AutoGen AssistantAgent (best effort)."""
-    for attr in ("system_message", "_system_message"):
-        value = getattr(agent, attr, None)
-        if isinstance(value, str) and value:
-            return value
-    messages = getattr(agent, "_system_messages", None) or []
-    for msg in messages:
-        content = getattr(msg, "content", None)
-        if isinstance(content, str) and content:
-            return content
-    return ""
-
 
 def _stringify(content: Any) -> str:
     if isinstance(content, str):
@@ -355,33 +342,6 @@ def _stringify(content: Any) -> str:
     if isinstance(content, list):
         return " ".join(str(getattr(item, "text", item)) for item in content)
     return str(content or "")
-
-
-def _usage_to_dict(usage: Any) -> dict[str, int]:
-    """Normalize an AutoGen ``RequestUsage`` (or compatible) to a JSON dict.
-
-    Returns an empty dict when ``usage`` is ``None`` or the object doesn't
-    expose the standard ``prompt_tokens`` / ``completion_tokens`` /
-    ``total_tokens`` fields.  ``total_tokens`` is computed when missing
-    so the front-end can always display a single number.
-    """
-    if usage is None:
-        return {}
-    out: dict[str, int] = {}
-    for attr in ("prompt_tokens", "completion_tokens", "total_tokens"):
-        value = getattr(usage, attr, None)
-        if value is not None:
-            try:
-                out[attr] = int(value)
-            except (TypeError, ValueError):
-                continue
-    if "total_tokens" not in out and (
-        "prompt_tokens" in out or "completion_tokens" in out
-    ):
-        out["total_tokens"] = out.get("prompt_tokens", 0) + out.get(
-            "completion_tokens", 0
-        )
-    return out
 
 
 def _speaker_label(source: str) -> str:
@@ -730,7 +690,6 @@ class BaseRoundtableEngine(ABC):
         yield ("result", result)
 
     @staticmethod
-    @staticmethod
     def _event_to_record(payload: dict[str, Any]) -> dict[str, Any]:
         """Convert a ``speak`` payload into the raw_messages record shape."""
         return {
@@ -901,41 +860,36 @@ class BaseRoundtableEngine(ABC):
         valid = tuple(w for w in workers if w in self.WORKER_KEYS)
         return list(valid) or list(self.WORKER_KEYS)
 
-    def _fanout_round1(self, state: RoundtableState):
-        from langgraph.types import Send
-
-        return [Send(f"worker_{k}", {"worker": k}) for k in self._select_workers(state)]
-
-    def _fanout_round2(self, state: RoundtableState):
-        from langgraph.types import Send
-
-        return [Send(f"round2_{k}", {"worker": k}) for k in self._select_workers(state)]
-
-    @staticmethod
-    def _node_dispatch_round1(state: RoundtableState) -> dict[str, Any]:
-        return {}
-
-    @staticmethod
-    def _node_dispatch_round2(state: RoundtableState) -> dict[str, Any]:
-        return {}
-
-    # ── Worker 节点 (round1 并行) ─────────────────────────────────────
-    def _select_workers(self, state: RoundtableState) -> list[str]:
-        """Route workers (supervisor 决策, 兜底全派)."""
-        decision = state.get("route_decision") or {}
-        workers = list(decision.get("workers") or [])
-        valid = tuple(w for w in workers if w in self.WORKER_KEYS)
-        return list(valid) or list(self.WORKER_KEYS)
+    def _worker_send_base(self, state: RoundtableState) -> dict[str, Any]:
+        """Send payload 携带 worker 节点需要的数据 (LangGraph Send 不继承父 state)."""
+        return {
+            "question": str(state.get("question") or ""),
+            "trade_date": str(state.get("trade_date") or ""),
+            "top_sectors": list(state.get("top_sectors") or []),
+            "gainers": list(state.get("gainers") or []),
+            "etf_pool": list(state.get("etf_pool") or []),
+            "reports": dict(state.get("reports") or {}),
+        }
 
     def _fanout_round1(self, state: RoundtableState):
         from langgraph.types import Send
 
-        return [Send(f"worker_{k}", {"worker": k}) for k in self._select_workers(state)]
+        base = self._worker_send_base(state)
+        return [
+            Send(f"worker_{k}", {**base, "worker": k})
+            for k in self._select_workers(state)
+        ]
 
     def _fanout_round2(self, state: RoundtableState):
         from langgraph.types import Send
 
-        return [Send(f"round2_{k}", {"worker": k}) for k in self._select_workers(state)]
+        base = self._worker_send_base(state)
+        base.update({"moderator_questions": state.get("moderator_questions") or ""})
+        return [
+            Send(f"round2_{k}", {**base, "worker": k})
+            for k in self._select_workers(state)
+        ]
+
 
     @staticmethod
     def _node_dispatch_round1(state: RoundtableState) -> dict[str, Any]:
@@ -1107,52 +1061,6 @@ class BaseRoundtableEngine(ABC):
                 raw_messages=raw_messages,
             ) from exc
 
-    def _build_fallback_result(
-        self,
-        *,
-        reason: str,
-        status: RoundtableStatus = RoundtableStatus.FAILED,
-        error_code: str = "",
-        raw_messages: list[dict[str, Any]] | None = None,
-        termination_reason: str = "",
-        **kwargs: Any,
-    ) -> Any:
-        """Return a WATCH-style fallback result. Subclasses may override.
-
-        ADR-0019 (2026-08-06): 主路径 (_run_autogen_roundtable) **不再调用**
-        本方法 — 失败一律抛 :class:`RoundtableRunError`. 保留仅供子类
-        确定性降级路径 / 覆写使用 (RoundtableStatus.DETERMINISTIC_FALLBACK
-        枚举同样保留).
-
-        Phase 2: the fallback result is tagged with a
-        :class:`RoundtableStatus` and a short machine-readable
-        ``error_code`` so callers can branch on the run outcome without
-        parsing the free-text ``reason`` / ``error`` fields.
-        """
-        # Default the error code from the leading segment of ``reason``
-        # so historical callers that pass only ``reason`` keep a usable
-        # ``error_code`` for the audit trail.
-        inferred_code = error_code or (
-            reason.split(":", 1)[0].strip() if reason else ""
-        )
-        result = BaseRoundtableResult(
-            summary=f"AutoGen roundtable {status.value}: {reason}",
-            raw_messages=list(raw_messages or []),
-            error=reason,
-            error_code=inferred_code,
-            warnings=[reason],
-            llm_provider=self.provider,
-            model=self.model,
-            status=status,
-            termination_reason=termination_reason,
-        )
-        return result
-
-    # ------------------------------------------------------------------
-    # Model client + event serialisation
-    # ------------------------------------------------------------------
-    # ── LLM 流式辅助 (ADR-0024 chat_stream) ───────────────────────────
-
     def _node_worker(self, key: str):
         def _run(state: RoundtableState) -> dict[str, Any]:
             agent_name = self._worker_agent_name(key)
@@ -1164,23 +1072,27 @@ class BaseRoundtableEngine(ABC):
             try:
                 content = ""
                 tool_calls: list[dict[str, Any]] = []
-                prev_reply: str | None = None
-                prev_tool_calls: list[dict[str, Any]] | None = None
-                tool_results_msgs: list[dict[str, Any]] | None = None
+                tool_results_text: str = ""
                 # 原生 function calling 循环 (ADR-0029): think(带 tools) →
-                # LLM 原生返回 tool_calls → 白名单执行 → role=tool 回注 →
-                # 再 think。最多 think + 2 轮工具, 防止模型无限调工具。
+                # LLM 原生返回 tool_calls → 白名单执行 → **文本回注** (工具
+                # 结果拼进 user 消息, 不依赖 role=tool 协议 — MiniMax 2013
+                # 不兼容 assistant tool_calls 回注) → 再 think。
+                # 最多 think + 2 轮工具, 防止模型无限调工具。
                 for _round in range(3):
+                    _user = (
+                        user_message
+                        + "\n\n【工具返回 (白名单确定性执行, 请据此修正报告)】\n"
+                        + tool_results_text
+                        if tool_results_text
+                        else user_message
+                    )
                     content, _t, _u, _m = self._stream_llm_for_agent(
                         agent_name,
                         system_message,
-                        user_message,
+                        _user,
                         raw_msgs,
                         max_tokens=self._worker_max_tokens(key),
                         tools=tools_schema,
-                        assistant_reply=prev_reply,
-                        assistant_tool_calls=prev_tool_calls,
-                        tool_results=tool_results_msgs,
                         tool_calls_out=tool_calls,
                     )
                     if not tool_calls:
@@ -1188,17 +1100,12 @@ class BaseRoundtableEngine(ABC):
                     results = self._execute_native_tool_calls(
                         key, agent_name, tool_calls, raw_msgs
                     )
-                    prev_reply = content
-                    prev_tool_calls = list(tool_calls)
+                    tool_results_text = "\n".join(
+                        f"[{tc.get('name')}] {r}"
+                        for tc, r in zip(tool_calls, results)
+                    )
                     tool_calls = []
-                    tool_results_msgs = [
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.get("id") or f"call_{i}",
-                            "content": r,
-                        }
-                        for i, (tc, r) in enumerate(zip(prev_tool_calls, results))
-                    ]
+
             except Exception as exc:
                 raise RoundtableRunError(
                     reason=f"worker_{key}_error: {type(exc).__name__}: {exc}",
@@ -1559,39 +1466,6 @@ class BaseRoundtableEngine(ABC):
             for round_number, turns in sorted(grouped.items())
         ]
 
-    def _agent_outputs_from_messages(
-        self,
-        raw_messages: list[dict[str, Any]],
-    ) -> list[RoundtableAgentOutput]:
-        """Best-effort agent output extraction (last message per speaker)."""
-        outputs: list[RoundtableAgentOutput] = []
-        seen: set[str] = set()
-        for msg in raw_messages:
-            source = str(msg.get("source") or "")
-            speaker = _speaker_label(source)
-            if speaker == "Moderator" or speaker in seen:
-                continue
-            content = (
-                _stringify(msg.get("content", "")).replace("TERMINATE", "").strip()
-            )
-            if not content:
-                continue
-            outputs.append(
-                RoundtableAgentOutput(
-                    agent=speaker,  # type: ignore[arg-type]
-                    sector="batch",
-                    stance=self._stance_from_json_block(content) or "caution",
-                    summary=content[:300],
-                    evidence=[],
-                    objections=[],
-                )
-            )
-            seen.add(speaker)
-        return outputs
-
-    # ------------------------------------------------------------------
-    # JSON block parsing & stance double-check
-    # ------------------------------------------------------------------
     @staticmethod
     def _parse_agent_json_block(content: str) -> dict[str, Any] | None:
         """Pull a trailing ``{...}`` JSON block out of a free-form message.

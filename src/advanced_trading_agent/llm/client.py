@@ -759,6 +759,7 @@ class LLMClient:
         temperature: float | None = None,
         max_tokens: int = 4096,
         _allow_failover: bool = True,
+        use_cache: bool = True,
     ) -> Any:
         """调用 LLM 聊天
 
@@ -769,6 +770,9 @@ class LLMClient:
             max_tokens: 最大 token 数
             _allow_failover: 主 provider 失败后是否降级到其他 provider
                 (内部 failover 调用传 False 防递归)。
+            use_cache: 是否走 LLM 响应缓存 (默认 True; 被
+                :class:`LLMResponseCache` 自动跳过 streaming /
+                function-call / 高温采样场景)。
 
         Returns:
             如果指定了 response_format, 返回 Pydantic 实例;
@@ -778,10 +782,11 @@ class LLMClient:
             raise RuntimeError("LLM calls disabled by ATA_DISABLE_LLM")
 
         normalized_messages = self._normalize_messages(messages)
+        effective_temp = temperature or self.temperature
         kwargs = {
             "model": self.model,
             "messages": normalized_messages,
-            "temperature": temperature or self.temperature,
+            "temperature": effective_temp,
             "max_tokens": max_tokens,
         }
 
@@ -793,6 +798,41 @@ class LLMClient:
 
         provider = str(self.provider or "unknown")
         outcome: str | None = None
+
+        # ── LLM Response Cache (P1 优化) ──
+        # 仅在: 未带 response_format / 未带 tool_calls / 温度 ≤ 0.5 时尝试命中;
+        # 这些条件由 ``LLMResponseCache.should_skip`` 集中判断, 命中就直接返回
+        # 缓存的 str, 不走 _do_call / 熔断 / failover。
+        try:
+            from .response_cache import LLMResponseCache
+
+            cache = LLMResponseCache.get_default()
+            has_tool_calls = any(
+                isinstance(m, dict) and (m.get("tool_calls") or m.get("function_call"))
+                for m in normalized_messages
+            )
+            skip_reason = cache.should_skip(
+                temperature=effective_temp,
+                has_response_format=response_format is not None,
+                has_tool_calls=has_tool_calls,
+                use_cache=use_cache,
+            )
+            if skip_reason is None:
+                cached = cache.get(
+                    provider=provider,
+                    model=self.model,
+                    temperature=effective_temp,
+                    messages=normalized_messages,
+                )
+                if cached is not None:
+                    outcome = "cache_hit"
+                    METRICS.inc_llm_call(provider, "cache_hit")
+                    return cached
+        except Exception as cache_exc:  # noqa: BLE001 — 缓存任何异常都不应阻塞主流程
+            logger.debug(
+                "llm_response_cache.get failed (%s); proceeding to live call", cache_exc
+            )
+
         try:
             try:
                 result = self._do_call(kwargs, response_format=response_format)
@@ -840,6 +880,24 @@ class LLMClient:
                 raise
             else:
                 outcome = "ok"
+                # 把成功响应写回缓存 (结构化输出 response_format 在 should_skip 已跳过,
+                # 这里仅缓存纯 str 输出, 避免 Pydantic 实例序列化的坑)
+                if response_format is None and isinstance(result, str) and result:
+                    try:
+                        from .response_cache import LLMResponseCache
+
+                        LLMResponseCache.get_default().store(
+                            provider=provider,
+                            model=self.model,
+                            temperature=effective_temp,
+                            messages=normalized_messages,
+                            response=result,
+                        )
+                    except Exception as cache_exc:  # noqa: BLE001
+                        logger.debug(
+                            "llm_response_cache.store failed (%s); ignoring",
+                            cache_exc,
+                        )
                 return result
         finally:
             if outcome is not None:

@@ -34,6 +34,18 @@ def _reset_circuit_breakers():
 
 
 @pytest.fixture(autouse=True)
+def _reset_llm_response_cache():
+    """LLMResponseCache 是进程级单例; 测试间清空避免上一个测试的
+    store 污染下一个测试的 chat 调用 (例如 mock 的 _dispatch 抛 ValueError
+    期望失败, 但旧缓存命中会让 chat 直接返回 cached str)。"""
+    from advanced_trading_agent.llm.response_cache import LLMResponseCache
+
+    LLMResponseCache.set_default(None)
+    yield
+    LLMResponseCache.set_default(None)
+
+
+@pytest.fixture(autouse=True)
 def _reset_vendor_implementations():
     """test_vendor_router 用 register_vendor_impl 注入的 mock 是进程级全局;
     每个测试后清空并恢复默认注册, 防止临时 impl 泄漏到其他测试文件。"""
@@ -66,6 +78,8 @@ def _isolate_test_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ATA_DATA_CACHE_DIR", str(tmp_path / "cache"))
     # 交易日历: 测试环境禁用网络抓取, 走内置节假日表降级
     monkeypatch.setenv("ATA_CALENDAR_FETCH", "0")
+    # 本地 .env 可打开工具模式; 单元测试默认走稳定 GraphFlow fake stream.
+    monkeypatch.setenv("ATA_ROUNDTABLE_TOOLS", "0")
     # 清掉开发机 .env 泄漏的 LLM key — 防 failover/鉴权测试误触真实供应商
     for _key in (
         "DASHSCOPE_API_KEY",

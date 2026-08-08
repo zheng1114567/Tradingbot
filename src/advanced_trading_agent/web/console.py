@@ -2736,6 +2736,35 @@ def _run_market_hotspot_roundtable(
 
     # ── E. Emit etf_recommendation event (the headline output) ──
     etf_payload = [rec.to_dict() for rec in (result.etf_recommendations or [])]
+    # 2026-08-08: 用 etf_spot 缓存给每条推荐补上 latest_price / change_pct /
+    # premium_discount,让前端能渲染可视化卡片 (现价 + 涨跌幅 + 溢价率染色)。
+    # 容错: 缓存读不到 / 单只 code 不在缓存 → 字段保持 None (卡片照样渲染)。
+    if etf_payload:
+        try:
+            from ..data_agent.local_cache import get_cached_etf_spot
+            from ..data_agent.trading_calendar import resolve_market_trade_date
+
+            spot_td = resolve_market_trade_date(trade_date)
+            spot_rows = get_cached_etf_spot(spot_td) or []
+            spot_idx: dict[str, dict[str, Any]] = {}
+            for r in spot_rows:
+                if not isinstance(r, dict):
+                    continue
+                key = str(r.get("code") or r.get("raw_code") or "").strip()
+                if key:
+                    spot_idx[key] = r
+            for item in etf_payload:
+                if not isinstance(item, dict):
+                    continue
+                hit = spot_idx.get(str(item.get("code") or "").strip())
+                if hit is None:
+                    continue
+                item.setdefault("latest_price", hit.get("latest_price"))
+                item.setdefault("change_pct", hit.get("change_pct"))
+                item.setdefault("premium_discount", hit.get("premium_discount"))
+                item.setdefault("amount", hit.get("amount"))
+        except Exception as exc:  # noqa: BLE001 - enrichment 失败不阻断主流程
+            logger.debug("etf_recommendations spot enrichment failed: %s", exc)
     # 硬风控兜底 (AGENTS.md §3.1: 代码层硬风控不可覆盖, LLM 不得覆写)。
     # 圆桌 Risk_Agent 已做软性否决; 此处对推荐结果再执行 hard_risk.check_all
     # (ST/停牌/退市), HARD_VETO 的 ETF 从推荐中剔除并记录 warnings。
@@ -3846,6 +3875,19 @@ def _adapt_frontend_events(events):
             etf_warnings = list(ev.get("warnings") or [])
             risk_veto = bool(ev.get("risk_veto"))
             risk_veto_alts = list(ev.get("risk_veto_alternatives") or [])
+            # 2026-08-08: 单独 emit etf_recommendations 事件,前端渲染成卡片
+            # (而不是塞进 final_reply.recommendations 文本)。先于 verdict 推送
+            # 顺序上紧跟 etf_recommendation; 同一 session 内 items 只在最后一轮更新。
+            yield from _kickstart()
+            yield {
+                "type": "etf_recommendations",
+                "items": [dict(it) for it in etf_items if isinstance(it, dict)],
+                "warnings": list(etf_warnings),
+                "risk_veto": risk_veto,
+                "risk_veto_alternatives": [
+                    dict(a) for a in risk_veto_alts if isinstance(a, dict)
+                ],
+            }
         elif t == "verdict":
             yield from _kickstart()
             card = _frontend_verdict_card(

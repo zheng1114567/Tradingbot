@@ -69,6 +69,15 @@ export function renderApiKeySection({ providers = [], apiKey, baseUrl, model }) 
     </div>`;
 }
 
+export function openDrawerAndSelectTab(tab) {
+  // 打开控制台并切到指定 tab (data/system/memory/llm)
+  openDrawer();
+  const tabs = document.querySelectorAll('.drawer-tab');
+  tabs.forEach((t) => {
+    if (t.dataset.tab === tab) t.click();
+  });
+}
+
 export function openDrawer() {
   const d = document.getElementById('drawer');
   const scrim = document.getElementById('drawerScrim');

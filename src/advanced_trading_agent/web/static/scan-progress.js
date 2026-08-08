@@ -1,6 +1,8 @@
 // src/advanced_trading_agent/web/static/scan-progress.js
 // Scan progress SSE — subscribes to GET /api/v1/scan/stream and renders
 // real-time 4-channel MarketScanner progress inside the data popover.
+// 2026-08-08: 暴露全局 scan state + listener,让顶部 data-pill 与 popover
+// 共享同一份实时进度 (关掉 popover 也能看到 spinner + count)。
 
 import { connectSSE } from './sse.js';
 import { escapeHtml } from './utils.js';
@@ -13,6 +15,55 @@ const CHANNEL_LABELS = {
   collect_shared: '共享数据',
   ticker: '逐票采集',
 };
+
+// ── 全局 scan state ────────────────────────────────────────────────────
+// 让顶部 data-pill 和 popover 都能订阅同一份进度。
+// 单连接 (last-wins): 不管谁 start,旧连接自动 stop; 防止多 tab 多连接。
+let _activeController = null;   // { stop, start, ... } 当前活跃的 scan ctrl
+let _latestChannels = {};       // { phase: { status, count, label } }
+let _latestStatus = 'idle';     // idle | running | done | error
+let _latestMessage = '';
+let _latestStartTs = 0;
+let _listeners = new Set();     // onChange 回调
+let _suppressListeners = false; // 调试/单测用
+
+function _emit() {
+  if (_suppressListeners) return;
+  const snapshot = {
+    status: _latestStatus,
+    channels: { ..._latestChannels },
+    message: _latestMessage,
+    elapsed_s: _latestStartTs ? Math.floor((Date.now() - _latestStartTs) / 1000) : 0,
+    channelList: Object.values(_latestChannels),
+    activeCount: Object.values(_latestChannels).filter((c) => c.status === 'running').length,
+    doneCount: Object.values(_latestChannels).filter((c) => c.status === 'done').length,
+    totalCount: Object.values(_latestChannels).filter((c) => c.status !== 'pending').length,
+    tickerCount: _latestChannels.ticker?.count || 0,
+  };
+  for (const fn of _listeners) {
+    try { fn(snapshot); } catch (e) { console.warn('scan listener error', e); }
+  }
+}
+
+export function onScanStateChange(fn) {
+  _listeners.add(fn);
+  // 立即推一次当前状态
+  _emit();
+  return () => _listeners.delete(fn);
+}
+
+export function getScanState() {
+  return {
+    status: _latestStatus,
+    channels: { ..._latestChannels },
+    message: _latestMessage,
+    elapsed_s: _latestStartTs ? Math.floor((Date.now() - _latestStartTs) / 1000) : 0,
+    activeCount: Object.values(_latestChannels).filter((c) => c.status === 'running').length,
+    doneCount: Object.values(_latestChannels).filter((c) => c.status === 'done').length,
+    totalCount: Object.values(_latestChannels).filter((c) => c.status !== 'pending').length,
+    tickerCount: _latestChannels.ticker?.count || 0,
+  };
+}
 
 /**
  * Render a single scan channel progress row.
@@ -95,9 +146,27 @@ export function initScanProgress(containerId = 'scanProgressContainer') {
     });
   }
 
+  // 同步到全局 state 并通知 topbar 订阅者
+  function _syncGlobal() {
+    _latestChannels = { ...channels };
+    _latestStatus = localStatus;
+    _latestMessage = localMessage;
+    _latestStartTs = startTime;
+    _emit();
+  }
+
+  let localStatus = 'idle';
+  let localMessage = '';
+
   function start(tradeDate) {
-    stop(); // cleanup any prior connection
+    // 单连接: 新 start 之前停掉旧 controller (last-wins)
+    if (_activeController && _activeController !== ctrlApi) {
+      _activeController.stop();
+    }
+    stop(); // cleanup local
     startTime = Date.now();
+    localStatus = 'running';
+    localMessage = '';
     // Reset channels
     for (const key of Object.keys(channels)) delete channels[key];
 
@@ -106,14 +175,19 @@ export function initScanProgress(containerId = 'scanProgressContainer') {
     const url = `${SCAN_STREAM_ENDPOINT}${params.toString() ? '?' + params.toString() : ''}`;
 
     rerender('running');
+    _syncGlobal();
     // Elapsed timer
-    elapsedTimer = setInterval(() => rerender('running'), 3000);
+    elapsedTimer = setInterval(() => {
+      rerender('running');
+      _syncGlobal();
+    }, 3000);
 
     sseHandle = connectSSE(url, (ev) => {
       const eventType = ev.event || ev.type || '';
 
       if (eventType === 'start' || eventType === 'scan_start') {
         rerender('running');
+        _syncGlobal();
       } else if (eventType === 'phase_start') {
         const ph = ev.phase || ev.channel || '';
         if (ph) {
@@ -124,6 +198,7 @@ export function initScanProgress(containerId = 'scanProgressContainer') {
             label: ev.label || CHANNEL_LABELS[ph] || ph,
           };
           rerender('running');
+          _syncGlobal();
         }
       } else if (eventType === 'phase_end' || eventType === 'phase_complete') {
         const ph = ev.phase || ev.channel || '';
@@ -134,6 +209,7 @@ export function initScanProgress(containerId = 'scanProgressContainer') {
           channels[ph] = { channel: ph, status: 'done', count: ev.count, label: ev.label || CHANNEL_LABELS[ph] || ph };
         }
         rerender('running');
+        _syncGlobal();
       } else if (eventType === 'ticker_start' || eventType === 'ticker_end') {
         // 逐票采集计数 (phase=collect_shared 内部逐 ticker)
         const key = 'ticker';
@@ -145,19 +221,34 @@ export function initScanProgress(containerId = 'scanProgressContainer') {
           label: '逐票采集',
         };
         rerender('running');
+        _syncGlobal();
       } else if (eventType === 'phase_error' || eventType === 'channel_error') {
         const ph = ev.phase || ev.channel || '';
         if (ph && channels[ph]) channels[ph].status = 'error';
-        rerender('running', ev.message);
+        localMessage = ev.message || '';
+        rerender('running', localMessage);
+        _syncGlobal();
       } else if (eventType === 'end' || eventType === 'scan_complete' || eventType === 'scan_end') {
         // Mark all pending as done
         for (const ch of Object.values(channels)) {
           if (ch.status === 'running') ch.status = 'done';
         }
+        localStatus = 'done';
         rerender('done');
+        _syncGlobal();
         stopTimer();
+        // 6s 后回 idle,方便下次启动明显
+        setTimeout(() => {
+          if (localStatus === 'done') {
+            localStatus = 'idle';
+            _syncGlobal();
+          }
+        }, 6000);
       } else if (eventType === 'error') {
-        rerender('error', ev.message || '扫描出错');
+        localStatus = 'error';
+        localMessage = ev.message || '扫描出错';
+        rerender('error', localMessage);
+        _syncGlobal();
         stopTimer();
       } else if (eventType === 'stream_close') {
         stopTimer();
@@ -174,7 +265,11 @@ export function initScanProgress(containerId = 'scanProgressContainer') {
     stopTimer();
     if (sseHandle) { sseHandle.close(); sseHandle = null; }
     startTime = 0;
+    localStatus = 'idle';
+    localMessage = '';
   }
 
-  return { start, stop };
+  const ctrlApi = { start, stop };
+  _activeController = ctrlApi;
+  return ctrlApi;
 }

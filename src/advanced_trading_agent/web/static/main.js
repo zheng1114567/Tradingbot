@@ -3,12 +3,13 @@
 
 import { connectSSE } from './sse.js';
 import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat } from './chat.js';
-import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity } from './timeline.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
 import { initSidebar, loadConversationList } from './sidebar.js';
 import { loadMemoryPane, loadSystemStatus, renderCacheRefreshButton, bindCacheRefresh } from './memory-panel.js';
-import { initScanProgress, renderScanProgress } from './scan-progress.js';
+import { initScanProgress, renderScanProgress, getScanState, onScanStateChange } from './scan-progress.js';
+import { initDataPill } from './data-pill.js';
 import {
   initPreview, renderAuditPanel, initAudit, bindAuditButton,
   initConfirm, showConfirmInChat,
@@ -234,6 +235,22 @@ function onSSEEvent(ev) {
       container.insertAdjacentHTML('beforeend', renderVerdictCard(ev));
       scrollToBottom();
       break;
+    case 'etf_recommendations':
+      // 2026-08-08: ETF 推荐卡片 (替代塞进 final_reply 文本)。
+      // 只在 items 长度 > 0 时渲染;空 list 通常是 WAT/REJECT 让 final_reply 走纯文字。
+      if (Array.isArray(ev.items) && ev.items.length > 0) {
+        container.insertAdjacentHTML('beforeend', renderETFCards(ev.items, ev.warnings || []));
+        scrollToBottom();
+      }
+      break;
+    case 'data_table':
+      // 2026-08-08: 工具数据表 (sector rotation / capital flow / sector rank)。
+      // 后端 emit: {type, title, icon, columns, rows, footer}
+      if (ev && Array.isArray(ev.rows) && ev.rows.length > 0) {
+        container.insertAdjacentHTML('beforeend', renderDataTable(ev));
+        scrollToBottom();
+      }
+      break;
     case 'data_insufficient':
       // Show confirm card when roundtable signals data insufficient
       showConfirmInChat({
@@ -458,6 +475,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initSidebar();
   injectWelcome();
   initTheme();
+  // 2026-08-08: 顶部 data-pill 实时扫描指示器 (订阅 scan-progress 全局 state)
+  initDataPill();
   // 页面加载即同步 topbar 日期 (system/status 的 trade_date) — 不依赖打开抽屉
   loadSystemStatus();
   // 「＋ 新建对话」按钮 (memory 抽屉 / 顶栏) → 新开对话窗口

@@ -6465,3 +6465,214 @@ textarea:focus-visible,
 .tool-item.ok .tool-mark { color: #4f7558; }
 .tool-item.err .tool-mark { color: #a85046; }
 .tool-item.err { color: #a85046; }
+
+/* ═══════════════════════════════════════════════════════════════
+   ETF 推荐卡片 (2026-08-08) — AI 回答时把推荐 ETF 渲染成可视化卡片,
+   替代塞进 final_reply 文本;含现价/涨跌幅/溢价率染色。
+   ═══════════════════════════════════════════════════════════════ */
+.etf-recommendations {
+  margin: 12px 0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(120,90,40,0.04), rgba(120,90,40,0.01));
+  border: 1px solid rgba(180,129,66,0.25);
+  padding: 12px 14px 14px;
+}
+.etf-recommendations-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--ink-1, #2a2418);
+  margin-bottom: 10px;
+}
+.etf-recommendations-head .ico { font-size: 16px; }
+.etf-warn-banner {
+  font-size: 11.5px;
+  color: #a85046;
+  background: rgba(168,80,70,0.08);
+  border-left: 3px solid #a85046;
+  padding: 5px 8px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+}
+.etf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.etf-card {
+  background: var(--bg-1, #faf6ed);
+  border: 1px solid rgba(180,129,66,0.18);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.etf-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}
+.etf-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.etf-rank {
+  background: var(--brand, #c75f3c);
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+.etf-name-block { flex: 1; min-width: 0; }
+.etf-name {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-1, #2a2418);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.etf-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--ink-3, #b8b0a4);
+  background: rgba(120, 120, 120, 0.08);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.etf-sector-tag {
+  font-size: 10.5px;
+  color: var(--brand, #c75f3c);
+  background: rgba(199,95,60,0.10);
+  padding: 2px 7px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.etf-card-stats {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 4px 0 2px;
+  border-top: 1px dashed rgba(120, 120, 120, 0.18);
+  border-bottom: 1px dashed rgba(120, 120, 120, 0.18);
+  margin: 2px 0;
+}
+.etf-card-stats .stat { display: flex; flex-direction: column; gap: 1px; }
+.etf-card-stats .lbl {
+  font-size: 9.5px;
+  color: var(--ink-3, #b8b0a4);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.etf-card-stats .val {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-1, #2a2418);
+  font-variant-numeric: tabular-nums;
+}
+.etf-card-stats .val.warn { color: #a85046; }
+.etf-reason {
+  font-size: 11.5px;
+  color: var(--ink-2, #6b5d4d);
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* 涨跌幅染色 — 共享 .pct 类 */
+.pct { font-weight: 600; font-variant-numeric: tabular-nums; }
+.pct.up { color: #4f7558; }
+.pct.down { color: #a85046; }
+.pct.flat { color: var(--ink-2, #6b5d4d); }
+.pct.na { color: var(--ink-3, #b8b0a4); }
+
+/* ═══════════════════════════════════════════════════════════════
+   数据表卡片 (sector rotation / capital flow / sector rank)
+   AI 引用工具数据时直接渲染为表格,不用 markdown 文本。
+   ═══════════════════════════════════════════════════════════════ */
+.data-table-card {
+  margin: 12px 0;
+  border-radius: 12px;
+  background: var(--bg-1, #faf6ed);
+  border: 1px solid var(--bg-3, #e8e1d3);
+  padding: 10px 12px 12px;
+}
+.dt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 12.5px;
+  color: var(--ink-1, #2a2418);
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--bg-3, #e8e1d3);
+}
+.dt-head .ico { font-size: 15px; }
+.dt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.dt-table th, .dt-table td {
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--bg-2, #f0e9d8);
+}
+.dt-table th {
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--ink-3, #b8b0a4);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  background: rgba(120, 120, 120, 0.04);
+}
+.dt-table td.dt-num { text-align: right; font-variant-numeric: tabular-nums; }
+.dt-table tbody tr:hover { background: rgba(120, 120, 120, 0.04); }
+.dt-table tbody tr:last-child td { border-bottom: none; }
+.dt-footer {
+  font-size: 10.5px;
+  color: var(--ink-3, #b8b0a4);
+  font-style: italic;
+  padding-top: 6px;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   顶部 data-pill 实时状态 (2026-08-08)
+   - idle: 灰点 + 交易日
+   - running: 蓝点旋转 + 进度文本
+   - done: 绿点 ✓ (6s 后回 idle)
+   - error: 红点 ✕
+   ═══════════════════════════════════════════════════════════════ */
+.data-pill { transition: all 0.2s ease; }
+.data-pill[data-status="running"] { color: #4a6fa5; }
+.data-pill[data-status="running"] .dot { background: #4a6fa5; animation: dataPillPulse 1.4s ease-in-out infinite; }
+.data-pill[data-status="done"] { color: #4f7558; }
+.data-pill[data-status="done"] .dot { background: #4f7558; }
+.data-pill[data-status="error"] { color: #a85046; }
+.data-pill[data-status="error"] .dot { background: #a85046; }
+.data-pill-label { white-space: nowrap; }
+.data-pill-spinner {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: dataPillSpin 0.8s linear infinite;
+  margin-left: 4px;
+  vertical-align: -1px;
+}
+@keyframes dataPillSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes dataPillPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.3); }
+}

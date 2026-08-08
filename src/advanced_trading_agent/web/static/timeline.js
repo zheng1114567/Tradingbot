@@ -154,3 +154,115 @@ export function renderFinalReply({ summary, recommendations, risk_warnings, acti
       ${callouts.join('')}
     </article>`;
 }
+
+// ════════════════════════════════════════════════════════════════════
+// ETF 推荐卡片 + 数据表 (2026-08-08)
+// AI 回答时把 etf_recommendations / 工具数据 渲染成可视化卡片,而不是塞文本。
+// ════════════════════════════════════════════════════════════════════
+
+/** 格式化 +N% / -N% 涨跌幅,正绿负红,置灰 — */
+function _pct(n) {
+  if (n == null || isNaN(n)) return '<span class="pct na">—</span>';
+  const v = Number(n);
+  const cls = v > 0 ? 'up' : v < 0 ? 'down' : 'flat';
+  const sign = v > 0 ? '+' : '';
+  return `<span class="pct ${cls}">${sign}${v.toFixed(2)}%</span>`;
+}
+
+/** 单只 ETF 推荐卡片 */
+function _renderETFCard(item, idx) {
+  const code = escapeHtml(item.code || '—');
+  const name = escapeHtml(item.name || '—');
+  const sector = escapeHtml(item.sector || '');
+  const reason = escapeHtml(item.reason || '');
+  const rank = item.rank || idx + 1;
+  const changePct = item.change_pct;
+  const latestPrice = item.latest_price;
+  const premium = item.premium_discount;
+  return `
+    <article class="etf-card" data-code="${code}">
+      <header class="etf-card-head">
+        <span class="etf-rank">#${rank}</span>
+        <div class="etf-name-block">
+          <strong class="etf-name">${name}</strong>
+          <code class="etf-code">${code}</code>
+        </div>
+        ${sector ? `<span class="etf-sector-tag">${sector}</span>` : ''}
+      </header>
+      <div class="etf-card-stats">
+        ${latestPrice != null ? `<div class="stat"><span class="lbl">现价</span><span class="val">${Number(latestPrice).toFixed(3)}</span></div>` : ''}
+        ${changePct != null ? `<div class="stat"><span class="lbl">涨跌幅</span>${_pct(changePct)}</div>` : ''}
+        ${premium != null ? `<div class="stat"><span class="lbl">溢价率</span><span class="val ${premium > 0.01 ? 'warn' : ''}">${(Number(premium) * 100).toFixed(2)}%</span></div>` : ''}
+      </div>
+      ${reason ? `<p class="etf-reason">${reason}</p>` : ''}
+    </article>`;
+}
+
+/** 渲染整组 ETF 推荐卡片 (grid) */
+export function renderETFCards(items = [], warnings = []) {
+  if (!Array.isArray(items) || items.length === 0) return '';
+  const cards = items
+    .filter(it => it && (it.code || it.name))
+    .map((it, i) => _renderETFCard(it, i))
+    .join('');
+  const warningHtml = (warnings || []).length
+    ? `<div class="etf-warn-banner">⚠ ${escapeHtml(warnings.join('; '))}</div>`
+    : '';
+  return `
+    <article class="etf-recommendations">
+      <header class="etf-recommendations-head">
+        <span class="ico">📊</span>
+        <span>ETF 推荐 (${items.length})</span>
+      </header>
+      ${warningHtml}
+      <div class="etf-grid">${cards}</div>
+    </article>`;
+}
+
+/** 渲染数据表 (sector rotation / capital flow / sector rank) */
+export function renderDataTable({ title, icon, columns, rows, footer }) {
+  if (!Array.isArray(rows) || rows.length === 0) return '';
+  const head = columns
+    .map(c => `<th class="dt-col-${escapeHtml(c.key)}">${escapeHtml(c.label)}</th>`)
+    .join('');
+  const body = rows
+    .map(row => {
+      const tds = columns
+        .map(c => {
+          let v = row[c.key];
+          // 数值格式化
+          if (c.format === 'pct') v = _pct(v).replace(/<\/?span[^>]*>/g, '');
+          else if (c.format === 'money') v = v != null ? `${(Number(v) / 1e8).toFixed(2)} 亿` : '—';
+          else if (c.format === 'num') v = v != null ? Number(v).toLocaleString('zh-CN') : '—';
+          else if (c.format === 'float') v = v != null ? Number(v).toFixed(2) : '—';
+          else v = v != null ? escapeHtml(String(v)) : '—';
+          const cls = c.format === 'pct' ? 'dt-num' : '';
+          // 涨跌幅列染色
+          let styled = v;
+          if (c.format === 'pct' && v != null) {
+            const n = Number(v.replace('%', ''));
+            const colorCls = n > 0 ? 'up' : n < 0 ? 'down' : 'flat';
+            styled = `<span class="pct ${colorCls}">${v}</span>`;
+          }
+          return `<td class="${cls}">${styled}</td>`;
+        })
+        .join('');
+      return `<tr>${tds}</tr>`;
+    })
+    .join('');
+  const footerHtml = footer
+    ? `<tfoot><tr><td colspan="${columns.length}" class="dt-footer">${escapeHtml(footer)}</td></tr></tfoot>`
+    : '';
+  return `
+    <article class="data-table-card">
+      <header class="dt-head">
+        <span class="ico">${icon || '📈'}</span>
+        <span>${escapeHtml(title)}</span>
+      </header>
+      <table class="dt-table">
+        <thead><tr>${head}</tr></thead>
+        <tbody>${body}</tbody>
+        ${footerHtml}
+      </table>
+    </article>`;
+}

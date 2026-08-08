@@ -402,12 +402,24 @@ function onSSEEvent(ev) {
       }
       break;
     case 'moderator_question':
-      container.insertAdjacentHTML('beforeend', renderModeratorQuestion(ev.text, ev.timestamp));
+      // 2026-08-08: moderator 追问 — 更新 moderator 角色卡的状态文字（前 60 字）
+      {
+        const preview = (ev.text || '').slice(0, 60) + ((ev.text || '').length > 60 ? '…' : '');
+        setRoleCardState('moderator', 'questioning', preview);
+        // 完整追问追加到 moderator 卡的折叠区
+        updateRoleCard('moderator', { summary: (ev.text || '') + `\n\n_⏰ ${ev.timestamp || ''}_` });
+      }
       scrollToBottom();
       break;
     case 'tool_activity':
-      // 工具调用日志: 可折叠, 不展开参数/返回值
-      container.insertAdjacentHTML('beforeend', renderToolActivity(ev));
+      // 2026-08-08: 工具调用日志 — 追加到对应角色卡的折叠区（extras 段）
+      if (ev.agent) {
+        const card = container.querySelector(`.role-card[data-seat="${_cssEsc(ev.agent)}"]`);
+        if (card) {
+          const extras = card.querySelector('.role-card-extras');
+          if (extras) extras.insertAdjacentHTML('beforeend', renderToolActivity(ev));
+        }
+      }
       scrollToBottom();
       break;
     case 'round_divider':

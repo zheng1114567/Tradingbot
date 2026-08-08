@@ -53,3 +53,62 @@ def test_prepare_runs_agent_and_returns_report(monkeypatch):
     report, trace = agent.prepare("今天行情怎么样", trade_date="2026-08-06")
     assert report is fake_report
     assert trace[0]["tool"] == "check_cache_readiness"
+
+
+def test_prepare_deterministic_fallback_when_llm_unavailable(monkeypatch):
+    """thinking 模型/LLM 不可用 → 确定性兜底 (不抛错, 产出真实报告)."""
+    from advanced_trading_agent.agents.data_prep_agent import DataPrepReactAgent
+    from advanced_trading_agent.tool_nodes import data_prep_tools
+
+    fake_report = {
+        "trade_date": "2026-08-08",
+        "coverage_score": 90,
+        "gaps": [],
+        "readiness": {
+            "items": [
+                {"id": "board_index", "status": "ok"},
+                {"id": "news", "status": "ok"},
+            ]
+        },
+    }
+    monkeypatch.setattr(
+        data_prep_tools, "get_coverage_report", lambda td="": dict(fake_report)
+    )
+    monkeypatch.setattr(
+        data_prep_tools, "trigger_data_collection", lambda td="": None
+    )
+
+    agent = DataPrepReactAgent()
+    # build() 返回 None (LLM 不可用) → prepare 应走确定性兜底而非抛错
+    monkeypatch.setattr(agent, "build", lambda: None)
+    report, trace = agent.prepare("今日市场热点", trade_date="2026-08-08")
+    assert report is not None
+    assert report.status == "ready"
+    assert report.coverage_score == 90
+    assert report.domains_covered == ["board_index", "news"]
+
+
+def test_prepare_deterministic_fallback_reports_insufficient_gaps(monkeypatch):
+    """确定性兜底: 有缺口 → insufficient (数据不足真实报告, 不伪造)."""
+    from advanced_trading_agent.agents.data_prep_agent import DataPrepReactAgent
+    from advanced_trading_agent.tool_nodes import data_prep_tools
+
+    def fake_coverage(td=""):
+        return {
+            "trade_date": "2026-08-08",
+            "coverage_score": 30,
+            "gaps": ["news", "northbound"],
+            "readiness": {"items": []},
+        }
+
+    monkeypatch.setattr(data_prep_tools, "get_coverage_report", fake_coverage)
+    monkeypatch.setattr(
+        data_prep_tools, "trigger_data_collection", lambda td="": None
+    )
+
+    agent = DataPrepReactAgent()
+    monkeypatch.setattr(agent, "build", lambda: None)
+    report, _trace = agent.prepare("今日市场热点", trade_date="2026-08-08")
+    assert report is not None
+    assert report.status == "insufficient"
+    assert report.gaps == ["news", "northbound"]

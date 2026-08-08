@@ -33,8 +33,8 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
         api_key_envs=("DASHSCOPE_API_KEY", "QWEN_API_KEY"),
         base_url=QWEN_COMPATIBLE_BASE_URL,
         base_url_envs=("QWEN_BASE_URL", "DASHSCOPE_BASE_URL"),
-        default_model="qwen-flash",
-        pricing_hint="Qwen Flash: low-cost Qwen text model tier.",
+        default_model="qwen-plus",
+        pricing_hint="Qwen3.7Plus: preferred balanced model for roundtable analysis.",
     ),
     "deepseek": ProviderSpec(
         provider="deepseek",
@@ -69,9 +69,9 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
         api_key_envs=("MINIMAX_API_KEY",),
         base_url="https://api.minimax.chat/v1",
         base_url_envs=("MINIMAX_BASE_URL",),
-        default_model="MiniMax-Text-01",
+        default_model="MiniMax-M3",
         native_json_schema=False,  # MiniMax 拒绝 json_schema, 只认 json_object + prompt 内嵌 schema
-        pricing_hint="MiniMax: MiniMax-Text-01 标准文本模型; M1/M2.7 为推理模型.",
+        pricing_hint="MiniMax: use MiniMax-M2.7-highspeed for slow e2e/interactive runs.",
     ),
     "anthropic": ProviderSpec(
         provider="anthropic",

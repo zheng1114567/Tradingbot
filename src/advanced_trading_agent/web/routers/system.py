@@ -123,7 +123,41 @@ def _check_llm() -> tuple[bool, str | None]:
     model = str(config.get("llm_model") or "").strip()
     if not model:
         return False, "llm_model is unset (set ATA_LLM_MODEL)"
+    try:
+        from ...llm.client import require_llm_api_key
+
+        _key, key_env = require_llm_api_key(provider)
+    except Exception as exc:  # noqa: BLE001 - readiness should explain missing key
+        return False, safe_error_message(exc)
+    if not key_env:
+        return False, f"api key for provider {provider!r} is unset"
     return True, None
+
+
+def _mask_secret(raw_key: str) -> str:
+    """Mask all but the final four characters of a secret."""
+    if not raw_key:
+        return ""
+    if len(raw_key) <= 4:
+        return "*" * len(raw_key)
+    return ("*" * (len(raw_key) - 4)) + raw_key[-4:]
+
+
+def _active_provider_key(provider: str) -> tuple[str, str, str]:
+    """Return ``(masked_key, env_label, source)`` for the active provider."""
+    from ...llm.client import get_thread_api_key
+    from ...llm.provider_registry import provider_spec
+
+    spec = provider_spec(provider)
+    for env_name in spec.api_key_envs:
+        thread_key = get_thread_api_key(env_name)
+        if thread_key:
+            return _mask_secret(thread_key), env_name, "request_override"
+    for env_name in spec.api_key_envs:
+        env_key = os.environ.get(env_name)
+        if env_key:
+            return _mask_secret(env_key), env_name, "environment"
+    return "", " or ".join(spec.api_key_envs), "missing"
 
 
 @router.get("/api/v1/system/status")
@@ -149,34 +183,41 @@ async def api_status():
 @router.get("/api/v1/system/llm-config")
 async def api_llm_config():
     from ...config import config
+    from ...llm.provider_registry import provider_spec, resolve_base_url
 
-    raw_key = (
-        config.get("llm_api_key", "") or os.environ.get("ATA_LLM_API_KEY", "") or ""
-    )
-    # Mask all but last 4 chars; short keys are fully masked (never echo them).
-    if not raw_key:
-        masked = ""
-    elif len(raw_key) <= 4:
-        masked = "*" * len(raw_key)
-    else:
-        masked = ("*" * (len(raw_key) - 4)) + raw_key[-4:]
-    active = config.get("llm_provider", "minimax")
+    active = str(config.get("llm_provider", "qwen") or "qwen").lower()
+    spec = provider_spec(active)
+    masked, key_env, key_source = _active_provider_key(active)
+    configured_base_url = str(config.get("llm_base_url", "") or "")
+    base_url = configured_base_url or resolve_base_url(spec) or ""
 
     return {
         "active_provider": active,
         "api_key_masked": masked,
-        "base_url": config.get("llm_base_url", ""),
+        "api_key_env": key_env,
+        "api_key_source": key_source,
+        "base_url": base_url,
         "model": config.get("llm_model", ""),
+        "env_overrides": {
+            "ATA_LLM_PROVIDER": bool(os.environ.get("ATA_LLM_PROVIDER")),
+            "ATA_LLM_MODEL": bool(os.environ.get("ATA_LLM_MODEL")),
+            "dotenv_override": False,
+        },
+        "config_note": "process environment overrides .env because python-dotenv loads with override=False",
         "providers": [
-            {"id": "minimax", "name": "MiniMax", "default_model": "MiniMax-Text-01"},
+            {
+                "id": "minimax",
+                "name": "MiniMax",
+                "default_model": "MiniMax-M2.7-highspeed",
+            },
             {"id": "openai", "name": "OpenAI", "default_model": "gpt-4o"},
             {
                 "id": "anthropic",
                 "name": "Anthropic",
                 "default_model": "claude-3-5-sonnet",
             },
-            {"id": "deepseek", "name": "DeepSeek", "default_model": "deepseek-r1"},
-            {"id": "qwen", "name": "通义千问", "default_model": "qwen-flash"},
+            {"id": "deepseek", "name": "DeepSeek", "default_model": "deepseek-chat"},
+            {"id": "qwen", "name": "通义千问", "default_model": "qwen-plus"},
             {"id": "kimi", "name": "Kimi", "default_model": "moonshot-v1-auto"},
             {"id": "glm", "name": "智谱 GLM", "default_model": "glm-4-flash"},
         ],

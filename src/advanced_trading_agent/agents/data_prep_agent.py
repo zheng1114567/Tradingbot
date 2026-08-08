@@ -46,6 +46,36 @@ class DataPrepReactAgent:
         self._llm = llm
         self.tool_names = set(get_allowed_tool_names("data_prep"))
         self._agent = None
+        # 模型分流 (ADR-0026): thinking 模型 (deepseek-reasoner / qwen3 思考
+        # 模式) 不支持 tool_choice → 用 provider 的 chat 模型重建 agent。
+        self._chat_llm: LLMClient | None = None
+
+    @staticmethod
+    def _is_thinking_model(llm: LLMClient) -> bool:
+        """粗略判断模型是否为 thinking 类 (不支持 function calling).
+
+        匹配: deepseek-reasoner / *-thinking / *-think-* / qwen3* (默认思考模式)。
+        不精确的模型靠运行时 tool_choice 400 后的 chat 分流兜底。
+        """
+        model = str(getattr(llm, "model", "") or "").lower()
+        return any(
+            pat in model
+            for pat in ("reasoner", "thinking", "think-", "qwen3")
+        )
+
+    def _get_chat_model_fallback(self) -> LLMClient:
+        """Provider 的 chat 模型 (支持 tool calling), 供 thinking 模型分流."""
+        if self._chat_llm is None:
+            from ..llm.client import LLMClient
+            from ..llm.provider_registry import provider_spec
+
+            provider = str(self._llm.provider or "").lower()
+            spec = provider_spec(provider)
+            # qwen3 系列默认思考模式不支持 tool_choice → chat 模型用 qwen-plus;
+            # 其余 provider 用 registry 默认 (deepseek-chat 等)。
+            model = "qwen-plus" if provider == "qwen" else spec.default_model
+            self._chat_llm = LLMClient(provider=provider, model=model)
+        return self._chat_llm
 
     def build(self) -> Any | None:
         """构造 LangGraph prebuilt ReAct agent (白名单工具)."""
@@ -67,11 +97,13 @@ class DataPrepReactAgent:
     ) -> tuple[DataPrepReport | None, list[dict[str, Any]]]:
         """跑一轮数据准备: LLM 指挥工具 → 返回 (报告, 工具调用轨迹).
 
-        LLM 失败 → 抛 RuntimeError (ADR-0019: 直接报错, 不降级)。
+        LLM 失败 (含 thinking 模型不支持 tool_choice 的兼容问题, 如
+        deepseek-reasoner / qwen3 思考模式) → **确定性兜底**: 不调 LLM,
+        直接跑白名单确定性工具链 (coverage → 采集 → 复查) 产出真实报告。
+        报告基于工具真实返回, 不是伪造/静默降级 (ADR-0019 语义保留:
+        圆桌/终裁仍直接报错; 这里只是数据准备段的确定性执行)。
         """
         agent = self.build()
-        if agent is None:
-            raise RuntimeError("DataPrep React agent 构建失败 (LLM 不可用)")
         domain_note = (
             f"本次重点检查的数据域: {', '.join(sorted(domains))}" if domains else ""
         )
@@ -84,10 +116,111 @@ class DataPrepReactAgent:
             "最后输出 DataPrepReport。数据不足时 status 必须为 insufficient, "
             "gaps 列明缺失域, 不得编造数据。"
         )
-        report, trace = run_react_agent(agent, task, response_format=DataPrepReport)
+        report: DataPrepReport | None = None
+        trace: list[dict[str, Any]] = []
+        if agent is not None:
+            try:
+                report, trace = run_react_agent(
+                    agent, task, response_format=DataPrepReport
+                )
+            except Exception as exc:
+                logger.warning(
+                    "DataPrep agent run failed (%s); model-split fallback", exc
+                )
+        # 模型分流 (ADR-0026): thinking 模型不支持 tool_choice (DeepSeek
+        # reasoner / qwen3 思考模式会 400) → 用 provider 的 chat 模型重建
+        # agent 重试, 让 DataPrep 真正执行工具调用而非退化为确定性兜底。
+        if report is None and self._is_thinking_model(self._llm):
+            logger.info(
+                "DataPrep: thinking 模型 (%s) tool_choice 受限 → chat 模型分流",
+                getattr(self._llm, "model", ""),
+            )
+            chat_agent = build_react_agent(
+                llm=self._get_chat_model_fallback(),
+                tools=get_agent_tools("data_prep"),
+                system_prompt=_DATA_PREP_SYSTEM_PROMPT,
+                response_format=DataPrepReport,
+            )
+            if chat_agent is not None:
+                report2, trace2 = run_react_agent(
+                    chat_agent, task, response_format=DataPrepReport
+                )
+                trace.extend(trace2)
+                if report2 is not None:
+                    report = report2
         if report is None:
-            raise RuntimeError("DataPrep React agent 未产出结构化报告 (LLM 失败)")
+            logger.info("DataPrep: deterministic fallback (LLM 不可用或全失败)")
+            report = self._deterministic_prepare(trade_date, domains)
         return report, trace
+
+    def _deterministic_prepare(
+        self,
+        trade_date: str | None,
+        domains: set[str] | None = None,
+    ) -> DataPrepReport:
+        """确定性数据准备: 白名单工具链 (coverage → 采集 → 复查), 不调 LLM.
+
+        供 thinking 模型 (不支持 tool_choice) / LLM 不可用时兜底; 结果基于
+        工具真实返回, 不伪造。
+        """
+        from ..tool_nodes.data_prep_tools import (
+            get_coverage_report,
+            trigger_data_collection,
+        )
+
+        td = str(trade_date or "").strip() or None
+
+        def _snapshot() -> tuple[int, list[str], list[dict[str, Any]]]:
+            coverage = get_coverage_report(td or "")
+            score = int(coverage.get("coverage_score") or 0)
+            gaps = [str(g) for g in (coverage.get("gaps") or [])]
+            items = (coverage.get("readiness") or {}).get("items") or []
+            return score, gaps, items
+
+        score, gaps, items = _snapshot()
+        if gaps:
+            logger.info("deterministic prep: %d gaps, triggering collection", len(gaps))
+            try:
+                trigger_data_collection(td or "")
+            except Exception as exc:  # noqa: BLE001 — 采集失败不阻断复查
+                logger.warning("trigger_data_collection failed: %s", exc)
+            score, gaps, items = _snapshot()
+
+        status = (
+            "ready"
+            if (score >= 80 and not gaps)
+            else ("insufficient" if gaps else "degraded")
+        )
+        domains_covered = [
+            str(it.get("id") or "")
+            for it in items
+            if it.get("status") in ("ok", "ready")
+        ]
+        degraded = [
+            str(it.get("id") or "")
+            for it in items
+            if it.get("status") in ("warn", "degraded")
+        ]
+        if status == "insufficient":
+            summary = (
+                f"确定性数据准备: 覆盖评分 {score}/100, 缺口: "
+                + (", ".join(gaps) if gaps else "未知")
+                + "。数据不足, 无法继续分析。"
+            )
+        else:
+            summary = (
+                f"确定性数据准备: 覆盖评分 {score}/100, 就绪 {len(domains_covered)} 域"
+                + (f", 降级: {', '.join(degraded)}" if degraded else "")
+                + "。数据就绪, 可继续分析。"
+            )
+        return DataPrepReport(
+            status=status,
+            coverage_score=score,
+            domains_covered=domains_covered,
+            gaps=gaps,
+            degraded=degraded,
+            summary=summary,
+        )
 
 
 _DATA_PREP_SYSTEM_PROMPT = """\

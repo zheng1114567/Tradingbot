@@ -10,9 +10,9 @@ const PROVIDERS = [
   { id: 'deepseek',  name: 'DeepSeek',  meta: 'R1',      bg: '#4d6bfe' },
   { id: 'glm',       name: '智谱 GLM',  meta: 'glm-4',   bg: '#e04f16' },
   { id: 'kimi',      name: 'Kimi',      meta: 'moonshot', bg: '#1a1a2e' },
-  { id: 'minimax',   name: 'MiniMax',   meta: 'M2.7-highspeed', bg: 'linear-gradient(135deg,#ff6b35,#f7931e)' },
+  { id: 'minimax',   name: 'MiniMax',   meta: 'M3', bg: 'linear-gradient(135deg,#ff6b35,#f7931e)' },
   { id: 'openai',    name: 'OpenAI',    meta: 'GPT-4o',  bg: '#10a37f' },
-  { id: 'qwen',      name: '通义千问',  meta: 'qwen3.7plus', bg: '#6236ff' },
+  { id: 'qwen',      name: '通义千问',  meta: 'qwen-plus', bg: '#6236ff' },
 ];
 
 export function renderProviderChip({ id, name, meta, active }) {

@@ -132,9 +132,9 @@ class Config:
             ),
             # LLM
             "llm_provider": "qwen",
-            "llm_model": "qwen3.7plus",
-            "deep_think_llm": "qwen3.7plus",
-            "quick_think_llm": "qwen3.7plus",
+            "llm_model": "qwen-plus",
+            "deep_think_llm": "qwen3-235b-a22b-thinking-2507",
+            "quick_think_llm": "qwen-plus",
             "temperature": 0.1,
             # 运行时
             "max_debate_rounds": 2,

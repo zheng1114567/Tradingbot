@@ -122,3 +122,27 @@ def test_css_welcome_tagline_removed():
     base_css = WEB_STATIC / "app.css"
     assert "welcome-tagline" not in base_css.read_text(encoding="utf-8"), "app.css must drop .welcome-tagline"
     assert "welcome-tagline" not in CSS.read_text(encoding="utf-8"), "app-refined.css must drop .welcome-tagline"
+
+
+def test_placeholder_timeout_backstop():
+    """D6 补漏: SSE 连接挂起 (open 无事件) 时 placeholder 必须超时兜底清理."""
+    chat = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "advanced_trading_agent"
+        / "web"
+        / "static"
+        / "chat.js"
+    )
+    chat_text = chat.read_text(encoding="utf-8")
+    assert "PLACEHOLDER_MAX_MS" in chat_text, "chat.js must define placeholder max-age"
+    assert "ata:placeholder-timeout" in chat_text, "chat.js must dispatch timeout event"
+    assert "stopPlaceholderTimer" in chat_text, "stop must clear the timeout too"
+    main_text = MAIN.read_text(encoding="utf-8")
+    assert "ata:placeholder-timeout" in main_text, "main.js must listen for timeout"
+    # 超时清理序列与 ended/failed 一致 (finishThinkingSteps → stage done → stopTimer → flush → remove)
+    idx = main_text.find("ata:placeholder-timeout")
+    handler = main_text[idx:main_text.find("\n  });", idx)]
+    for token in ("finishThinkingSteps()", "updateAssistantPlaceholderStage('done')", "stopPlaceholderTimer()", "flushStreamingSeats()", "removePlaceholder()"):
+        assert token in handler, f"timeout cleanup missing {token}"
+    assert "响应超时" in handler, "timeout must surface a retry callout"

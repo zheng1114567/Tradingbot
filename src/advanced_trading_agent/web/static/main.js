@@ -760,6 +760,27 @@ document.addEventListener('DOMContentLoaded', () => {
   // 「＋ 新建对话」按钮 (memory 抽屉 / 顶栏) → 新开对话窗口
   window.addEventListener('ata:new-conversation', () => newConversation());
 
+  // 2026-08-11: placeholder 总超时兜底 (chat.js startPlaceholderTimer 120s 派发) —
+  // SSE 连接保持 open 但无任何事件 (后端扫描卡死 / LLM 挂起) 时, final_reply /
+  // error / 'ended' / 'failed' 都不会触发 → 卡片永久残留。超时强制走标准清理序列。
+  window.addEventListener('ata:placeholder-timeout', () => {
+    if (gotTerminal) return; // 已收到终结事件 (理论不会到这, stopPlaceholderTimer 已清超时)
+    finishThinkingSteps();
+    updateAssistantPlaceholderStage('done');
+    stopPlaceholderTimer();
+    flushStreamingSeats();
+    removePlaceholder();
+    closeSSE();
+    const container = document.querySelector(`[data-conversation-id="${currentConvId}"]`);
+    if (container && lastMessage) {
+      container.insertAdjacentHTML('beforeend', `
+        <div class="callout warn retry-callout">⚠ 响应超时 (120s 无进展)，圆桌响应未完成
+          <button class="retry-btn" type="button" data-action="retry">重试</button>
+        </div>`);
+      scrollToBottom();
+    }
+  });
+
   // 2026-08-11: 历史会话恢复 — sidebar / memory 面板点“继续对话” →
   // 把该会话轮次加载回主聊天区, 设 conversation_id 以便追问续流。
   window.addEventListener('ata:load-conversation', async (e) => {

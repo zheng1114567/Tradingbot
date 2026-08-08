@@ -19,6 +19,32 @@ def _run(file, js):
 
 
 # === chat.js ===
+def test_update_assistant_placeholder_stage_thinking_keeps_stages():
+    """thinking 阶段不应把 6 大 stage 全标 done (残留卡片视觉矛盾根因); done 收拢."""
+    js = """
+    const mk = (key) => {
+      const s = new Set();
+      return { dataset: { stageKey: key }, classList: { add: c => s.add(c), remove: c => s.delete(c) }, _s: s };
+    };
+    const stages = ['data_prep','market','event','analysis','risk','moderator'].map(mk);
+    const ph = {
+      dataset: {},
+      querySelectorAll: (sel) => sel === '.stage' ? stages : [],
+      querySelector: () => null,
+    };
+    globalThis.document = { querySelector: (sel) => sel === '.ai-progress-card' ? ph : null };
+    m.updateAssistantPlaceholderStage('thinking');
+    if (stages.some(e => e._s.has('is-done') || e._s.has('is-active'))) process.exit(1);
+    m.updateAssistantPlaceholderStage('moderator');
+    if (!stages.slice(0, 5).every(e => e._s.has('is-done'))) process.exit(1);
+    if (!stages[5]._s.has('is-active') || stages[5]._s.has('is-done')) process.exit(1);
+    m.updateAssistantPlaceholderStage('done');
+    if (!stages.every(e => e._s.has('is-done'))) process.exit(1);
+    console.log('ok');
+    """
+    assert _run("chat.js", js).stdout.strip() == "ok"
+
+
 def test_render_user_message():
     js = """
     const html = m.renderUserMessage('hello');

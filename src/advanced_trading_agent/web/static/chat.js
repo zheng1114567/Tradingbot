@@ -215,19 +215,31 @@ export function updateAssistantPlaceholderStage(stage) {
   if (icon) icon.textContent = meta.icon;
   if (label) label.textContent = meta.label;
   // 标记完成的小阶段
+  // 2026-08-11 FIX: stage 不在 6 大 stage 列表时不做“全标 done”副作用 —
+  // 否则 thinking_progress 事件会把 6 大 stage 全标 is-done, 出现
+  // “data-stage=thinking + 全 done”的视觉矛盾 (残留卡片截图根因之一)。
+  const stageKeys = new Set(['data_prep', 'market', 'event', 'analysis', 'risk', 'moderator']);
   const stageEls = ph.querySelectorAll('.stage');
-  let activeFound = false;
-  for (const el of stageEls) {
-    const key = el.dataset.stageKey;
-    if (key === stage) {
-      el.classList.add('is-active');
-      el.classList.remove('is-done');
-      activeFound = true;
-    } else if (!activeFound) {
-      el.classList.add('is-done');
-      el.classList.remove('is-active');
-    } else {
-      el.classList.remove('is-active', 'is-done');
+  if (!stageKeys.has(stage)) {
+    if (stage === 'done') {
+      // 最终态: 全部收拢为完成 (final_reply / 超时兜底期望)
+      stageEls.forEach((el) => { el.classList.add('is-done'); el.classList.remove('is-active'); });
+    }
+    // 其余未知 stage (thinking 等): 不动 stage 状态
+  } else {
+    let activeFound = false;
+    for (const el of stageEls) {
+      const key = el.dataset.stageKey;
+      if (key === stage) {
+        el.classList.add('is-active');
+        el.classList.remove('is-done');
+        activeFound = true;
+      } else if (!activeFound) {
+        el.classList.add('is-done');
+        el.classList.remove('is-active');
+      } else {
+        el.classList.remove('is-active', 'is-done');
+      }
     }
   }
   // 离开 thinking 阶段后隐藏思考子步骤
@@ -253,6 +265,13 @@ export function updateAssistantProgressElapsed(elapsedS) {
 let _placeholderTimerId = null;
 let _placeholderStartTime = 0;
 
+// 2026-08-11: placeholder 总超时兜底 — SSE 连接保持 open 但无任何事件
+// (后端 data_prep 扫描卡死 / LLM 调用挂起) 时, final_reply/error/ended/failed
+// 都不会触发, 卡片会永久残留。到时派发 ata:placeholder-timeout, main.js 走
+// 标准清理序列 + 超时重试卡。
+const PLACEHOLDER_MAX_MS = 120000; // 120s: 圆桌 5 agent 流式通常 < 90s
+let _placeholderTimeoutId = null;
+
 function _formatElapsed(s) {
   s = Math.max(0, Math.floor(s));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60}s`;
@@ -264,6 +283,11 @@ export function startPlaceholderTimer() {
   _placeholderStartTime = Date.now();
   _updateElapsedDisplay();
   _placeholderTimerId = setInterval(_updateElapsedDisplay, 1000);
+  clearTimeout(_placeholderTimeoutId);
+  _placeholderTimeoutId = setTimeout(() => {
+    _placeholderTimeoutId = null;
+    try { window.dispatchEvent(new CustomEvent('ata:placeholder-timeout')); } catch (_) { /* 无 window (node 测试) 时静默 */ }
+  }, PLACEHOLDER_MAX_MS);
 }
 
 /** 停止客户端计时器 — final_reply / error / placeholder 移除时调用 */
@@ -271,6 +295,10 @@ export function stopPlaceholderTimer() {
   if (_placeholderTimerId) {
     clearInterval(_placeholderTimerId);
     _placeholderTimerId = null;
+  }
+  if (_placeholderTimeoutId) {
+    clearTimeout(_placeholderTimeoutId);
+    _placeholderTimeoutId = null;
   }
 }
 

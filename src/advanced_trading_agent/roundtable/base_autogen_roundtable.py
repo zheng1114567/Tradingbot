@@ -940,32 +940,47 @@ class BaseAutoGenRoundtable(ABC):
                             )
                         continue
 
-                    # ToolCallExecutionEvent — 工具调用日志 (2026-08-08):
-                    # 转发给 UI, 但**不暴露具体内容** (工具名 + 成功/失败,
+                    # ToolCall 事件 — 工具(function call)日志 (2026-08-08):
+                    # 转发给 UI, 但**不暴露具体内容** (工具名 + 发起/成功/失败,
                     # 不含参数/返回值 — 防敏感数据入对话 + 保持简洁)。
-                    if event_type == "ToolCallExecutionEvent" and source:
-                        if _should_forward_agent(source):
-                            results = getattr(event, "content", None) or []
-                            calls = []
-                            for r in results:
-                                name = str(getattr(r, "name", "") or "")
-                                if not name:
-                                    continue
-                                calls.append(
-                                    {
-                                        "tool": name,
-                                        "ok": not bool(getattr(r, "is_error", None)),
-                                    }
-                                )
-                            if calls:
-                                yield (
-                                    "tool_call",
-                                    {
-                                        "agent": source,
-                                        "calls": calls,
-                                        "ts": serialized.get("ts", ""),
-                                    },
-                                )
+                    # Request (LLM 发起 function call) + Execution (结果) 都转发,
+                    # 否则执行失败/被吞时 function call 会漏报。
+                    if event_type in ("ToolCallRequestEvent", "ToolCallExecutionEvent"):
+                        if source and _should_forward_agent(source):
+                            payload: dict[str, Any] = {
+                                "agent": source,
+                                "ts": serialized.get("ts", ""),
+                            }
+                            if event_type == "ToolCallRequestEvent":
+                                calls = []
+                                for r in getattr(event, "content", None) or []:
+                                    name = str(getattr(r, "name", "") or "")
+                                    if name:
+                                        calls.append({"tool": name, "status": "call"})
+                                if calls:
+                                    payload["calls"] = calls
+                                    yield ("tool_call", payload)
+                            else:
+                                calls = []
+                                for r in getattr(event, "content", None) or []:
+                                    name = str(getattr(r, "name", "") or "")
+                                    if not name:
+                                        continue
+                                    calls.append(
+                                        {
+                                            "tool": name,
+                                            "status": (
+                                                "ok"
+                                                if not bool(
+                                                    getattr(r, "is_error", None)
+                                                )
+                                                else "error"
+                                            ),
+                                        }
+                                    )
+                                if calls:
+                                    payload["calls"] = calls
+                                    yield ("tool_call", payload)
                         continue
 
                     # Other event types (ToolCallRequest*, ModelClientStreaming*, etc.)

@@ -9,8 +9,9 @@ This is a real AutoGen 5-agent + Auditor GroupChat (NOT a string-template fake):
   (板块新闻 + 个股新闻, 从 local_cache/news/{date} 读)。
 * 真实 ``GraphFlow`` 双轮跑 (ADR-0018 PR-2b: Plan-then-Execute, 用户决策
   删 RoundRobin 单轮, GraphFlow 是唯一决策路径)。
-* Auditor 在最后一轮必须输出结构化 JSON 块 (etf_recommendations 数组, 每项
-  含 code/name/reason); 解析失败回退到全 ETF 候选。
+* Auditor 在最后一轮必须输出结构化 JSON 块 (final_decision/pressure +
+  etf_recommendations 数组, 每项含 code/name/reason); 解析失败直接报错,
+  不用候选池伪造推荐。
 * 输出 SSE 友好的 ``MarketHotspotRoundtableResult``, 包含
   ``etf_recommendations`` 字段供 web console 渲染卡片。
 * 所有输出附带 ``"不构成交易建议"`` 免责声明; 圆桌只做研究, 不下单。
@@ -31,6 +32,7 @@ from ..data_agent.etf_watchlist import (
 from .base_autogen_roundtable import (
     BaseAutoGenRoundtable,
     BaseRoundtableResult,
+    RoundtableRunError,
     RoundtableStatus,
     _speaker_label,
     _stringify,
@@ -114,8 +116,8 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
     # result / SSE verdict 卡, 前端不再靠有无 etf_items 启发式猜 decision。
     final_decision: str = ""
     pressure: str = ""
-    # 2026-08-05 (H6): moderator JSON 缺失/无效 → 走 fallback 路径时为 True,
-    # 上层同时把 status 降级为 RoundtableStatus.DETERMINISTIC_FALLBACK.
+    # 历史审计字段。ADR-0019 后生产路径不再生成 deterministic fallback 推荐,
+    # 因此正常应保持 False; 保留字段仅用于读取旧 memory/audit 记录。
     is_fallback_recommendation: bool = False
     # v6.5.10 (issue 2026-08-06-1648): Risk 否决时, 从与被否决 ETF *不同板块* 的 etf_pool
     # 里捡3 只低相关性 ETF 作为「换句话说: Risk 否决了热门, 这些是同一交易日不那么热但能
@@ -170,7 +172,7 @@ def _build_sector_context(top_sectors: list[dict[str, Any]]) -> str:
         change_part = (
             f" 涨跌 {change:+.2f}%" if isinstance(change, (int, float)) else ""
         )
-        lines.append(f"  {idx}. {sector}{score_part}{change_part}")
+        lines.append(f"  [ev_sector_{idx:03d}] {idx}. {sector}{score_part}{change_part}")
     return "\n".join(lines)
 
 
@@ -257,9 +259,13 @@ def _load_news_context(
                 # 截短 summary 到 80 字符, 避免 prompt 爆炸
                 summary = (it.get("summary") or "").strip()[:80]
                 if summary:
-                    lines.append(f"  - [{sector_name}] {title} — {summary}")
+                    lines.append(
+                        f"  - [ev_news_sector_{len(lines):03d}] [{sector_name}] {title} — {summary}"
+                    )
                 else:
-                    lines.append(f"  - [{sector_name}] {title}")
+                    lines.append(
+                        f"  - [ev_news_sector_{len(lines):03d}] [{sector_name}] {title}"
+                    )
     else:
         lines.append("## 板块新闻: 无")
 
@@ -283,7 +289,7 @@ def _load_news_context(
                 title = (it.get("title") or "").strip()
                 if not title:
                     continue
-                lines.append(f"  - [{ticker}] {title}")
+                lines.append(f"  - [ev_news_ticker_{len(lines):03d}] [{ticker}] {title}")
     else:
         lines.append("\n## 个股新闻: 无")
 
@@ -304,7 +310,9 @@ def _build_gainers_context(gainers: list[dict[str, Any]]) -> str:
         sector = str(item.get("sector") or "")
         change_part = f" {change:+.2f}%" if isinstance(change, (int, float)) else ""
         sector_part = f" ({sector})" if sector else ""
-        lines.append(f"  {idx}. {code} {name}{sector_part}{change_part}")
+        lines.append(
+            f"  [ev_gainer_{idx:03d}] {idx}. {code} {name}{sector_part}{change_part}"
+        )
     return "\n".join(lines)
 
 
@@ -388,7 +396,7 @@ def _build_etf_pool_context(
             f" 折溢 {premium:+.2f}%" if isinstance(premium, (int, float)) else " 折溢 -"
         )
         lines.append(
-            f"  {idx}. {code} {name}{sector_part}{score_part}{amount_str}{premium_str}"
+            f"  [ev_etf_{idx:03d}] {idx}. {code} {name}{sector_part}{score_part}{amount_str}{premium_str}"
         )
     return "\n".join(lines)
 
@@ -400,14 +408,14 @@ def _coerce_etf_recommendations(
 ) -> tuple[list[ETFRecommendation], bool]:
     """Coerce the auditor JSON into ETFRecommendation objects.
 
-    Filters by the standard 5XXXXX.SH / 1XXXXX.SZ pattern and falls back to
-    the first items in ``fallback_pool`` (so the SSE event is never empty).
+    Filters by the standard 5XXXXX.SH / 1XXXXX.SZ pattern and, when a
+    candidate pool is available, rejects codes outside that pool. ADR-0019
+    forbids synthesizing recommendations from the pool when Auditor JSON is
+    missing or invalid, so an empty/invalid raw list returns ``([], False)``.
 
     Returns:
-        (recs, is_fallback): ``is_fallback=True`` 表明我们走的是 fallback 路径
-        (moderator JSON 缺失或池内全部无效), 上层应把 status 降级为
-        ``DETERMINISTIC_FALLBACK`` 并把 ``is_fallback_recommendation=True``
-        写进 result 供审计 (2026-08-05 H6).
+        (recs, is_fallback): ``is_fallback`` is retained for old callers but
+        is always False on the production path after ADR-0019.
     """
     out: list[ETFRecommendation] = []
     # 候选池 membership — LLM 可编造格式合法但不存在于池内的代码 (W5c)
@@ -439,24 +447,7 @@ def _coerce_etf_recommendations(
         if len(out) >= 6:
             break
 
-    # Fallback: if moderator JSON missing or invalid, top-N from the pool
-    is_fallback = False
-    if not out:
-        is_fallback = True
-        for rank, item in enumerate(fallback_pool[:3], start=1):
-            code = str(item.get("code") or "").upper()
-            if not _is_valid_etf_code(code):
-                continue
-            out.append(
-                ETFRecommendation(
-                    code=code,
-                    name=str(item.get("name") or ""),
-                    reason=f"板块 {item.get('sector') or '-'} 评分 {item.get('score', 0):.1f}",
-                    sector=str(item.get("sector") or ""),
-                    rank=rank,
-                )
-            )
-    return out, is_fallback
+    return out, False
 
 
 def _pick_risk_veto_alternatives(
@@ -552,7 +543,8 @@ def _build_etf_kline_context(
             df = pd.DataFrame(rows)
             if not {"open", "high", "low", "close"}.issubset(df.columns):
                 continue
-            lines.append(f"[{code}] {kline_summary(df, n=3)}")
+            ev_code = re.sub(r"[^A-Z0-9]+", "_", code.upper()).strip("_")
+            lines.append(f"[ev_kline_{ev_code}] [{code}] {kline_summary(df, n=3)}")
         except Exception as exc:  # pragma: no cover - 纯增强, 失败不影响圆桌
             logger.debug("etf kline context failed for %s: %s", code, exc)
             continue
@@ -945,14 +937,8 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         warnings: list[str] = []
         # Extract auditor JSON block — last auditor message wins.
         auditor_payload = self._extract_auditor_payload(raw_messages)
-        if not auditor_payload:
-            warnings.append("auditor_json_missing")
-        etf_recs, is_fallback = _coerce_etf_recommendations(
-            auditor_payload.get("etf_recommendations", []) if auditor_payload else [],
-            fallback_pool=etf_pool,
-        )
         # ADR-0018: 透传 Moderator 终裁 JSON 的机器可读字段 (供 SSE verdict 卡用)。
-        # 非法值/缺失 → 空串, 由上层回落启发式 (不在此处猜)。
+        # ADR-0019: 非法值/缺失 → 直接报错, 不再用候选池 fallback 造推荐。
         final_decision = (
             str(auditor_payload.get("final_decision", "") or "").strip().upper()
             if auditor_payload
@@ -963,10 +949,27 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             if auditor_payload
             else ""
         )
+        recs_raw = auditor_payload.get("etf_recommendations") if auditor_payload else None
+        missing_fields: list[str] = []
+        if not auditor_payload:
+            missing_fields.append("Auditor_Agent JSON object")
         if final_decision not in {"RECOMMEND", "WATCH", "REJECT"}:
-            final_decision = ""
+            missing_fields.append("final_decision(RECOMMEND|WATCH|REJECT)")
         if pressure not in {"upgrade", "neutral", "downgrade"}:
-            pressure = ""
+            missing_fields.append("pressure(upgrade|neutral|downgrade)")
+        if not isinstance(recs_raw, list):
+            missing_fields.append("etf_recommendations(list)")
+        if missing_fields:
+            raise RoundtableRunError(
+                "Auditor final JSON missing or invalid; missing/invalid fields: "
+                + ", ".join(missing_fields),
+                error_code="moderator_json_missing",
+                raw_messages=raw_messages,
+            )
+        etf_recs, is_fallback = _coerce_etf_recommendations(
+            recs_raw,
+            fallback_pool=etf_pool,
+        )
 
         # Phase 2: Risk veto is now *real* — any ETF the Risk Agent
         # explicitly block-stanced in its last message is removed from
@@ -1014,16 +1017,12 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
         # downgraded via warning when all candidates were Risk-blocked;
         # the Phase-2 audit trail reports a structured ``degraded`` /
         # ``error_code="all_candidates_risk_blocked"`` instead.
-        # 2026-08-05 (H6): moderator JSON 缺失/无效 → fallback 路径 →
-        # status=DETERMINISTIC_FALLBACK + is_fallback_recommendation=True.
-        # 优先级: DETERMINISTIC_FALLBACK > all_candidates_risk_blocked.
+        # ADR-0019: moderator JSON 缺失/无效会在上方直接抛错, 不再生成
+        # DETERMINISTIC_FALLBACK 推荐。这里只保留字段向后兼容历史摘要。
         is_fallback_recommendation = is_fallback
         status = RoundtableStatus.COMPLETED
         error_code = ""
-        if is_fallback:
-            status = RoundtableStatus.DETERMINISTIC_FALLBACK
-            error_code = "moderator_json_missing"
-        elif risk_blocked_codes and not etf_recs:
+        if risk_blocked_codes and not etf_recs:
             status = RoundtableStatus.DEGRADED
             error_code = "all_candidates_risk_blocked"
             warnings.append(f"all_candidates_risk_blocked: {risk_blocked_codes}")
@@ -1267,31 +1266,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 if isinstance(obj, dict) and "etf_recommendations" in obj:
                     return obj
             except json.JSONDecodeError:
-                pass
-
-            # Strategy 4 (2026-08-08): Markdown 文本兜底 — Moderator 常输出
-            # '最终决策: REJECT' 而非合法 JSON, 导致终裁丢失 → verdict 卡
-            # 回退 NEUTRAL。从文本提取 final_decision/pressure (无
-            # etf_recommendations 时由上层 fallback 到 etf_pool)。
-            txt_block: dict[str, Any] = {}
-            m_fd = re.search(
-                r"(?:final_decision|最终决策)\s*[:：]?\s*"
-                r"(RECOMMEND|WATCH|REJECT)",
-                content,
-                re.I,
-            )
-            m_pr = re.search(
-                r"(?:pressure|压力)\s*[:：]?\s*"
-                r"(upgrade|neutral|downgrade)",
-                content,
-                re.I,
-            )
-            if m_fd:
-                txt_block["final_decision"] = m_fd.group(1).upper()
-            if m_pr:
-                txt_block["pressure"] = m_pr.group(1).lower()
-            if txt_block:
-                return txt_block
+                continue
         return {}
 
     @staticmethod

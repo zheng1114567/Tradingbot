@@ -1,16 +1,14 @@
 """Skill-driven system_message tests (ADR-0018 PR-2a).
 
 覆盖:
-- base_autogen_roundtable._compose_system_message 输出含 skill 必填字段
+- roundtable_engine._compose_system_message 输出含 skill 必填字段
 - etf_watchlist_autogen._build_agents 创建 5 个 AssistantAgent
-- market_hotspot_autogen._build_agents 创建 5 个 AssistantAgent
+- market_hotspot._worker_specs 返回 5 个 worker spec (market/event/analysis/risk/moderator)
 - 子类 system_context 与 extra_contract 正确注入
 - skill 缺失字段时 _compose_system_message 仍可用 (降级)
 """
 
 from __future__ import annotations
-
-from unittest.mock import MagicMock
 
 
 # ============================================================
@@ -21,13 +19,13 @@ from unittest.mock import MagicMock
 def _make_roundtable_subclass():
     """Build a minimal subclass instance for testing _compose_system_message."""
     # Avoid importing the full autogen stack; we only need the helper.
-    from advanced_trading_agent.roundtable.base_autogen_roundtable import (
-        BaseAutoGenRoundtable,
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        BaseRoundtableEngine,
     )
 
-    class _Stub(BaseAutoGenRoundtable):
+    class _Stub(BaseRoundtableEngine):
         def __init__(self):
-            pass  # skip BaseAutoGenRoundtable __init__ (LLM client init)
+            pass  # skip BaseRoundtableEngine __init__ (LLM client init)
 
         def _build_agents(self, *args, **kwargs):
             return []
@@ -106,28 +104,38 @@ def test_compose_system_message_works_without_optional_args() -> None:
 
 
 def test_market_hotspot_builds_5_agents() -> None:
-    """market_hotspot._build_agents 必须返回 5 个 agent (Market/Event/Analysis/Risk/Auditor)."""
-    from advanced_trading_agent.roundtable.market_hotspot_autogen import (
-        MarketHotspotAutogenRoundtable,
+    """market_hotspot._worker_specs 必须返回 5 个 worker spec
+    (market/event/analysis/risk/moderator), 每个 spec 含
+    agent_name/skill_key/view/sys; moderator 的 max_tokens 语义 = 8192.
+
+    (2026-08-08: LangGraph 引擎已废弃 _build_agents, 改用 _worker_specs.)
+    """
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        MarketHotspotRoundtable,
     )
 
-    rt = MarketHotspotAutogenRoundtable()
-    agents = rt._build_agents(
-        model_client=MagicMock(),
+    rt = MarketHotspotRoundtable()
+    specs = rt._worker_specs(
         question="光伏板块怎么样",
         trade_date="2026-08-05",
         top_sectors=[{"sector": "光伏"}],
         gainers=[],
         etf_pool=[],
     )
-    names = [a.name for a in agents]
-    assert names == [
-        "Market_Agent",
-        "Analysis_Agent",
-        "Event_Agent",
-        "Risk_Agent",
-        "Auditor_Agent",  # market_hotspot 用 Auditor_Agent 兼任 Moderator
-    ]
+    # 5 个 worker spec; 附带 "_key" 缓存标记 (引擎内部实现, 非 worker)
+    worker_keys = set(specs) - {"_key"}
+    assert worker_keys == {"market", "event", "analysis", "risk", "moderator"}
+    for key in worker_keys:
+        spec = specs[key]
+        assert spec["agent_name"], f"{key} spec missing agent_name"
+        assert spec["skill_key"], f"{key} spec missing skill_key"
+        assert spec["view"], f"{key} spec missing view"
+        assert spec["sys"], f"{key} spec missing sys"
+    # moderator 语义: Auditor_Agent 兼任, max_tokens 更高
+    assert specs["moderator"]["agent_name"] == "Auditor_Agent"
+    assert specs["moderator"]["skill_key"] == "moderator"
+    assert rt._worker_max_tokens("moderator") == 8192
+    assert rt._worker_max_tokens("market") == 4096
 
 
 # ============================================================

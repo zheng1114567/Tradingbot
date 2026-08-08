@@ -394,6 +394,7 @@ class BaseAutoGenRoundtable(ABC):
         extra_contract: str = "",
         extra_after: tuple[str, ...] = (),
         include_tool_workflow: bool = True,
+        extra_head: str = "",
     ) -> str:
         """把 RoundtableSkill 字段拼成 AssistantAgent 的 system_message.
 
@@ -448,7 +449,12 @@ class BaseAutoGenRoundtable(ABC):
                 "## Moderator 提问时怎么回应",
                 skill.moderator_question_style,
             ]
-        parts: list[str] = [
+        parts: list[str] = []
+        if extra_head:
+            # 2026-08-08: 工具点名指令放 system_message 最前 (角色契约前),
+            # 防止被长 prompt 淹没 (完整圆桌 qwen 不触发 function call)。
+            parts += [extra_head, ""]
+        parts += [
             f"你是 {skill.display_name}。",
             "",
             "## 角色契约",

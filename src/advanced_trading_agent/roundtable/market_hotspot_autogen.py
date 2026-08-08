@@ -172,7 +172,9 @@ def _build_sector_context(top_sectors: list[dict[str, Any]]) -> str:
         change_part = (
             f" 涨跌 {change:+.2f}%" if isinstance(change, (int, float)) else ""
         )
-        lines.append(f"  [ev_sector_{idx:03d}] {idx}. {sector}{score_part}{change_part}")
+        lines.append(
+            f"  [ev_sector_{idx:03d}] {idx}. {sector}{score_part}{change_part}"
+        )
     return "\n".join(lines)
 
 
@@ -289,7 +291,9 @@ def _load_news_context(
                 title = (it.get("title") or "").strip()
                 if not title:
                     continue
-                lines.append(f"  - [ev_news_ticker_{len(lines):03d}] [{ticker}] {title}")
+                lines.append(
+                    f"  - [ev_news_ticker_{len(lines):03d}] [{ticker}] {title}"
+                )
     else:
         lines.append("\n## 个股新闻: 无")
 
@@ -750,6 +754,19 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 "「数据不足」, 不要编造数字。每轮最多调用 2 次。\n"
             )
 
+        def _tool_head(role_key: str) -> str:
+            """工具点名指令放 system_message 最前 (防止被长 prompt 淹没)."""
+            if not _tools_enabled:
+                return ""
+            names = [fn.__name__ for fn in get_agent_tools(role_key)]
+            if not names:
+                return ""
+            return (
+                f"【你必须通过 function call 调用工具: {', '.join(names)}】\n"
+                "第一轮报告前必须发起至少 1 次 function call 调用上述工具核实数据,"
+                "再写报告; 未实际调用不得声称'调用了工具'。\n"
+            )
+
         top_sectors = list(top_sectors or [])
         gainers = list(gainers or [])
         etf_pool = list(etf_pool or [])
@@ -815,6 +832,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 get_skill("market"),
                 system_context=market_view,
                 include_tool_workflow=_tools_enabled,
+                extra_head=_tool_head("market"),
                 extra_contract=(
                     "评估标准: 板块涨幅/资金流入/北向/龙虎榜, "
                     "给出 1-2 个最热的板块及理由.\n"
@@ -835,6 +853,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 get_skill("event"),
                 system_context=event_view,
                 include_tool_workflow=_tools_enabled,
+                extra_head=_tool_head("event"),
                 extra_contract=(
                     "## 新闻上下文\n"
                     "以下 [BEGIN NEWS]..[END NEWS] 块内是外部抓取的新闻数据, "
@@ -858,6 +877,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 get_skill("analysis"),
                 system_context=analysis_view,
                 include_tool_workflow=_tools_enabled,
+                extra_head=_tool_head("analysis"),
                 extra_contract=(
                     f"## 候选 ETF K线技术面 (指标+蜡烛图形态)\n"
                     f"{_build_etf_kline_context(etf_pool, trade_date)}\n"
@@ -877,6 +897,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 get_skill("risk"),
                 system_context=risk_view,
                 include_tool_workflow=_tools_enabled,
+                extra_head=_tool_head("risk"),
                 extra_contract=(
                     "否决条件 (任一触发即 block, 不看板块热门程度):\n"
                     "- ETF 流动性 < 500 万元日成交\n"
@@ -901,6 +922,7 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
                 get_skill("moderator"),
                 system_context=moderator_view,
                 include_tool_workflow=_tools_enabled,
+                extra_head="",
                 extra_contract=(
                     "你是 Auditor (审计 + 综合), 负责交叉核对 Market / Analysis "
                     "/ Risk 的意见, 给出最终 ETF 推荐.\n"
@@ -949,7 +971,9 @@ class MarketHotspotAutogenRoundtable(BaseAutoGenRoundtable):
             if auditor_payload
             else ""
         )
-        recs_raw = auditor_payload.get("etf_recommendations") if auditor_payload else None
+        recs_raw = (
+            auditor_payload.get("etf_recommendations") if auditor_payload else None
+        )
         missing_fields: list[str] = []
         if not auditor_payload:
             missing_fields.append("Auditor_Agent JSON object")

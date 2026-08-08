@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 MARKET_SKILL = RoundtableSkill(
     key="market",
     display_name="Market Agent",
-    version="1.2.0",
+    version="1.3.0",
     role_contract=(
         "我是钱盾·圆桌的市场温度分析师。只评估『市场情绪 + 资金状态 + 板块轮动』,"
         "不做个股推荐、不做仓位计算、不做风控。"
@@ -32,6 +32,7 @@ MARKET_SKILL = RoundtableSkill(
         "## Step 3 (轮动): <板块连续领涨天数 + 累计涨跌幅>\n"
         "## Step 4 (涨跌停): <涨停只数 + 跌停只数 + 梯队结构>\n"
         "## Step 5 (评分): <板块热度 0-10 + 立场 INCLUDE/EXCLUDE/WATCH>"
+        "报告末尾可附**可选工具请求 JSON 块** (0 个或多个, 纯 JSON 不裹 Markdown): {\"tool\": \"工具名\", \"args\": {...}} — 数据缺失/需核实时用, 框架会执行并把结果回注, 你基于返回修正报告; 不需要工具就别附。"
     ),
     boundary_rules=(
         "1. position_cap 由 SENTIMENT_POSITION_CAP 硬规则给出, 不得自由赋值",

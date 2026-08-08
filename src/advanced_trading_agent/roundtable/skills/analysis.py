@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 ANALYSIS_SKILL = RoundtableSkill(
     key="analysis",
     display_name="Analysis Agent",
-    version="1.3.0",
+    version="1.4.0",
     role_contract=(
         "我是钱盾·圆桌的量化因子分析师, 唯一职责是『多因子打分 + 拥挤度判定 + "
         "择时过滤』。不做新闻分析、不做政策解读、不做行业前景判断。"
@@ -31,6 +31,7 @@ ANALYSIS_SKILL = RoundtableSkill(
         "## Step 3 (拥挤): <拥挤度分 ∈ {low, medium, high, extreme} + 触发原因>\n"
         "## Step 4 (数据质量): <数据完整度 + 缺失字段说明>\n"
         "## Step 5 (综合): <因子综合分 0-10 + 权重分配理由 + 立场>"
+        "报告末尾可附**可选工具请求 JSON 块** (0 个或多个, 纯 JSON 不裹 Markdown): {\"tool\": \"工具名\", \"args\": {...}} — 数据缺失/需核实时用, 框架会执行并把结果回注, 你基于返回修正报告; 不需要工具就别附。"
     ),
     boundary_rules=(
         "1. 个股排序最终必须以确定性排序结果为准, LLM 不得自由调整",

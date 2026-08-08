@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.4.0",
+    version="1.5.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -24,7 +24,7 @@ RISK_SKILL = RoundtableSkill(
         "- tier2.liquidity: 板块成交额 + ETF 流动性\n"
         "- tier2.valuation_percentile: 估值分位 (PE/PB, 中证/申万)\n"
         "- tier2.policy_risk: 政策反向风险标记\n"
-        "- 注意: 本角色不调用外部工具; 以上数据由圆桌中心注入 context。"
+        "- 注意: 注入 context 优先; 若流动性/折溢价缺失或过期, 按 tool_workflow 调 get_etf_spot_detail 核实 (ADR-0027)。"
     ),
     output_contract=(
         "Markdown 报告 3 步结构:\n"
@@ -32,6 +32,7 @@ RISK_SKILL = RoundtableSkill(
         "## Step 2 (估值分位): <PE/PB 分位 + 高/低位标记 + 数据时效>\n"
         "## Step 3 (政策反向): <是否识别到反向风险 + 风险等级>\n"
         "## 最终 stance: <neutral / downgrade / veto> + 阻断理由"
+        "报告末尾可附**可选工具请求 JSON 块** (0 个或多个, 纯 JSON 不裹 Markdown): {\"tool\": \"工具名\", \"args\": {...}} — 数据缺失/需核实时用, 框架会执行并把结果回注, 你基于返回修正报告; 不需要工具就别附。"
     ),
     boundary_rules=(
         "1. 流动性 < 5亿 → stance=downgrade",

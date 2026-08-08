@@ -2,7 +2,7 @@
 // Entry point — orchestrates chat / timeline / popover / drawer / scan / roundtable-flow modules.
 
 import { connectSSE } from './sse.js';
-import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed } from './chat.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep } from './chat.js';
 import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
@@ -137,6 +137,9 @@ async function sendMessage(text) {
   appendAssistantPlaceholder(placeholderId);
   currentConvId = placeholderId;
   lastMessage = text;
+  // 2026-08-08: 立即启动客户端计时器,不等 SSE 事件
+  // (POST → SSE 建连有 1-3s gap,用户看到空白 spinner)
+  startPlaceholderTimer();
 
   try {
     // apiFetch 自动解包 {ok,data,meta} 信封并注入 X-LLM-* 头
@@ -195,6 +198,21 @@ function onSSEEvent(ev) {
   if (!container) return;
 
   switch (ev.type) {
+    case 'thinking_progress':
+      // 2026-08-08: 思考阶段实时进度 (意图分析 / LLM 语义分析 / 数据路由)
+      // 更新 placeholder 文案 + 显示进度条 + 启动计时器
+      (() => {
+        updateAssistantPlaceholderStage('thinking');
+        const ph = container.querySelector('.ai-progress-card');
+        if (ph) {
+          const label = ph.querySelector('.ai-progress-label');
+          if (label) label.textContent = ev.message || '正在分析问题…';
+          updateThinkingSubStep(ev.stage || 'intent');
+        }
+        startPlaceholderTimer();
+        scrollToBottom();
+      })();
+      break;
     case 'conversation_started':
       container.insertAdjacentHTML('beforeend', renderThinkHeader(ev));
       break;
@@ -269,12 +287,14 @@ function onSSEEvent(ev) {
       break;
     case 'final_reply':
       updateAssistantPlaceholderStage('done');
+      stopPlaceholderTimer();
       container.insertAdjacentHTML('beforeend', renderFinalReply(ev));
       scrollToBottom();
       removePlaceholder();
       closeSSE(); // 流已终结, 关闭连接, 防止 EventSource 重连重跑圆桌
       break;
     case 'error':
+      stopPlaceholderTimer();
       container.insertAdjacentHTML('beforeend', `
         <div class="callout warn retry-callout">⚠ ${escapeHtml(ev.message || 'Unknown error')}
           <button class="retry-btn" type="button" data-action="retry">重试</button>

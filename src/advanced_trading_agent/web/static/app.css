@@ -6858,7 +6858,8 @@ textarea:focus-visible,
   gap: 8px;
   margin-top: 2px;
 }
-.ai-progress-card[data-stage="data_prep"] .ai-progress-bar { display: flex; }
+.ai-progress-card[data-stage="data_prep"] .ai-progress-bar,
+.ai-progress-card[data-stage="thinking"] .ai-progress-bar { display: flex; }
 .ai-progress-bar-track {
   flex: 1;
   height: 4px;
@@ -6886,6 +6887,41 @@ textarea:focus-visible,
   flex-shrink: 0;
   min-width: 32px;
   text-align: right;
+}
+
+/* 思考阶段子步骤 (2026-08-08):
+   - 仅在 thinking 阶段显示 (data_prep+ 阶段自动隐藏)
+   - 意图分析 → LLM 推理 → 数据路由 三步,有进度感
+   - is-active = 当前进行中,is-done = 已完成 */
+.ai-thinking-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 10.5px;
+  color: var(--ink-3, #b8b0a4);
+  border-top: 1px dashed rgba(120, 120, 120, 0.18);
+  padding-top: 6px;
+}
+.ai-thinking-steps .thinking-step {
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: rgba(120, 120, 120, 0.06);
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+.ai-thinking-steps .thinking-step.is-active {
+  background: var(--brand, #c75f3c);
+  color: white;
+  font-weight: 600;
+  animation: aiProgressPulse 1.4s ease-in-out infinite;
+}
+.ai-thinking-steps .thinking-step.is-done {
+  background: rgba(79, 117, 88, 0.15);
+  color: #4f7558;
+}
+/* 离开 thinking 阶段后隐藏思考子步骤 */
+.ai-progress-card:not([data-stage="thinking"]) .ai-thinking-steps {
+  display: none;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -6977,3 +7013,215 @@ textarea:focus-visible,
 .tool-item.call .tool-mark { color: #b48142; }
 .tool-item.error .tool-mark { color: #a85046; }
 .tool-item.error { color: #a85046; }
+
+/* ─────────────────────────────────────────────────────────
+   反思审计 (reflection audit) — 消息内嵌挑刺结果卡
+   2026-08-08 模仿 Vibe-Research reflection.py
+   ───────────────────────────────────────────────────────── */
+
+.msg-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0 2px;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.assistant-message:hover .msg-actions,
+.assistant-message:focus-within .msg-actions {
+  opacity: 1;
+}
+.msg-action-btn {
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 11px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+.msg-action-btn:hover:not(:disabled) {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-dim);
+}
+.msg-action-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.reflection-result {
+  margin-top: 10px;
+}
+.reflection-result[hidden] { display: none; }
+
+.reflection-loading,
+.reflection-error {
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.reflection-loading {
+  background: var(--bg-3);
+  color: var(--ink-2);
+  border: 1px dashed var(--line-strong);
+}
+.reflection-error {
+  background: rgba(168, 80, 70, 0.08);
+  color: #a85046;
+  border: 1px solid rgba(168, 80, 70, 0.25);
+}
+
+.reflection-card {
+  background: rgba(254, 246, 240, 0.85);
+  border: 1px solid rgba(184, 129, 66, 0.35);
+  border-left: 3px solid #b48142;
+  border-radius: 10px;
+  padding: 12px 14px 10px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.reflection-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.reflection-card-title {
+  font-weight: 600;
+  color: #8a5d2c;
+}
+.reflection-card-meta {
+  color: var(--ink-3);
+  font-size: 11px;
+  margin-left: auto;
+}
+.reflection-truncated-note {
+  color: #b48142;
+  margin-left: 4px;
+}
+.reflection-close {
+  background: transparent;
+  border: 0;
+  color: var(--ink-3);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+}
+.reflection-close:hover { color: var(--ink-1); }
+
+.reflection-summary {
+  margin: 6px 0 10px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 6px;
+}
+.reflection-label {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #8a5d2c;
+  text-transform: uppercase;
+  margin-right: 6px;
+}
+.reflection-summary-text {
+  margin-top: 6px;
+  color: var(--ink-1);
+  font-size: 12.5px;
+}
+
+.reflection-findings {
+  margin: 8px 0;
+  padding: 0 0 0 18px;
+}
+.reflection-finding {
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.6);
+  border-radius: 6px;
+  border-left: 2px solid #c0c4cc;
+}
+.reflection-finding-unsupported { border-left-color: #a85046; }
+.reflection-finding-overreach   { border-left-color: #b48142; }
+.reflection-finding-stale_data  { border-left-color: #6c8aa6; }
+.reflection-finding-contradiction { border-left-color: #8a5d8a; }
+
+.reflection-finding-num {
+  display: inline-block;
+  min-width: 18px;
+  font-weight: 600;
+  color: var(--ink-2);
+  font-size: 11px;
+  margin-right: 4px;
+}
+.reflection-finding-body { display: inline-block; }
+.reflection-finding-quote {
+  font-style: italic;
+  color: var(--ink-1);
+  margin-bottom: 3px;
+  display: block;
+}
+.reflection-finding-issue {
+  color: var(--ink-1);
+  font-size: 12.5px;
+}
+.reflection-issue-type {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-3);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-right: 4px;
+}
+.reflection-finding-unsupported .reflection-issue-type { background: rgba(168, 80, 70, 0.12); color: #a85046; }
+.reflection-finding-overreach   .reflection-issue-type { background: rgba(180, 129, 66, 0.14); color: #8a5d2c; }
+.reflection-finding-stale_data  .reflection-issue-type { background: rgba(108, 138, 166, 0.14); color: #4a6a82; }
+.reflection-finding-contradiction .reflection-issue-type { background: rgba(138, 93, 138, 0.14); color: #6a4070; }
+.reflection-needs-data {
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
+.reflection-checklist {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.reflection-checklist ol {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+.reflection-checklist li {
+  font-size: 12px;
+  color: var(--ink-1);
+  margin-bottom: 3px;
+}
+
+.reflection-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: 11px;
+  color: var(--ink-2);
+  flex-wrap: wrap;
+}
+.reflection-foot strong {
+  color: var(--brand);
+  font-weight: 600;
+}
+.reflection-disclaimer {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-style: italic;
+}

@@ -7,6 +7,7 @@
 //   - ai-progress-card 增加同名头部,与正式消息风格统一
 
 import { md, escapeHtml, formatTime } from './utils.js';
+import { apiFetch, ApiError } from './api.js';
 
 const SHIELD_SVG = `
 <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
@@ -114,6 +115,11 @@ export function renderAssistantPlaceholder(conversationId) {
             </div>
             <span class="ai-progress-elapsed" data-elapsed>0s</span>
           </div>
+          <div class="ai-thinking-steps">
+            <span class="thinking-step is-active" data-step="intent">🧠 意图分析</span>
+            <span class="thinking-step" data-step="llm_reclassify">🤖 LLM 推理</span>
+            <span class="thinking-step" data-step="data_route">📡 数据路由</span>
+          </div>
           <div class="ai-progress-stages">
             <span class="stage" data-stage-key="data_prep">📊 数据</span>
             <span class="stage" data-stage-key="market">📈 市场</span>
@@ -153,6 +159,11 @@ export function updateAssistantPlaceholderStage(stage) {
       el.classList.remove('is-active', 'is-done');
     }
   }
+  // 离开 thinking 阶段后隐藏思考子步骤
+  const thinkingSteps = ph.querySelector('.ai-thinking-steps');
+  if (thinkingSteps) {
+    thinkingSteps.style.display = (stage === 'thinking') ? '' : 'none';
+  }
 }
 
 /** 更新 data_prep 阶段的耗时 (后端 build_cache_progress 推 elapsed_s) */
@@ -165,14 +176,73 @@ export function updateAssistantProgressElapsed(elapsedS) {
   el.textContent = s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60}s`;
 }
 
+// ── 2026-08-08: 思考阶段客户端计时器 + 子步骤更新 ──
+// POST → SSE 建连有 1-3s gap,用户看到空白 spinner。客户端计时器
+// 在 appendPlaceholder 时立即启动,不等 SSE 事件。
+let _placeholderTimerId = null;
+let _placeholderStartTime = 0;
+
+function _formatElapsed(s) {
+  s = Math.max(0, Math.floor(s));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60}s`;
+}
+
+/** 启动客户端计时器 — appendPlaceholder 后立即调用 */
+export function startPlaceholderTimer() {
+  stopPlaceholderTimer();
+  _placeholderStartTime = Date.now();
+  _updateElapsedDisplay();
+  _placeholderTimerId = setInterval(_updateElapsedDisplay, 1000);
+}
+
+/** 停止客户端计时器 — final_reply / error / placeholder 移除时调用 */
+export function stopPlaceholderTimer() {
+  if (_placeholderTimerId) {
+    clearInterval(_placeholderTimerId);
+    _placeholderTimerId = null;
+  }
+}
+
+function _updateElapsedDisplay() {
+  const ph = document.querySelector('.ai-progress-card');
+  if (!ph) return;
+  const el = ph.querySelector('[data-elapsed]');
+  if (!el) return;
+  const elapsedS = Math.floor((Date.now() - _placeholderStartTime) / 1000);
+  el.textContent = _formatElapsed(elapsedS);
+}
+
+/** 更新思考阶段子步骤 (意图分析 / LLM 推理 / 数据路由) */
+export function updateThinkingSubStep(step) {
+  const ph = document.querySelector('.ai-progress-card');
+  if (!ph) return;
+  const steps = ph.querySelectorAll('.thinking-step');
+  let activeFound = false;
+  for (const el of steps) {
+    const key = el.dataset.step;
+    if (key === step) {
+      el.classList.add('is-active');
+      el.classList.remove('is-done');
+      activeFound = true;
+    } else if (!activeFound) {
+      el.classList.add('is-done');
+      el.classList.remove('is-active');
+    } else {
+      el.classList.remove('is-active', 'is-done');
+    }
+  }
+}
+
 /** 渲染标准 AI 消息 (替代 final_reply 内部 HTML,保持风格统一) */
 export function renderAssistantMessage({ text = '', name = '钱盾·圆桌', sub = '5 角色 · AutoGen', ts = null } = {}) {
   const urls = _extractUrls(text);
   const textHtml = md(text);
   const linksHtml = _renderLinkPreviews(urls);
   const time = ts || new Date();
+  // data-msg-id 让 🔍挑刺 按钮可以定位自己对应的 assistant bubble 拿原文
+  const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   return `
-    <div class="msg bot assistant-message">
+    <div class="msg bot assistant-message" data-msg-id="${msgId}">
       ${_botAvatar()}
       <div class="bubble-wrap bot">
         <div class="msg-head">
@@ -180,9 +250,127 @@ export function renderAssistantMessage({ text = '', name = '钱盾·圆桌', sub
           <span class="msg-time">${formatTime(time)}</span>
         </div>
         <div class="bubble assistant-bubble">${textHtml}</div>
+        <div class="msg-actions">
+          <button class="msg-action-btn" type="button"
+                  data-action="reflection-audit"
+                  data-msg-id="${msgId}"
+                  title="对这段分析做挑刺审计 — 找出无数据支撑 / 过度推断 / 数据过期 / 矛盾论据">
+            <span aria-hidden="true">🔍</span> 挑刺
+          </button>
+        </div>
         ${linksHtml}
+        <div class="reflection-result" data-msg-id="${msgId}" hidden></div>
       </div>
     </div>`;
+}
+
+// ── 反思审计 (reflection audit) 集成 ─────────────────────────────────
+// 模仿 Vibe-Research backend/reflection.py 的产品功能, 单次 LLM 调用,
+// 不给投资建议, 只挑刺论证质量。
+
+const _ISSUE_TYPE_LABEL = {
+  unsupported: '无数据支撑',
+  overreach: '过度推断',
+  stale_data: '数据过期',
+  contradiction: '自相矛盾',
+};
+
+function _renderReflectionCard(data) {
+  const report = data.report || {};
+  const findings = (report.findings || [])
+    .map((f, i) => {
+      const typeLabel = _ISSUE_TYPE_LABEL[f.issue_type] || f.issue_type || '未分类';
+      const issueType = escapeHtml(f.issue_type || 'unsupported');
+      return `<li class="reflection-finding reflection-finding-${issueType}">
+        <span class="reflection-finding-num">${i + 1}</span>
+        <div class="reflection-finding-body">
+          <div class="reflection-finding-quote">"${escapeHtml(f.quote || '')}"</div>
+          <div class="reflection-finding-issue">
+            <span class="reflection-issue-type">${escapeHtml(typeLabel)}</span>
+            ${escapeHtml(f.issue || '')}
+          </div>
+          ${f.needs_data ? `<div class="reflection-needs-data">需验证: ${escapeHtml(f.needs_data)}</div>` : ''}
+        </div>
+      </li>`;
+    })
+    .join('');
+  const checklist = (report.verification_checklist || [])
+    .map((item) => `<li>${escapeHtml(item)}</li>`)
+    .join('');
+  const confidencePct = Math.round((report.confidence || 0) * 100);
+  const truncatedNote = data.truncated
+    ? '<span class="reflection-truncated-note">(原文超长已截断)</span>'
+    : '';
+  const summaryHtml = report.summary
+    ? `<div class="reflection-summary-text">${escapeHtml(report.summary)}</div>`
+    : '';
+  const findingsHtml = findings ? `<ol class="reflection-findings">${findings}</ol>` : '';
+  const checklistHtml = checklist
+    ? `<div class="reflection-checklist">
+          <div class="reflection-label">验证清单</div>
+          <ol>${checklist}</ol>
+        </div>`
+    : '';
+  return `<div class="reflection-card">
+      <div class="reflection-card-head">
+        <span class="reflection-card-title"><span aria-hidden="true">🔍</span> 反思审计</span>
+        <span class="reflection-card-meta">${escapeHtml(data.provider || '')} · ${escapeHtml(data.model || '')} · ${data.latency_ms}ms ${truncatedNote}</span>
+        <button class="reflection-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="reflection-summary">
+        <span class="reflection-label">最薄弱环节</span>
+        ${escapeHtml(report.weakest_link || '')}
+      </div>
+      ${summaryHtml}
+      ${findingsHtml}
+      ${checklistHtml}
+      <div class="reflection-foot">confidence: <strong>${confidencePct}%</strong><span class="reflection-disclaimer">不构成投资建议 — 仅质疑论证质量</span></div>
+    </div>`;
+}
+
+async function _runReflectionAudit(btn) {
+  const msgId = btn.dataset.msgId;
+  const resultEl = document.querySelector(`.reflection-result[data-msg-id="${msgId}"]`);
+  if (!resultEl) return;
+  const bubble = btn.closest('.assistant-message')?.querySelector('.assistant-bubble');
+  const text = (bubble?.innerText || bubble?.textContent || '').trim();
+  if (text.length < 10) {
+    resultEl.hidden = false;
+    resultEl.innerHTML = `<div class="reflection-error">原文太短 (${text.length} 字), 无法审计</div>`;
+    return;
+  }
+  btn.disabled = true;
+  const originalLabel = btn.innerHTML;
+  btn.innerHTML = '<span aria-hidden="true">⏳</span> 审计中…';
+  resultEl.hidden = false;
+  resultEl.innerHTML = '<div class="reflection-loading">反思审计中…</div>';
+  try {
+    const data = await apiFetch('/api/v1/reflection/audit', {
+      method: 'POST',
+      body: { text, use_cache: true },
+    });
+    resultEl.innerHTML = _renderReflectionCard(data);
+  } catch (err) {
+    const detail = err instanceof ApiError ? err.message : (err && err.message) || '未知错误';
+    const status = err instanceof ApiError ? err.status : 0;
+    resultEl.innerHTML = `<div class="reflection-error">反思审计失败${status ? ` (HTTP ${status})` : ''}: ${escapeHtml(detail)}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = originalLabel;
+  }
+}
+
+/** 全局事件代理 — 监听 chat 容器里的 🔍挑刺 按钮点击 + 关闭按钮 */
+export function attachReflectionHandlers() {
+  const container = document.getElementById('chatScroll');
+  if (!container || container.dataset.reflectionWired === '1') return;
+  container.dataset.reflectionWired = '1';
+  container.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action="reflection-audit"]');
+    if (btn) { e.preventDefault(); _runReflectionAudit(btn); return; }
+    const close = e.target.closest('.reflection-close');
+    if (close) { const card = close.closest('.reflection-result'); if (card) card.hidden = true; }
+  });
 }
 
 export function appendUserMessage(text) {

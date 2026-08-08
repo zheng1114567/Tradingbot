@@ -73,6 +73,22 @@ def test_verdict_card_falls_back_to_heuristic_without_metadata():
     assert card["confidence"] == 0.75
 
 
+def test_verdict_card_auditor_json_missing_never_recommends_from_items():
+    """缺有效 Auditor JSON 时, ETF items 不能把裁定启发式抬成 RECOMMEND."""
+    ev = {"type": "verdict", "text": "t", "metadata": {}}
+    card = _frontend_verdict_card(
+        ev,
+        etf_items=[{"code": "588000.SH", "name": "科创"}],
+        etf_warnings=["auditor_json_missing"],
+        stance_items=[{"agent": "Market", "stance": "watch"}],
+        risk_veto=False,
+        risk_veto_alts=[],
+    )
+    assert card["decision"] == "NEUTRAL"
+    assert card["pressure"] == "neutral"
+    assert card["confidence"] == 0.5
+
+
 def test_verdict_card_risk_veto_force_reject():
     ev = {"type": "verdict", "text": "t", "metadata": {}}
     card = _frontend_verdict_card(
@@ -107,6 +123,22 @@ def test_agent_evidence_role_normalization():
     assert _frontend_agent_evidence(ev)["role"] == "moderator"
     ev = {"role": "Risk_Agent", "text": "风险", "ts": ""}
     assert _frontend_agent_evidence(ev)["role"] == "risk"
+
+
+def test_agent_evidence_extracts_explicit_evidence_ids():
+    ev = {
+        "role": "Market_Agent",
+        "text": "role=Market\n[ev_sector_001] 半导体评分 8.5; [ev_gainer_002] 龙一涨幅。",
+        "ts": "",
+    }
+    out = _frontend_agent_evidence(ev)
+    assert out["sources"] == ["ev_sector_001", "ev_gainer_002"]
+
+
+def test_agent_evidence_has_role_fallback_source_when_model_omits_ids():
+    ev = {"role": "Event_Agent", "text": "事件面暂无新闻数据", "ts": ""}
+    out = _frontend_agent_evidence(ev)
+    assert out["sources"] == ["ev_news_context"]
 
 
 # --- _adapt_frontend_events: 事件流翻译 ---

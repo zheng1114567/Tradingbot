@@ -99,7 +99,7 @@ export function renderAssistantPlaceholder(conversationId) {
       ${_botAvatar()}
       <div class="bubble-wrap bot">
         <div class="msg-head">
-          <span class="msg-name">钱盾·圆桌 <span class="msg-bot-sub">5 角色 · AutoGen</span></span>
+          <span class="msg-name">钱盾</span>
           <span class="msg-time">${formatTime(new Date())}</span>
         </div>
         <div class="bubble placeholder ai-progress-card" data-stage="thinking">
@@ -160,7 +160,7 @@ export function renderAssistantMessage({ text = '', name = '钱盾·圆桌', sub
       ${_botAvatar()}
       <div class="bubble-wrap bot">
         <div class="msg-head">
-          <span class="msg-name">${escapeHtml(name)} <span class="msg-bot-sub">${escapeHtml(sub)}</span></span>
+          <span class="msg-name">钱盾</span>
           <span class="msg-time">${formatTime(time)}</span>
         </div>
         <div class="bubble assistant-bubble">${textHtml}</div>

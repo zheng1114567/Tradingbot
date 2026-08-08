@@ -6,7 +6,9 @@ call. These are the contracts main.js depends on.
 
 from fastapi.testclient import TestClient
 
+from advanced_trading_agent.config import config
 from advanced_trading_agent.web.console import app
+from advanced_trading_agent.web.routers.system import _check_llm
 
 client = TestClient(app)
 
@@ -66,6 +68,53 @@ def test_system_llm_config():
     # Masked key safety: never return full key
     if d["api_key_masked"]:
         assert "*" in d["api_key_masked"] or d["api_key_masked"] == ""
+
+
+def test_system_llm_config_masks_provider_specific_key(monkeypatch):
+    """Runtime drawer must show the active provider-specific key source safely."""
+    old = {
+        "llm_provider": config.get("llm_provider"),
+        "llm_model": config.get("llm_model"),
+        "llm_base_url": config.get("llm_base_url", ""),
+    }
+    monkeypatch.setenv("MINIMAX_API_KEY", "sk-minimax-abcdef123456")
+    monkeypatch.setenv("ATA_LLM_PROVIDER", "minimax")
+    try:
+        config.update(
+            {
+                "llm_provider": "minimax",
+                "llm_model": "MiniMax-M2.7-highspeed",
+                "llm_base_url": "",
+            }
+        )
+        r = client.get("/api/v1/system/llm-config")
+        assert r.status_code == 200
+        d = r.json()["data"]
+        assert d["active_provider"] == "minimax"
+        assert d["model"] == "MiniMax-M2.7-highspeed"
+        assert d["api_key_env"] == "MINIMAX_API_KEY"
+        assert d["api_key_masked"].endswith("3456")
+        assert "sk-minimax" not in d["api_key_masked"]
+        assert d["env_overrides"]["ATA_LLM_PROVIDER"] is True
+    finally:
+        config.update(old)
+
+
+def test_check_llm_requires_active_provider_key(monkeypatch):
+    old = {
+        "llm_provider": config.get("llm_provider"),
+        "llm_model": config.get("llm_model"),
+    }
+    monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+    try:
+        config.update(
+            {"llm_provider": "minimax", "llm_model": "MiniMax-M2.7-highspeed"}
+        )
+        ok, detail = _check_llm()
+        assert ok is False
+        assert "MINIMAX_API_KEY" in str(detail)
+    finally:
+        config.update(old)
 
 
 # === Data (used by main.js for popover) ===

@@ -3,14 +3,16 @@
 
 import { getLlmSettings, saveLlmSettings, clearLlmSettings } from './api.js';
 
+// 2026-08-08: provider 列表按 id 首字母排序 (an/anthropic, de/deepseek, gl/glm, ...).
+// 之前顺序硬编码 (minimax/openai/anthropic/...) 跟"按字母选"的习惯不一致。
 const PROVIDERS = [
-  { id: 'minimax',   name: 'MiniMax',   meta: 'Text-01', bg: 'linear-gradient(135deg,#ff6b35,#f7931e)' },
-  { id: 'openai',    name: 'OpenAI',    meta: 'GPT-4o',  bg: '#10a37f' },
   { id: 'anthropic', name: 'Anthropic', meta: 'Claude',  bg: '#d97757' },
   { id: 'deepseek',  name: 'DeepSeek',  meta: 'R1',      bg: '#4d6bfe' },
-  { id: 'qwen',      name: '通义千问',  meta: 'qwen-flash', bg: '#6236ff' },
-  { id: 'kimi',      name: 'Kimi',      meta: 'moonshot', bg: '#1a1a2e' },
   { id: 'glm',       name: '智谱 GLM',  meta: 'glm-4',   bg: '#e04f16' },
+  { id: 'kimi',      name: 'Kimi',      meta: 'moonshot', bg: '#1a1a2e' },
+  { id: 'minimax',   name: 'MiniMax',   meta: 'M2.7-highspeed', bg: 'linear-gradient(135deg,#ff6b35,#f7931e)' },
+  { id: 'openai',    name: 'OpenAI',    meta: 'GPT-4o',  bg: '#10a37f' },
+  { id: 'qwen',      name: '通义千问',  meta: 'qwen3.7plus', bg: '#6236ff' },
 ];
 
 export function renderProviderChip({ id, name, meta, active }) {
@@ -25,11 +27,18 @@ export function renderProviderChip({ id, name, meta, active }) {
     </div>`;
 }
 
-export function renderApiKeySection({ providers = [], apiKey, baseUrl, model }) {
+export function renderApiKeySection({ providers = [], apiKey, model }) {
   const saved = getLlmSettings();
   // 本地已保存配置优先高亮; 否则用服务端 active provider
   const activeId = saved.provider || (providers.find(p => p.active) || {}).id || '';
-  const chipsHtml = providers
+  // 2026-08-08: 字母排序 provider (后端给的服务商列表 + 内置 fallback),合并去重。
+  const providerMap = new Map(PROVIDERS.map(p => [p.id, p]));
+  for (const p of providers) {
+    if (!providerMap.has(p.id)) providerMap.set(p.id, p);
+  }
+  const sortedProviders = Array.from(providerMap.values())
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const chipsHtml = sortedProviders
     .map(p => renderProviderChip({ ...p, active: p.id === activeId }))
     .join('');
   const overridden = Boolean(saved.provider || saved.apiKey || saved.model);
@@ -51,19 +60,18 @@ export function renderApiKeySection({ providers = [], apiKey, baseUrl, model }) 
           placeholder="${apiKey ? `服务端已配置 (${apiKey})` : '粘贴 API Key…'}" value="" />
       </div>
       <div class="field-row" style="margin-bottom:8px">
-        <input class="field-input" id="llmModelInput" placeholder="模型，默认 ${model || '服务端配置'}" value="" />
-      </div>
-      <div class="field-row" style="margin-bottom:8px">
-        <input class="field-input" value="${baseUrl || ''}" readonly title="服务端 base_url" />
+        <input class="field-input" id="llmModelInput" placeholder="模型 (可选)，默认 ${model || '服务端配置'}" value="" />
       </div>
       <div class="field-row llm-save-row">
         <button class="llm-save-btn" id="llmSaveBtn" type="button">保存配置</button>
         <button class="llm-reset-btn" id="llmResetBtn" type="button" ${overridden ? '' : 'disabled'}>恢复服务端配置</button>
       </div>
       <div id="llmSaveResult" class="llm-save-result" hidden></div>
-      <button class="test-btn" id="testConnectionBtn">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-        测试连接
+      <button class="test-btn" id="testConnectionBtn" type="button">
+        <span class="test-btn-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        </span>
+        <span class="test-btn-label">测试连接</span>
       </button>
       <div id="testConnectionResult"></div>
     </div>`;
@@ -208,13 +216,21 @@ export function bindLlmPane() {
   refreshBadge();
 
   // Test connection button
+  // 2026-08-08: 之前 button.innerHTML = '...' 替换会清掉 SVG + 重新插入,
+  // 但 SVG 在 button 里可能吞 click (尤其 pointer-events 处理差异)。
+  // 修: 把 SVG 包在 span.test-btn-icon 里 (span 默认不挡 click),
+  // 用 span.test-btn-label 改文案, button 自身 type="button" 防 form submit。
   const testBtn = document.getElementById('testConnectionBtn');
   const resultEl = document.getElementById('testConnectionResult');
   if (!testBtn || !resultEl) return;
 
-  testBtn.addEventListener('click', async () => {
+  const testLabel = testBtn.querySelector('.test-btn-label');
+
+  testBtn.addEventListener('click', async (e) => {
+    // 防 SVG 拦截: 如果 event.target 是 svg/path, 强制走 button handler
+    e.stopPropagation();
     testBtn.classList.add('testing');
-    testBtn.textContent = '测试中…';
+    if (testLabel) testLabel.textContent = '测试中…';
     resultEl.className = 'test-result';
     resultEl.textContent = '';
 
@@ -223,7 +239,7 @@ export function bindLlmPane() {
       const json = await resp.json();
       if (json.ok) {
         resultEl.className = 'test-result ok';
-        resultEl.textContent = '✓ 连接正常，LLM 配置有效';
+        resultEl.textContent = '✓ 连接正常, LLM 配置有效';
       } else {
         const failed = Object.entries(json.checks || {})
           .filter(([, v]) => !v.ok)
@@ -237,7 +253,7 @@ export function bindLlmPane() {
       resultEl.textContent = `✕ 网络错误: ${e.message}`;
     } finally {
       testBtn.classList.remove('testing');
-      testBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg> 测试连接`;
+      if (testLabel) testLabel.textContent = '测试连接';
     }
   });
 }

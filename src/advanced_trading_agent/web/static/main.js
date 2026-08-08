@@ -2,7 +2,7 @@
 // Entry point — orchestrates chat / timeline / popover / drawer / scan / roundtable-flow modules.
 
 import { connectSSE } from './sse.js';
-import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat } from './chat.js';
+import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage } from './chat.js';
 import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer } from './drawer.js';
@@ -199,22 +199,21 @@ function onSSEEvent(ev) {
       container.insertAdjacentHTML('beforeend', renderThinkHeader(ev));
       break;
     case 'data_prep_progress':
-      // 数据未采集好: 在思考占位符下方显示“正在采集数据”进度
+      // 2026-08-08: 切到"准备数据"阶段 + 显示后端推送的进度文案。
+      // 用户问"现在到哪了"有立刻能看到的答复,不再傻等。
       (() => {
-        const ph = container.querySelector('.placeholder');
+        updateAssistantPlaceholderStage('data_prep');
+        const ph = container.querySelector('.ai-progress-card');
         if (ph) {
-          let line = ph.querySelector('.data-prep-line');
-          if (!line) {
-            line = document.createElement('div');
-            line.className = 'data-prep-line';
-            ph.appendChild(line);
-          }
-          line.textContent = ev.message || '正在采集数据…';
+          const label = ph.querySelector('.ai-progress-label');
+          if (label) label.textContent = ev.message || '正在准备数据…';
         }
         scrollToBottom();
       })();
       break;
     case 'agent_evidence':
+      // 切 placeholder 阶段到当前 role (market/event/analysis/risk/moderator)
+      if (ev.role) updateAssistantPlaceholderStage(ev.role);
       container.insertAdjacentHTML('beforeend', renderRoleNode(ev));
       scrollToBottom();
       break;
@@ -259,6 +258,7 @@ function onSSEEvent(ev) {
       });
       break;
     case 'final_reply':
+      updateAssistantPlaceholderStage('done');
       container.insertAdjacentHTML('beforeend', renderFinalReply(ev));
       scrollToBottom();
       removePlaceholder();

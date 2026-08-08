@@ -10,15 +10,68 @@ export function renderUserMessage(text) {
     </div>`;
 }
 
+// 2026-08-08: AI 实时阶段指示器 — 用户发问后,placeholder 不会傻等,而是
+// 跟着 SSE 阶段切换 (思考 → 准备数据 → 工具调用 → 圆桌讨论 → 终裁)。
+// 任何阶段都带 spinner + 进度,绝不让用户面对空白。
+const PLACEHOLDER_STAGES = {
+  thinking: { label: '正在分析问题…', icon: '💭' },
+  data_prep: { label: '正在准备数据…', icon: '📊' },
+  market: { label: 'Market Agent 分析市场…', icon: '📈' },
+  event: { label: 'Event Agent 抓取事件…', icon: '📰' },
+  analysis: { label: 'Analysis Agent 计算技术指标…', icon: '🔬' },
+  risk: { label: 'Risk Agent 风控检查…', icon: '🛡️' },
+  moderator: { label: 'Moderator 整合裁定…', icon: '🎯' },
+  done: { label: '完成', icon: '✓' },
+};
+
 export function renderAssistantPlaceholder(conversationId) {
   return `
     <div class="msg bot" data-conversation-id="${conversationId}">
       <div class="avatar bot">AI</div>
-      <div class="bubble placeholder">
-        <span class="thinking-dots"><span></span><span></span><span></span></span>
-        正在思考…
+      <div class="bubble placeholder ai-progress-card" data-stage="thinking">
+        <div class="ai-progress-head">
+          <span class="ai-progress-icon">💭</span>
+          <span class="ai-progress-label">正在分析问题…</span>
+          <span class="ai-progress-spinner"></span>
+        </div>
+        <div class="ai-progress-stages">
+          <span class="stage" data-stage-key="data_prep">📊 数据</span>
+          <span class="stage" data-stage-key="market">📈 市场</span>
+          <span class="stage" data-stage-key="event">📰 事件</span>
+          <span class="stage" data-stage-key="analysis">🔬 技术</span>
+          <span class="stage" data-stage-key="risk">🛡️ 风控</span>
+          <span class="stage" data-stage-key="moderator">🎯 终裁</span>
+        </div>
       </div>
     </div>`;
+}
+
+/** 更新 placeholder 阶段 (会被 SSE 事件触发) */
+export function updateAssistantPlaceholderStage(stage) {
+  const meta = PLACEHOLDER_STAGES[stage] || PLACEHOLDER_STAGES.thinking;
+  const ph = document.querySelector('.ai-progress-card');
+  if (!ph) return;
+  ph.dataset.stage = stage;
+  const icon = ph.querySelector('.ai-progress-icon');
+  const label = ph.querySelector('.ai-progress-label');
+  if (icon) icon.textContent = meta.icon;
+  if (label) label.textContent = meta.label;
+  // 标记完成的小阶段
+  const stageEls = ph.querySelectorAll('.stage');
+  let activeFound = false;
+  for (const el of stageEls) {
+    const key = el.dataset.stageKey;
+    if (key === stage) {
+      el.classList.add('is-active');
+      el.classList.remove('is-done');
+      activeFound = true;
+    } else if (!activeFound) {
+      el.classList.add('is-done');
+      el.classList.remove('is-active');
+    } else {
+      el.classList.remove('is-active', 'is-done');
+    }
+  }
 }
 
 export function appendUserMessage(text) {

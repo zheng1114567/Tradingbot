@@ -6593,6 +6593,77 @@ textarea:focus-visible,
 .pct.na { color: var(--ink-3, #b8b0a4); }
 
 /* ═══════════════════════════════════════════════════════════════
+   AI 实时进度卡 (2026-08-08) — 用户发问后立即出现,跟着 SSE 阶段切换,
+   数据采集/工具调用/圆桌讨论/终裁 全程可见,绝不让用户面对空白。
+   ═══════════════════════════════════════════════════════════════ */
+.ai-progress-card {
+  display: flex !important;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px !important;
+  min-width: 260px;
+  background: linear-gradient(135deg, var(--brand-soft, rgba(199,95,60,0.08)), rgba(199,95,60,0.02)) !important;
+  border: 1px solid var(--brand, #c75f3c);
+  border-left-width: 3px;
+}
+.ai-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-1, #2a2418);
+  font-weight: 500;
+}
+.ai-progress-icon { font-size: 15px; }
+.ai-progress-label { flex: 1; }
+.ai-progress-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--brand, #c75f3c);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: aiProgressSpin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+.ai-progress-card[data-stage="done"] .ai-progress-spinner { display: none; }
+.ai-progress-card[data-stage="error"] .ai-progress-spinner { display: none; }
+
+@keyframes aiProgressSpin {
+  to { transform: rotate(360deg); }
+}
+
+.ai-progress-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 10.5px;
+  color: var(--ink-3, #b8b0a4);
+  border-top: 1px dashed rgba(120, 120, 120, 0.18);
+  padding-top: 6px;
+}
+.ai-progress-stages .stage {
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: rgba(120, 120, 120, 0.06);
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+.ai-progress-stages .stage.is-active {
+  background: var(--brand, #c75f3c);
+  color: white;
+  font-weight: 600;
+  animation: aiProgressPulse 1.4s ease-in-out infinite;
+}
+.ai-progress-stages .stage.is-done {
+  background: rgba(79, 117, 88, 0.15);
+  color: #4f7558;
+}
+@keyframes aiProgressPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+/* ═══════════════════════════════════════════════════════════════
    数据表卡片 (sector rotation / capital flow / sector rank)
    AI 引用工具数据时直接渲染为表格,不用 markdown 文本。
    ═══════════════════════════════════════════════════════════════ */

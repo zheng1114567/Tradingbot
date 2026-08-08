@@ -133,7 +133,8 @@ class Config:
             # LLM
             "llm_provider": "qwen",
             "llm_model": "qwen-plus",
-            "deep_think_llm": "qwen3-235b-a22b-thinking-2507",
+            # Chat+CoT 方案 (ADR-0027): 统一用 chat 模型, 思考靠 skill 的 thinking_template (CoT); 如需 thinking 模型 (MiniMax-M3 等) 前端模型槽可单独填
+            "deep_think_llm": "qwen-plus",
             "quick_think_llm": "qwen-plus",
             "temperature": 0.1,
             # 运行时

@@ -208,3 +208,17 @@ def test_adapt_maps_build_cache_progress_to_data_prep():
     out = list(_adapt_frontend_events([{"type": "build_cache_progress"}]))
     progress = next(e for e in out if e["type"] == "data_prep_progress")
     assert "正在采集数据" in progress["message"]
+
+
+def test_adapt_maps_tool_call_to_tool_activity():
+    """ADR-0027: worker 工具请求事件 (tool_call) → tool_activity, calls 透传."""
+    ev = {
+        "type": "tool_call",
+        "agent": "Market_Agent",
+        "calls": [{"tool": "get_sector_rank", "status": "call"}],
+    }
+    out = list(_adapt_frontend_events([ev]))
+    assert out[0]["type"] == "conversation_started"
+    activity = next(e for e in out if e["type"] == "tool_activity")
+    assert activity["agent"] == "market"
+    assert activity["calls"] == [{"tool": "get_sector_rank", "status": "call"}]

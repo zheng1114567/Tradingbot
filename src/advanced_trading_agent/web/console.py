@@ -2708,6 +2708,22 @@ def _run_market_hotspot_roundtable(
                 "workers": list(_payload.get("workers") or []),
                 "mode": str(_payload.get("mode") or "full_analysis"),
             }
+        elif _kind == "tool_call":
+            # 2026-08-08 (ADR-0027): worker think-then-act 工具请求事件 → SSE
+            # (与 _adapt_frontend_events 的 tool_call → tool_activity 映射配套)
+            _source = str(_payload.get("agent") or "")
+            _display = _MARKET_HOTSPOT_AGENT_DISPLAY.get(
+                _source, (_source, _source, "💬", "discussion")
+            )
+            _agent_name, _label, _icon, _phase = _display
+            yield {
+                "type": "tool_call",
+                "agent": _agent_name,
+                "label": _label,
+                "icon": _icon,
+                "phase": _phase,
+                "calls": list(_payload.get("calls") or []),
+            }
         elif _kind == "speak":
             _source = str(_payload.get("agent") or "")
             _display = _MARKET_HOTSPOT_AGENT_DISPLAY.get(

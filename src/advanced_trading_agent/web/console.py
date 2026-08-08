@@ -2280,6 +2280,15 @@ def _sector_etf_override(sector_name: str, trade_date: str) -> dict[str, Any] | 
         return None
 
 
+# ── SSE 断线续传缓冲 (ADR-0025, Dify 模式) ───────────────────────────
+# conversation_id → [(seq, event)]。事件带 ``id:`` 字段, 客户端断线重连时
+# EventSource 自动发 ``Last-Event-ID`` 头, 服务端从缓冲幂等补发未收到的
+# 事件 (已跑过的 LLM 不重跑)。内存版, 单租户够用; 上限 200 条/会话防泄漏。
+_SSE_EVENT_BUFFER: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+_SSE_EVENT_SEQ: dict[str, int] = {}
+_SSE_BUFFER_LIMIT = 200
+
+
 _MARKET_HOTSPOT_AGENT_DISPLAY = {
     "Market_Agent": ("Market Agent", "市场分析", "📊", "discussion"),
     "Event_Agent": ("Event Agent", "事件驱动", "📰", "discussion"),
@@ -2358,7 +2367,7 @@ def _collect_market_hotspot_data(
     Fails soft: any exception → empty list for the affected group, never raises.
     The 5-agent roundtable is allowed to run with empty context (the agents
     just degrade gracefully), and the fallback inside
-    :class:`MarketHotspotAutogenRoundtable` will use whatever data we have.
+    :class:`MarketHotspotRoundtable` will use whatever data we have.
     """
     top_sectors: list[dict[str, Any]] = []
     gainers: list[dict[str, Any]] = []
@@ -2510,15 +2519,15 @@ def _run_market_hotspot_roundtable(
     (code/name/sector/score/evidence) 跑同一 5 角色圆桌。
 
     Hard red lines:
-    * Uses the real ``MarketHotspotAutogenRoundtable`` (no fake templates).
+    * Uses the real ``MarketHotspotRoundtable`` (no fake templates).
     * ``etf_recommendation`` event always carries at least one valid code
       (5XXXXX.SH or 1XXXXX.SZ) or a structured empty array (with disclaimer).
     * Disclaimer text is embedded in both the verdict and the etf_recommendation
       event payload so the front-end can render it without re-derivation.
     """
-    from ..roundtable.market_hotspot_autogen import (
+    from ..roundtable.market_hotspot import (
         DISCLAIMER,
-        MarketHotspotAutogenRoundtable,
+        MarketHotspotRoundtable,
     )
 
     import time as _time
@@ -2585,14 +2594,14 @@ def _run_market_hotspot_roundtable(
     # before any UI update, which made the dashboard look stalled.
     import queue as _queue
     import threading as _threading
-    from ..roundtable.base_autogen_roundtable import RoundtableStatus
+    from ..roundtable.roundtable_engine import RoundtableStatus
 
     roundtable_kwargs: dict[str, str] = {}
     if provider:
         roundtable_kwargs["provider"] = provider
     if model:
         roundtable_kwargs["model"] = model
-    roundtable = MarketHotspotAutogenRoundtable(**roundtable_kwargs)
+    roundtable = MarketHotspotRoundtable(**roundtable_kwargs)
     # 单 ETF 模式: 把确定性 evidence (流动性/折溢价/趋势/回测/评分) 拼进 question,
     # 圆桌 5 角色基于硬数据辩论, 不臆测。
     if etf_override and etf_override.get("evidence"):
@@ -2653,6 +2662,51 @@ def _run_market_hotspot_roundtable(
                 "role": _agent_name,
                 "seat_id": _seat_id,
                 "status": "speaking",
+            }
+        elif _kind == "token":
+            # 2026-08-08 (ADR-0023/0025): LangGraph 引擎 token 增量 → 打字机流
+            _source = str(_payload.get("agent") or "")
+            _display = _MARKET_HOTSPOT_AGENT_DISPLAY.get(
+                _source, (_source, _source, "💬", "discussion")
+            )
+            _agent_name, _label, _icon, _phase = _display
+            _seat_id = _source.lower().replace("_agent", "")
+            yield {
+                "type": "agent_token",
+                "agent": _agent_name,
+                "label": _label,
+                "icon": _icon,
+                "phase": _phase,
+                "role": _agent_name,
+                "seat_id": _seat_id,
+                "status": "speaking",
+                "text": str(_payload.get("text") or ""),
+            }
+        elif _kind == "thought":
+            # 2026-08-08 (ADR-0023/0025): 推理过程增量 → 前端深度思考折叠区
+            _source = str(_payload.get("agent") or "")
+            _display = _MARKET_HOTSPOT_AGENT_DISPLAY.get(
+                _source, (_source, _source, "💬", "discussion")
+            )
+            _agent_name, _label, _icon, _phase = _display
+            _seat_id = _source.lower().replace("_agent", "")
+            yield {
+                "type": "agent_thought",
+                "agent": _agent_name,
+                "label": _label,
+                "phase": _phase,
+                "role": _agent_name,
+                "seat_id": _seat_id,
+                "text": str(_payload.get("text") or ""),
+                "delta": bool(_payload.get("delta", True)),
+            }
+        elif _kind == "supervisor_decision":
+            # 2026-08-08 (ADR-0025): 主 Agent 派发决策 → 前端可显示派发集合
+            yield {
+                "type": "supervisor_decision",
+                "intent": str(_payload.get("intent") or "full_analysis"),
+                "workers": list(_payload.get("workers") or []),
+                "mode": str(_payload.get("mode") or "full_analysis"),
             }
         elif _kind == "speak":
             _source = str(_payload.get("agent") or "")
@@ -4005,6 +4059,18 @@ def _adapt_frontend_events(events):
         elif t == "agent_speak":
             yield from _kickstart()
             yield _frontend_agent_evidence(ev)
+        elif t == "agent_token":
+            # 2026-08-08 (ADR-0025): token 增量透传 (打字机渲染)
+            yield from _kickstart()
+            yield ev
+        elif t == "agent_thought":
+            # 2026-08-08 (ADR-0025): 推理过程透传 (深度思考折叠区)
+            yield from _kickstart()
+            yield ev
+        elif t == "supervisor_decision":
+            # 2026-08-08 (ADR-0025): 主 Agent 派发决策透传
+            yield from _kickstart()
+            yield ev
         elif t == "tool_call":
             # 工具调用日志 (2026-08-08): 只转发工具名 + 成功/失败,
             # 不含参数/返回值 (简洁 + 不泄露敏感细节)。前端可折叠展示。
@@ -4345,6 +4411,34 @@ async def api_roundtable_stream(
     async def gen():
         queue: asyncio.Queue[dict | None] = asyncio.Queue()
         cancel_event = threading.Event()
+        _cid = str(pending.get("conversation_id") or "")
+        _buffer = _SSE_EVENT_BUFFER.setdefault(_cid, [])
+        _seq = _SSE_EVENT_SEQ.setdefault(_cid, 0)
+
+        # 断线续传 (ADR-0025): 客户端断线后 EventSource 重连自动带
+        # ``Last-Event-ID`` 头 → 从缓冲幂等补发未收到的事件, 不重跑 LLM。
+        # 缓冲含 stream_end 时补发到结束; 无则补发后补一个 stream_end。
+        _last_event_id = request.headers.get("last-event-id")
+        if _last_event_id and _buffer:
+            try:
+                _resume_from = int(_last_event_id) + 1
+            except ValueError:
+                _resume_from = 0
+            for _s, _ev in _buffer:
+                if _s >= _resume_from:
+                    yield (
+                        f"id: {_s}\n"
+                        f"data: {json.dumps(_ev, ensure_ascii=False)}\n\n"
+                    )
+            if not any(_ev.get("type") == "stream_end" for _, _ev in _buffer):
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {"type": "stream_end", "ok": True}, ensure_ascii=False
+                    )
+                    + "\n\n"
+                )
+            return
 
         def work():
             try:
@@ -4370,6 +4464,7 @@ async def api_roundtable_stream(
 
         t = threading.Thread(target=work, daemon=True)
         t.start()
+        _idle_since = 0
         while True:
             # 客户端断开则置取消标记, 让 work() 停掉生成器 (不再产生新的
             # LLM 调用), 避免关页面后持续烧 token。
@@ -4379,13 +4474,33 @@ async def api_roundtable_stream(
             try:
                 ev = await asyncio.wait_for(queue.get(), timeout=1.0)
             except asyncio.TimeoutError:
+                # 2026-08-08 (ADR-0025): SSE 心跳 — 静默超 25s 发 :ping 注释保活
+                # (注释行不会触发 EventSource 事件, 只保 TCP 连接不被中间层断开)。
+                _idle_since += 1
+                if _idle_since >= 25:
+                    _idle_since = 0
+                    yield ": ping\n\n"
                 continue
+            _idle_since = 0
             if ev is None:
                 # Sentinel: tell frontend stream ended cleanly (avoid EventSource retry-loop).
                 # 没有它, SSE 连接关闭会被 EventSource 当成异常 → 无限重连。
-                yield f"data: {json.dumps({'type': 'stream_end', 'ok': True}, ensure_ascii=False)}\n\n"
+                _seq += 1
+                _buffer.append((_seq, {"type": "stream_end", "ok": True}))
+                if len(_buffer) > _SSE_BUFFER_LIMIT:
+                    _buffer.pop(0)
+                yield (
+                    f"id: {_seq}\n"
+                    "data: "
+                    + json.dumps({"type": "stream_end", "ok": True}, ensure_ascii=False)
+                    + "\n\n"
+                )
                 break
-            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+            _seq += 1
+            _buffer.append((_seq, ev))
+            if len(_buffer) > _SSE_BUFFER_LIMIT:
+                _buffer.pop(0)
+            yield f"id: {_seq}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
         gen(),

@@ -282,6 +282,14 @@ function onSSEEvent(ev) {
     case 'agent_evidence':
       // 切 placeholder 阶段到当前 role (market/event/analysis/risk/moderator)
       if (ev.role) updateAssistantPlaceholderStage(ev.role);
+      // 2026-08-11: chat 主链路 agent_speak 被后端适配为 agent_evidence —
+      // 先清理该 seat 的打字机临时卡片 (streamingSeats), 避免与正式卡片重复。
+      if (ev.role) {
+        const seat = String(ev.role).toLowerCase().replace(/\s+/g, '_').replace(/_agent$/, '');
+        const tmp = container.querySelector(`.tl-item.speech[data-seat="${_cssEsc(seat)}"]`);
+        if (tmp) tmp.remove();
+        if (streamingSeats[seat]) delete streamingSeats[seat];
+      }
       container.insertAdjacentHTML('beforeend', renderRoleNode(ev));
       scrollToBottom();
       break;
@@ -555,9 +563,12 @@ function loadDrawerContent() {
           + renderAuditPanel('auditResultContainer')
           + renderCacheRefreshButton();
         bindCacheRefresh();
-        // Init scan progress controller and auto-start SSE
+        // Init scan progress controller — 懒加载: 不自动触发全市场扫描.
+        // 2026-08-08 修复: 页面加载自动 scan + 提问触发圆桌 scan 双并发,
+        // vendor_throttle 全局锁串行化 → 互相拖慢 (扫描 30s 超时).
+        // 现在只在用户提问时由圆桌内部驱动扫描; 面板保持 idle.
         const scanCtrl = initScanProgress('scanProgressContainer');
-        scanCtrl.start();
+        scanCtrl.stop();
         // Init audit controller and bind button
         const auditCtrl = initAudit('auditResultContainer');
         bindAuditButton(auditCtrl);
@@ -578,7 +589,7 @@ function loadDrawerContent() {
           + renderCacheRefreshButton();
         bindCacheRefresh();
         const scanCtrl = initScanProgress('scanProgressContainer');
-        scanCtrl.start();
+        scanCtrl.stop();
         const auditCtrl = initAudit('auditResultContainer');
         bindAuditButton(auditCtrl);
       }

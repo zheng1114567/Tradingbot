@@ -11,7 +11,7 @@ import { loadMemoryPane, loadSystemStatus, renderCacheRefreshButton, bindCacheRe
 import { initScanProgress, renderScanProgress, getScanState, onScanStateChange } from './scan-progress.js';
 import { initDataPill } from './data-pill.js';
 import {
-  initPreview, renderAuditPanel, initAudit, bindAuditButton,
+  renderAuditPanel, initAudit, bindAuditButton,
   initConfirm, showConfirmInChat,
 } from './roundtable-flow.js';
 import { escapeHtml } from './utils.js';
@@ -492,15 +492,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // 「＋ 新建对话」按钮 (memory 抽屉 / 顶栏) → 新开对话窗口
   window.addEventListener('ata:new-conversation', () => newConversation());
 
-  // Roundtable preview on composer textarea
-  const textarea = document.getElementById('composerTextarea');
-  const previewHost = document.querySelector('.composer');
-  if (textarea && previewHost) {
-    const previewContainer = document.createElement('div');
-    previewContainer.id = 'previewContainer';
-    previewHost.insertBefore(previewContainer, previewHost.firstChild);
-    initPreview(textarea, previewContainer);
-  }
+  // 2026-08-08: 移除 chat 输入框上方的 preview 卡片 (用户反馈觉得多余, 直接发问就好)
+  // 之前的 initPreview / renderPreviewCard 留作备用, 暂不调
 
   // Confirm flow (delegated click handler)
   initConfirm('chatScroll');

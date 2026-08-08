@@ -3694,7 +3694,19 @@ def _clean_agent_text(text: Any) -> str:
     """
     if text is None:
         return ""
-    s = str(text)
+    # 2026-08-08: 防御性 — ev.get('text') 偶尔是 dict/list (e.g. agent 内部
+    # 结构化输出泄漏), str() 会变成 "[object Object]"; 改用 JSON 序列化,
+    # 这样用户至少能看到结构内容,而不是一个无意义的 token
+    if isinstance(text, str):
+        s = text
+    elif isinstance(text, (dict, list)):
+        import json as _json
+        try:
+            s = _json.dumps(text, ensure_ascii=False, indent=2)
+        except Exception:
+            s = repr(text)
+    else:
+        s = str(text)
     if not s.strip():
         return ""
     # 1) 推理块 (跨行非贪婪)

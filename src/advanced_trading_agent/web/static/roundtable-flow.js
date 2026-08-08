@@ -20,7 +20,11 @@ const CONFIRM_ENDPOINT = '/api/v1/roundtable/confirm';
 export function renderPreviewCard(preview) {
   const intent = preview.intent || preview.intent_class || 'unknown';
   const confidence = preview.confidence != null ? Math.round(preview.confidence * 100) + '%' : '';
-  const tradeDate = preview.trade_date || '';
+  // 防御性: preview.trade_date 偶尔是 object (后端偶发), 强校验类型
+  const td = preview.trade_date;
+  const tradeDate = typeof td === 'string'
+    ? td
+    : (td && typeof td === 'object' ? JSON.stringify(td) : '');
   const dataScope = preview.data_scope || {};
   const scopeItems = Object.entries(dataScope).map(([k, v]) => {
     const val = typeof v === 'object' ? JSON.stringify(v) : String(v);

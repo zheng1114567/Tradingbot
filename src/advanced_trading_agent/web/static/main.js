@@ -206,7 +206,14 @@ function onSSEEvent(ev) {
         const ph = container.querySelector('.ai-progress-card');
         if (ph) {
           const label = ph.querySelector('.ai-progress-label');
-          if (label) label.textContent = ev.message || '正在准备数据…';
+          // 防御性: ev.message 偶尔是 object (agent 内部结构化输出泄漏),
+          // textContent 会 toString 成 "[object Object]"; typeof 强校验
+          const msg = typeof ev.message === 'string'
+            ? ev.message
+            : (ev.message && typeof ev.message === 'object'
+                ? JSON.stringify(ev.message)
+                : '');
+          if (label) label.textContent = msg || '正在准备数据…';
         }
         if (typeof ev.elapsed_s === 'number') {
           updateAssistantProgressElapsed(ev.elapsed_s);

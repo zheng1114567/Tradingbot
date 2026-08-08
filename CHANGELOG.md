@@ -6,6 +6,14 @@
 ## [Unreleased]
 
 ### Added
+- **feat(roundtable): Event Agent 强制前置调用 web_search / search_news (2026-08-11)**
+  — `market_hotspot._tool_note_for(key, force_first=False)` 新增 `force_first`
+  参数，`True` 时在通用工具提示前注入硬约束块：「写报告正文前必须调 web_search
+  / search_news 验证核心事件；tier2.news 只覆盖主流源不替代工具；**不调用任何
+  工具的报告, event_score 上限 5/10, stance 强制 neutral/WATCH**」。调用点对
+  `event` 角色传 `force_first=True`，其余 3 角色仍走软提示语义。
+  `roundtable/skills/event.py` 的 `tool_workflow` 对齐到同一触发条件 + 不调
+  扣分规则，spec version `1.4.0` → `1.5.0`。
 - **feat(data): 本地缓存保留/清理策略 (2026-08-08)** — `build_cache.prune_local_cache`
   每次 `build()` 后自动清理过期快照: 旧版 `YYYYMMDD` 紧凑 news 目录一律删
   (当前代码无读取路径), 早于保留窗口的 `news/` / `sector_news/` 日期目录与

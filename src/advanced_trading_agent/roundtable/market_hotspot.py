@@ -214,14 +214,36 @@ def _is_fresh_news(record: dict[str, Any], trade_date: str) -> bool:
     return (trade_dt - pub).days <= _NEWS_FRESH_DAYS
 
 
+def _sector_matches(stem: str, focus: str) -> bool:
+    """True when a sector-news file stem matches the focused sector name.
+
+    ``focus`` 是用户问题里点名的板块 (如「证券」), ``stem`` 是缓存文件名
+    (如「证券」或「证券板块」)。双向包含判断, 兼容多字名 (如「创新药」)。
+    """
+    focus = (focus or "").strip()
+    stem = (stem or "").strip()
+    if not focus or not stem:
+        return False
+    return focus in stem or stem in focus
+
+
 def _load_news_context(
-    trade_date: str, *, max_sector: int = 8, max_ticker: int = 8
+    trade_date: str,
+    *,
+    max_sector: int = 8,
+    max_ticker: int = 8,
+    focus_sector: str | None = None,
 ) -> str:
     """从 local_cache 读板块新闻 + 个股新闻, 渲染成多行 context (注入到 Event_Agent prompt)。
 
     只保留 trade_date 前 ``_NEWS_FRESH_DAYS`` 天内发布的新闻 (过滤历史缓存旧闻)。
     找不到任何文件 → 返回 "(暂无新闻数据, 仅按盘面分析)" — 让 Agent 显式说"没数据",
     不让它瞎编。
+
+    ``focus_sector`` (2026-08-08 根因修复): 被用户点名的板块新闻强制优先注入,
+    且排除 ``_cache_status.json`` 等元数据文件 — 此前按文件名排序 + ``[:max_sector]``
+    截断, 会把「证券」这类 Unicode 排序靠后的板块新闻永远挡在注入之外
+    (e2e 实证: 证券.json 有 7 条新闻但排第 17 位, 永不注入)。
     """
     if not trade_date:
         return "(暂无新闻数据, 仅按盘面分析)"
@@ -241,6 +263,13 @@ def _load_news_context(
 
     # ── 板块新闻 (优先级高: 命中整个行业, 影响力大) ──
     sector_files = sorted(sector_dir.glob("*.json")) if sector_dir.exists() else []
+    # 元数据文件 (如 _cache_status.json) 不参与注入, 避免占用 max_sector 名额。
+    sector_files = [f for f in sector_files if not f.name.startswith("_")]
+    if focus_sector:
+        # 被问板块新闻优先, 保证用户点名的板块一定有新闻上下文。
+        focus_files = [f for f in sector_files if _sector_matches(f.stem, focus_sector)]
+        rest = [f for f in sector_files if f not in focus_files]
+        sector_files = focus_files + rest
     sector_pick = sector_files[:max_sector]
     if sector_pick:
         lines.append("## 板块新闻 (按板块)")
@@ -301,6 +330,168 @@ def _load_news_context(
     if len(lines) <= 2 and all("无" in ln for ln in lines):
         return "(暂无新闻数据, 仅按盘面分析)"
     return "\n".join(lines)
+
+
+_SECTOR_QUERY_RE = re.compile(r"([\u4e00-\u9fa5A-Za-z0-9]{2,8})(?:板块|概念|行业|ETF)")
+_SKIP_FOCUS_WORDS = (
+    "今日",
+    "今天",
+    "市场",
+    "大盘",
+    "看看",
+    "分析",
+    "什么",
+    "如何",
+    "为何",
+    "一下",
+    "帮我",
+    "评估",
+    "关注",
+    "怎么样",
+    "怎么",
+    "看",
+    "谈谈",
+    "评价",
+)
+
+
+def _infer_focus_sector(question: str) -> str | None:
+    """从用户问题提取被点名的板块名 (如「证券板块」→「证券」, 「512880 证券ETF」→「证券」)。
+
+    贪婪匹配可能吃到动词前缀 (「分析一下证券板块」→「分析一下证券」), 因此
+    匹配后用排除词逐段剥离, 剩余最短板块名即 focus。提取不到 / 剩泛词 → None。
+    """
+    if not question:
+        return None
+    m = _SECTOR_QUERY_RE.search(question)
+    if not m:
+        return None
+    name = m.group(1).strip()
+    for skip in _SKIP_FOCUS_WORDS:
+        name = name.replace(skip, "")
+    name = name.strip()
+    if not name or name in _SKIP_FOCUS_WORDS:
+        return None
+    return name
+
+
+_POLICY_NEWS_RE = re.compile(
+    r"监管|证监会|证监局|交易所|政策|新规|处罚|整改|征求意见|座谈会|"
+    r"通知|办法|规定|条例|试点|放宽|收紧|窗口指导"
+)
+
+
+def _build_event_tier2_context(trade_date: str, focus_sector: str | None = None) -> str:
+    """注入 Event Agent 的 tier2 结构化上下文 (对齐 ``skills/event.py`` input_contract)。
+
+    2026-08-08 根因修复: event skill 声明 ``tier2.events`` / ``tier2.news`` /
+    ``tier2.policy_risk``, 但注入层此前从未提供这三个字段, Event 必然报"事件真空"。
+    现在: 新闻即事件 (复用 ``_load_news_context``, focus 板块优先); 政策类新闻
+    单独筛成 ``tier2.policy_risk``; 全部来自 local_cache, 空 → 显式缺失标记, 不编造。
+    """
+    news = _load_news_context(trade_date, focus_sector=focus_sector)
+    if "暂无新闻数据" in news:
+        return (
+            "## tier2.events\n"
+            f"({_MISSING_TIER1_MARK})\n\n"
+            "## tier2.policy_risk\n(无政策类新闻)\n\n"
+            "## tier2.news\n(同 tier2.events, 无数据)"
+        )
+    ev_lines = [ln for ln in news.split("\n") if ln.strip().startswith("- [ev_news")]
+    events = "## tier2.events\n" + ("\n".join(ev_lines) if ev_lines else "(无事件行)")
+
+    # policy_risk: 重新扫 sector_news 全部文件, 筛政策/监管类标题 (每板块 ≤1 条)。
+    policy: list[str] = []
+    try:
+        from ..data_agent.local_cache import LocalCache
+
+        cache_dir = LocalCache().cache_dir
+    except Exception:  # pragma: no cover
+        cache_dir = None
+    if cache_dir is not None:
+        sector_dir = cache_dir / "sector_news" / trade_date
+        files = sorted(sector_dir.glob("*.json")) if sector_dir.exists() else []
+        for f in files:
+            if f.name.startswith("_"):
+                continue
+            try:
+                items = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(items, list):
+                continue
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                title = str(it.get("title") or "").strip()
+                if not title or not _POLICY_NEWS_RE.search(title):
+                    continue
+                if not _is_fresh_news(it, trade_date):
+                    continue
+                summary = str(it.get("summary") or "").strip()[:80]
+                policy.append(
+                    f"- [{f.stem}] {title}" + (f" — {summary}" if summary else "")
+                )
+                break
+    policy_block = "## tier2.policy_risk\n" + (
+        "\n".join(policy[:6]) if policy else "(无政策类新闻)"
+    )
+    return (
+        events + "\n\n" + policy_block + "\n\n## tier2.news\n(同 tier2.events, 见上方)"
+    )
+
+
+def _build_valuation_note(trade_date: str, sectors: list[str]) -> str:
+    """注入板块估值上下文 (tier2.valuation, 2026-08-08 起接 tushare 真数据)。
+
+    读 ``sector_valuation_<date>.json`` (build_cache._cache_sector_valuation 产出):
+    被问板块 + Top 板块的 PE(TTM)/PB 中位数 + 行业间横截面分位 + 样本数。
+
+    - 有缓存 → 注入真实数值 (标注数据源 tushare daily_basic, 不编造)
+    - 无缓存 (未 build / 无 TUSHARE_API_TOKEN) → 显式标注数据源未接入,
+      估值权重按设计归零, 避免 worker 每轮空等同一缺失。
+    """
+    from ..data_agent.local_cache import get_cached_sector_valuation
+
+    lines: list[str] = ["## tier2.valuation"]
+    found = False
+    seen: set[str] = set()
+    for name in sectors:
+        name = (name or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        rec = get_cached_sector_valuation(name, trade_date)
+        if not rec:
+            continue
+        found = True
+        parts: list[str] = []
+        if isinstance(rec.get("pe_ttm_median"), (int, float)):
+            parts.append(f"PE(TTM)中位数 {rec['pe_ttm_median']:.1f}")
+        if isinstance(rec.get("pb_median"), (int, float)):
+            parts.append(f"PB中位数 {rec['pb_median']:.2f}")
+        pct = rec.get("pe_percentile")
+        pct_s = (
+            f", 行业间PE分位 {float(pct):.0%}" if isinstance(pct, (int, float)) else ""
+        )
+        n = rec.get("sample_count")
+        n_s = f"(样本 {n} 只)" if isinstance(n, (int, float)) else ""
+        lines.append(f"- {name}: {', '.join(parts)} {n_s}{pct_s}")
+    if not found:
+        lines.append(
+            f"({_MISSING_TIER1_MARK} — 无 {trade_date} 板块估值缓存; "
+            "需 build_cache + TUSHARE_API_TOKEN)"
+        )
+        lines.append("估值权重按设计归零, 综合分不计算估值项")
+        return (
+            "\n".join(lines) + "\n\n## tier2.valuation_percentile\n"
+            "(同 tier2.valuation — 无缓存, 不满足 downgrade/veto 条件)"
+        )
+    lines.append(f"(数据源: tushare daily_basic, {trade_date})")
+    return (
+        "\n".join(lines) + "\n\n## tier2.valuation_percentile\n"
+        "(行业间横截面分位, 见上方各板块 pe_percentile)"
+    )
 
 
 def _build_gainers_context(gainers: list[dict[str, Any]]) -> str:
@@ -672,6 +863,17 @@ def _build_market_tier1_context(trade_date: str) -> str:
         fbd = str(northbound[0].get("_fallback_date") or "")
         if fbd:
             capital.append(f"  (注: {trade_date} 无当日缓存, 以上为 {fbd} 数据)")
+        # 2026-08-08: 北向实时数据 2024-08 起监管停披, 缓存按优先级取
+        # 龙虎榜真实资金净买 (dragon_tiger) / 成交额 Top20 代理 (turnover_proxy);
+        # 显式标注数据源, 防止 worker 把 proxy 成交额当成真实净买入
+        # (e2e 根因分析发现 000001.SH 指数成交额 1.2 万亿混入)。
+        _src = str(northbound[0].get("_source") or "")
+        if _src == "dragon_tiger":
+            capital.append("  (注: 数据源为龙虎榜资金净买, 非北向; 北向实时已监管停披)")
+        else:
+            capital.append(
+                "  (注: 资金活跃度代理数据 — 成交额 Top20 近似, 非真实净买入)"
+            )
     else:
         capital.append(f"({_MISSING_TIER1_MARK})")
 
@@ -689,8 +891,12 @@ def _build_analysis_tier2_context(
     """注入 Analysis Agent 的 tier2 动量上下文 (ADR-0027 注入层补数据).
 
     对齐 ``skills/analysis.py`` input_contract 的 ``tier2`` 字段, 对候选 ETF
-    (≤10 只) 从 ``get_cached_etf_daily`` 读 60 日线, 算 5/20 日涨幅 + 区间
-    日波动率 → 输出 ``## tier2 动量`` (每只 ETF 一行: code + ret_5d + ret_20d)。
+    (≤10 只) 从 ``get_cached_etf_daily`` 读 270 日线, 算 5/20/120 日涨幅 +
+    区间日波动率 → 输出 ``## tier2 动量`` (每只 ETF 一行: code + ret_5d +
+    ret_20d + ret_120d)。
+
+    2026-08-08: 窗口 90 → 270 自然日 (≈185 交易日), 覆盖 6M (≈126 交易日)
+    动量 — 此前 90 天窗口导致 ret_6m 永远算不出 (tier2.factors 缺口)。
 
     日线缺失 / 数据不足 → 标 ``(日线缺失)`` / ``-``, **绝不编造数字**。
     """
@@ -699,7 +905,7 @@ def _build_analysis_tier2_context(
     if not etf_pool or not trade_date:
         return "## tier2 动量\n(无 ETF 候选)"
     try:
-        start = (datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=90)).date()
+        start = (datetime.strptime(trade_date, "%Y-%m-%d") - timedelta(days=270)).date()
     except ValueError:
         return "## tier2 动量\n(交易日格式无效)"
 
@@ -734,6 +940,7 @@ def _build_analysis_tier2_context(
             continue
         ret_5d = (closes[-1] / closes[-6] - 1.0) * 100 if n >= 6 else None
         ret_20d = (closes[-1] / closes[-21] - 1.0) * 100 if n >= 21 else None
+        ret_120d = (closes[-1] / closes[-121] - 1.0) * 100 if n >= 121 else None
         rets = [closes[i] / closes[i - 1] - 1.0 for i in range(1, n)]
         window = rets[-20:] if len(rets) > 20 else rets
         mean = sum(window) / len(window)
@@ -744,11 +951,171 @@ def _build_analysis_tier2_context(
         )
         ret_5d_s = f"{ret_5d:+.2f}%" if ret_5d is not None else "-"
         ret_20d_s = f"{ret_20d:+.2f}%" if ret_20d is not None else "-"
+        ret_120d_s = f"{ret_120d:+.2f}%" if ret_120d is not None else "-"
         vol_s = f"{vol:.2f}%" if vol is not None else "-"
         lines.append(
             f"- {code}{name_s}: ret_5d {ret_5d_s} / ret_20d {ret_20d_s} / "
-            f"区间日波动 {vol_s}"
+            f"ret_120d {ret_120d_s} / 区间日波动 {vol_s}"
         )
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# tier1 板块级上下文 (2026-08-08 补齐 sector_rotation / factors / limit_up_pool)
+# ---------------------------------------------------------------------------
+
+
+def _build_sector_rotation_context(
+    top_sectors: list[dict[str, Any]], trade_date: str
+) -> str:
+    """注入 tier1.sector_rotation (2026-08-08 补齐).
+
+    复用 ``tool_nodes.roundtable_tools.get_sector_rotation`` (Market Agent 的
+    白名单工具, 读近 N 日 sector_ranking 缓存算连续领涨天数/累计涨跌幅/
+    is_new/is_exiting) — 注入层提前渲染同一实现, 不另造指标 (避免重复轮子)。
+    """
+    from ..tool_nodes.roundtable_tools import get_sector_rotation
+
+    try:
+        res = get_sector_rotation(trade_date=trade_date, lookback_days=5, top_n=10)
+    except Exception as exc:  # pragma: no cover - 纯增强, 失败不影响圆桌
+        logger.debug("sector rotation context failed: %s", exc)
+        res = {"ok": False}
+    lines: list[str] = ["## tier1.sector_rotation"]
+    if not res.get("ok") or not res.get("leaders"):
+        lines.append(
+            f"({_MISSING_TIER1_MARK} — {res.get('error') or '板块轮动数据不足'})"
+        )
+        return "\n".join(lines)
+    for idx, item in enumerate(res["leaders"][:8], start=1):
+        tags = []
+        if item.get("is_new"):
+            tags.append("新晋")
+        if item.get("is_exiting"):
+            tags.append("退潮")
+        tag_s = "(" + "/".join(tags) + ")" if tags else ""
+        lines.append(
+            f"- [ev_rotation_{idx:03d}] {item.get('sector')}: "
+            f"连续上榜 {item.get('days_in_top')} 日 / 累计 "
+            f"{item.get('total_change_pct')}% {tag_s}"
+        )
+    days = res.get("days_covered")
+    if days:
+        lines.append(f"(覆盖近 {days} 个交易日板块排名缓存)")
+    return "\n".join(lines)
+
+
+def _build_market_factors_context(trade_date: str) -> str:
+    """注入 tier1.factors (2026-08-08 补齐, analysis skill 声明的板块因子).
+
+    从涨停池 (limit_up) + 涨跌家数 (breadth) + 北向/龙虎榜 Top 聚合板块级
+    因子: 全市场涨停数 / 涨跌家数 / 资金面 Top (前 5)。数据来自 local_cache,
+    缺失 → 显式标注, 不编造。
+    """
+    from ..data_agent.local_cache import (
+        get_cached_limit_up,
+        get_cached_market_breadth,
+        get_cached_northbound_top10,
+    )
+
+    lines: list[str] = ["## tier1.factors"]
+    try:
+        limit_up = get_cached_limit_up(trade_date) or {}
+        if isinstance(limit_up.get("data"), dict):
+            limit_up = limit_up["data"]
+    except Exception:  # pragma: no cover
+        limit_up = {}
+    if limit_up:
+        n_first = limit_up.get("first_board")
+        n_second = limit_up.get("second_board")
+        n_third = limit_up.get("third_plus")
+        parts = []
+        if isinstance(n_first, (int, float)):
+            parts.append(f"首板 {int(n_first)} 家")
+        if isinstance(n_second, (int, float)):
+            parts.append(f"二板 {int(n_second)} 家")
+        if isinstance(n_third, (int, float)):
+            parts.append(f"三板+ {int(n_third)} 家")
+        stocks = limit_up.get("stocks")
+        if isinstance(stocks, list):
+            parts.append(f"涨停 {len(stocks)} 只")
+        if parts:
+            lines.append("- 涨停梯队: " + " / ".join(parts))
+    try:
+        breadth = get_cached_market_breadth(trade_date) or {}
+    except Exception:  # pragma: no cover
+        breadth = {}
+    if breadth:
+        lines.append(
+            f"- 涨跌家数: 涨 {breadth.get('advance_count', '-')} / "
+            f"跌 {breadth.get('decline_count', '-')} / "
+            f"平 {breadth.get('flat_count', '-')}"
+        )
+    try:
+        nb = get_cached_northbound_top10(trade_date) or []
+    except Exception:  # pragma: no cover
+        nb = []
+    if nb:
+        top_names = [str(r.get("name") or r.get("code") or "-") for r in nb[:5]]
+        lines.append("- 资金面 Top5: " + " / ".join(top_names))
+    if len(lines) == 1:
+        lines.append(f"({_MISSING_TIER1_MARK})")
+    return "\n".join(lines)
+
+
+def _build_limit_up_by_sector(trade_date: str) -> str:
+    """注入 tier1.limit_up_pool 板块视图 (2026-08-08 补齐).
+
+    用 ``industry_map.json`` ({ts_code: industry}) 把涨停池个股映射到板块,
+    输出各板块涨停数 Top (如「证券: 2 只」)。无行业映射文件 (baostock/tushare
+    均未缓存) → 显式标注, 保持全市场涨停梯队即可。
+    """
+    from ..data_agent.local_cache import LocalCache, get_cached_limit_up
+
+    lines: list[str] = ["## tier1.limit_up_pool (按板块)"]
+    try:
+        limit_up = get_cached_limit_up(trade_date) or {}
+        if isinstance(limit_up.get("data"), dict):
+            limit_up = limit_up["data"]
+        stocks = limit_up.get("stocks") if isinstance(limit_up, dict) else []
+    except Exception:  # pragma: no cover
+        stocks = []
+    if not isinstance(stocks, list) or not stocks:
+        lines.append("(无涨停池数据)")
+        return "\n".join(lines)
+    try:
+        raw = json.loads(
+            (LocalCache().cache_dir / "industry_map.json").read_text(encoding="utf-8")
+        )
+    except Exception:
+        raw = None
+    if not isinstance(raw, dict) or not raw:
+        lines.append(f"({_MISSING_TIER1_MARK} — 无 industry_map.json, 无法映射板块)")
+        return "\n".join(lines)
+
+    def _industry_of(code: str) -> str:
+        # industry_map 的 key 是 ts_code (600030.SH); 涨停池 code 是 6 位无后缀
+        c = code.strip().upper()
+        for suffix in (".SH", ".SZ"):
+            v = raw.get(c + suffix)
+            if v:
+                return str(v)
+        return ""
+
+    from collections import Counter
+
+    by_sector: Counter[str] = Counter()
+    for s in stocks:
+        if not isinstance(s, dict):
+            continue
+        ind = _industry_of(str(s.get("code") or ""))
+        if ind:
+            by_sector[ind] += 1
+    if not by_sector:
+        lines.append("(涨停股无行业映射)")
+        return "\n".join(lines)
+    for name, cnt in by_sector.most_common(8):
+        lines.append(f"- {name}: {cnt} 只涨停")
     return "\n".join(lines)
 
 
@@ -845,13 +1212,16 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         ),
     }
 
-    def _tool_note_for(self, key: str) -> str:
+    def _tool_note_for(self, key: str, force_first: bool = False) -> str:
         """构建 worker 的工具清单 + JSON 请求示例提示 (ADR-0027 think-then-act).
 
         读取 env ``ATA_ROUNDTABLE_TOOLS`` (默认开; ``0/false/no/off`` 关闭),
         从 ``tool_nodes.registry.get_allowed_tool_names`` 拿该角色的白名单工具名,
         返回一段中文提示 (可用工具名 + 每工具一个 JSON 请求示例 + 输出格式要求)。
         工具模式关闭或白名单为空 → 返回 "" (不注入 prompt, 行为不变)。
+
+        force_first=True → 在通用提示前追加强制调用规则 + 不调扣分惩罚
+        (Event Agent 用, 防 tier2.news 看似非空时 LLM 跳过 web_search)。
         """
         if not self._tools_enabled():
             return ""
@@ -860,17 +1230,35 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         names = get_allowed_tool_names(key)
         if not names:
             return ""
-        lines = [
-            "可用工具 (白名单, 框架自动执行): " + ", ".join(names),
-            "数据不足或需核实时, 在报告末尾输出工具请求 JSON 块 (一个或多个, "
-            "纯 JSON 不要裹 Markdown), 框架会执行并把结果回注, "
-            "你基于返回结果修正报告; 不需要工具就别输出。",
-            # ADR-0027 注入层补数据: 视图已按 skill input_contract 字段名注入
-            # 缓存数据; 仍报缺失前必须先调工具核实, 核实不到才算真缺失。
-            "报数据缺失前, 先用白名单工具核实 (如 get_capital_flow / "
-            "get_etf_spot_detail / get_daily_bars); 核实不到才算缺失, "
-            "并把工具返回写进报告。",
-        ]
+        lines: list[str] = []
+        if force_first:
+            # 硬约束: 把工具调用从「可选核实」升级为「推理前置步骤」
+            # 配合下方不调扣分, 让 LLM 把 web_search 当作核心论点的来源而非补充。
+            lines.extend(
+                [
+                    "## ⚠️ 工具调用硬约束 (此角色强制, 违反扣分)",
+                    "**写报告正文前必须**用 web_search / search_news 验证核心事件:",
+                    "- 宏观政策 / 海外动态 / 政策原文 → web_search(query=板块+政策/事件)",
+                    "- 行业事件 / 突发事件 / 长尾新闻 → search_news(keyword=板块或事件名)",
+                    "tier2.news 只覆盖主流财经源, 不替代白名单工具; 即便新闻块非空, "
+                    "只要涉及宏观/产业事件, 一律先工具核实再下结论。",
+                    "**不调用任何工具的报告, event_score 上限 5/10, stance 强制 "
+                    "neutral/WATCH** (理由: 核心数据未核实)。",
+                ]
+            )
+        lines.extend(
+            [
+                "可用工具 (白名单, 框架自动执行): " + ", ".join(names),
+                "数据不足或需核实时, 在报告末尾输出工具请求 JSON 块 (一个或多个, "
+                "纯 JSON 不要裹 Markdown), 框架会执行并把结果回注, "
+                "你基于返回结果修正报告; 不需要工具就别输出。",
+                # ADR-0027 注入层补数据: 视图已按 skill input_contract 字段名注入
+                # 缓存数据; 仍报缺失前必须先调工具核实, 核实不到才算真缺失。
+                "报数据缺失前, 先用白名单工具核实 (如 get_capital_flow / "
+                "get_etf_spot_detail / get_daily_bars); 核实不到才算缺失, "
+                "并把工具返回写进报告。",
+            ]
+        )
         for name in names:
             example = self._TOOL_EXAMPLE_ARGS.get(name)
             if example:
@@ -906,7 +1294,14 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         gainers = list(gainers or [])
         etf_pool = list(etf_pool or [])
 
-        common_head = f"用户问题: {question}\n交易日: {trade_date}\n"
+        # 当前日期锚点 (2026-08-08 根因修复): 防 LLM 把昨日收盘数据当"未来日期"
+        # (e2e 中 Risk 因不知道当前日期而报时效存疑)。
+        from datetime import datetime as _dt
+
+        _now_str = _dt.now().strftime("%Y-%m-%d %H:%M")
+        common_head = (
+            f"用户问题: {question}\n交易日: {trade_date}\n当前日期: {_now_str}\n"
+        )
         sectors_block = _build_sector_context(top_sectors)
         gainers_block = _build_gainers_context(gainers)
         etf_block = _build_etf_pool_context(etf_pool, trade_date)
@@ -916,10 +1311,17 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             )
             or "无"
         )
-        news_context = _load_news_context(trade_date)
+        # 2026-08-08: 从问题提取被点名的板块, 新闻注入时强制优先。
+        focus_sector = _infer_focus_sector(question)
+        news_context = _load_news_context(trade_date, focus_sector=focus_sector)
         # ADR-0027 (think-then-act): 各分析角色白名单工具提示 (工具模式关闭 → "")
+        # Event Agent 强制前置调用 web_search/search_news (见 _tool_note_for 的
+        # force_first 分支); 其余 3 角色仍走默认「软提示 + 可选核实」语义。
         tool_notes = {
-            key: self._tool_note_for(key)
+            key: self._tool_note_for(
+                key,
+                force_first=(key == "event"),
+            )
             for key in ("market", "event", "analysis", "risk")
         }
 
@@ -932,12 +1334,29 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             # input_contract 的 tier1.sentiment / tier1.capital 字段名)
             + "\n"
             + _build_market_tier1_context(trade_date)
+            # 2026-08-08 补齐: tier1.sector_rotation (复用 get_sector_rotation 工具)
+            + "\n\n"
+            + _build_sector_rotation_context(top_sectors, trade_date)
+            # 2026-08-08 补齐: tier1.limit_up_pool 板块视图 (industry_map 映射)
+            + "\n\n"
+            + _build_limit_up_by_sector(trade_date)
         )
         event_view = (
             common_head
             + "你只负责新闻/事件驱动的板块轮动 (只看下方新闻块).\n"
             + f"Top 板块名称: {sector_names}\n"
+            # ADR-0027 注入层补数据 (2026-08-08 根因修复): tier2.events /
+            # tier2.policy_risk — event skill input_contract 声明的字段此前从未注入。
+            + "\n"
+            + _build_event_tier2_context(trade_date, focus_sector=focus_sector)
         )
+        # 2026-08-08 根因修复: 估值数据源接入后注入真实板块估值 (tushare)。
+        valuation_sectors = [
+            s
+            for s in ([focus_sector] if focus_sector else [])
+            + [str(s.get("sector") or s.get("name") or "") for s in top_sectors[:8]]
+            if s
+        ]
         analysis_view = (
             common_head
             + "你只负责 ETF 技术面/因子分析 (选 ETF 的技术依据).\n"
@@ -947,12 +1366,21 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             # input_contract 的 tier2 字段)
             + "\n"
             + _build_analysis_tier2_context(etf_pool, trade_date)
+            # 2026-08-08 补齐: tier1.factors 板块级因子 (涨停/宽度/资金面)
+            + "\n\n"
+            + _build_market_factors_context(trade_date)
+            # 2026-08-08 根因修复: 板块估值注入 (tushare daily_basic 真数据)
+            + "\n\n"
+            + _build_valuation_note(trade_date, valuation_sectors)
         )
         risk_view = (
             common_head
             + "你只负责风险否决 — 不看板块热度/涨幅榜, 只评估候选 ETF 的"
             + "流动性/折溢价/评分等风险因子.\n"
             + f"## ETF 候选池 (仅风控数据)\n{etf_block}\n"
+            # 2026-08-08 根因修复: 板块估值分位注入 (tushare daily_basic 真数据)
+            + "\n"
+            + _build_valuation_note(trade_date, valuation_sectors)
         )
         moderator_view = (
             common_head

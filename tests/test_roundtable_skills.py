@@ -240,7 +240,7 @@ TOOL_WORKFLOW_EXPECTATIONS = {
         "tools": ("get_capital_flow", "get_sector_rotation", "get_sector_rank"),
     },
     "event": {
-        "version": "1.4.0",
+        "version": "1.5.0",
         "tools": ("search_news", "web_search"),
     },
     "analysis": {
@@ -256,20 +256,24 @@ TOOL_WORKFLOW_EXPECTATIONS = {
 
 @pytest.mark.parametrize("key", sorted(TOOL_WORKFLOW_EXPECTATIONS))
 def test_role_skill_tool_workflow_scene_forced(key: str) -> None:
-    """4 角色 tool_workflow 必须按场景强制模式写 (ADR-0027):
+    """4 角色 tool_workflow 必须按场景强制模式写 (ADR-0027 + v1.5.0 event 升级):
     when(什么场景触发) → what(调什么工具) → how(参数) → fallback(核实不到怎么办),
-    含『必须』强制语 + 各自白名单工具名 + 兜底语义。"""
+    含『必须』强制语 + 各自白名单工具名 + 兜底语义。
+    event v1.5.0 升级为「强制前置」 (写报告前必调, 不调扣分) — label 允许
+    “场景强制” (旧) 或 “强制前置” (新) 二者之一, 均代表 ADR-0027 强制语义。"""
     skill = get_skill(key)
-    assert "场景强制" in skill.tool_workflow, (
-        f"{key} tool_workflow 应标注场景强制 (ADR-0027)"
+    label_ok = ("场景强制" in skill.tool_workflow) or (
+        "强制前置" in skill.tool_workflow
+    )
+    assert label_ok, (
+        f"{key} tool_workflow 应标注 ADR-0027 强制语义"
+        f" (「场景强制」或「强制前置」): {skill.tool_workflow[:80]}"
     )
     assert "必须" in skill.tool_workflow, (
         f"{key} tool_workflow 缺少强制语『必须』: {skill.tool_workflow[:80]}"
     )
     for tool in TOOL_WORKFLOW_EXPECTATIONS[key]["tools"]:
-        assert tool in skill.tool_workflow, (
-            f"{key} tool_workflow 应含白名单工具 {tool}"
-        )
+        assert tool in skill.tool_workflow, f"{key} tool_workflow 应含白名单工具 {tool}"
     # fallback 语义: 核实不到才兜底, 不编造
     assert "兜底" in skill.tool_workflow or "核实不到" in skill.tool_workflow, (
         f"{key} tool_workflow 应含『核实不到→兜底』fallback 语义"

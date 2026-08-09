@@ -265,11 +265,19 @@ def build(
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("northbound proxy failed (best-effort): %s", exc)
 
-    # 7.6 Sector valuation (tushare daily_basic: 全市场 PE/PB → 行业聚合分位).
+    # 7.6 Sector valuation (2026-08-12: 东财免费不限额为第一源, tushare 兜底).
     try:
         _cache_sector_valuation(cache_dir, td)
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("sector valuation failed (best-effort): %s", exc)
+
+    # 7.7 板块级主力净流入缓存 (东财 push2delay/push2, 免费无 key).
+    # 2026-08-12: get_moneyflow 在线可用, 但历史交易日需要落盘缓存才能
+    # 支撑"资金流入但板块没涨"背离筛选 (Market Agent tier1 注入)。
+    try:
+        _cache_moneyflow(cache_dir, td)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("moneyflow cache failed (best-effort): %s", exc)
 
     # 8. Compute short-term signals from cached data (batch mode)
     if compute_signals:
@@ -1694,24 +1702,37 @@ def _aggregate_sector_valuation(daily_basic, industry_map) -> dict[str, Any]:
 
 
 def _cache_sector_valuation(cache_dir: Path, trade_date: str) -> None:
-    """Tushare 全市场板块估值缓存 (2026-08-08, tier2.valuation 数据源)。
+    """板块估值缓存 (2026-08-12: 东财免费不限额为第一源, tushare 兜底).
 
-    流程 (确定性采集, LLM 介入前就绪):
-
-    1. ``daily_basic(trade_date)`` — 全市场个股 PE(TTM)/PB (一个请求)
-    2. ``stock_basic`` — 个股 → 证监会行业 (industry 字段, 如「证券」50 只)
-    3. 按行业聚合: PE/PB 中位数 + 行业间横截面分位 (valuation_percentile)
-
-    输出 ``sector_valuation_<trade_date>.json``。无 ``TUSHARE_API_TOKEN`` /
-    接口失败 → 不写缓存, 注入层走诚实降级标注 (不伪造估值)。
+    之前依赖 tushare daily_basic (免费 5 次/天, 超限后板块估值长期缺失)。
+    东财板块行情接口 (push2delay) 直接返回板块 PE (f9), 免费无 key 不限量,
+    一次请求全市场板块 — 作为第一数据源。tushare 保留兜底 (配额充足时
+    提供样本数 / PB 中位数等更细字段)。
     """
     path = cache_dir / f"sector_valuation_{trade_date}.json"
     if path.exists():
         logger.debug("Sector valuation already cached for %s", trade_date)
         return
+    # 1) 东财 (免费不限额, 第一源)
+    _cache_sector_valuation_eastmoney(cache_dir, trade_date)
+    if path.exists():
+        return
+    # 2) tushare 兜底 (配额充足时)
+    _cache_sector_valuation_tushare(cache_dir, trade_date)
+
+
+def _cache_sector_valuation_tushare(cache_dir: Path, trade_date: str) -> None:
+    """Tushare 全市场板块估值缓存 (兜底源).
+
+    1. ``daily_basic(trade_date)`` — 全市场个股 PE(TTM)/PB
+    2. ``stock_basic`` — 个股 → 证监会行业
+    3. 按行业聚合: PE/PB 中位数 + 行业间横截面分位
+
+    无 ``TUSHARE_API_TOKEN`` / 接口失败 → 不写缓存 (东财源已先试过)。
+    """
+    path = cache_dir / f"sector_valuation_{trade_date}.json"
     token = config.get("tushare_token", "")
     if not token:
-        logger.info("TUSHARE_API_TOKEN 未配置, 跳过板块估值采集")
         return
     try:
         import tushare as ts
@@ -1730,7 +1751,7 @@ def _cache_sector_valuation(cache_dir: Path, trade_date: str) -> None:
             logger.debug("industry map empty, skipping sector valuation")
             return
     except Exception as exc:  # pragma: no cover - 采集增强, 失败不阻断 build
-        logger.warning("sector valuation failed (best-effort): %s", exc)
+        logger.debug("sector valuation tushare failed: %s", exc)
         return
 
     merged = db.merge(industry_map, on="ts_code", how="left")
@@ -1773,6 +1794,107 @@ def _cache_sector_valuation(cache_dir: Path, trade_date: str) -> None:
     )
 
 
+def _cache_sector_valuation_eastmoney(cache_dir: Path, trade_date: str) -> None:
+    """板块估值缓存 — 东财 push2delay (免费不限额, tushare 配额兜底).
+
+    东财板块行情接口直接拿板块 PE (f9), 一次请求全市场板块。输出格式兼容
+    tushare 版。PE 为负 (亏损板块) 不参与分位。
+    """
+    from datetime import datetime
+
+    path = cache_dir / f"sector_valuation_{trade_date}.json"
+    if path.exists():
+        return
+    try:
+        from .collector import get_valuation_eastmoney
+
+        rows = get_valuation_eastmoney(top_n=100)
+    except Exception as exc:  # pragma: no cover - 采集增强, 失败不阻断 build
+        logger.warning("sector valuation eastmoney failed (best-effort): %s", exc)
+        return
+    if not rows:
+        return
+    out: dict[str, Any] = {}
+    for r in rows:
+        sector = str(r.get("sector") or "").strip()
+        pe = r.get("pe")
+        if not sector:
+            continue
+        rec: dict[str, Any] = {
+            "sample_count": 0,
+            "pe_ttm_median": pe,
+            "pe_percentile": None,
+            "data_source": "eastmoney_push2",
+        }
+        if r.get("pb") is not None:
+            rec["pb_median"] = r["pb"]
+        if r.get("net_inflow_main") is not None:
+            rec["net_inflow_main"] = r["net_inflow_main"]
+        out[sector] = rec
+    pes = sorted(
+        rec["pe_ttm_median"]
+        for rec in out.values()
+        if isinstance(rec.get("pe_ttm_median"), (int, float))
+        and rec["pe_ttm_median"] > 0
+    )
+    if pes:
+        for sector, rec in out.items():
+            pe = rec.get("pe_ttm_median")
+            if isinstance(pe, (int, float)) and pe > 0:
+                rec["pe_percentile"] = round(
+                    pes.index(pe) / max(len(pes) - 1, 1), 4
+                )
+    out["_meta"] = {
+        "trade_date": trade_date,
+        "data_source": "eastmoney_push2",
+        "sector_count": sum(1 for k in out if k != "_meta"),
+        "cached_at": datetime.now().isoformat(timespec="seconds"),
+        "note": "东财板块行情 PE (免费不限额); tushare 配额超限时兜底",
+    }
+    atomic_write_text(path, json.dumps(out, ensure_ascii=False, indent=2))
+    logger.info(
+        "Sector valuation (eastmoney) saved: %d sectors (%s)",
+        out["_meta"]["sector_count"],
+        trade_date,
+    )
+
+
+def _cache_moneyflow(cache_dir: Path, trade_date: str) -> None:
+    """板块级主力净流入缓存 (东财 push2delay/push2, 免费无 key).
+
+    2026-08-12: 支撑"资金流入但板块没涨"背离筛选 — get_moneyflow 在线可用,
+    但历史交易日需要落盘。输出 ``moneyflow_<trade_date>.json``。
+
+    注: 东财接口只给最近交易日实时数据; 补历史日期时写入的是最近交易日
+    的板块资金流 (数据源限制, 注入层按 trade_date 标注)。
+    """
+    from datetime import datetime
+
+    path = cache_dir / f"moneyflow_{trade_date}.json"
+    if path.exists():
+        logger.debug("Moneyflow already cached for %s", trade_date)
+        return
+    try:
+        from .collector import get_moneyflow_eastmoney
+
+        rows = get_moneyflow_eastmoney(top_n=50)
+        if not rows:
+            logger.debug("moneyflow empty for %s", trade_date)
+            return
+        payload = {
+            "trade_date": trade_date,
+            "data_source": "eastmoney_push2",
+            "items": rows,
+            "cached_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
+        logger.info(
+            "Moneyflow cached: %d sectors (%s)", len(rows), trade_date
+        )
+    except Exception as exc:  # pragma: no cover - 采集增强, 失败不阻断 build
+        logger.warning("moneyflow cache failed (best-effort): %s", exc)
+
+
 def _cache_gaps(
     cache_dir: Path, trade_date: str, *, require_news: bool = False
 ) -> list[str]:
@@ -1785,6 +1907,8 @@ def _cache_gaps(
         # 2026-08-08: northbound proxy 缺失也要触发 build, 否则当日北向永远
         # 回退前 5 天 (生成依赖当日日线, 在 build 流程第 7.5 步执行)。
         ("northbound_top10", cache_dir / f"northbound_top10_{trade_date}.json"),
+        # 2026-08-12: 板块级主力净流入 (背离筛选数据源)。
+        ("moneyflow", cache_dir / f"moneyflow_{trade_date}.json"),
     ]
     daily_dir = cache_dir / "daily"
     gaps = [name for name, path in required if not path.exists()]

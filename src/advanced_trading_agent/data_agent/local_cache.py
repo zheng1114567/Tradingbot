@@ -1135,17 +1135,30 @@ def _merge_etf_spot(
     existing: list[dict[str, Any]],
     records: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    merged: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    """按 code 合并 ETF spot 记录。
+
+    2026-08-12 修复: 原来 existing 优先导致新采集的字段 (如 premium_discount
+    从历史 bug 的 null 修复为真实值) 永不覆盖旧值。现在 records (新数据)
+    字段优先, 旧记录缺失字段保留 — 既保留部分刷新的覆盖, 又让修复后的
+    字段能更新进去。
+    """
+    merged: dict[str, dict[str, Any]] = {}
     for row in [*existing, *records]:
         if not isinstance(row, dict):
             continue
         key = str(row.get("code") or row.get("raw_code") or "")
-        if not key or key in seen:
+        if not key:
             continue
-        seen.add(key)
-        merged.append(row)
-    return merged
+        prev = merged.get(key)
+        if prev is None:
+            merged[key] = dict(row)
+        else:
+            # 新记录字段优先 (非 None), 旧记录缺失字段保留
+            merged[key] = {
+                **prev,
+                **{k: v for k, v in row.items() if v is not None},
+            }
+    return list(merged.values())
 
 
 def get_cached_etf_daily(

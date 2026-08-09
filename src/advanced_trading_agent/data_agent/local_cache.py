@@ -791,9 +791,19 @@ def _nearest_cache_file(pattern: str, trade_date: str | None = None) -> Path | N
 
 
 def get_cached_market_breadth(trade_date: str | None = None) -> dict[str, Any]:
-    """Compute a market-breadth proxy from cached daily data (SQLite-primary)."""
+    """Compute a market-breadth proxy from cached daily data (SQLite-primary).
+
+    2026-08-13: 优先读落盘缓存 ``market_breadth_{td}.json`` (首次实时算完
+    write-through 落盘), 之后直接读, 避免每天重复扫描全市场日线。
+    """
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
+    cached_path = cache.cache_dir / f"market_breadth_{td}.json"
+    if cached_path.exists():
+        try:
+            return json.loads(cached_path.read_text("utf-8"))
+        except Exception as exc:  # pragma: no cover - 缓存损坏重算
+            logger.debug("market breadth cache read failed: %s", exc)
     store = DailyStore(cache.cache_dir)
     store.ensure_all_migrated()
     target = pd.to_datetime(td).date()
@@ -855,7 +865,7 @@ def get_cached_market_breadth(trade_date: str | None = None) -> dict[str, Any]:
 
     if sample_size == 0:
         return {}
-    return {
+    result = {
         "trade_date": td,
         "advance_count": advance_count,
         "decline_count": decline_count,
@@ -864,6 +874,24 @@ def get_cached_market_breadth(trade_date: str | None = None) -> dict[str, Any]:
         "coverage_note": "proxy_from_cached_daily_universe",
         "matched_rows": matched_rows,
     }
+    # 2026-08-13: write-through 落盘 — 首次算完存 market_breadth_{td}.json,
+    # 之后直接读缓存, 避免每天重复扫描全市场日线算涨跌家数。
+    try:
+        save_cached_market_breadth(result, td)
+    except Exception as exc:  # pragma: no cover - 落盘失败不影响返回
+        logger.debug("market breadth cache write failed: %s", exc)
+    return result
+
+
+def save_cached_market_breadth(data: dict[str, Any], trade_date: str | None = None) -> str:
+    """落盘涨跌家数 (market_breadth_{trade_date}.json)."""
+    td = trade_date or date.today().isoformat()
+    cache = LocalCache()
+    path = cache.cache_dir / f"market_breadth_{td}.json"
+    atomic_write_text(
+        path, json.dumps(data, ensure_ascii=False, indent=2, default=str)
+    )
+    return str(path)
 
 
 def get_cached_dragon_tiger(trade_date: str | None = None) -> list[dict[str, Any]]:

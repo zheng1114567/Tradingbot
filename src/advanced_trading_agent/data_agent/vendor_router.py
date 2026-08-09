@@ -160,6 +160,10 @@ TOOL_CATEGORIES = {
         "description": "资金流向",
         "tools": ["get_capital_flow", "get_moneyflow"],
     },
+    "valuation_data": {
+        "description": "板块估值",
+        "tools": ["get_valuation"],
+    },
     "a_share_specific": {
         "description": "A股特有数据",
         "tools": [

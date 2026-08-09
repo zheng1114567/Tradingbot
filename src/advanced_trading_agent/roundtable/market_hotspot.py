@@ -41,6 +41,17 @@ from .roundtable_engine import (
 )
 from .skills import get_skill
 
+# ADR-0031: proxy 旁证约束（统一头部） — 仅在 view 中出现代理数据时提醒 worker。
+PROXY_GUARD_BLOCK = (
+    "\n\n【Proxy 旁证约束（ADR-0031）】如果 view 中的某条数据来源被标记为 "
+    "``is_proxy=true``（例：北向数据 get_northbound_top10 当前为 dragon_tiger proxy），"
+    "该数据仅能作为 **旁证**，**不得作为推荐的主因或主要 Alpha 来源**。"
+    "在报告中遇到此类数据时, 必须明确标注 [数据来源: proxy / {reason}]; "
+    "结论仍需有其他独立证据支撑; 不得把 proxy 数据等同于真实资金/流向数据。"
+    "默认屏蔽 method: get_northbound_top10（除非上游真实北向恢复）。"
+)
+DEFAULT_BLOCK_PROXY_METHODS: frozenset[str] = frozenset({"get_northbound_top10"})
+
 
 # Speaker remap: market-hotspot uses "Auditor_Agent" (4th specialist, doubles
 # as Moderator). ``RoundtableDialogueTurn.speaker`` is a Literal that only
@@ -1645,6 +1656,7 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             f"用户问题: {question}\n交易日: {trade_date}\n当前日期: {_now_str}\n"
             + (nl2dsl_block + "\n\n" if nl2dsl_block else "")
             + entity_block
+            + PROXY_GUARD_BLOCK
         )
         sectors_block = _build_sector_context(top_sectors)
         gainers_block = _build_gainers_context(gainers)

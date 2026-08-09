@@ -32,15 +32,17 @@ def _compute_raw_hash(payload: Any) -> str:
 
 def proxy_filename(path: str | Path) -> str:
     """返回 proxy 文件名：``northbound_top10_2026-08-10.json`` →
-    ``northbound_top10_proxy_2026-08-10.json``。
+    ``northbound_top10_2026-08-10_proxy.json``。
 
     已有 ``_proxy_`` 时返回原路径（幂等）。
     """
+    import re
     p = Path(path)
     name = p.name
     suffix = "".join(p.suffixes)  # .json
     stem = name[: -len(suffix)] if suffix else name
-    if "_proxy_" in stem:
+    # 严格判定：尾部 + 日期/版本前才认为是已标记
+    if re.search(r"_proxy(_\d{4}-\d{2}-\d{2})?$", stem):
         return str(p)
     return str(p.with_name(f"{stem}_proxy{suffix}"))
 

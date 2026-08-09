@@ -16,9 +16,11 @@ from __future__ import annotations
 import json
 
 from advanced_trading_agent.roundtable.market_hotspot import (
+    _MISSING_TIER1_MARK,
     _build_event_tier2_context,
     _build_limit_up_by_sector,
     _build_market_factors_context,
+    _build_risk_tier2_context,
     _build_sector_rotation_context,
     _build_valuation_note,
     _infer_focus_sector,
@@ -170,6 +172,73 @@ def test_build_event_tier2_context_no_news_marks_missing(tmp_path, monkeypatch):
     out = _build_event_tier2_context("2026-08-07")
     assert "## tier2.events" in out
     assert "## tier2.policy_risk" in out
+
+
+# ---------------------------------------------------------------------------
+# _build_risk_tier2_context (2026-08-12 修复: risk skill 声明的 tier2 字段真实存在)
+# ---------------------------------------------------------------------------
+
+
+def test_build_risk_tier2_context_injects_liquidity_and_policy(tmp_path, monkeypatch):
+    """risk_view 注入 tier2.liquidity (etf_spot 成交额/折溢价) + tier2.policy_risk."""
+    cache = _make_news_cache(
+        tmp_path,
+        {"证券": [_news("证监会召开座谈会", "2026-08-07 10:00:00")]},
+    )
+    etf_dir = cache / "etf"
+    etf_dir.mkdir()
+    (etf_dir / "etf_spot_2026-08-07.json").write_text(
+        json.dumps(
+            [
+                {
+                    "code": "512480.SH",
+                    "name": "半导体ETF",
+                    "amount": 123456789.0,
+                    "premium_discount": 0.35,
+                },
+                {
+                    "code": "512880.SH",
+                    "name": "证券ETF",
+                    "amount": 50000000.0,
+                    "premium_discount": -0.2,
+                },
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    _patch_local_cache(monkeypatch, cache)
+    out = _build_risk_tier2_context(
+        [
+            {"code": "512480.SH", "name": "半导体ETF"},
+            {"code": "512880.SH", "name": "证券ETF"},
+        ],
+        "2026-08-07",
+    )
+    assert "## tier2.liquidity" in out
+    assert "512480.SH" in out
+    assert "成交额 1.23亿" in out
+    assert "折溢价 +0.35%" in out
+    assert "512880.SH" in out
+    assert "折溢价 -0.20%" in out
+    assert "## tier2.policy_risk" in out
+    assert "证监会召开座谈会" in out
+
+
+def test_build_risk_tier2_context_marks_missing(tmp_path, monkeypatch):
+    """无 etf_spot 缓存 / 无政策新闻 → 显式缺失标记, 不编造."""
+    cache = _make_news_cache(tmp_path, {})
+    _patch_local_cache(monkeypatch, cache)
+    out = _build_risk_tier2_context(
+        [{"code": "512480.SH", "name": "半导体ETF"}], "2026-08-07"
+    )
+    assert "## tier2.liquidity" in out
+    assert "512480.SH" in out
+    assert "成交额 -" in out
+    assert "折溢价 -" in out
+    assert "## tier2.policy_risk" in out
+    assert "(无政策类新闻)" in out
+    assert _MISSING_TIER1_MARK in out or "数据缺失" in out
 
 
 def test_build_valuation_note_marks_unavailable(tmp_path, monkeypatch):

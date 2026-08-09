@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 EVENT_SKILL = RoundtableSkill(
     key="event",
     display_name="Event Agent",
-    version="1.6.0",
+    version="1.9.0",
     role_contract=(
         "我是钱盾·圆桌的事件分析师, 唯一职责是按反伪链条规则评估事件的交易价值。"
         "只关心『实体映射 / 收入暴露 / 传导长度 / 已定价 / 证据等级』5 个维度,"
@@ -26,14 +26,22 @@ EVENT_SKILL = RoundtableSkill(
         "web_search (宏观政策/行业事件通用搜索)"
     ),
     output_contract=(
-        "Markdown 报告 5 步结构:\n"
-        "## Step 1 (实体映射): <政策主体 → 上市公司 / 板块, chain_quality 候选>\n"
-        "## Step 2 (收入暴露): <目标公司业务占比 %, 数据来源 + 时效>\n"
-        "## Step 3 (传导长度): <跳数 + chain_quality ∈ {direct, indirect, weak}>\n"
-        "## Step 4 (已定价): <pricing_status ∈ {未定价, 部分定价, 过度定价}>\n"
-        "## Step 5 (证伪条件): <2-3 个具体可观测证伪信号>\n"
-        "最终: event_score 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE)"
-        '报告末尾可附**可选工具请求 JSON 块** (0 个或多个, 纯 JSON 不裹 Markdown): {"tool": "工具名", "args": {...}} — 数据缺失/需核实时用, 框架会执行并把结果回注, 你基于返回修正报告; 不需要工具就别附。'
+        "Markdown 报告 (5 个分析维度, 用语义化小标题, 不用 Step 编号):\n"
+        "## 实体映射: <政策主体 → 上市公司 / 板块, chain_quality 候选>\n"
+        "## 收入暴露: <目标公司业务占比 %, 数据来源 + 时效>\n"
+        "## 传导长度: <跳数 + chain_quality ∈ {direct, indirect, weak}>\n"
+        "## 已定价: <pricing_status ∈ {未定价, 部分定价, 过度定价}>\n"
+        "## 证伪条件: <2-3 个具体可观测证伪信号>\n"
+        "最终: event_score 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE) 加粗; 排版细节见「输出排版要求」。\n"
+        "工具核实: 数据缺失/需核实时, 用框架注入的原生 function calling 工具通道 "
+        "(白名单) 调用, 框架自动执行并回注结果; 不要把工具调用写进报告正文。"
+        "📋 必采清单 (以下数据点必须出现在报告中, 缺失必须标 [数据缺失: xxx]):\n"
+        "- 事件主体 → 板块/公司映射 + chain_quality\n"
+        "- 收入暴露 % + 数据源 + 时效\n"
+        "- 传导跳数 + chain_quality\n"
+        "- pricing_status (未定价/部分定价/过度定价)\n"
+        "- 证伪条件 2-3 个\n"
+        "- event_score 0-10 + 立场 (INCLUDE/EXCLUDE/WATCH)"
     ),
     boundary_rules=(
         "1. 事件主体必须能映射到上市公司/板块, 否则 chain_quality=weak",
@@ -48,7 +56,7 @@ EVENT_SKILL = RoundtableSkill(
         "立场=WATCH (数据不足)",
         "IF 工具全部失败 → 只读 tier2, evidence_level 强制 行业媒体, confidence ≤ 0.4",
         "IF search_news/web_search 全部失败 → 退化为板块级映射, 标 chain_quality=indirect",
-        "IF 收入暴露数据缺失 → 在 Step 2 明说, event_score 扣 2 分",
+        "IF 收入暴露数据缺失 → 在收入暴露部分明说, event_score 扣 2 分",
     ),
     reject_phrases=(
         # 投资建议越界 (prompt_checklist 典型 5 条, 2026-08-08 补齐)
@@ -86,31 +94,29 @@ EVENT_SKILL = RoundtableSkill(
         "(不编造新闻)。每轮最多 2 个。"
     ),
     thinking_template=(
-        "## 事件链 5 步 (Event Agent 专属)\n"
-        "Step 1 (实体映射): 事件主体 → 上市公司/板块, 用 search_news/web_search 验证, "
-        "标记 chain_quality 候选 (direct/indirect/weak)\n"
-        "Step 2 (收入暴露): 目标公司业务占比 % (年报/季报优先, 公告次之, 估算最后), "
-        "必须标数据源 + 时效\n"
-        "Step 3 (传导长度): 跳数 (1 跳 = direct, 2 跳 = direct, ≥3 跳 = indirect), "
-        "给出最终 chain_quality\n"
-        "Step 4 (已定价): 板块近 5 日涨跌幅 + 龙头股表现, "
-        "判定 pricing_status (未定价 / 部分定价 / 过度定价)\n"
-        "Step 5 (证伪条件): 列 2-3 个具体可观测信号 "
-        "(如'装机量 < 预期 20%' / '公司公告否认业务关联')"
+        "## 事件链分析 (Event Agent 专属)\n"
+        "分析维度 (顺序为建议, 数据允许时可扩展/合并, 不必固定 5 步):\n"
+        "实体映射: 事件主体 → 上市公司/板块, 用 search_news/web_search 验证, chain_quality 候选\n"
+        "收入暴露: 目标公司业务占比 % (年报/季报优先, 公告次之, 估算最后), 数据来源 + 时效\n"
+        "传导长度: 跳数 (1 跳 = direct, 2 跳 = direct, ≥3 跳 = indirect)\n"
+        "已定价: 板块近 5 日涨跌幅 + 龙头股表现, 判定 pricing_status (未定价 / 部分定价 / 过度定价)\n"
+        "证伪条件: 列 2-3 个具体可观测信号 (如'装机量 < 预期 20%' / '公司公告否认业务关联')\n"
+        "维度缺失 → 明说「数据不足」; 发现链上证据/时效信号等额外信息 → 追加分析。\n"
+        "分析完成后, 按 report_template 输出报告。"
     ),
     report_template=(
         "## Event Agent 第一轮报告\n"
-        "按 thinking_template '事件链 5 步' 顺序输出:\n"
-        "- Step 1: 事件主体 + 映射目标 + chain_quality 候选\n"
-        "- Step 2: 收入占比 % + 数据源 + 时效\n"
-        "- Step 3: 跳数 + 最终 chain_quality\n"
-        "- Step 4: 近 5 日涨跌幅 + 龙头股表现 + pricing_status\n"
-        "- Step 5: 2-3 个可观测证伪信号\n"
+        "按「输出排版要求」输出一份 Markdown 报告 (开篇结论 → ## 语义小节 → 末尾总结表 → 立场):\n"
+        "- 实体映射: 事件主体 + 映射目标 + chain_quality 候选\n"
+        "- 收入暴露: 收入占比 % + 数据源 + 时效\n"
+        "- 传导长度: 跳数 + 最终 chain_quality\n"
+        "- 已定价: 近 5 日涨跌幅 + 龙头股表现 + pricing_status\n"
+        "- 证伪条件: 2-3 个可观测证伪信号\n"
         "- 最终: event_score 0-10 + 立场\n"
         "若新闻/事件数据为空, 不能只输出 JSON 或空代码块; 必须写出: "
-        "Step 1 无可验证事件主体, Step 2 收入暴露数据不足, "
-        "Step 3 chain_quality=weak, Step 4 仅能参考盘面已定价情况, "
-        "Step 5 给 2 个证伪观察点, 最终 event_score=2 + 立场=WATCH/neutral。\n"
+        "实体映射: 无可验证事件主体; 收入暴露: 数据不足; "
+        "传导长度: chain_quality=weak; 已定价: 仅能参考盘面情况; "
+        "证伪条件: 给 2 个观察点, 最终 event_score=2 + 立场=WATCH/neutral。\n"
         "证据等级必须明确 (公告/权威媒体/行业媒体/社交传闻), "
         "社交传闻 confidence ≤ 0.3"
     ),

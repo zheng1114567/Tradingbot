@@ -18,7 +18,9 @@ class EvidenceItem(BaseModel):
     id: str = Field(description="证据唯一 ID, 如 ev_market_001")
     agent: str = Field(description="来源 Agent 名称, 如 Market/Event/Analysis/Backtest")
     field_path: str = Field(
-        description="DataAgent 字段路径, 如 tier1_data.capital.confirmation"
+        description="注入层数据域路径 (tier1.* / tier2.*), 如 tier1.capital / tier2.events — "
+        "圆桌 worker 数据来自 local_cache 注入层 (market_hotspot.py), 不直接读 "
+        "DataAgent 的 tier1_data.* 产物 (2026-08-13 P2 修正误导性文档)"
     )
     value: str = Field(description="证据值摘要")
     report_excerpt: str = Field(description="Agent 报告中引用该证据的片段", default="")
@@ -110,9 +112,7 @@ class SupervisorRouteDecision(BaseModel):
     mode: Literal["full_analysis", "followup"] = Field(
         description="full_analysis=完整分析(含 Moderator 终裁); followup=追问(增量)"
     )
-    note: str = Field(
-        description="简短说明为什么这么派发 (≤ 80 字)", default=""
-    )
+    note: str = Field(description="简短说明为什么这么派发 (≤ 80 字)", default="")
 
 
 class ModeratorFinalVerdict(BaseModel):
@@ -127,9 +127,7 @@ class ModeratorFinalVerdict(BaseModel):
     final_decision: Literal["RECOMMEND", "WATCH", "REJECT"] = Field(
         description="最终推荐方向"
     )
-    pressure: Literal["upgrade", "neutral", "downgrade"] = Field(
-        description="压力方向"
-    )
+    pressure: Literal["upgrade", "neutral", "downgrade"] = Field(description="压力方向")
     etf_recommendations: list[dict[str, str]] = Field(
         description="ETF 推荐列表, 每项含 code/name/reason", default_factory=list
     )

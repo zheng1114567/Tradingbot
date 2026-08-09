@@ -885,7 +885,10 @@ class DataAgent:
                 "advance_count": int(market_breadth.get("advance_count", 0) or 0),
                 "decline_count": int(market_breadth.get("decline_count", 0) or 0),
                 "limit_up_count": 0,
-                "limit_down_count": 0,
+                # 无独立跌停池数据源 (build_cache 不落盘跌停数); 若 market_breadth
+                # 未来含 limit_down_count 字段则自动接线, 否则保持 0 — 消费方
+                # 不得把 0 当真实跌停数 (2026-08-13 P2 诚实化)
+                "limit_down_count": int(market_breadth.get("limit_down_count", 0) or 0),
                 "dragon_tiger_count": len(dragon_tiger_records),
                 "breadth_sample_size": int(market_breadth.get("sample_size", 0) or 0),
             }
@@ -922,7 +925,10 @@ class DataAgent:
                     for key in ("first_board", "second_board", "third_plus")
                 )
             ),
-            "limit_down_count": 0,
+            # 无独立跌停池数据源 (build_cache 不落盘跌停数); market_breadth 若有
+            # limit_down_count 字段则接线, 否则保持 0 — 消费方不得当真实值
+            # (2026-08-13 P2 诚实化)
+            "limit_down_count": int(market_breadth.get("limit_down_count", 0) or 0),
             "limit_up_breakdown": {
                 "first_board": int(limit_up_summary.get("first_board", 0) or 0),
                 "second_board": int(limit_up_summary.get("second_board", 0) or 0),

@@ -276,7 +276,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
     "event": AgentSkillSpec(
         key="event",
         display_name="Event Agent",
-        version="1.0.0",
+        version="1.1.0",
         description="事件驱动分析师: 新闻催化 + 政策事件 + 业绩事件",
         fallback_system_prompt=(
             "你是 Event Agent, 钱盾·圆桌的事件驱动分析师。"
@@ -293,9 +293,9 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "业绩事件, 评估『已定价程度』+『证伪条件』, 不预测未来, 不给目标价。"
         ),
         input_contract=(
-            "- tier1.events: 板块新闻 + 龙头股新闻 (近 7 日)\n"
-            "- tier1.policy: 政策事件 (补贴/限产/审批等)\n"
-            "- tier1.earnings: 业绩预告 / 业绩快报\n"
+            "- tier2.events: 候选事件列表 (政策/订单/业绩/合规/情绪/供给冲击)\n"
+            "- tier2.news: 新闻源 (事件上下文)\n"
+            "- tier2.policy_risk: 政策类新闻 (监管/政策/座谈会等)\n"
             "- 工具: search_news / web_search"
         ),
         output_contract=(
@@ -326,7 +326,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
     "analysis": AgentSkillSpec(
         key="analysis",
         display_name="Analysis Agent",
-        version="1.0.0",
+        version="1.1.0",
         description="技术面分析师: 趋势 + 量价 + 估值 + 拥挤度",
         fallback_system_prompt=(
             "你是 Analysis Agent, 钱盾·圆桌的技术面分析师。"
@@ -343,10 +343,9 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "不评论新闻, 不预测点位, 不给目标价。"
         ),
         input_contract=(
-            "- tier1.kline: K线 OHLCV (近 60 日)\n"
-            "- tier1.volume: 量能 / 换手率\n"
-            "- tier1.valuation: PE / PB 分位 (近 5 年)\n"
-            "- tier1.crowding: 拥挤度 (成交占比 / 龙虎榜)\n"
+            "- tier1.factors: 板块级因子 (涨停/宽度/资金面聚合)\n"
+            "- tier2 动量: 候选 ETF 动量 (5/20/120 日涨幅)\n"
+            "- tier2.valuation: PE/PB 分位 (申万一级 / 中证)\n"
             "- 工具: get_daily_bars / web_search"
         ),
         output_contract=(
@@ -376,7 +375,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
     "risk": AgentSkillSpec(
         key="risk",
         display_name="Risk Agent",
-        version="1.0.0",
+        version="1.1.0",
         description="风控分析师: 流动性 + 估值分位 + 政策反向 + 折溢价异常",
         fallback_system_prompt=(
             "你是 Risk Agent, 钱盾·圆桌的风控分析师。"
@@ -393,10 +392,9 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "neutral / downgrade / veto。硬风控失败时必须明确 veto。"
         ),
         input_contract=(
-            "- tier1.liquidity: 个股/ETF 成交额\n"
-            "- tier1.valuation_percentile: PE/PB 分位\n"
-            "- tier1.policy_risk: 监管约谈 / 合规处罚 / 退市预警\n"
-            "- tier1.premium_discount: ETF 折溢价率\n"
+            "- tier2.liquidity: 板块成交额 + ETF 流动性\n"
+            "- tier2.valuation_percentile: PE/PB 分位 (中证/申万)\n"
+            "- tier2.policy_risk: 政策反向风险标记\n"
             "- 工具: get_etf_spot_detail / web_search"
         ),
         output_contract=("Markdown 3 步结构 + stance ∈ {neutral, downgrade, veto}。"),

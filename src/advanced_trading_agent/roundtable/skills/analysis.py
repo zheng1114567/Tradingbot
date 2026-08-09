@@ -13,25 +13,34 @@ from .base import RoundtableSkill
 ANALYSIS_SKILL = RoundtableSkill(
     key="analysis",
     display_name="Analysis Agent",
-    version="1.5.0",
+    version="1.8.0",
     role_contract=(
         "我是钱盾·圆桌的量化因子分析师, 唯一职责是『多因子打分 + 拥挤度判定 + "
         "择时过滤』。不做新闻分析、不做政策解读、不做行业前景判断。"
     ),
     input_contract=(
-        "- tier2.factors: 因子值 / 排名 / 拥挤度\n"
+        "- tier1.factors: 板块级因子 (涨停/宽度/资金面聚合, 注入头 ## tier1.factors)\n"
+        "- tier2 动量: 候选 ETF 动量 (5/20/120 日涨幅, 注入头 ## tier2 动量)\n"
         "- tier2.valuation: PE/PB 分位 (申万一级 / 中证)\n"
-        "- 工具 (GroupChat 外): get_daily_bars (候选 ETF/个股日线数据) / "
+        "- 工具: get_daily_bars (候选 ETF/个股日线数据) / "
         "web_search (行业/政策背景补充搜索)"
     ),
     output_contract=(
-        "Markdown 报告 5 步结构:\n"
-        "## Step 1 (动量): <1M / 3M / 6M 动量因子分 0-10>\n"
-        "## Step 2 (估值): <PE 分位 + PB 分位 + 历史区间>\n"
-        "## Step 3 (拥挤): <拥挤度分 ∈ {low, medium, high, extreme} + 触发原因>\n"
-        "## Step 4 (数据质量): <数据完整度 + 缺失字段说明>\n"
-        "## Step 5 (综合): <因子综合分 0-10 + 权重分配理由 + 立场>"
-        "报告末尾可附**可选工具请求 JSON 块** (0 个或多个, 纯 JSON 不裹 Markdown): {\"tool\": \"工具名\", \"args\": {...}} — 数据缺失/需核实时用, 框架会执行并把结果回注, 你基于返回修正报告; 不需要工具就别附。"
+        "Markdown 报告 (5 个分析维度, 用语义化小标题, 不用 Step 编号):\n"
+        "## 动量: <1M / 3M / 6M 动量因子分 0-10>\n"
+        "## 估值: <PE 分位 + PB 分位 + 历史区间>\n"
+        "## 拥挤度: <拥挤度分 ∈ {low, medium, high, extreme} + 触发原因>\n"
+        "## 数据质量: <数据完整度 + 缺失字段说明>\n"
+        "## 综合: <因子综合分 0-10 + 权重分配理由 + 立场>\n"
+        "关键数字加粗; 排版细节见「输出排版要求」。"
+        "工具核实: 数据缺失/需核实时, 用框架注入的原生 function calling 工具通道 "
+        "(白名单) 调用, 框架自动执行并回注结果; 不要把工具调用写进报告正文。"
+        "📋 必采清单 (以下数据点必须出现在报告中, 缺失必须标 [数据缺失: xxx]):\n"
+        "- 动量分 1M/3M/6M (0-10) + 相对沪深300\n"
+        "- PE/PB 分位 + 数据源\n"
+        "- 拥挤度等级 (low/medium/high/extreme) + 触发原因\n"
+        "- data_quality (ok/partial/poor) + 数据完整度\n"
+        "- 因子综合分 0-10 + 权重分配 + 立场"
     ),
     boundary_rules=(
         "1. 个股排序最终必须以确定性排序结果为准, LLM 不得自由调整",
@@ -42,7 +51,7 @@ ANALYSIS_SKILL = RoundtableSkill(
         "6. 因子综合分 = 动量*0.3 + 估值*0.3 + 拥挤(反向)*0.4",
     ),
     failure_modes=(
-        "IF tier2.factors 缺失 → data_quality=poor, 综合分=5, 立场=WATCH",
+        "IF tier1.factors 与 tier2 动量 均缺失 → data_quality=poor, 综合分=5, 立场=WATCH",
         "IF get_daily_bars 失败 → 用 tier1.factors 兜底, "
         "data_quality=partial, 综合分扣 1 分",
         "IF 因子值存在 NaN → 自动过滤, 在 reasoning 注明过滤数",
@@ -78,26 +87,24 @@ ANALYSIS_SKILL = RoundtableSkill(
         "每轮最多 2 个。"
     ),
     thinking_template=(
-        "## 因子链 5 步 (Analysis Agent 专属)\n"
-        "Step 1 (动量): 1M / 3M / 6M 动量因子分 0-10, "
-        "对比沪深 300 同期相对强弱\n"
-        "Step 2 (估值): PE 分位 + PB 分位 + 历史区间 (近 5 年), "
-        "≥90% 标'高位', ≤10% 标'低位'\n"
-        "Step 3 (拥挤): 拥挤度分 ∈ {low, medium, high, extreme}, "
-        "触发原因 (换手率/资金集中度/杠杆)\n"
-        "Step 4 (数据质量): 数据完整度 (%), 缺失字段说明, "
-        "data_quality ∈ {ok, partial, poor}\n"
-        "Step 5 (综合): 因子综合分 0-10 = 动量*0.3 + 估值*0.3 + 拥挤(反向)*0.4, "
-        "权重分配理由, 最终立场"
+        "## 因子链分析 (Analysis Agent 专属)\n"
+        "分析维度 (顺序为建议, 数据允许时可扩展/合并, 不必固定 5 步):\n"
+        "动量: 1M / 3M / 6M 动量因子分 0-10, 对比沪深 300 同期相对强弱\n"
+        "估值: PE 分位 + PB 分位 + 历史区间 (近 5 年), 高/低位标记\n"
+        "拥挤度: 拥挤度分 ∈ {low, medium, high, extreme}, 触发原因\n"
+        "数据质量: 数据完整度 (%), 缺失字段说明, data_quality ∈ {ok, partial, poor}\n"
+        "综合: 因子综合分 0-10 = 动量*0.3 + 估值*0.3 + 拥挤(反向)*0.4, 权重分配理由, 最终立场\n"
+        "维度缺失 → 明说「数据不足」; 发现动量/估值异常等额外信号 → 追加分析。\n"
+        "分析完成后, 按 report_template 输出报告。"
     ),
     report_template=(
         "## Analysis Agent 第一轮报告\n"
-        "按 thinking_template '因子链 5 步' 顺序输出:\n"
-        "- Step 1: 1M/3M/6M 动量因子分 0-10 + 相对强弱\n"
-        "- Step 2: PE/PB 分位 + 历史区间 + 高/低位标记\n"
-        "- Step 3: 拥挤度分 + 触发原因\n"
-        "- Step 4: 数据完整度 + 缺失字段 + data_quality\n"
-        "- Step 5: 因子综合分 0-10 + 权重分配 + 立场\n"
+        "按「输出排版要求」输出一份 Markdown 报告 (开篇结论 → ## 语义小节 → 末尾总结表 → 立场):\n"
+        "- 动量: 1M/3M/6M 动量因子分 0-10 + 相对强弱\n"
+        "- 估值: PE/PB 分位 + 历史区间 + 高/低位标记\n"
+        "- 拥挤度: 拥挤度分 + 触发原因\n"
+        "- 数据质量: 数据完整度 + 缺失字段 + data_quality\n"
+        "- 综合: 因子综合分 0-10 + 权重分配 + 立场\n"
         "不要给'感觉'类结论, 必须用因子分数字."
     ),
     respond_template=(
@@ -107,7 +114,7 @@ ANALYSIS_SKILL = RoundtableSkill(
         "- 拥挤度追问: 必须回答'触发拥挤的具体指标 (换手率/资金集中度)'\n"
         "- 综合分权重追问: 必须解释为什么动量/估值/拥挤各占 30/30/40\n"
         "- 历史回测追问: 必须给出胜率数字 ('估值 >85% 后 6 月胜率 X%')\n"
-        "因子数据必须可追溯到 tier2 字段, 不允许编造."
+        "因子数据必须可追溯到 tier1.factors / tier2 动量 字段, 不允许编造."
     ),
     moderator_question_style=(
         "针对 Analysis Agent 的提问必须:\n"

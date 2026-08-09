@@ -16,7 +16,7 @@ from .base import RoundtableSkill
 MODERATOR_SKILL = RoundtableSkill(
     key="moderator",
     display_name="Moderator",
-    version="1.0.0",
+    version="1.1.0",
     role_contract=(
         "我是钱盾·圆桌的 Moderator。3 步职责:\n"
         "1) 整合 4 个 agent 的第一轮报告\n"
@@ -111,6 +111,12 @@ MODERATOR_SKILL = RoundtableSkill(
         "| Event | <0-10> | <立场> | <一句话> |\n"
         "| Analysis | <0-10> | <立场> | <一句话> |\n"
         "| Risk | <0-10> | <立场> | <一句话> |\n\n"
+        "## 矛盾清单\n"
+        "| 矛盾 | 涉及 Agent | 证据 | 解读 |\n"
+        "|---|---|---|---|\n"
+        "| <矛盾描述> | <Market/Event/...> | <ev_xxxxx> | <谁对谁错/如何取舍> |\n\n"
+        "## 下一步\n"
+        "<可观测信号 + 触发条件 + 时间窗口, 2-3 条>\n\n"
         "## Moderator 提问与回应\n"
         "<折叠展示 4 个提问 + 4 个回应>\n\n"
         "<details><summary>展开完整对话</summary>\n\n"

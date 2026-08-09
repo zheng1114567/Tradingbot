@@ -15,6 +15,7 @@ def test_local_cache_readiness_reports_ready_when_required_files_exist(tmp_path)
         "board_index.json",
         "sector_ranking_2026-07-10.json",
         "sector_cache_2026-07-10.json",
+        "market_breadth_2026-07-10.json",
         "limit_up_2026-07-10.json",
         "dragon_tiger_2026-07-10.json",
         "northbound_top10_2026-07-10.json",
@@ -22,6 +23,11 @@ def test_local_cache_readiness_reports_ready_when_required_files_exist(tmp_path)
         "short_term_signals_2026-07-10.json",
     ]:
         (cache_dir / name).write_text(json.dumps([{"ok": True}]), encoding="utf-8")
+    # 2026-08-12 (P1-2): etf_spot 是 required 检查项 (Risk 流动性硬输入)
+    (cache_dir / "etf").mkdir()
+    (cache_dir / "etf" / "etf_spot_2026-07-10.json").write_text(
+        json.dumps([{"code": "512480.SH", "amount": 1e7}]), encoding="utf-8"
+    )
 
     # 2026-08-08: daily_manifest 改为统计 daily/*.parquet 真实覆盖 (不再读
     # manifest 子集), 测试需写有效 parquet (含覆盖目标日的 trade_date)。
@@ -126,12 +132,17 @@ def test_local_cache_readiness_counts_project_relative_manifest_paths(
     for name in [
         "board_index.json",
         "sector_ranking_2026-07-10.json",
+        "market_breadth_2026-07-10.json",
         "limit_up_2026-07-10.json",
         "dragon_tiger_2026-07-10.json",
         "northbound_top10_2026-07-10.json",
         "risk_2026-07-10.json",
     ]:
         (cache_dir / name).write_text(json.dumps([{"ok": True}]), encoding="utf-8")
+    (cache_dir / "etf").mkdir()
+    (cache_dir / "etf" / "etf_spot_2026-07-10.json").write_text(
+        json.dumps([{"code": "512480.SH"}]), encoding="utf-8"
+    )
 
     (daily_dir / "000001_SZ.parquet").write_bytes(b"placeholder")
     # 2026-08-08: daily_manifest 统计 daily/*.parquet 真实覆盖 (不再读

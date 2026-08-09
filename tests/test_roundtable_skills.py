@@ -229,6 +229,40 @@ def test_event_skill_has_chain_quality_rule() -> None:
     assert "chain_quality" in rules_text
 
 
+def test_analysis_skill_fields_aligned_with_injection() -> None:
+    """Analysis skill 声明的输入字段必须对齐注入层实际注入 (tier1.factors + tier2 动量).
+
+    2026-08-12 修复: skill 此前声明 ``tier2.factors``, 但注入层实际给的是
+    ``## tier1.factors`` (板块级因子) + ``## tier2 动量`` (候选 ETF 动量
+    5/20/120 日涨幅) — Analysis 按名找 tier2.factors 找不到 → failure_modes
+    「数据质量=poor」误触发。
+    """
+    analysis = get_skill("analysis")
+    assert "tier1.factors" in analysis.input_contract
+    assert "tier2 动量" in analysis.input_contract
+    assert "tier2.factors" not in analysis.input_contract
+    modes_text = " ".join(analysis.failure_modes)
+    assert "tier1.factors 与 tier2 动量 均缺失" in modes_text, (
+        f"failure_modes 缺失判定应对齐实际注入字段, got: {modes_text}"
+    )
+    assert "tier2.factors" not in modes_text
+
+
+@pytest.mark.parametrize("key", sorted(ROLE_KEYS))
+def test_output_contract_no_tool_json_block_teaching(key: str) -> None:
+    """output_contract 不得再教 worker 在报告末尾输出工具请求 JSON 块.
+
+    2026-08-12 修复 (P0-1): 引擎 _node_worker 只消费 LLM 原生 tool_calls,
+    从不解析工具请求 JSON 块; 且该块与 stance 块在「报告末尾」位置冲突
+    (ADR-0011 NEUTRAL 判定失效风险)。改为教 worker 用原生 function calling
+    通道。
+    """
+    skill = get_skill(key)
+    assert "工具请求 JSON 块" not in skill.output_contract
+    assert "框架会执行" not in skill.output_contract
+    assert "原生 function calling" in skill.output_contract
+
+
 # ============================================================
 # 6.5 tool_workflow 场景强制 (ADR-0027)
 # ============================================================
@@ -236,19 +270,19 @@ def test_event_skill_has_chain_quality_rule() -> None:
 
 TOOL_WORKFLOW_EXPECTATIONS = {
     "market": {
-        "version": "1.4.0",
+        "version": "1.6.0",
         "tools": ("get_capital_flow", "get_sector_rotation", "get_sector_rank"),
     },
     "event": {
-        "version": "1.6.0",
+        "version": "1.8.0",
         "tools": ("search_news", "web_search"),
     },
     "analysis": {
-        "version": "1.5.0",
+        "version": "1.7.0",
         "tools": ("get_daily_bars", "web_search"),
     },
     "risk": {
-        "version": "1.6.0",
+        "version": "1.8.0",
         "tools": ("get_etf_spot_detail", "web_search"),
     },
 }
@@ -282,7 +316,11 @@ def test_role_skill_tool_workflow_scene_forced(key: str) -> None:
 
 @pytest.mark.parametrize("key", sorted(TOOL_WORKFLOW_EXPECTATIONS))
 def test_role_skill_version_bump_for_0027(key: str) -> None:
-    """ADR-0027 tool_workflow 重写为场景强制 → version +0.1 (AGENTS.md §3.3)."""
+    """skill version 必须与 registry 期望一致 (AGENTS.md §3.3 改 prompt 必升版本).
+
+    2026-08-12: output_contract/input_contract 修复后再 +0.1
+    (analysis 1.7.0 / event 1.8.0 / market 1.6.0 / risk 1.8.0).
+    """
     skill = get_skill(key)
     expected = TOOL_WORKFLOW_EXPECTATIONS[key]["version"]
     assert skill.version == expected, (
@@ -366,3 +404,34 @@ def test_skills_independent_from_agents_specs() -> None:
         f"RoundtableSkill 必须含 tool_workflow 字段以承载工具规范; "
         f"差异字段: {skill_only}"
     )
+
+
+# ============================================================
+# 8. 必采清单 + Moderator 报告结构 (2026-08-09, 输出格式规范化)
+# ============================================================
+
+
+def test_skills_output_contract_has_must_collect() -> None:
+    """4 个 sub Agent 的 output_contract 必须含「必采清单」 — 强制数据点 +
+    [数据缺失: xxx] 标注 (参考 TradingAgents-astock)。"""
+    for key in ("market", "event", "analysis", "risk"):
+        skill = get_skill(key)
+        assert "必采清单" in skill.output_contract, f"{key} 缺必采清单"
+        assert "[数据缺失: xxx]" in skill.output_contract, f"{key} 缺缺失标注"
+        # 每个 agent 至少 4 个必采数据点
+        lines = [l for l in skill.output_contract.splitlines() if l.startswith("- ")]
+        assert len(lines) >= 4, f"{key} 必采数据点 < 4: {lines}"
+
+
+def test_moderator_finalize_has_conflict_table_and_next_steps() -> None:
+    """Moderator finalize_template 必须含「矛盾清单」表 +「下一步」小节 —
+    System 完整报告的 6 段结构 (裁定/摘要/立场表/矛盾/下一步/JSON)。"""
+    tpl = MODERATOR_SKILL.finalize_template
+    assert "矛盾清单" in tpl
+    assert "| 矛盾 | 涉及 Agent | 证据 | 解读 |" in tpl
+    assert "下一步" in tpl
+    # 顺序: 立场表 → 矛盾清单 → 下一步 → 提问与回应
+    pos_table = tpl.index("4 Agent 立场")
+    pos_conflict = tpl.index("矛盾清单")
+    pos_next = tpl.index("下一步")
+    assert pos_table < pos_conflict < pos_next, "立场表/矛盾清单/下一步顺序错误"

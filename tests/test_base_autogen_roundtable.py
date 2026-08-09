@@ -267,6 +267,59 @@ def test_stance_json_block_parser_handles_both_forms():
     assert parser("no json at all") is None
 
 
+def test_stance_json_block_parser_prefers_stance_agent_keys():
+    """解析器必须优先挑 stance/agent 键的 dict, 跳过 {"tool", "args"} 工具块.
+
+    2026-08-12 防御性修复 (P0-1): worker 报告可能同时含工具块 + stance 块,
+    _parse_agent_json_block 取最后一个 JSON 对象时可能抓到工具块 → stance
+    解析为空 → ADR-0011 NEUTRAL 判定失效。要求: 优先含 stance/agent 键的 dict;
+    找不到才回退到最后一个可解码 JSON dict。
+    """
+    parser = BaseRoundtableEngine._parse_agent_json_block
+    # 工具块在末尾, stance 块在前 → 仍应取 stance 块
+    mixed = (
+        '分析如上。{"agent": "Analysis_Agent", "stance": "caution", '
+        '"data_status": "partial"} 随后核实: '
+        '{"tool": "get_daily_bars", "args": {"code": "512480.SH", "days": 60}}'
+    )
+    block = parser(mixed)
+    assert block is not None
+    assert block.get("stance") == "caution"
+    assert "tool" not in block
+    # 只有工具块 → 回退到最后一个 JSON dict (与 docstring「最后一个平衡 JSON 对象」一致)
+    tool_only = '数据不足。{"tool": "web_search", "args": {"query": "半导体"}}'
+    assert parser(tool_only) == {"tool": "web_search", "args": {"query": "半导体"}}
+    # stance 缺 agent 键 (只有 stance) → 也应收敛 (旧逻辑要求 agent+stance 双键)
+    stance_only = '{"stance": "neutral", "data_status": "insufficient"}'
+    assert parser(stance_only) is not None
+    assert parser(stance_only).get("stance") == "neutral"
+
+
+def test_extract_worker_meta_accepts_risk_vocab():
+    """Risk worker 的 veto/downgrade 不得被白名单静默置空 (2026-08-12 修复).
+
+    旧白名单 {support, caution, block, neutral} 会丢弃 risk 的合法输出
+    veto/downgrade → 不参与 ADR-0011 与统计。修复后应保留。
+    """
+    rt = _MinimalRoundtable()
+    stance, data_status = rt._extract_worker_meta(
+        '{"agent": "Risk_Agent", "stance": "veto", '
+        '"data_status": "ok", "summary": "硬风控失败"}'
+    )
+    assert stance == "veto"
+    assert data_status == "ok"
+    stance2, _ = rt._extract_worker_meta(
+        '{"agent": "Risk_Agent", "stance": "downgrade", '
+        '"data_status": "ok", "summary": "流动性不足"}'
+    )
+    assert stance2 == "downgrade"
+    # 非法值仍应被置空 (不回归)
+    stance3, _ = rt._extract_worker_meta(
+        '{"agent": "Risk_Agent", "stance": "upgrade", "data_status": "ok"}'
+    )
+    assert stance3 == ""
+
+
 # ------------------------------------------------------------------
 # Test 7 — run_stream emits "speaking" markers from streaming chunks
 # ------------------------------------------------------------------

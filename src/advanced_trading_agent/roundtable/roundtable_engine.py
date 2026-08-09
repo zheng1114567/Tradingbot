@@ -44,6 +44,26 @@ from .skills import RoundtableSkill
 logger = logging.getLogger(__name__)
 
 
+# ── 输出排版要求 (v1.8.0, 2026-08-09): 让 agent 输出更清晰可读 ─────────
+# 参与者在 _compose_system_message 的「你要输出」之后注入; Moderator 用专属版。
+_OUTPUT_FORMAT_STYLE = (
+    "- 输出必须是一份**完整报告**, 不是步骤编号清单: 开篇 1 句结论 → ## 语义小标题分节 → 结尾单独一段立场\n"
+    "- 禁止输出 Step 1/2/3、STEP N 等编号, 小标题用语义词 (如 ## 情绪面 / ## 资金面)\n"
+    "- 报告末尾附一张 Markdown 总结表 (| 维度 | 数值/判断 | 依据 |) 组织关键点, 方便快速扫读\n"
+    "  表格示例: | 维度 | 数值/判断 | 依据 | / | 情绪面 | 温热 (分位 72) | 涨停 34 家 | / | 资金面 | 主力 +2.3 亿 | 东财 2026-08-09 |\n"
+    "- 每个小节: 先 1 句结论, 再 2-4 条要点 (每条独立一行, 用 - 开头)\n"
+    "- 关键数字一律加粗 (**主力净流入 +2.3 亿**), ETF 代码写全 (如 513090.SH)\n"
+    "- 段与段之间空一行, 每段不超过 3 句; 禁止一坨长文本连着写\n"
+    "- 数据缺失就明写「数据不足」, 不要用占位数字"
+)
+
+_MODERATOR_FORMAT_STYLE = (
+    "- 整合报告时用 ## 小标题分节 (依据 / 核心矛盾 / 综合判定 / 下一步)\n"
+    "- 关键数字加粗, ETF 代码写全; 每节 2-3 句, 节与节之间空一行\n"
+    "- 最终裁定必须输出 ModeratorOutput JSON (见 schema), 不得用 Markdown 代替"
+)
+
+
 # ── LangGraph state (ADR-0023/0025) ────────────────────────────────────
 def _merge_dict(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str, Any]:
     """LangGraph reducer: 并行节点把 {key: value} 合并进共享 dict."""
@@ -494,6 +514,9 @@ class BaseRoundtableEngine(ABC):
             "## 你要输出",
             skill.output_contract,
             "",
+            "## 输出排版要求 (必守, 影响可读性)",
+            _MODERATOR_FORMAT_STYLE if is_moderator else _OUTPUT_FORMAT_STYLE,
+            "",
             "## 硬边界（违反必拒答）",
             *[f"- {r}" for r in skill.boundary_rules],
             "",
@@ -740,9 +763,7 @@ class BaseRoundtableEngine(ABC):
                 from ..agents.memory_agent import MemoryStore
 
                 ms = MemoryStore()
-                entries = ms.get_conversation(
-                    str(kwargs.get("conversation_id"))
-                )
+                entries = ms.get_conversation(str(kwargs.get("conversation_id")))
                 for entry in entries[-6:]:  # 最近 6 轮
                     q = str(entry.get("question") or "").strip()
                     a = str(entry.get("answer") or "").strip()
@@ -753,9 +774,7 @@ class BaseRoundtableEngine(ABC):
                     str(kwargs.get("conversation_id"))
                 )
                 if summary:
-                    conversation_history.insert(
-                        0, f"【会话长期摘要】\n{summary}"
-                    )
+                    conversation_history.insert(0, f"【会话长期摘要】\n{summary}")
             except Exception as exc:  # noqa: BLE001 — 历史注入失败不影响分析
                 logger.debug("conversation_history load failed: %s", exc)
         return {
@@ -1551,7 +1570,15 @@ class BaseRoundtableEngine(ABC):
         if not block:
             return "", "ok"
         stance = str(block.get("stance") or "").lower()
-        if stance not in {"support", "caution", "block", "neutral"}:
+        # Risk 合法词汇 downgrade/veto 不得被静默置空 (2026-08-12 P1-1 修复)
+        if stance not in {
+            "support",
+            "caution",
+            "block",
+            "neutral",
+            "downgrade",
+            "veto",
+        }:
             stance = ""
         data_status = str(block.get("data_status") or "ok").lower()
         return stance, data_status
@@ -1620,31 +1647,29 @@ class BaseRoundtableEngine(ABC):
         """Pull a trailing ``{...}`` JSON block out of a free-form message.
 
         Used for the per-agent stance JSON trailer (double-insurance against
-        string-matching). We don't require Markdown fences; we look for the
-        last balanced JSON object that decodes cleanly.
+        string-matching). We don't require Markdown fences; we scan all
+        balanced JSON objects, prefer a dict carrying ``agent``/``stance``
+        keys, and fall back to the outermost trailing object.
         """
         if not content:
             return None
-        # Prefer a fenced ```json block if present.
-        fenced = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", content, flags=re.S)
-        candidates: list[str] = list(reversed(fenced))
         decoder = json.JSONDecoder()
-        # Also try the last "{" substring.
+        best: dict[str, Any] | None = None
+        best_len = -1
+        # 扫所有 "{" 起始位置: 优先 stance 块 (含 agent/stance 键, 跳过工具块);
+        # 无 stance 块 → 回退到跨度最长 (最外层) 的 dict (2026-08-12 P0-1 修复).
         for start in (m.start() for m in re.finditer(r"\{", content)):
             try:
                 obj, _end = decoder.raw_decode(content[start:])
-                if isinstance(obj, dict):
-                    candidates.append(content[start : start + _end])
             except json.JSONDecodeError:
                 continue
-        for snippet in candidates:
-            try:
-                obj = json.loads(snippet)
-            except json.JSONDecodeError:
+            if not isinstance(obj, dict):
                 continue
-            if isinstance(obj, dict) and obj.get("agent") and obj.get("stance"):
+            if "agent" in obj or "stance" in obj:
                 return obj
-        return None
+            if _end > best_len:
+                best, best_len = obj, _end
+        return best
 
     def _stance_from_json_block(self, content: str) -> str | None:
         block = self._parse_agent_json_block(content)

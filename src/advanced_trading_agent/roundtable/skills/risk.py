@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.6.0",
+    version="1.9.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -27,12 +27,18 @@ RISK_SKILL = RoundtableSkill(
         "- 注意: 注入 context 优先; 若流动性/折溢价缺失或过期, 按 tool_workflow 调 get_etf_spot_detail 核实 (ADR-0027)。"
     ),
     output_contract=(
-        "Markdown 报告 3 步结构:\n"
-        "## Step 1 (流动性): <板块成交额 (亿) + ETF 流动性评估 + 是否充足>\n"
-        "## Step 2 (估值分位): <PE/PB 分位 + 高/低位标记 + 数据时效>\n"
-        "## Step 3 (政策反向): <是否识别到反向风险 + 风险等级>\n"
-        "## 最终 stance: <neutral / downgrade / veto> + 阻断理由"
-        "报告末尾可附**可选工具请求 JSON 块** (0 个或多个, 纯 JSON 不裹 Markdown): {\"tool\": \"工具名\", \"args\": {...}} — 数据缺失/需核实时用, 框架会执行并把结果回注, 你基于返回修正报告; 不需要工具就别附。"
+        "Markdown 报告 (3 个分析维度, 用语义化小标题, 不用 Step 编号):\n"
+        "## 流动性: <板块成交额 (亿) + ETF 流动性评估 + 是否充足>\n"
+        "## 估值分位: <PE/PB 分位 + 高/低位标记 + 数据时效>\n"
+        "## 政策反向: <是否识别到反向风险 + 风险等级>\n"
+        "## 最终 stance: <neutral / downgrade / veto> + 阻断理由 加粗; 排版细节见「输出排版要求」。\n"
+        "工具核实: 数据缺失/需核实时, 用框架注入的原生 function calling 工具通道 "
+        "(白名单) 调用, 框架自动执行并回注结果; 不要把工具调用写进报告正文。"
+        "📋 必采清单 (以下数据点必须出现在报告中, 缺失必须标 [数据缺失: xxx]):\n"
+        "- 板块成交额 (亿) + ETF 流动性 (充足/borderline/不足)\n"
+        "- PE/PB 分位 + 数据源 + 时效\n"
+        "- 政策反向风险 + 风险等级 (如有)\n"
+        "- 最终 stance (neutral/downgrade/veto) + 阻断理由 (数字)"
     ),
     boundary_rules=(
         "1. 流动性 < 5亿 → stance=downgrade",
@@ -43,7 +49,7 @@ RISK_SKILL = RoundtableSkill(
         "6. 不得输出 upgrade 或'风险可控可买入'类措辞",
     ),
     failure_modes=(
-        "IF tier2.liquidity 缺失 → 在 Step 1 明说, "
+        "IF tier2.liquidity 缺失 → 在流动性部分明说, "
         "stance=neutral (数据不足, 不强行判断)",
         "IF 估值分位数据全部缺失 → stance=neutral (触发 NEUTRAL)",
         "IF 硬风控抛异常 → stance=veto, 理由='硬风控失败: <异常信息>'",
@@ -79,20 +85,20 @@ RISK_SKILL = RoundtableSkill(
         "绝不臆断流动充足。每轮最多 2 个。"
     ),
     thinking_template=(
-        "## 风控 3 步 (Risk Agent 专属)\n"
-        "Step 1 (流动性): 板块成交额 (亿) + ETF 流动性, "
-        "判断是否充足 (≥10亿 ok, 5-10亿 borderline, <5亿 downgrade)\n"
-        "Step 2 (估值分位): PE/PB 分位, ≥95% 标'估值过热', "
-        "必须标数据源 + 时效\n"
-        "Step 3 (政策反向): 是否识别到反向风险 (监管/合规/退市预警), "
-        "如有 → 风险等级 high/medium/low"
+        "## 风控分析 (Risk Agent 专属)\n"
+        "分析维度 (顺序为建议, 数据允许时可扩展/合并, 不必固定 3 步):\n"
+        "流动性: 板块成交额 (亿) + ETF 流动性, 判断是否充足 (≥10亿 ok, 5-10亿 borderline, <5亿 downgrade)\n"
+        "估值分位: PE/PB 分位, ≥95% 标'估值过热', 必须标数据源 + 时效\n"
+        "政策反向: 是否识别到反向风险 (监管/合规/退市预警), 如有 → 风险等级 high/medium/low\n"
+        "维度缺失 → 明说「数据不足」; 发现额外风险信号 (折价异常/流动性骤降等) → 追加分析。\n"
+        "分析完成后, 按 report_template 输出报告。"
     ),
     report_template=(
         "## Risk Agent 第一轮报告\n"
-        "按 thinking_template '风控 3 步' 顺序输出:\n"
-        "- Step 1: 板块成交额 + ETF 流动性评估 (充足/borderline/不足)\n"
-        "- Step 2: PE/PB 分位 + 数据源 + 时效 + 高/低位\n"
-        "- Step 3: 政策反向风险 + 风险等级 (如识别到)\n"
+        "按「输出排版要求」输出一份 Markdown 报告 (开篇结论 → ## 语义小节 → 末尾总结表 → 立场):\n"
+        "- 流动性: 板块成交额 + ETF 流动性评估 (充足/borderline/不足)\n"
+        "- 估值分位: PE/PB 分位 + 数据源 + 时效 + 高/低位\n"
+        "- 政策反向: 政策反向风险 + 风险等级 (如识别到)\n"
         "- 最终 stance: neutral / downgrade / veto + 阻断理由\n"
         "不得给出'风险可控建议加仓'类措辞."
     ),

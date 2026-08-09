@@ -1292,6 +1292,10 @@ class MarketScanner:
                 code="000001.SH",
                 start_date=request.start_date or end_date,
                 end_date=end_date,
+                # 2026-08-13 (P2): 与 collect_shared_data 对齐 — 不传则
+                # get_daily_local 默认 allow_online_repair=True, cache_only
+                # 模式下缓存不足会静默联网 (违反确定性不变量 AGENTS.md §3.2)
+                allow_online_repair=not self._cache_only,
             )
             shared["market"] = market if isinstance(market, list) else []
             limit_up_summary = self._safe_fetch(

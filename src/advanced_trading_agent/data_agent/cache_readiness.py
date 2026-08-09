@@ -65,6 +65,12 @@ def build_local_cache_readiness(
             required=False,
         ),
         _file_check(
+            "market_breadth",
+            "市场涨跌家数",
+            cache_dir / f"market_breadth_{td}.json",
+            required=False,
+        ),
+        _file_check(
             "limit_up", "涨停梯队", cache_dir / f"limit_up_{td}.json", required=True
         ),
         _file_check(
@@ -89,6 +95,29 @@ def build_local_cache_readiness(
             required=False,
         ),
         _daily_manifest_check(cache_dir, td, min_daily_files=min_daily_files),
+        # 2026-08-12 (P1-2): worker 注入层 (market_hotspot.py) 依赖的 ETF / 估值
+        # 域此前不在 readiness 里 → DataPrep 判 ready 但 Risk 流动性 / Analysis
+        # 动量 / 估值注入可能全缺。etf_spot 是 Risk 否决的硬输入 → required;
+        # 其余有实时回退或工具兜底 → optional。
+        _file_check(
+            "etf_spot",
+            "ETF 行情快照",
+            cache_dir / "etf" / f"etf_spot_{td}.json",
+            required=True,
+        ),
+        _etf_daily_check(cache_dir, td),
+        _file_check(
+            "industry_map",
+            "板块→成分映射",
+            cache_dir / "industry_map.json",
+            required=False,
+        ),
+        _file_check(
+            "sector_valuation",
+            "板块估值分位",
+            cache_dir / f"sector_valuation_{td}.json",
+            required=False,
+        ),
         _directory_check(
             "news", "个股新闻缓存", cache_dir / "news" / td, required=require_news
         ),
@@ -221,6 +250,52 @@ def _daily_manifest_check(
         count=covered,
         path=str(daily_dir),
         detail=f"{covered}/{total} 个日线缓存覆盖 {trade_date}，目标至少 {min_daily_files} 个",
+    )
+
+
+def _etf_daily_check(cache_dir: Path, trade_date: str) -> CacheCheck:
+    """ETF 日线 (etf/daily/*.parquet) 覆盖目标日的数量 (Analysis 动量注入用).
+
+    optional: Analysis 的 tier2 动量缺失时有 get_daily_bars 工具兜底 + 显式
+    缺失标记, 不阻断圆桌 (2026-08-12 P1-2 新增)。
+    """
+    from .build_cache import _daily_file_covers
+
+    etf_dir = cache_dir / "etf" / "daily"
+    if not etf_dir.exists():
+        return CacheCheck(
+            "etf_daily",
+            "ETF 日线",
+            "missing",
+            False,
+            path=str(etf_dir),
+            detail="etf/daily 目录不存在",
+        )
+    covered = 0
+    total = 0
+    try:
+        for path in etf_dir.glob("*.parquet"):
+            total += 1
+            if _daily_file_covers(path, trade_date):
+                covered += 1
+    except OSError:
+        return CacheCheck(
+            "etf_daily",
+            "ETF 日线",
+            "missing",
+            False,
+            path=str(etf_dir),
+            detail="etf/daily 目录读取失败",
+        )
+    status = "ok" if covered else "warn"
+    return CacheCheck(
+        "etf_daily",
+        "ETF 日线",
+        status,
+        False,
+        count=covered,
+        path=str(etf_dir),
+        detail=f"{covered}/{total} 个 ETF 日线覆盖 {trade_date}",
     )
 
 

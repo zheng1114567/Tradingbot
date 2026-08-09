@@ -597,6 +597,89 @@ def _build_etf_pool_context(
     return "\n".join(lines)
 
 
+def _build_risk_tier2_context(
+    etf_pool: list[dict[str, Any]], trade_date: str = ""
+) -> str:
+    """注入 Risk Agent 的 tier2 上下文 (tier2.liquidity + tier2.policy_risk).
+
+    2026-08-12 修复 (P0-2): risk skill input_contract 声明 ``tier2.liquidity`` / ``tier2.policy_risk``,
+    但 risk_view 此前只内联了 etf_block 一行成交/折溢, policy_risk 只在 event_view 注入
+    → Risk 按 input_contract 找不到字段 → failure_modes "tier2.liquidity 缺失 →
+    stance=neutral" 系统性触发 ADR-0011 NEUTRAL。现在: 流动性来自
+    ``etf/etf_spot_<date>.json`` (复用 ``_load_etf_spot_map``); 政策类新闻复用 event
+    的政策筛选逻辑; 全部来自 local_cache, 空 → 显式缺失标记, 不编造。
+    """
+    # ── tier2.liquidity: ETF 池成交额 / 折溢价 ──
+    spot_map = _load_etf_spot_map(trade_date) if trade_date else {}
+    pool_codes = [str(item.get("code") or "") for item in etf_pool or []]
+    missing_spot = not spot_map or not any(spot_map.get(c) for c in pool_codes)
+    liq_lines: list[str] = []
+    for item in etf_pool or []:
+        code = str(item.get("code") or "-")
+        name = str(item.get("name") or "-")
+        spot = spot_map.get(code, {})
+        amount = spot.get("amount")
+        premium = spot.get("premium_discount")
+        if premium is None and isinstance(spot.get("raw"), dict):
+            raw_premium = spot["raw"].get("基金折价率")
+            if raw_premium is not None:
+                premium = raw_premium
+        amount_str = (
+            f"成交额 {amount / 1e8:.2f}亿"
+            if isinstance(amount, (int, float)) and amount > 0
+            else "成交额 -"
+        )
+        premium_str = (
+            f"折溢价 {premium:+.2f}%"
+            if isinstance(premium, (int, float))
+            else "折溢价 -"
+        )
+        liq_lines.append(f"- {code} {name}: {amount_str} / {premium_str}")
+    liquidity_block = (
+        "## tier2.liquidity\n"
+        + (f"({_MISSING_TIER1_MARK})\n" if missing_spot else "")
+        + ("\n".join(liq_lines) if liq_lines else f"({_MISSING_TIER1_MARK})")
+    )
+
+    # ── tier2.policy_risk: 政策/监管类新闻 (复用 event 筛选逻辑) ──
+    policy: list[str] = []
+    try:
+        from ..data_agent.local_cache import LocalCache
+
+        cache_dir = LocalCache().cache_dir
+    except Exception:  # pragma: no cover
+        cache_dir = None
+    if cache_dir is not None:
+        sector_dir = cache_dir / "sector_news" / trade_date
+        files = sorted(sector_dir.glob("*.json")) if sector_dir.exists() else []
+        for f in files:
+            if f.name.startswith("_"):
+                continue
+            try:
+                items = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(items, list):
+                continue
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                title = str(it.get("title") or "").strip()
+                if not title or not _POLICY_NEWS_RE.search(title):
+                    continue
+                if not _is_fresh_news(it, trade_date):
+                    continue
+                summary = str(it.get("summary") or "").strip()[:80]
+                policy.append(
+                    f"- [{f.stem}] {title}" + (f" — {summary}" if summary else "")
+                )
+                break
+    policy_block = "## tier2.policy_risk\n" + (
+        "\n".join(policy[:6]) if policy else "(无政策类新闻)"
+    )
+    return liquidity_block + "\n\n" + policy_block
+
+
 def _coerce_etf_recommendations(
     raw: list[Any],
     *,
@@ -981,7 +1064,11 @@ def _build_market_tier1_context(
             capital.append(
                 "  (板块级主力净流入 — 真实数据, 东财 push2; 用于资金-涨幅背离检测):"
             )
-            _score_label = {1: "背离↑(资金流入未涨)", -1: "背离↓(资金流出仍涨)", 0: "一致"}
+            _score_label = {
+                1: "背离↑(资金流入未涨)",
+                -1: "背离↓(资金流出仍涨)",
+                0: "一致",
+            }
             _shown: list[dict[str, Any]] = []
             if focus_row is not None:
                 _shown.append(focus_row)
@@ -1312,8 +1399,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
     # ``BaseRoundtableEngine`` 的 supervisor 拓扑), 这里只负责把
     # ``skills/`` + 角色数据视图 (隔离) 拼成每个 worker 的 (system, user)
     # prompt。工具模式 (ATA_ROUNDTABLE_TOOLS=1) 暂不注入 function calling:
-    # LLMClient.chat_stream 第一版无 tool-call 通道, 后续在 worker 节点
-    # 加 tool loop 后再接入 (env 检测逻辑保留在 __init__)。
+    # ADR-0029: 引擎 (roundtable_engine._node_worker) 走 LLM 原生 function calling
+    # 通道 (工具 schema 注入 + 白名单执行 + 结果回注); 这里把可用工具 + 调用示例
+    # 注入 prompt, 让 worker 知道有工具可用 (不要在报告正文输出 JSON 工具块)。
 
     _WORKER_AGENT_NAMES = {
         "market": "Market_Agent",
@@ -1328,10 +1416,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
     def _worker_max_tokens(self, key: str) -> int:
         return 8192 if key == "moderator" else 4096
 
-    # ADR-0027 (think-then-act): 引擎 (roundtable_engine._try_tool_round) 会解析
-    # worker 报告末尾的工具请求 JSON 块 {"tool": ..., "args": {...}} → 白名单
-    # 确定性执行 → 结果回注 → worker 再分析一次。这里把可用工具 + JSON 请求示例
-    # 注入 prompt, 让 thinking 模型知道有工具可用。
+    # ADR-0027 (think-then-act): 引擎 (roundtable_engine._node_worker) 走原生
+    # function calling 通道 (工具 schema 注入 → 白名单确定性执行 → 结果回注)。
+    # 这里把可用工具 + 调用示例注入 prompt, 让 worker 知道有工具可用;
+    # 注意: 不要再教 worker 输出报告尾部 JSON 工具块 (已被原生 tool_calls 取代)。
     _TOOL_EXAMPLE_ARGS: dict[str, str] = {
         "get_sector_rank": (
             '{"tool": "get_sector_rank", "args": {"trade_date": "2026-08-08"}}'
@@ -1342,6 +1430,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         ),
         "get_capital_flow": (
             '{"tool": "get_capital_flow", "args": {"trade_date": "2026-08-08"}}'
+        ),
+        "get_moneyflow": (
+            '{"tool": "get_moneyflow", "args": {"trade_date": "2026-08-08", '
+            '"top_n": 15}}'
         ),
         "search_news": '{"tool": "search_news", "args": {"keyword": "半导体"}}',
         "web_search": '{"tool": "web_search", "args": {"query": "半导体 政策"}}',
@@ -1390,9 +1482,8 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         lines.extend(
             [
                 "可用工具 (白名单, 框架自动执行): " + ", ".join(names),
-                "数据不足或需核实时, 在报告末尾输出工具请求 JSON 块 (一个或多个, "
-                "纯 JSON 不要裹 Markdown), 框架会执行并把结果回注, "
-                "你基于返回结果修正报告; 不需要工具就别输出。",
+                "数据不足或需核实时, 通过框架注入的原生 function calling 工具通道 "
+                "调用 (白名单, 框架自动执行并回注结果); 不要把工具调用写进报告正文。",
                 # ADR-0027 注入层补数据: 视图已按 skill input_contract 字段名注入
                 # 缓存数据; 仍报缺失前必须先调工具核实, 核实不到才算真缺失。
                 "报数据缺失前, 先用白名单工具核实 (如 get_capital_flow / "
@@ -1526,6 +1617,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             # 2026-08-08 根因修复: 板块估值分位注入 (tushare daily_basic 真数据)
             + "\n"
             + _build_valuation_note(trade_date, valuation_sectors)
+            # 2026-08-12 修复 (P0-2): risk skill 声明的 tier2.liquidity /
+            # tier2.policy_risk 真实注入, 不再触发"字段缺失→neutral"
+            + "\n\n"
+            + _build_risk_tier2_context(etf_pool, trade_date)
         )
         moderator_view = (
             common_head
@@ -1593,7 +1688,7 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                     "- 同一板块 ETF 集中度 > 50% (全组合层面)\n"
                     "- 你认为不可交易\n"
                     + participant
-                    + "\n最后一轮 STANCE: <support|caution|block> + 简短理由。"
+                    + "\n最后一轮 STANCE: <neutral|downgrade|veto> + 简短理由。"
                     + ("\n" + tool_notes["risk"] if tool_notes["risk"] else "")
                 ),
             },

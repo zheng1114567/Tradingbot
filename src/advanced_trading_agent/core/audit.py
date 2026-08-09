@@ -30,25 +30,6 @@ def audit_event(
     }
 
 
-def format_audit_trail(events: list[dict[str, Any]]) -> str:
-    """Render the audit trail as a readable Markdown block."""
-    if not events:
-        return "_No audit events recorded._"
-
-    level_icons = {"info": "i", "warning": "!", "veto": "X", "error": "!!"}
-    lines = ["## Audit Trail", ""]
-    for ev in events:
-        icon = level_icons.get(ev.get("level", "info"), "?")
-        stage = ev.get("stage", "?")
-        msg = ev.get("message", "")
-        detail = ev.get("detail", {})
-        detail_str = ""
-        if detail:
-            items = [f"{k}={v}" for k, v in detail.items()]
-            detail_str = f"  `({', '.join(items)})`"
-        lines.append(f"- `[{icon}]` **{stage}**: {msg}{detail_str}")
-    return "\n".join(lines)
-
 
 def build_data_collection_summary(
     raw_payload: dict[str, Any],
@@ -144,31 +125,6 @@ def build_data_collection_summary(
     }
 
 
-def format_data_collection_summary(summary: dict[str, Any]) -> str:
-    """Render the data collection summary as readable Markdown."""
-    lines = [
-        "## Data Collection Summary",
-        "",
-        f"- **Categories collected**: {summary.get('categories_with_data', 0)}/{summary.get('total_categories', 0)}",
-        f"- **Failed**: {summary.get('categories_failed', 0)}",
-        f"- **Empty**: {summary.get('categories_empty', 0)}",
-        "",
-        "| Category | Status | Records | Vendor |",
-        "|----------|--------|---------|--------|",
-    ]
-    for key, cat in summary.get("categories", {}).items():
-        status_icon = {
-            "ok": "OK",
-            "empty": "EMPTY",
-            "error": "ERROR",
-            "not_requested": "SKIPPED",
-            "computed": "COMPUTED",
-        }.get(cat["status"], "?")
-        vendor = cat.get("vendor") or "-"
-        lines.append(f"| {cat['label']} | {status_icon} | {cat['count']} | {vendor} |")
-
-    return "\n".join(lines)
-
 
 def _find_vendor_for_method(
     route_trace: list[dict[str, Any]], method: str
@@ -178,112 +134,6 @@ def _find_vendor_for_method(
             return entry.get("vendor")
     return None
 
-
-def format_roundtable_visualization(round2_state: dict[str, Any]) -> str:
-    """Render roundtable debate records as a structured, readable Markdown block."""
-    if not round2_state:
-        return "_No roundtable debate was held._"
-
-    lines = ["## Roundtable Debate Record", ""]
-
-    provider = round2_state.get("provider", "unknown")
-    fallback = round2_state.get("fallback_reason", "")
-    completed = round2_state.get("completed", False)
-    round_count = round2_state.get("round_count", 0)
-    round_history = round2_state.get("round_history", [])
-
-    lines.append(f"- **Provider**: {provider}")
-    lines.append(f"- **Rounds**: {round_count}")
-    lines.append(f"- **Completed**: {completed}")
-    if fallback:
-        lines.append(f"- **Fallback reason**: {fallback}")
-    lines.append("")
-
-    contradiction_records = round2_state.get("contradiction_records", [])
-    if contradiction_records:
-        lines.append("### Contradictions Identified")
-        lines.append("")
-        for i, c in enumerate(contradiction_records, 1):
-            desc = c.get("description", str(c)) if isinstance(c, dict) else str(c)
-            lines.append(f"{i}. {desc}")
-        lines.append("")
-
-    if round_history:
-        lines.append("### Debate Rounds")
-        lines.append("")
-        for round_data in round_history:
-            rn = round_data.get("round_number", "?")
-            lines.append(f"#### Round {rn + 1}")
-            turns = round_data.get("turns", [])
-            messages = round_data.get("messages", [])
-            for turn in turns:
-                agent = turn.get("agent_name", "?")
-                stance = turn.get("stance", {})
-                pressure = stance.get("pressure", "neutral")
-                confidence = stance.get("confidence", 0)
-                reasoning = (stance.get("reasoning", "") or "")[:200]
-                lines.append(
-                    f"- **{agent}**: pressure={pressure}, conf={confidence:.1f}"
-                )
-                if reasoning:
-                    lines.append(f"  - {reasoning}")
-            for message in messages:
-                source = message.get("source", "?")
-                content = str(message.get("content", ""))[:240].replace("\n", " ")
-                if source and content:
-                    lines.append(f"- **{source}**: {content}")
-            lines.append("")
-            if turns:
-                lines.append("| Agent | Position | Evidence Cited | Impact |")
-                lines.append("|-------|----------|----------------|--------|")
-                for turn in turns:
-                    agent_name = turn.get("agent_name", "?")
-                    stance = turn.get("stance", {})
-                    reasoning = (stance.get("reasoning", "") or "")[:200].replace(
-                        "\n", " "
-                    )
-                    evidence = ", ".join(stance.get("evidence_ids", []) or [])
-                    impact = str(stance.get("pressure", "neutral")).upper()
-                    lines.append(
-                        f"| **{agent_name}** | {reasoning} | {evidence or '-'} | {impact} |"
-                    )
-                lines.append("")
-
-    questions = round2_state.get("questions", [])
-    if questions:
-        lines.append("### Agent Answers")
-        lines.append("")
-        lines.append("| Agent | Position | Evidence Cited | Impact |")
-        lines.append("|-------|----------|----------------|--------|")
-        for item in questions:
-            for answer in item.get("answers", []):
-                agent_name = answer.get("target_agent", "?")
-                answer_text = answer.get("answer", "")[:200].replace("\n", " ")
-                evidence = (answer.get("evidence", "") or "")[:100].replace("\n", " ")
-                impact = _extract_impact(answer_text)
-                lines.append(
-                    f"| **{agent_name}** | {answer_text} | {evidence or '-'} | {impact} |"
-                )
-        lines.append("")
-
-    summary = round2_state.get("summary", "")
-    if summary:
-        lines.append("### Final Resolution")
-        lines.append("")
-        lines.append(summary)
-        lines.append("")
-
-    final_pressure = round2_state.get("final_pressure", "")
-    unresolved = round2_state.get("unresolved_conflicts", [])
-    if final_pressure:
-        lines.append(f"- **Final pressure on decision**: **{final_pressure}**")
-    if unresolved:
-        lines.append(
-            f"- **Unresolved conflicts**: {len(unresolved) if isinstance(unresolved, list) else 1}"
-        )
-    lines.append("")
-
-    return "\n".join(lines)
 
 
 def _extract_impact(text: str) -> str:

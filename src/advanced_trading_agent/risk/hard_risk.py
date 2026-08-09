@@ -204,14 +204,6 @@ STATIC_ST_FALLBACK: frozenset[str] = frozenset(
 )
 
 
-def get_st_fallback_list() -> list[str]:
-    """Return the static ST fallback list.
-
-    Used when all dynamic data sources (eastmoney/baostock/local_cache)
-    are unavailable. Returns a sorted list for deterministic output.
-    """
-    return sorted(STATIC_ST_FALLBACK)
-
 
 class RiskVerdictType(str, Enum):
     HARD_VETO = "HARD_VETO"  # 硬否决, 不可覆盖

@@ -146,21 +146,15 @@ class DataVendor(str, Enum):
 TOOL_CATEGORIES = {
     "market_data": {
         "description": "行情数据 (日K, 分钟K)",
-        "tools": ["get_daily", "get_minute", "get_market_breadth"],
+        "tools": ["get_daily", "get_market_breadth"],
     },
     "fundamental_data": {
         "description": "基本面数据",
-        "tools": [
-            "get_financial",
-            "get_balance",
-            "get_income",
-            "get_cashflow",
-            "get_snapshot",
-        ],
+        "tools": ["get_financial"],
     },
     "news_data": {
         "description": "新闻数据",
-        "tools": ["get_news", "get_hot_news"],
+        "tools": ["get_news"],
     },
     "capital_flow": {
         "description": "资金流向",
@@ -175,7 +169,6 @@ TOOL_CATEGORIES = {
             "get_sector",  # 板块数据
             "get_sector_constituents",  # 板块成分股
             "get_dragon_tiger",  # 龙虎榜
-            "get_margin",  # 融资融券
         ],
     },
     "etf_data": {
@@ -194,11 +187,7 @@ TOOL_CATEGORIES = {
     },
     "analysis": {
         "description": "分析数据",
-        "tools": [
-            "get_factors",  # 因子数据
-            "check_crowding",  # 因子拥挤度
-            "find_similar",  # 相似历史情境
-        ],
+        "tools": ["get_factors"],  # 因子数据 (本地确定性计算)
     },
 }
 

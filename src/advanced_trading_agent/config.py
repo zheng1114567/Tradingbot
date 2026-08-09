@@ -168,14 +168,21 @@ class Config:
                 # 2026-08-08: 资金流补多源 (eastmoney 实时 + akshare 兜底)
                 # - 之前单源 local_cache, baostock 挂了无兜底 → 离线场景就挂
                 # - eastmoney 提供实时资金流 (push2.eastmoney.com), akshare 兜底
-                "capital_flow": "local_cache,eastmoney,akshare",
+                # 2026-08-13: get_capital_flow 已补 eastmoney 实现 (push2 fflow);
+                # akshare 个股资金流实现从未落地 → 从链中移除 (missing_impl 噪音)。
+                "capital_flow": "local_cache,eastmoney",
                 # baostock 无 get_sector/get_limit_up_tiers/get_northbound_* 实现
                 "a_share_specific": "local_cache,efinance,akshare,eastmoney",
-                # baostock 无 get_etf_* 实现
-                "etf_data": "local_cache,akshare,sina,eastmoney,tushare",
-                "analysis": "baostock",
+                # baostock 无 get_etf_* 实现; 2026-08-13: 删 sina — 仅 get_etf_daily
+                # 有 sina 实现 (会经"追加注册"保留在链中), 其余 etf method 的
+                # sina 声称全是 missing_impl 噪音。
+                "etf_data": "local_cache,akshare,eastmoney,tushare",
+                # get_factors 仅 local_cache 实现 (baostock 无 get_factors)
+                "analysis": "local_cache",
                 # 2026-08-08: risk_data 补 eastern/sina 兜底 (baostock 挂了不至于挂)
-                "risk_data": "local_cache,baostock,eastmoney,sina",
+                # 2026-08-13: 删 sina — get_suspended/st_status/delisting 无 sina
+                # 实现 (baostock + eastmoney 已兜底)。
+                "risk_data": "local_cache,baostock,eastmoney",
             },
             # 风控
             "risk_config": {

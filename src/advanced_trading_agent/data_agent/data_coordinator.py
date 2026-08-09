@@ -106,6 +106,12 @@ ARTIFACT_POLICY: dict[str, ArtifactPolicy] = {
     "financial": ArtifactPolicy(
         "financial", "intraday", ttl=FINANCIAL_TTL_S, required=False
     ),
+    # 2026-08-12: 板块级主力净流入 (背离筛选) + 板块估值分位 —
+    # 收盘后刷一次 (eod), 缺失不阻断 (在线兜底可用)。
+    "moneyflow": ArtifactPolicy("moneyflow", "eod", dated=True, required=False),
+    "sector_valuation": ArtifactPolicy(
+        "sector_valuation", "eod", dated=True, required=False
+    ),
 }
 
 # 刷新动作 kind → 所属 group (group 决定并发去重键)
@@ -189,6 +195,11 @@ def market_hotspot_needs() -> list[dict[str, Any]]:
         {"artifact": "news"},
         {"artifact": "sector_news"},
         {"artifact": "etf_spot"},
+        # 2026-08-12: 板块级主力净流入 (背离筛选) + 板块估值分位
+        # (Analysis/Risk 的 tier2.valuation_percentile) — 之前未声明导致
+        # build_cache 不主动落盘。
+        {"artifact": "moneyflow"},
+        {"artifact": "sector_valuation"},
     ]
 
 
@@ -483,6 +494,9 @@ class DataCoordinator:
                 "northbound_top10",
                 "risk",
                 "short_term_signals",
+                # 2026-08-12: 板块资金流 + 板块估值 — 由 build_cache 第 7.7/7.6 步采集。
+                "moneyflow",
+                "sector_valuation",
             ):
                 _add(("scan_cache", td))
             elif artifact == "sector_cache":
@@ -621,11 +635,23 @@ class DataCoordinator:
                 _, _, ticker = action
                 _emit_progress(on_progress, f"日线补数据: {ticker}", "info")
                 cache.ensure_daily_data(ticker, end_date=td)
-        # etf_spot: v1 不自动刷新 (属 sector_etf 采集链路), 仅报告状态
+        # etf_spot: 真正接上采集 — route_to_vendor("get_etf_spot") 走
+        # local_cache 优先 (有则秒读) → akshare 全市场快照兜底 (内部
+        # save_cached_etf_spot 落盘, 合并写入不覆盖)。2026-08-13 修复:
+        # 原实现只有注释 (v1 不自动刷新), 导致 DataCoordinator 判定
+        # etf_spot stale/missing 后调度了刷新动作却什么都不做 — 圆桌
+        # SectorETFSelector 只能等 build 全量预拉。
         if "etf_spot" in kinds:
-            _emit_progress(
-                on_progress, "ETF 快照采集暂由板块链路负责 (v1 不自动刷新)", "info"
-            )
+            _emit_progress(on_progress, "ETF 快照刷新中 (akshare 兜底)", "info")
+            try:
+                from .vendor_router import route_to_vendor
+
+                rows = route_to_vendor("get_etf_spot", trade_date=td) or []
+                _emit_progress(
+                    on_progress, f"ETF 快照刷新完成 ({len(rows)} 只)", "info"
+                )
+            except Exception as exc:  # pragma: no cover - best-effort
+                logger.warning("etf_spot refresh failed (best-effort): %s", exc)
 
 
 __all__ = [

@@ -130,6 +130,11 @@ def _digits(code: str) -> str:
     return code.split(".")[0].replace("sh", "").replace("sz", "")
 
 
+def _today_iso() -> str:
+    """Today as ``YYYY-MM-DD`` (local date, 非交易日归一由 trading_calendar 负责)."""
+    return date.today().isoformat()
+
+
 def _market_suffix(code: str) -> str:
     upper = code.upper()
     if upper.endswith(".SH") or upper.startswith("SH"):
@@ -2538,6 +2543,34 @@ def get_etf_info_akshare(code: str = "", **kwargs: Any) -> dict[str, Any]:
     }
 
 
+def get_etf_premium_discount_local(
+    code: str = "", trade_date: str | None = None, **kwargs: Any
+) -> dict[str, Any]:
+    """ETF 折溢价率从本地 etf_spot 缓存读 (只读, 不联网).
+
+    ``build_cache`` 预拉的 ``etf/etf_spot_<date>.json`` 每行自带
+    ``premium_discount`` (akshare fund_etf_spot_em 的「基金折价率」列),
+    离线场景无需再拉全市场 spot 即可拿到折溢价。缓存缺失 → 抛
+    ``NoMarketDataError``, 由 vendor 链降级到 akshare 在线源。
+    """
+    del kwargs
+    from .local_cache import get_cached_etf_spot
+
+    rows = get_cached_etf_spot(trade_date=trade_date)
+    normalized = _normalize_ticker_code(code)
+    for row in rows:
+        if row.get("code") == normalized or str(row.get("raw_code")) == _digits(code):
+            return {
+                "code": normalized,
+                "premium_discount": row.get("premium_discount"),
+                "latest_price": row.get("latest_price"),
+                "data_source": row.get("data_source", "local_cache"),
+            }
+    raise NoMarketDataError(
+        f"No cached ETF premium/discount row for {code}", symbol=code, vendor="local_cache"
+    )
+
+
 def get_etf_premium_discount_akshare(
     code: str = "", trade_date: str | None = None, **kwargs: Any
 ) -> dict[str, Any]:
@@ -2555,6 +2588,102 @@ def get_etf_premium_discount_akshare(
     raise NoMarketDataError(
         f"No akshare ETF premium/discount row for {code}", symbol=code, vendor="akshare"
     )
+
+
+_CAPITAL_FLOW_FFLOW_FIELDS = "f51,f52,f53,f54,f55,f56"
+# 个股资金流专用 host (push2 实测可用; push2delay 部分时段延迟)
+_CAPITAL_FLOW_FFLOW_URLS = (
+    "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get",
+    "https://push2delay.eastmoney.com/api/qt/stock/fflow/kline/get",
+)
+
+
+def get_capital_flow_eastmoney(
+    code: str = "",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    trade_date: str | None = None,
+    **kwargs: Any,
+) -> list[dict[str, Any]]:
+    """个股资金流在线源 (东财 push2 fflow, 免费无 key).
+
+    config ``capital_flow`` 链早已声明 eastmoney (push2.eastmoney.com),
+    但实现此前从未落地 → 每次路由都打 ``missing_impl`` 且只有本地代理可用。
+    现用 ``qt/stock/fflow/kline/get`` 补齐: 一次请求拿近 N 日逐日
+    主力/大单/中单/小单净流入。实测 2026-08 可用 (0.5-1s)。
+
+    klines 字段顺序 (fields2=f51..f56):
+    日期, 主力净流入(f52), 小单净流入(f53), 中单净流入(f54),
+    大单净流入(f55), 超大单净流入(f56)。主力 = 大单 + 超大单。
+
+    返回 records 对齐 ``_summarize_capital`` 的字段期望
+    (``net_inflow_main`` / ``net_mf_amount`` / ``net_inflow_retail``)。
+    联网失败 → 抛 ``VendorNotConfiguredError`` (调用方降级 local_cache)。
+    """
+    del kwargs
+    code = str(code or "").strip()
+    if not code:
+        raise NoMarketDataError("get_capital_flow_eastmoney: code 必填", vendor="eastmoney")
+    secid = _eastmoney_secid(code)
+    # 近 30 个交易日足够 _summarize_capital 的 tail(5) 窗口; 无需拉全年
+    limit = 30
+    params = {
+        "lmt": limit,
+        "klt": 101,
+        "secid": secid,
+        "fields1": "f1,f2,f3,f7",
+        "fields2": _CAPITAL_FLOW_FFLOW_FIELDS,
+    }
+    payload: dict[str, Any] | None = None
+    last_exc: Exception | None = None
+    for url in _CAPITAL_FLOW_FFLOW_URLS:
+        try:
+            response = requests.get(
+                url, params=params, headers=_http_headers(), timeout=12
+            )
+            response.raise_for_status()
+            payload = response.json()
+            break
+        except Exception as exc:  # noqa: BLE001 - 逐个 host 重试
+            last_exc = exc
+            continue
+    if payload is None:
+        raise VendorNotConfiguredError(
+            f"eastmoney capital flow failed: {last_exc}", vendor="eastmoney"
+        )
+    klines = ((payload or {}).get("data") or {}).get("klines") or []
+    if not isinstance(klines, list) or not klines:
+        raise VendorNotConfiguredError(
+            "eastmoney capital flow: empty klines", vendor="eastmoney"
+        )
+    records: list[dict[str, Any]] = []
+    for line in klines:
+        if not isinstance(line, str):
+            continue
+        parts = line.split(",")
+        if len(parts) < 6:
+            continue
+        main = _parse_moneyflow_number(parts[1])
+        small = _parse_moneyflow_number(parts[2])
+        mid = _parse_moneyflow_number(parts[3])
+        if main is None:
+            continue
+        records.append(
+            {
+                "trade_date": parts[0],
+                "code": code,
+                "net_inflow_main": main,
+                "net_mf_amount": main,
+                "net_inflow_retail": (small or 0) + (mid or 0),
+                "main_inflow_ratio": None,
+                "data_source": "eastmoney_push2",
+            }
+        )
+    if not records:
+        raise VendorNotConfiguredError(
+            f"eastmoney capital flow: no records for {code}", vendor="eastmoney"
+        )
+    return records
 
 
 def get_capital_flow_local(
@@ -2751,6 +2880,203 @@ def get_snapshot_tencent_batch(codes: list[str]) -> list[dict[str, Any]]:
     return results
 
 
+# ═══════════════════════════════════════════════════════════════════
+#  get_moneyflow — 板块级主力净流入 (东财 push2/push2delay, 免费不限额)
+# ═══════════════════════════════════════════════════════════════════
+# 2026-08-12: 补齐「板块资金 vs 板块涨幅」对位字段 — 用户问"资金流入但
+# 板块没涨"这类背离筛选问题时, Market Agent / divergence atom 需要真实
+# 的板块级主力净流入。数据源: 东财板块资金流榜单 (fs=m:90+t:2 行业板块,
+# fid=f62 按主力净流入排序)。push2 常被 DPI 屏蔽 → 主源 push2delay (延迟
+# 数据域名, 实测可用), 备用 push2。
+_MONEYFLOW_EASTMONEY_URLS = (
+    "https://push2delay.eastmoney.com/api/qt/clist/get",
+    "https://push2.eastmoney.com/api/qt/clist/get",
+)
+_MONEYFLOW_EASTMONEY_FIELDS = "f12,f14,f3,f62,f66,f72,f78,f84,f184"
+
+
+def _parse_moneyflow_number(value: Any) -> float | None:
+    """东财字段可能是 float / int / '-' / None → 统一转 float 或 None."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text or text == "-":
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def parse_moneyflow_eastmoney_response(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """解析东财板块资金流 clist 响应 → 板块资金流 records (纯函数, 可离线测试)."""
+    diff = ((data or {}).get("data") or {}).get("diff") or []
+    if not isinstance(diff, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for i, item in enumerate(diff):
+        if not isinstance(item, dict):
+            continue
+        sector = str(item.get("f14") or "").strip()
+        if not sector:
+            continue
+        rows.append(
+            {
+                "sector": sector,
+                "sector_code": str(item.get("f12") or "").strip(),
+                "change_pct": _parse_moneyflow_number(item.get("f3")),
+                "net_inflow_main": _parse_moneyflow_number(item.get("f62")),
+                "net_inflow_super": _parse_moneyflow_number(item.get("f66")),
+                "net_inflow_large": _parse_moneyflow_number(item.get("f72")),
+                "net_inflow_medium": _parse_moneyflow_number(item.get("f78")),
+                "net_inflow_small": _parse_moneyflow_number(item.get("f84")),
+                "net_inflow_ratio": _parse_moneyflow_number(item.get("f184")),
+                "rank": i + 1,
+                "data_source": "eastmoney_push2",
+            }
+        )
+    return rows
+
+
+def get_moneyflow_eastmoney(
+    top_n: int = 30, **kwargs: Any
+) -> list[dict[str, Any]]:
+    """板块级主力净流入 Top N (东财 push2delay/push2, 免费无 key)."""
+    del kwargs
+    top_n = max(1, min(int(top_n or 30), 100))
+    params = {
+        "pn": 1,
+        "pz": top_n,
+        "po": 1,
+        "np": 1,
+        "fltt": 2,
+        "invt": 2,
+        "fid": "f62",
+        "fs": "m:90+t:2",
+        "fields": _MONEYFLOW_EASTMONEY_FIELDS,
+    }
+    payload: dict[str, Any] | None = None
+    last_exc: Exception | None = None
+    for url in _MONEYFLOW_EASTMONEY_URLS:
+        try:
+            response = requests.get(
+                url, params=params, headers=_http_headers(), timeout=12
+            )
+            response.raise_for_status()
+            payload = response.json()
+            break
+        except Exception as exc:  # noqa: BLE001 - 逐个 host 重试
+            last_exc = exc
+            continue
+    if payload is None:
+        raise VendorNotConfiguredError(
+            f"eastmoney moneyflow failed: {last_exc}", vendor="eastmoney"
+        )
+    rows = parse_moneyflow_eastmoney_response(payload)
+    if not rows:
+        raise VendorNotConfiguredError(
+            "eastmoney moneyflow: empty sector list", vendor="eastmoney"
+        )
+    return rows
+
+
+def get_moneyflow_local(
+    trade_date: str | None = None, top_n: int = 30, **kwargs: Any
+) -> list[dict[str, Any]]:
+    """板块资金流本地缓存读取 (cache/moneyflow_{trade_date}.json)."""
+    from .local_cache import LocalCache
+
+    del kwargs
+    top_n = max(1, min(int(top_n or 30), 100))
+    td = trade_date or _today_iso()
+    try:
+        from .trading_calendar import resolve_market_trade_date
+
+        td = resolve_market_trade_date(td)
+    except Exception:  # noqa: BLE001 - 默认用传入日期
+        pass
+    cache_dir = LocalCache().cache_dir
+    path = cache_dir / f"moneyflow_{td}.json"
+    if not path.exists():
+        return []
+    try:
+        rows = json.loads(path.read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    return rows[:top_n]
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  get_valuation_eastmoney — 板块估值 (PE), 免费不限额
+# ═══════════════════════════════════════════════════════════════════
+# sector_valuation 原依赖 tushare daily_basic (5 次/天免费配额, 超限后
+# Analysis/Risk 的 tier2.valuation_percentile 全缺失)。改用东财板块行情
+# 接口 (push2delay, 免费无 key 不限量) — 板块行情本身带 PE (f9), 一次请求
+# 拿全市场板块。
+_VALUATION_EASTMONEY_FIELDS = "f12,f14,f3,f9,f23,f62"
+
+
+def get_valuation_eastmoney(
+    top_n: int = 100, **kwargs: Any
+) -> list[dict[str, Any]]:
+    """板块估值 (东财 push2delay, 免费不限额): 板块 PE + PB + 主力净流入."""
+    del kwargs
+    top_n = max(1, min(int(top_n or 100), 100))
+    params = {
+        "pn": 1,
+        "pz": top_n,
+        "po": 1,
+        "np": 1,
+        "fltt": 2,
+        "invt": 2,
+        "fid": "f3",
+        "fs": "m:90+t:2",
+        "fields": _VALUATION_EASTMONEY_FIELDS,
+    }
+    payload: dict[str, Any] | None = None
+    last_exc: Exception | None = None
+    for url in _MONEYFLOW_EASTMONEY_URLS:
+        try:
+            response = requests.get(
+                url, params=params, headers=_http_headers(), timeout=12
+            )
+            response.raise_for_status()
+            payload = response.json()
+            break
+        except Exception as exc:  # noqa: BLE001 - 逐个 host 重试
+            last_exc = exc
+            continue
+    if payload is None:
+        raise VendorNotConfiguredError(
+            f"eastmoney valuation failed: {last_exc}", vendor="eastmoney"
+        )
+    diff = ((payload or {}).get("data") or {}).get("diff") or []
+    if not isinstance(diff, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for i, item in enumerate(diff):
+        if not isinstance(item, dict):
+            continue
+        sector = str(item.get("f14") or "").strip()
+        if not sector:
+            continue
+        rows.append(
+            {
+                "sector": sector,
+                "sector_code": str(item.get("f12") or "").strip(),
+                "pe": _parse_moneyflow_number(item.get("f9")),
+                "pb": _parse_moneyflow_number(item.get("f23")),
+                "change_pct": _parse_moneyflow_number(item.get("f3")),
+                "net_inflow_main": _parse_moneyflow_number(item.get("f62")),
+                "rank": i + 1,
+                "data_source": "eastmoney_push2",
+            }
+        )
+    return rows
+
+
 def register_all_vendors() -> None:
     """Register free vendor adapters."""
 
@@ -2769,6 +3095,15 @@ def register_all_vendors() -> None:
     register_vendor_impl("get_financial", "baostock", get_financial_baostock)
     register_vendor_impl("get_financial", "tushare", get_financial_tushare)
     register_vendor_impl("get_capital_flow", "local_cache", get_capital_flow_local)
+    # 2026-08-13: 补 get_capital_flow 在线源 — config ``capital_flow`` 链早声明
+    # eastmoney (push2 fflow) 但实现从未落地, 每次路由都 missing_impl + 只能
+    # 用本地代理。push2 免费无 key, 实测可用; local_cache 优先 (确定性), 在线兜底。
+    register_vendor_impl("get_capital_flow", "eastmoney", get_capital_flow_eastmoney)
+    # 2026-08-12: 板块级主力净流入 (东财 push2delay) + 板块估值 (免费不限额) —
+    # get_moneyflow 此前只有注册名无实现; sector_valuation 用东财兜底 tushare 配额。
+    register_vendor_impl("get_moneyflow", "eastmoney", get_moneyflow_eastmoney)
+    register_vendor_impl("get_moneyflow", "local_cache", get_moneyflow_local)
+    register_vendor_impl("get_valuation", "eastmoney", get_valuation_eastmoney)
     register_vendor_impl("get_news", "akshare", get_news_akshare)
     register_vendor_impl("get_news", "eastmoney", get_news_eastmoney)
     register_vendor_impl("get_news", "eastmoney_global", get_news_eastmoney_global)
@@ -2827,6 +3162,9 @@ def register_all_vendors() -> None:
     register_vendor_impl("get_etf_daily", "eastmoney", get_etf_daily_eastmoney)
     register_vendor_impl("get_etf_daily", "tushare", get_etf_daily_tushare)
     register_vendor_impl("get_etf_info", "akshare", get_etf_info_akshare)
+    register_vendor_impl(
+        "get_etf_premium_discount", "local_cache", get_etf_premium_discount_local
+    )
     register_vendor_impl(
         "get_etf_premium_discount", "akshare", get_etf_premium_discount_akshare
     )

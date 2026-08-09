@@ -41,7 +41,12 @@ from .news_text import select_evidence_text
 from .raw_collection import RawDataAdopter
 from .request import DataAgentRequest
 from .scan_cleaning import clean_news, first_present
-from .scanner import MarketScanner, ScanBundle, ScanDataPackage
+from .scanner import (
+    MarketScanner,
+    ScanBundle,
+    ScanDataPackage,
+    route_to_local_cache_only,
+)
 from .sector_context import clean_sector_context, summarize_sector_context
 from .stock_profile import StockProfileResolver
 from .vendor_router import get_vendor_chain, route_to_vendor
@@ -540,9 +545,19 @@ class DataAgent:
         )
 
     def _scanner_for_collection(self) -> MarketScanner:
-        """Build the Scan boundary used by standalone DataAgent runs."""
+        """Build the Scan boundary used by standalone DataAgent runs.
+
+        2026-08-13 修复: 原实现只对 ``route_to_vendor`` 分支设
+        ``auto_refresh_cache=True``, 其余路由一律 ``cache_only=False`` —
+        即使调用方传 ``route_to_local_cache_only`` 也会把
+        ``allow_online_repair=True`` 带进 ``get_cached_daily``, 缓存不足时
+        **偷偷联网** (实测触发 eastmoney/baostock), 违反"采集/清洗确定性执行"
+        不变量 (AGENTS.md §3.2)。现改为 local_cache-only 路由 → cache_only。
+        """
         if self._route_fn is route_to_vendor:
             return MarketScanner(auto_refresh_cache=True)
+        if self._route_fn is route_to_local_cache_only:
+            return MarketScanner(route_fn=self._route_fn, cache_only=True)
         return MarketScanner(route_fn=self._route_fn, cache_only=False)
 
     def _collect_raw(
@@ -953,6 +968,68 @@ class DataAgent:
             "consecutive_inflow_days": 1 if net > 0 else 0,
             "confirmation": confirmation,
             "data_source": latest.get("data_source", ""),
+        }
+
+    @classmethod
+    def _summarize_capital_divergence(
+        cls, sectors: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """板块资金 vs 涨幅背离检测 (NL2DSL "资金流入但板块没涨" 的原子数据).
+
+        输入: ``sectors`` = [{sector|sector_name|name, change_pct, net_inflow_main?}]
+        (``net_inflow_main`` 为可选字段 — 有则用, 缺省明确标注数据不足, 不编造)。
+
+        输出: {"sectors": [{sector, net_inflow_main, change_pct, divergence_score}],
+        "divergent_up": [...], "divergent_down": [...], "note": ...}
+
+        ``divergence_score``: +1 资金正且涨幅≤0 (背离↑, 潜在关注); -1 资金负且
+        涨幅>0 (背离↓); 0 方向一致; None 资金缺失。
+        """
+        if not sectors:
+            return {
+                "sectors": [],
+                "divergent_up": [],
+                "divergent_down": [],
+                "note": "无板块数据",
+            }
+        rows: list[dict[str, Any]] = []
+        for s in sectors:
+            if not isinstance(s, dict):
+                continue
+            sector = str(
+                s.get("sector") or s.get("sector_name") or s.get("name") or "-"
+            )
+            chg = cls._parse_number(s.get("change_pct"))
+            net = cls._parse_number(s.get("net_inflow_main"))
+            if chg is None:
+                continue
+            score: int | None = None
+            if net is not None:
+                if net > 0 and chg <= 0:
+                    score = 1
+                elif net < 0 and chg > 0:
+                    score = -1
+                else:
+                    score = 0
+            rows.append(
+                {
+                    "sector": sector,
+                    "net_inflow_main": net,
+                    "change_pct": chg,
+                    "divergence_score": score,
+                }
+            )
+        has_capital = any(r["net_inflow_main"] is not None for r in rows)
+        note = (
+            "数据充足"
+            if has_capital
+            else "数据不足: 无板块级主力净流入字段, 仅板块涨跌幅 (资金数据待接入)"
+        )
+        return {
+            "sectors": rows,
+            "divergent_up": [r for r in rows if r["divergence_score"] == 1],
+            "divergent_down": [r for r in rows if r["divergence_score"] == -1],
+            "note": note,
         }
 
     @classmethod

@@ -1,7 +1,9 @@
-"""Tests for the etf_spot enrichment in market_hotspot_autogen._build_etf_pool_context.
+"""Tests for the etf_spot enrichment in market_hotspot._build_etf_pool_context.
 
 Verifies the Risk_Agent 拿到真实成交额 + 折溢价数字, 而不是 "未核实"。
 2026-07-31 加: 让 Risk_Agent 硬风控能基于数据判断, 不再 hedging.
+2026-08-13 修: import 路径从已删除的 market_hotspot_autogen 迁到 market_hotspot
+(LangGraph 迁移 ADR-0023/0025 时测试未同步)。
 """
 
 from __future__ import annotations
@@ -10,7 +12,7 @@ import sys
 
 sys.path.insert(0, "src")
 
-from advanced_trading_agent.roundtable.market_hotspot_autogen import (  # noqa: E402
+from advanced_trading_agent.roundtable.market_hotspot import (  # noqa: E402
     _build_etf_pool_context,
     _load_etf_spot_map,
 )

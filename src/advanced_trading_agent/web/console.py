@@ -3130,7 +3130,7 @@ def _run_market_hotspot_roundtable(
         "type": "verdict",
         "text": result.verdict or result.summary or "未生成最终结论",
         "metadata": {
-            "provider": result.llm_provider or "autogen",
+            "provider": result.llm_provider or "langgraph",
             "mode": result.mode or "market_hotspot_roundtable",
             "model": result.model or "",
             # 2026-08-09: 透传 result.summary (finalize markdown 含 "4 Agent 立场"
@@ -3203,16 +3203,15 @@ def _run_market_hotspot_roundtable(
 def _accumulate_run_stats(result: Any) -> dict[str, Any]:
     """从 result 累加 token / tool_calls / data_integrity / rounds。
 
-    字段语义 (2026-08-09 修订: trace 字段不可用, 改用 "实际 LLM 调用计数
-    × 估算平均 token" 给出近似值, 让 meta 行不再全是 0):
+    字段语义 (2026-08-10 审计 P1-3 修订):
 
-    - tokens_total:    raw_messages 里的 assistant / tool / final 消息条数
-                        (实际 LLM 调用数) × 估算均值 1500 token/调用。
-                        0 表示无 trace (向后兼容)。
-    - tool_calls_total: raw_messages 里 msg["tool_calls"] 列表长度累加;
-                        0 表示本轮无 native tool 调用。
-    - data_integrity:  0.5 (中性默认值, 因为 RoundtableAgentOutput 没存
-                        data_status 字段)。等下次 L1 trace 落地后再替换。
+    - tokens_total:    raw_messages 里真实 token_usage 累加 (prompt+completion+
+                        total 取其一); 无 token_usage 时回退 LLM 调用数 × 1500 估算。
+    - tool_calls_total: result.tool_calls_total (Task 1: 引擎从 worker 工具循环
+                        汇总) 优先; 回退 raw_messages 里 ToolCallRecord /
+                        tool_call 记录的 tool_calls 长度累加。
+    - data_integrity:  result.data_status 里 ok 占比 (真实口径); 无 data_status
+                        时回退 coverage_score/100; 再无 → 0.5 中性默认。
     - rounds:          始终 = 2 (Plan-then-Execute 双轮, ADR-0018 v2)
 
     返回 keys: rounds / tokens_total / tool_calls_total / data_integrity
@@ -3247,7 +3246,7 @@ def _accumulate_run_stats(result: Any) -> dict[str, Any]:
                     tokens_total += usage_total
                     has_token_usage = True
             # assistant / final / moderator / auditor = LLM 产出端；tool_call 不算 LLM 调用
-            if msg_type != "tool_call" and (
+            if msg_type != "tool_call" and msg_type != "toolcallrecord" and (
                 source
                 in (
                     "assistant",
@@ -3264,9 +3263,14 @@ def _accumulate_run_stats(result: Any) -> dict[str, Any]:
                 or source.endswith("_agent")
             ):
                 llm_calls += 1
+            # 工具调用计数: ToolCallRecord (Task 1, 引擎落) / tool_call 记录
             tcs = msg.get("tool_calls")
-            if isinstance(tcs, list) and tcs:
+            if msg_type in ("toolcallrecord", "tool_call") and isinstance(tcs, list):
                 tool_calls_total += len(tcs)
+        # 2026-08-10 (审计 P1-3): 引擎已把真实 tool_calls_total 写进 result → 优先
+        _engine_total = int(getattr(result, "tool_calls_total", 0) or 0)
+        if _engine_total:
+            tool_calls_total = _engine_total
         if not has_token_usage:
             if llm_calls == 0 and msgs:
                 # 兜底: 任何非 user/system/tool_call 消息都算 1 次 LLM 调用
@@ -3274,13 +3278,28 @@ def _accumulate_run_stats(result: Any) -> dict[str, Any]:
                     1
                     for m in msgs
                     if isinstance(m, dict)
-                    and str(m.get("type") or "").lower() != "tool_call"
+                    and str(m.get("type") or "").lower() not in ("tool_call", "toolcallrecord")
                     and str(m.get("source") or m.get("role") or "").lower()
                     not in ("user", "system", "human")
                 )
             tokens_total = llm_calls * 1500
         out["tokens_total"] = tokens_total
         out["tool_calls_total"] = tool_calls_total
+    except Exception:
+        pass
+    # 2. data_integrity: 真实 data_status → ok 占比 (2026-08-10 审计 P1-3)。
+    try:
+        ds = getattr(result, "data_status", None) or {}
+        if ds:
+            ok_count = sum(1 for v in ds.values() if str(v).lower() == "ok")
+            out["data_integrity"] = round(ok_count / len(ds), 2)
+        elif getattr(result, "coverage_score", None) is not None:
+            try:
+                out["data_integrity"] = round(
+                    float(result.coverage_score) / 100.0, 2
+                )
+            except (TypeError, ValueError):
+                out["data_integrity"] = 0.5
     except Exception:
         pass
     return out

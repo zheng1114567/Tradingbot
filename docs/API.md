@@ -750,6 +750,8 @@ data: {"event": "stream_close"}\n\n
 
 约束：`agent_evidence.sources` 必须包含 `[ev_xxxxx]` 证据 ID 或角色级上下文 ID；Auditor 最终裁定缺少 `final_decision` / `pressure` / `etf_recommendations` 任一字段时，流输出 `error`，不会发送 ETF 推荐或最终裁定卡。
 
+> **verdict.metadata 字段语义（2026-08-10 审计对齐）**：`roundtable_engine` 固定 `"langgraph"`（已从 autogen 迁移，不再写死旧值）；`provider` 回退值为 `"langgraph"`；`rounds=2`（Plan-then-Execute 双轮）；`tokens_total` 为 raw_messages 真实 token_usage 累加（无 trace 时回退调用数×1500 估算）；`tool_calls_total` 为引擎真实工具调用计数（`result.tool_calls_total` 优先，回退 ToolCallRecord 记录）；`data_integrity` 为 `data_status` 中 ok 占比（0.0-1.0，真实口径；无 data_status 时回退 coverage_score/100，再无 → 0.5 中性默认）。
+
 ### 扫描流（`GET /api/v1/scan/stream`）
 
 `text/event-stream`，不走 envelope。事件序列：`start` → 板块/个股进度 → `end` → `stream_close`。

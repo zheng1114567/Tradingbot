@@ -169,6 +169,93 @@ def test_accumulate_run_stats_counts_tool_call_records():
     assert stats["tool_calls_total"] == 3
     assert stats["data_integrity"] == 0.5
 
+
+def test_accumulate_run_stats_uses_real_fields():
+    """审计 P1-3: tool_calls_total / data_integrity 读 result 真实字段。
+
+    Task 1 落地后引擎把 ToolCallRecord + data_status 写进 result；这里断言
+    统计不再硬编码 0.5 / 不数 raw_messages 里根本不存在的 tool_call 记录。
+    """
+    result = SimpleNamespace(
+        raw_messages=[
+            {
+                "type": "ToolCallRecord",
+                "source": "Market_Agent",
+                "tool_calls": ["get_sector_rank", "get_capital_flow"],
+            },
+            {
+                "type": "ToolCallRecord",
+                "source": "Event_Agent",
+                "tool_calls": ["web_search"],
+            },
+            {
+                "source": "Market_Agent",
+                "token_usage": {"prompt_tokens": 3, "completion_tokens": 4},
+            },
+        ],
+        tool_calls_total=3,
+        data_status={
+            "Market_Agent": "ok",
+            "Event_Agent": "insufficient",
+            "Analysis_Agent": "ok",
+            "Risk_Agent": "ok",
+        },
+    )
+
+    stats = console._accumulate_run_stats(result)
+
+    assert stats["tool_calls_total"] == 3
+    assert stats["data_integrity"] == 0.75, stats["data_integrity"]  # 3/4 ok
+    assert stats["tokens_total"] == 7  # 真实 token_usage 累加
+
+
+def test_verdict_metadata_engine_is_langgraph(monkeypatch):
+    """审计 P1-3: verdict metadata 不得再写死 autogen (当前已是 LangGraph 引擎)。"""
+
+    class _FakeRoundtable:
+        def run_stream(self, **_kwargs):
+            async def _gen():
+                yield (
+                    "result",
+                    SimpleNamespace(
+                        etf_recommendations=[],
+                        verdict="最终保留半导体。",
+                        summary="半导体轮动。",
+                        disclaimer="不构成交易建议。",
+                        warnings=[],
+                        llm_provider="deepseek",
+                        model="deepseek-chat",
+                        mode="market_hotspot_roundtable",
+                        status=RoundtableStatus.COMPLETED,
+                        raw_messages=[],
+                        agent_outputs=[],
+                        error_code="",
+                        termination_reason="converged",
+                        risk_veto_alternatives=[],
+                        final_decision="RECOMMEND",
+                        pressure="upgrade",
+                        top_sectors=[{"sector": "半导体", "score": 8}],
+                        gainers=[],
+                        tool_calls_total=0,
+                        data_status={},
+                    ),
+                )
+
+            return _gen()
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.roundtable.market_hotspot.MarketHotspotRoundtable",
+        lambda: _FakeRoundtable(),
+    )
+    events = list(
+        console._run_market_hotspot_roundtable(
+            "市场热点", trade_date="2026-07-15", data_context="ctx", data_items=[]
+        )
+    )
+    verdict = next(e for e in events if e["type"] == "verdict")
+    assert verdict["metadata"]["roundtable_engine"] == "langgraph"
+    assert verdict["metadata"]["autogen_requested"] is False
+
 def test_client_ip_from_headers_ignores_untrusted_x_forwarded_for():
     """Regression: spoofed XFF must not bypass per-IP rate limiting by default."""
 

@@ -740,7 +740,8 @@ class BaseRoundtableEngine(ABC):
             try:
                 from ..agents.memory_agent import MemoryStore
 
-                entries = MemoryStore().get_conversation(
+                ms = MemoryStore()
+                entries = ms.get_conversation(
                     str(kwargs.get("conversation_id"))
                 )
                 for entry in entries[-6:]:  # 最近 6 轮
@@ -748,6 +749,14 @@ class BaseRoundtableEngine(ABC):
                     a = str(entry.get("answer") or "").strip()
                     if q or a:
                         conversation_history.append(f"问: {q[:80]}\n答: {a[:200]}")
+                # 2026-08-12 (双层记忆): 长期 LLM 摘要优先注入 (长会话早期结论)
+                summary = ms.get_conversation_summary(
+                    str(kwargs.get("conversation_id"))
+                )
+                if summary:
+                    conversation_history.insert(
+                        0, f"【会话长期摘要】\n{summary}"
+                    )
             except Exception as exc:  # noqa: BLE001 — 历史注入失败不影响分析
                 logger.debug("conversation_history load failed: %s", exc)
         return {
@@ -844,6 +853,22 @@ class BaseRoundtableEngine(ABC):
                 "5. 不确定 → 全派 (mode=full_analysis)"
             )
             user_msg = f"用户问题: {question}"
+            # 2026-08-12 (NL2DSL): 把用户筛选条件带给 supervisor, 让它能区分
+            # "筛选条件类问题" (如资金流入但没涨) 与一般热点扫描, 派发更有针对性。
+            _nl2dsl = getattr(self, "_nl2dsl", None) or {}
+            _filters = _nl2dsl.get("filters") or []
+            if _filters:
+                _conds = "; ".join(
+                    f"{f.get('domain')} {f.get('operator')} {f.get('value')}"
+                    for f in _filters
+                    if isinstance(f, dict)
+                )
+                user_msg += (
+                    f"\n\n用户筛选条件 (NL2DSL 语义理解): {_conds}\n"
+                    "路由提示: 这是筛选/条件类问题 (要找符合特定条件的板块), "
+                    "优先派与条件数据域相关的 worker; 若条件涉及资金/情绪 → market "
+                    "必派, 涉及事件/新闻 → event 必派, 涉及 ETF 技术面 → analysis 必派。"
+                )
             if history:
                 user_msg += f"\n\n历史对话摘要 (前一轮结论, 供追问参考):\n{history}"
             decision_obj = llm.chat(

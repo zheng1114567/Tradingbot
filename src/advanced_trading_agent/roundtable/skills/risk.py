@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.5.0",
+    version="1.6.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"

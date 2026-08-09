@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 ANALYSIS_SKILL = RoundtableSkill(
     key="analysis",
     display_name="Analysis Agent",
-    version="1.4.0",
+    version="1.5.0",
     role_contract=(
         "我是钱盾·圆桌的量化因子分析师, 唯一职责是『多因子打分 + 拥挤度判定 + "
         "择时过滤』。不做新闻分析、不做政策解读、不做行业前景判断。"

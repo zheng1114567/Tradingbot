@@ -108,8 +108,14 @@ class DataPrepReactAgent:
         question: str,
         trade_date: str | None = None,
         domains: set[str] | None = None,
+        semantic: dict[str, Any] | None = None,
     ) -> tuple[DataPrepReport | None, list[dict[str, Any]]]:
         """跑一轮数据准备: LLM 指挥工具 → 返回 (报告, 工具调用轨迹).
+
+        ``semantic`` (2026-08-12): LLM 语义解析结果 (intent/filters/llm_domains/
+        reason)。DataPrep Agent **自行判断**需要准备哪些数据域 — 语义解析结果
+        只是参考输入, 不是硬约束; 它通过 check_cache_readiness / get_coverage_report
+        看现状, 自主决定采什么。
 
         LLM 失败 (含 thinking 模型不支持 tool_choice 的兼容问题, 如
         deepseek-reasoner / qwen3 思考模式) → **确定性兜底**: 不调 LLM,
@@ -119,13 +125,33 @@ class DataPrepReactAgent:
         """
         agent = self.build()
         domain_note = (
-            f"本次重点检查的数据域: {', '.join(sorted(domains))}" if domains else ""
+            f"语义解析建议关注的数据域 (参考): {', '.join(sorted(domains))}"
+            if domains
+            else ""
         )
+        semantic_note = ""
+        if semantic:
+            intent_label = (semantic.get("label") or semantic.get("intent") or "") or ""
+            reason = semantic.get("reason") or ""
+            filters = (semantic.get("nl2dsl") or {}).get("filters") or []
+            parts = [f"语义理解: 用户问题归为 {intent_label}"]
+            if reason:
+                parts.append(f"判断理由: {reason}")
+            if filters:
+                conds = "; ".join(
+                    f"{f.get('domain')} {f.get('operator')} {f.get('value')}"
+                    for f in filters
+                    if isinstance(f, dict)
+                )
+                parts.append(f"筛选条件 (NL2DSL): {conds}")
+            semantic_note = "\n".join(parts)
         task = (
             f"交易日: {trade_date or '今天'}\n"
             f"用户问题: {question}\n"
+            f"{semantic_note}\n"
             f"{domain_note}\n"
-            "请检查数据覆盖 (check_cache_readiness / get_coverage_report), "
+            "你根据用户问题 + 语义理解, **自行判断需要准备哪些数据域** "
+            "(可先 check_cache_readiness / get_coverage_report 看现状)。"
             "不足则触发采集 (trigger_data_collection), 再复查覆盖, "
             "最后输出 DataPrepReport。数据不足时 status 必须为 insufficient, "
             "gaps 列明缺失域, 不得编造数据。"

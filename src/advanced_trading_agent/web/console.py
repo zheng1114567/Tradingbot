@@ -2161,7 +2161,7 @@ def run_roundtable(
 
                 domains = _data_scope_domains(intent, q)
                 report, trace = DataPrepReactAgent().prepare(
-                    q, trade_date=td, domains=domains
+                    q, trade_date=td, domains=domains, semantic=intent
                 )
             except Exception as exc:
                 logger.error("data prep agent failed: %s", exc)

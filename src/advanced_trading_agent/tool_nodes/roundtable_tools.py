@@ -501,6 +501,66 @@ def get_capital_flow(
     return out
 
 
+def get_moneyflow(
+    trade_date: str = "",
+    top_n: int = 20,
+) -> dict[str, Any]:
+    """板块级主力净流入 Top N (东财 push2delay, 本地缓存优先).
+
+    2026-08-12: 补齐"板块资金 vs 板块涨幅"对位字段 — 用户问"资金流入但
+    板块没涨"这类背离筛选问题时, Market Agent / divergence atom 需要真实
+    的板块级主力净流入 (而不是把涨跌幅当资金代理)。
+
+    数据链: local_cache/moneyflow_{trade_date}.json (build_cache 落盘)
+    → 在线兜底 get_moneyflow_eastmoney (push2delay 免费无 key)。
+
+    返回: {"ok", "trade_date", "items": [{sector, change_pct, net_inflow_main,
+    net_inflow_ratio, rank, ...}], "summary"}
+    数据不足 → ok=False + 明确 error (圆桌容错, 不抛异常)。
+    """
+    from ..data_agent.trading_calendar import resolve_market_trade_date
+    from ..data_agent.vendor_router import route_to_vendor
+
+    td = resolve_market_trade_date(trade_date or _today_iso())
+    top_n = max(1, min(int(top_n or 20), 100))
+
+    # 1) 本地缓存优先 (build_cache 落盘, 离线可复现) — vendor 链自动按优先级选
+    rows: list[dict[str, Any]] = []
+    try:
+        rows = list(
+            route_to_vendor("get_moneyflow", trade_date=td, top_n=top_n) or []
+        )
+    except Exception as exc:  # noqa: BLE001 - 缓存缺失走在线
+        logger.debug("get_moneyflow local_cache failed: %s", exc)
+    if not rows:
+        # 2) 在线兜底 (东财 push2delay/push2, 免费无 key)
+        try:
+            rows = list(route_to_vendor("get_moneyflow", top_n=top_n) or [])
+        except Exception as exc:  # noqa: BLE001 - 圆桌容错
+            logger.debug("get_moneyflow eastmoney failed: %s", exc)
+            return {
+                "ok": False,
+                "trade_date": td,
+                "error": f"板块资金流缺失 (缓存 + 在线均失败): {str(exc)[:120]}",
+            }
+    if not rows:
+        return {"ok": False, "trade_date": td, "error": "板块资金流数据为空"}
+    items = [dict(r) for r in rows[:top_n]]
+    top = items[0]
+    parts = [
+        f"板块 {len(items)} 条",
+        f"首位={top.get('sector', '-')} 主力净流入 "
+        f"{top.get('net_inflow_main', 0) / 1e8:+.2f}亿 "
+        f"涨幅 {top.get('change_pct', 0):+.2f}%",
+    ]
+    return {
+        "ok": True,
+        "trade_date": td,
+        "items": items,
+        "summary": " | ".join(parts),
+    }
+
+
 def get_sector_rotation(
     trade_date: str = "",
     lookback_days: int = 5,

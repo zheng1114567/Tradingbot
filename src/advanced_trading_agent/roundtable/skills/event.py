@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 EVENT_SKILL = RoundtableSkill(
     key="event",
     display_name="Event Agent",
-    version="1.5.0",
+    version="1.6.0",
     role_contract=(
         "我是钱盾·圆桌的事件分析师, 唯一职责是按反伪链条规则评估事件的交易价值。"
         "只关心『实体映射 / 收入暴露 / 传导长度 / 已定价 / 证据等级』5 个维度,"

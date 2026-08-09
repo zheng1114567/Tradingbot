@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 MARKET_SKILL = RoundtableSkill(
     key="market",
     display_name="Market Agent",
-    version="1.3.0",
+    version="1.4.0",
     role_contract=(
         "我是钱盾·圆桌的市场温度分析师。只评估『市场情绪 + 资金状态 + 板块轮动』,"
         "不做个股推荐、不做仓位计算、不做风控。"

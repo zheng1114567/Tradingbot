@@ -771,7 +771,37 @@ def _fmt_money(value: Any) -> str:
     return f"{v:+.0f}元"
 
 
-def _build_market_tier1_context(trade_date: str) -> str:
+def _format_nl2dsl_filters(nl2dsl: dict[str, Any] | None) -> str:
+    """把用户 NL2DSL 筛选条件格式化成 worker 可读的 prompt 段落.
+
+    2026-08-12: 让圆桌 worker 围绕用户条件分析, 而不是只看到热点数据就
+    顺着涨幅榜跑偏。无 filters → 返回空串 (常规热点/板块问题不受影响)。
+    """
+    if not nl2dsl:
+        return ""
+    filters = nl2dsl.get("filters") or []
+    if not filters:
+        return ""
+    lines = ["## 用户筛选条件 (NL2DSL 语义理解)"]
+    for f in filters:
+        if not isinstance(f, dict):
+            continue
+        domain = f.get("domain") or ""
+        op = f.get("operator") or ""
+        val = f.get("value")
+        comp = f.get("comparison") or ""
+        cond = f"{domain} {op} {val}" if val is not None else f"{domain} {op}"
+        lines.append(f"- {cond}  ({comp})" if comp else f"- {cond}")
+    lines.append(
+        "优先回答用户筛选条件: 从注入数据中找出符合这些条件的板块/ETF; "
+        "数据不足 → 明确说缺哪个字段, 不得强行分析不相关的板块。"
+    )
+    return "\n".join(lines)
+
+
+def _build_market_tier1_context(
+    trade_date: str, focus_sector: str | None = None
+) -> str:
     """注入 Market Agent 的 tier1 结构化上下文 (ADR-0027 注入层补数据).
 
     对齐 ``skills/market.py`` input_contract 字段名, 让 worker 能按
@@ -893,6 +923,84 @@ def _build_market_tier1_context(trade_date: str) -> str:
                 capital.append(f"    - {item.get('sector')}: {chg_s} {rk_s}")
     except Exception as exc:  # pragma: no cover - 纯增强, 失败不影响圆桌
         logger.debug("tier1 capital sector_flow failed: %s", exc)
+
+    # 2026-08-12 (NL2DSL 语义查询支撑): 板块资金 vs 涨幅背离检测。
+    # 用户问"资金有流入、但板块没涨"这类复合语义时, 给 Market Agent 一个
+    # 原子化的背离视角。数据链: get_moneyflow (东财板块主力净流入, 缓存优先)
+    # + sector_ranking 涨幅 → 按板块名合并喂给
+    # DataAgent._summarize_capital_divergence。
+    try:
+        import json as _json
+
+        from ..data_agent.data_agent import DataAgent
+        from ..data_agent.local_cache import LocalCache
+        from ..tool_nodes.roundtable_tools import get_moneyflow
+
+        _cache_dir = LocalCache().cache_dir
+        _rank_rows: list[dict[str, Any]] = []
+        _div_path = _cache_dir / f"sector_ranking_{trade_date}.json"
+        if _div_path.exists():
+            _rank_rows = _json.loads(_div_path.read_text("utf-8"))
+        _chg_by_sector = {
+            str(r.get("sector_name") or r.get("name") or ""): r.get("change_pct")
+            for r in _rank_rows
+            if isinstance(r, dict)
+        }
+        _mf = get_moneyflow(trade_date=trade_date, top_n=15)
+        _div_sectors: list[dict[str, Any]] = []
+        if _mf.get("ok") and _mf.get("items"):
+            for item in _mf["items"]:
+                _sector = str(item.get("sector") or "").strip()
+                if not _sector:
+                    continue
+                _div_sectors.append(
+                    {
+                        "sector": _sector,
+                        "change_pct": (
+                            _chg_by_sector.get(_sector)
+                            if _sector in _chg_by_sector
+                            else item.get("change_pct")
+                        ),
+                        "net_inflow_main": item.get("net_inflow_main"),
+                    }
+                )
+        _div = DataAgent._summarize_capital_divergence(_div_sectors)
+        if _div.get("sectors"):
+            # focus_sector (用户点名板块) → 优先显示该板块
+            focus_row = None
+            if focus_sector:
+                focus_row = next(
+                    (
+                        r
+                        for r in _div["sectors"]
+                        if focus_sector in str(r["sector"])
+                        or str(r["sector"]) in focus_sector
+                    ),
+                    None,
+                )
+            capital.append(
+                "  (板块级主力净流入 — 真实数据, 东财 push2; 用于资金-涨幅背离检测):"
+            )
+            _score_label = {1: "背离↑(资金流入未涨)", -1: "背离↓(资金流出仍涨)", 0: "一致"}
+            _shown: list[dict[str, Any]] = []
+            if focus_row is not None:
+                _shown.append(focus_row)
+            for r in _div["sectors"][:6]:
+                if r is focus_row:
+                    continue
+                _shown.append(r)
+            for r in _shown[:7]:
+                net_s = (
+                    f"主力净流入 {r['net_inflow_main'] / 1e8:+.2f}亿"
+                    if r["net_inflow_main"] is not None
+                    else "主力净流入 数据缺失"
+                )
+                score_s = _score_label.get(r["divergence_score"], "数据不足")
+                capital.append(
+                    f"    - {r['sector']}: {net_s} | 涨幅 {r['change_pct']:+.2f}% | {score_s}"
+                )
+    except Exception as exc:  # pragma: no cover - 纯增强, 失败不影响圆桌
+        logger.debug("tier1 capital divergence failed: %s", exc)
 
     return "\n".join(sentiment + [""] + capital)
 
@@ -1169,6 +1277,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
     TEAM_SIZE = MARKET_HOTSPOT_TEAM_SIZE  # type: ignore[misc]
 
     def __init__(self, **kwargs: Any) -> None:
+        # 2026-08-12 (NL2DSL): 用户语义筛选条件, 由 console.run_roundtable 经
+        # 构造器注入 (不扩展 LangGraph state schema, AGENTS.md §7)。先 pop 再
+        # 传 super (BaseRoundtableEngine 只认 model/provider/timeout/max_turns)。
+        self._nl2dsl: dict[str, Any] | None = kwargs.pop("nl2dsl", None) or None
         super().__init__(**kwargs)
         # 工具模式 (ATA_ROUNDTABLE_TOOLS=1) 在 LangGraph 版本暂不注入 function
         # calling (LLMClient.chat_stream 第一版无 tool-call 通道); env 检测保留,
@@ -1328,8 +1440,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         from datetime import datetime as _dt
 
         _now_str = _dt.now().strftime("%Y-%m-%d %H:%M")
+        nl2dsl_block = _format_nl2dsl_filters(self._nl2dsl)
         common_head = (
             f"用户问题: {question}\n交易日: {trade_date}\n当前日期: {_now_str}\n"
+            + (nl2dsl_block + "\n\n" if nl2dsl_block else "")
         )
         sectors_block = _build_sector_context(top_sectors)
         gainers_block = _build_gainers_context(gainers)
@@ -1517,8 +1631,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             f"用户问题: {state.get('question')}\n交易日: {state.get('trade_date')}\n\n"
             "请给出你的第一轮独立报告 (结论先行, 正文 ≤200 字, 末尾附 JSON 块 "
             '{"agent","stance","data_status","summary"})。'
-            "严格按 system 提示里的「思考模板」分步推理：先把每一步分析过程写进报告"
-            "（Step 1/2/3...），再给结论；不要跳过推理直接给答案。"
+            "按 system 提示里的「思考模板」组织你的领域分析 (Step 1/2/3...), "
+            "但优先回答用户问题: 与本次问题无关的步骤可标注『与本次问题无关, 跳过』, "
+            "不得强行凑满步骤或分析不相关的数据。"
         )
         return spec["sys"], user_msg
 

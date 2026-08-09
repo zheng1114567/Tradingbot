@@ -1,15 +1,15 @@
 // src/advanced_trading_agent/web/static/utils.js
 // Pure JS helpers extracted from console.js. No side effects, no DOM access.
 //
-// v8.0 配色 (2026-08-09): 跟 app-refined.css 的 --st-* token 对齐,
-// 跟 07-real-2rounds.html 的暖米色调一致 (替换原冷绿/纯灰)。
+// v9.0 Markdown 渲染增强 (2026-08-12): 表格/引用/代码块/删除线支持,
+// 跟 app-refined.css 的 --st-* token 对齐。
 
 const ROLE_COLORS = {
-  market: '#6B89A8',   // 钢蓝 (v8.0 — 跟预览 seat-market 一致)
-  event: '#8B73A8',    // 淡紫
-  analysis: '#B89048', // 琥珀金
-  risk: '#9E5A52',     // 暖红棕
-  moderator: '#6E9077',// 草绿
+  market: '#6B89A8',
+  event: '#8B73A8',
+  analysis: '#B89048',
+  risk: '#9E5A52',
+  moderator: '#6E9077',
   unknown: '#9c8e7c',
 };
 
@@ -17,7 +17,7 @@ export function roleColor(role) {
   return ROLE_COLORS[role] || ROLE_COLORS.unknown;
 }
 
-// v8.0 状态色: 跟 .st-rec-fg / .st-watch-fg / .st-rej-fg / .st-neu-fg 一致
+// v9.0 状态色
 const STANCE_STYLES = {
   RECOMMEND: { bg: '#E5EFE5', color: '#4A7C59', border: 'rgba(74,124,89,0.35)', mark: '▲' },
   WATCH:     { bg: '#F5E8D5', color: '#A37034', border: 'rgba(163,112,52,0.35)',  mark: '●' },
@@ -44,8 +44,6 @@ export function formatElapsed(seconds) {
   return `${s}s`;
 }
 
-/** 聊天消息时间戳 (HH:MM / HH:MM:SS) — 2026-08-08: Flowbite chat bubble 头部用;
- *  opts.seconds 为真时含秒 (role-card 证据时间戳, 见 D8)。 */
 export function formatTime(date, opts) {
   const d = date instanceof Date ? date : new Date(date || Date.now());
   if (isNaN(d.getTime())) return '';
@@ -68,15 +66,40 @@ export function escapeHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
-// 轻量 markdown 渲染 (v6.9): agent 输出是 markdown (标题/粗体/列表/代码块),
-// 不能裸插 innerHTML。先 HTML-escape 再应用 markdown 规则 → 防 XSS 且离线可用。
+/** 解析表格 — 返回 HTML 字符串; 无法解析返回 null */
+function _renderTable(src) {
+  const lines = src.split('\n').filter((l) => l.trim());
+  if (lines.length < 2) return null;
+  const sep = lines[1];
+  // 2026-08-09: 容忍 LLM 变体分隔行 (| --- | --- | / --- | --- | / --- --- ---)
+  if (!/^\|?[\s\-:|]+\|?$/.test(sep)) return null;
+  const header = lines[0];
+  const bodyLines = lines.slice(2);
+  const parseRow = (line) => line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim());
+  const headHtml = parseRow(header).map((c) => `<th>${c}</th>`).join('');
+  // 2026-08-09: body 行不再强制 startsWith('|') — 容忍省略前导 | 的表格行;
+  // 至少 2 列才当数据行 (普通文本被误抓时只有 1 列, 自动过滤)。
+  const bodyHtml = bodyLines
+    .map((line) => parseRow(line))
+    .filter((cells) => cells.length >= 2 && cells.some((c) => c))
+    .map((cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`)
+    .join('');
+  if (!bodyHtml) return null;
+  return `<table class="md-table"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`;
+}
+
+// 轻量 markdown 渲染 (v9.0): 标题/粗体/列表/代码块/表格/引用/删除线
 export function md(src) {
   if (src == null) return '';
-  // 2026-08-11 (D7): 先 trim — LLM 输出尾部/头部空行是空段落 artifact 的主要来源
   const text = String(src).trim();
   if (!text) return '';
 
-  // 1) 代码块先剥离保护 (内容不再走行级规则)
+  // 1) 代码块先剥离保护
   const codeBlocks = [];
   let s = text.replace(/```([\s\S]*?)```/g, (_, c) => {
     codeBlocks.push(escapeHtml(c));
@@ -89,7 +112,7 @@ export function md(src) {
   // 3) 行内代码
   s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
 
-  // 4) 标题 (escape 后 # 不变)
+  // 4) 标题
   s = s.replace(/^######\s+(.+)$/gm, '<h6>$1</h6>');
   s = s.replace(/^#####\s+(.+)$/gm, '<h5>$1</h5>');
   s = s.replace(/^####\s+(.+)$/gm, '<h4>$1</h4>');
@@ -97,14 +120,36 @@ export function md(src) {
   s = s.replace(/^##\s+(.+)$/gm, '<h2>$1</h2>');
   s = s.replace(/^#\s+(.+)$/gm, '<h1>$1</h1>');
 
-  // 5) 引用 (escape 后 > 变 &gt;)
-  s = s.replace(/^&gt;\s*(.+)$/gm, '<blockquote>$1</blockquote>');
+  // 5) 删除线
+  s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
 
   // 6) 粗体 / 斜体
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>');
 
-  // 7) 无序列表: 连续 -/* 行包 <ul>
+  // 7) 表格 (2026-08-09 容错: 允许省略首尾 | 的 LLM 变体, 分隔行带空格)
+  s = s.replace(
+    /(^\|?[^\n]*\|[^\n]*$)\n(^\|?[\s\-:|]+\|?$)\n([\s\S]*?)(?=\n\n|$)/gm,
+    (whole, header, sep, body) => {
+      const html = _renderTable(`${header}\n${sep}\n${body}`);
+      return html ? `\n${html}\n` : whole;
+    }
+  );
+
+  // 8) 引用
+  s = s.replace(
+    /(?:^|\n)((?:&gt;\s*[^\n]*(?:\n|$))+)/g,
+    (block) => {
+      const inner = block
+        .trim()
+        .split('\n')
+        .map((l) => l.replace(/^&gt;\s?/, '').trim())
+        .join('<br>');
+      return `\n<blockquote>${inner}</blockquote>\n`;
+    }
+  );
+
+  // 9) 无序列表
   s = s.replace(
     /(?:^|\n)((?:[ \t]*[-*+][ \t]+[^\n]*(?:\n|$))+)/g,
     (m, block) => {
@@ -118,7 +163,8 @@ export function md(src) {
       return items ? `\n<ul>${items}</ul>\n` : m;
     }
   );
-  // 8) 有序列表: 连续 1. 2. 行包 <ol>
+
+  // 10) 有序列表
   s = s.replace(
     /(?:^|\n)((?:[ \t]*\d+[.)][ \t]+[^\n]*(?:\n|$))+)/g,
     (m, block) => {
@@ -133,23 +179,35 @@ export function md(src) {
     }
   );
 
-  // 9) 段落与换行
-  s = s.replace(/\n{2,}/g, '</p><p>');
-  s = s.replace(/\n/g, '<br>');
+  // 11) 水平分隔线
+  s = s.replace(/(^|\n)\s*[-]{3,}\s*(?=\n|$)/g, '$1<hr>');
 
-  // 10) 还原代码块 — 空代码块 (仅语言标记 / 无内容) 直接丢弃, 不产生 <pre>
+  // 12) 段落与换行: \n\n → 段落边界; 行内 \n → <br>
+  //     (块级元素如 h1-6/ul/ol/blockquote/table/hr 不包 <p>, 避免孤儿 </p>)
+  s = s.replace(/\n{2,}/g, '\u0001');
+  s = s.replace(/\n/g, '<br>');
+  s = s.split('\u0001').map((seg) => {
+    const t = seg.trim();
+    if (!t) return '';
+    if (/^(?:<h[1-6][ >]|<ul[ >]|<ol[ >]|<blockquote[ >]|<table|<pre|<hr|<div|\u0000CODE)/.test(t)) return seg;
+    return `<p>${t}</p>`;
+  }).join('');
+
+  // 12.5) ETF 代码内联高亮 (513090.SH → chip; 在代码块还原前, 避免误伤 <pre>)
+  s = s.replace(/\b(\d{6}\.(?:SZ|SH))\b/g, '<span class="etf-code-chip">$1</span>');
+  // 13) 还原代码块
   s = s.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => {
     const escaped = codeBlocks[Number(i)] || '';
-    // 首行视为语言标记; 无换行 → 整个都是标记, 无 body
     const nl = escaped.indexOf('\n');
+    const lang = nl >= 0 ? escaped.slice(0, nl).trim() : '';
     const body = nl >= 0 ? escaped.slice(nl + 1) : '';
     if (body.trim() === '') return '';
-    return `<pre><code>${escaped}</code></pre>`;
+    const langAttr = lang ? ` data-lang="${escapeHtml(lang)}"` : '';
+    const langLabel = lang ? `<span class="code-lang">${escapeHtml(lang)}</span>` : '';
+    return `<div class="code-block"${langAttr}>${langLabel}<pre><code>${body}</code></pre></div>`;
   });
 
-  // (b) 2026-08-11 (D7): 空段落 artifact 清理 — 尾部 </p><p> / <br> 尾巴
-  // 与头部 <br> (md 输出无外层 <p>, 空段落形态是 </p><p>)。trim 已处理大部分,
-  // 这里兜底列表/代码块还原后产生的尾部 <br>。
+  // 14) 空段落 artifact 清理
   s = s.replace(/^(?:<br>)+/, '');
   s = s.replace(/(?:<\/p><p>|<br>)+$/, '');
 

@@ -467,3 +467,65 @@ def test_discussion_budget_and_phase_contract():
     assert "200" in contract and "≤ 200" in contract
     assert "summary" in contract and "50" in contract
     assert "第 1 轮" in contract
+
+
+# ============================================================
+# System Agent 拒答 (2026-08-09, ADR-0025 路由扩展)
+# ============================================================
+
+
+class _OutOfScopeLLM(_MockLLM):
+    """chat() 对 SupervisorRouteDecision 返回 out_of_scope 路由 — System Agent
+    判定非量化问题 → 拒答。chat_stream 不应被调用 (不派 worker/Moderator)。"""
+
+    def chat(self, messages, response_format=None, **kwargs):
+        if response_format is not None:
+            from advanced_trading_agent.roundtable.schemas import (
+                SupervisorRouteDecision,
+            )
+
+            return SupervisorRouteDecision(
+                intent="out_of_scope",
+                workers=[],
+                mode="full_analysis",
+                note="非量化问题, 拒答",
+            )
+        return "ok"
+
+    def chat_stream(self, messages, max_tokens=4096, tools=None):
+        raise AssertionError(
+            "out_of_scope 拒答不应调用 worker/Moderator chat_stream"
+        )
+
+
+def test_out_of_scope_question_returns_reject_reply():
+    """System Agent 判定非量化问题 → 只 emit System 拒答 speak, 不派任何
+    worker/Moderator; result.summary = OUT_OF_SCOPE_REPLY (前端 verdict 卡
+    显示拒答文案), 不抛 moderator_json_missing。"""
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        MarketHotspotRoundtable,
+    )
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        OUT_OF_SCOPE_REPLY,
+    )
+
+    rt = MarketHotspotRoundtable()
+    rt._build_llm = lambda: _OutOfScopeLLM()
+    events = _run_stream_kinds(rt, question="今天天气怎么样", trade_date="2026-07-10")
+
+    # supervisor_decision 标记 out_of_scope
+    sup = next(p for k, p in events if k == "supervisor_decision")
+    assert sup["intent"] == "out_of_scope"
+    # 只 emit System_Agent 的 speak, 无任何 worker/Moderator
+    speak_agents = {p["agent"] for k, p in events if k == "speak"}
+    assert speak_agents == {"System_Agent"}
+    # 拒答文案
+    speak_text = next(p["text"] for k, p in events if k == "speak")
+    assert OUT_OF_SCOPE_REPLY in speak_text
+    assert "量化相关" in speak_text
+    # result: summary = 拒答文案, status completed (不是 failed)
+    assert ("status", {"status": "completed"}) in events
+    result = next(p for k, p in events if k == "result")
+    assert OUT_OF_SCOPE_REPLY in result.summary
+    assert result.final_decision == ""
+    assert result.etf_recommendations == []

@@ -248,6 +248,43 @@ def test_adapt_final_reply_passes_v8_fields():
     assert final["disclaimer"]
 
 
+def test_adapt_final_reply_passes_full_report():
+    """2026-08-09 (输出格式规范化): final_reply 必须原样透传 Moderator 完整
+    Markdown 报告 (full_report 字段, 保留 # 标题) — 供前端渲染 .full-report
+    长报告; 旧的 summary 仍剥离 # 供摘要条使用。"""
+    events = [
+        {
+            "type": "etf_recommendation",
+            "items": [{"code": "513090.SH", "name": "证券ETF"}],
+            "warnings": [],
+        },
+        {
+            "type": "verdict",
+            "text": (
+                "# 板块圆桌裁定: 证券\n\n"
+                "**最终决策**: WATCH\n\n"
+                "## 4 Agent 立场\n| Agent | 评分 | 立场 |\n\n"
+                "## 矛盾清单\n| 矛盾 | 涉及 Agent | 证据 | 解读 |\n"
+            ),
+            "metadata": {
+                "final_decision": "WATCH",
+                "pressure": "neutral",
+                "stance_disagreements": [],
+            },
+        },
+    ]
+    out = list(_adapt_frontend_events(events))
+    final = next(e for e in out if e["type"] == "final_reply")
+    # full_report 保留 # 标题结构
+    assert final["full_report"].startswith("# 板块圆桌裁定"), final["full_report"][:60]
+    assert "## 4 Agent 立场" in final["full_report"]
+    assert "## 矛盾清单" in final["full_report"]
+    # summary 仍剥离 # 标题 (摘要条用)
+    assert not final["summary"].startswith("#")
+    # 与 reasoning (v8 字段) 不冲突
+    assert "full_report" in final
+
+
 # --- 2026-08-08: round 标注修复 (双轮分段) ---
 
 

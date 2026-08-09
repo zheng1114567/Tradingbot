@@ -3032,6 +3032,13 @@ def get_moneyflow_local(
         rows = json.loads(path.read_text("utf-8"))
     except Exception:  # noqa: BLE001
         return []
+    # 2026-08-09: 落盘结构是 dict {"items": [...]} (build_cache 写入), 
+    # 旧代码直接 rows[:top_n] 对 dict 切片 → TypeError: unhashable type: 'slice'
+    # → get_moneyflow 每次必失败, Market 资金面数据缺失。兼容 list 旧结构。
+    if isinstance(rows, dict):
+        rows = rows.get("items") or []
+    if not isinstance(rows, list):
+        return []
     return rows[:top_n]
 
 
@@ -3048,59 +3055,66 @@ _VALUATION_EASTMONEY_FIELDS = "f12,f14,f3,f9,f23,f62"
 def get_valuation_eastmoney(
     top_n: int = 100, **kwargs: Any
 ) -> list[dict[str, Any]]:
-    """板块估值 (东财 push2delay, 免费不限额): 板块 PE + PB + 主力净流入."""
+    """板块估值 (东财 push2delay, 免费不限额): 板块 PE + PB + 主力净流入.
+
+    2026-08-09: 覆盖行业板块 (m:90+t:2) + 概念板块 (m:90+t:3, 翻页抓全) —
+    证券/券商在东财属于概念板块 (如"券商概念"/"参股券商"), 只抓行业板块时
+    Analysis/Risk 的 tier2.valuation_percentile 永远缺证券板块估值。
+    """
     del kwargs
     top_n = max(1, min(int(top_n or 100), 100))
-    params = {
-        "pn": 1,
-        "pz": top_n,
-        "po": 1,
-        "np": 1,
-        "fltt": 2,
-        "invt": 2,
-        "fid": "f3",
-        "fs": "m:90+t:2",
-        "fields": _VALUATION_EASTMONEY_FIELDS,
-    }
-    payload: dict[str, Any] | None = None
-    last_exc: Exception | None = None
-    for url in _MONEYFLOW_EASTMONEY_URLS:
-        try:
-            response = requests.get(
-                url, params=params, headers=_http_headers(), timeout=12
-            )
-            response.raise_for_status()
-            payload = response.json()
-            break
-        except Exception as exc:  # noqa: BLE001 - 逐个 host 重试
-            last_exc = exc
-            continue
-    if payload is None:
-        raise VendorNotConfiguredError(
-            f"eastmoney valuation failed: {last_exc}", vendor="eastmoney"
-        )
-    diff = ((payload or {}).get("data") or {}).get("diff") or []
-    if not isinstance(diff, list):
-        return []
+    seen: set[tuple[str, str]] = set()
     rows: list[dict[str, Any]] = []
-    for i, item in enumerate(diff):
-        if not isinstance(item, dict):
-            continue
-        sector = str(item.get("f14") or "").strip()
-        if not sector:
-            continue
-        rows.append(
-            {
-                "sector": sector,
-                "sector_code": str(item.get("f12") or "").strip(),
-                "pe": _parse_moneyflow_number(item.get("f9")),
-                "pb": _parse_moneyflow_number(item.get("f23")),
-                "change_pct": _parse_moneyflow_number(item.get("f3")),
-                "net_inflow_main": _parse_moneyflow_number(item.get("f62")),
-                "rank": i + 1,
-                "data_source": "eastmoney_push2",
+    # 行业板块 (t:2) 单页即全量; 概念板块 (t:3) 约 400+ 个, 翻页抓全 (最多 8 页)。
+    for fs, max_pages in (("m:90+t:2", 1), ("m:90+t:3", 8)):
+        for pn in range(1, max_pages + 1):
+            params = {
+                "pn": pn,
+                "pz": top_n,
+                "po": 1,
+                "np": 1,
+                "fltt": 2,
+                "invt": 2,
+                "fid": "f3",
+                "fs": fs,
+                "fields": _VALUATION_EASTMONEY_FIELDS,
             }
-        )
+            payload: dict[str, Any] | None = None
+            for url in _MONEYFLOW_EASTMONEY_URLS:
+                try:
+                    response = requests.get(
+                        url, params=params, headers=_http_headers(), timeout=12
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                    break
+                except Exception:  # noqa: BLE001 - 逐个 host 重试
+                    continue
+            diff = ((payload or {}).get("data") or {}).get("diff") or []
+            if not isinstance(diff, list) or not diff:
+                break  # 无更多页
+            for i, item in enumerate(diff):
+                if not isinstance(item, dict):
+                    continue
+                sector = str(item.get("f14") or "").strip()
+                if not sector:
+                    continue
+                key = (sector, str(item.get("f12") or "").strip())
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(
+                    {
+                        "sector": sector,
+                        "sector_code": str(item.get("f12") or "").strip(),
+                        "pe": _parse_moneyflow_number(item.get("f9")),
+                        "pb": _parse_moneyflow_number(item.get("f23")),
+                        "change_pct": _parse_moneyflow_number(item.get("f3")),
+                        "net_inflow_main": _parse_moneyflow_number(item.get("f62")),
+                        "rank": len(rows) + 1,
+                        "data_source": "eastmoney_push2",
+                    }
+                )
     return rows
 
 

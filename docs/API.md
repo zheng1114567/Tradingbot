@@ -741,7 +741,7 @@ data: {"event": "stream_close"}\n\n
 | `agent_thought` | 某 agent 推理过程（深度思考折叠区；seat_id / text / delta）|
 | `agent_evidence` | 角色节点（role / stance / summary / sources / ts / round）|
 | `verdict` | 裁定卡（decision / pressure / confidence / votes / sources / reasoning）|
-| `final_reply` | 最终回复（summary / recommendations / risk_warnings / action_items）|
+| `final_reply` | 最终回复（summary / recommendations / risk_warnings / action_items / **full_report**：Moderator 完整 Markdown 长报告，保留 `#` 标题结构，前端渲染为 `.full-report`；verdict 卡为摘要条）|
 | `error` | 错误（message）|
 
 > 流式与可靠性：SSE 事件带 `id:` 递增序号，服务端按 conversation 缓冲最近 200 条；

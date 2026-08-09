@@ -147,12 +147,9 @@ def test_render_final_reply_with_v8_fields():
     if (!html.includes('EXCLUDE')) process.exit(1);
     if (!html.includes('报告总结')) process.exit(1);
     if (!html.includes('CONF 0.90')) process.exit(1);
-    // 5 metric 盒
-    for (const k of ['板块涨幅', '宽度', '主力净流入', '综合分', '硬风控']) {
-        if (!html.includes(k)) process.exit(1);
-    }
-    if (!html.includes('+0.00%')) process.exit(1);
-    if (!html.includes('2.7 / 3.5')) process.exit(1);
+    // v10.2: 5 metric 盒已删除 (用户反馈无价值) — 断言容器不渲染
+    if (html.includes('class="verdict-metrics"')) process.exit(1);
+    if (!html.includes('verdict-headline')) process.exit(1);
     // 投票分布
     if (!html.includes('vote-tally')) process.exit(1);
     // Moderator 推理 callout
@@ -193,6 +190,30 @@ def test_render_final_reply_legacy_fallback_to_v8():
     if (!html.includes('估值分位全缺失')) process.exit(1);
     // action_items 落入 next_steps
     if (!html.includes('改看有事件锚点')) process.exit(1);
+    console.log('ok');
+    """
+    assert _run("timeline.js", js).stdout.strip() == "ok"
+
+
+def test_render_final_reply_full_report():
+    """2026-08-09 (输出格式规范化): final_reply 带 full_report 时, 在 verdict
+    摘要卡下方渲染 .full-report 完整 Markdown 长报告 (保留 # 标题); 无
+    full_report 时不渲染该容器。"""
+    js = """
+    // 带 full_report: 摘要卡 + 完整报告
+    const html = m.renderFinalReply({
+        decision: 'WATCH', pressure: 'neutral',
+        reasoning: '摘要',
+        full_report: '# 板块圆桌裁定: 证券\\n\\n**最终决策**: WATCH\\n\\n## 4 Agent 立场\\n| Agent | 评分 | 立场 |\\n',
+    });
+    if (!html.includes('class="full-report"')) process.exit(1);
+    if (!html.includes('板块圆桌裁定')) process.exit(1);
+    if (!html.includes('4 Agent 立场')) process.exit(1);
+    // 摘要卡仍在
+    if (!html.includes('报告总结')) process.exit(1);
+    // 无 full_report: 不渲染容器
+    const html2 = m.renderFinalReply({ decision: 'WATCH', pressure: 'neutral', reasoning: '摘要' });
+    if (html2.includes('class="full-report"')) process.exit(1);
     console.log('ok');
     """
     assert _run("timeline.js", js).stdout.strip() == "ok"

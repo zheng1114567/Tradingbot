@@ -30,6 +30,7 @@ from ..data_agent.etf_watchlist import (
     RoundtableDialogueTurn,
 )
 from .roundtable_engine import (
+    OUT_OF_SCOPE_REPLY,
     BaseRoundtableEngine,
     BaseRoundtableResult,
     RoundtableRunError,
@@ -1655,9 +1656,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                     "新闻是已经 priced-in 还是刚开始发酵, 1-2 个「新闻驱动最强」的"
                     "板块及理由.\n"
                     "**重要**: 上面新闻为空时, 必须明确说「无新闻支撑」, "
-                    "不要凭板块名瞎编事件; 仍需输出 5 步分析, "
-                    "Step 1/2/3 标数据不足, Step 4 只引用盘面, "
-                    "Step 5 给出可观测证伪条件, 最终 event_score=2, "
+                    "不要凭板块名瞎编事件; 仍需输出分析, "
+                    "各维度标数据不足 (用语义化小标题, 禁止 Step N 编号), "
+                    "最终 event_score=2, "
                     "stance=neutral/WATCH。禁止只输出空 JSON 或空代码块.\n"
                     + participant
                     + ("\n" + tool_notes["event"] if tool_notes["event"] else "")
@@ -1726,7 +1727,8 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             f"用户问题: {state.get('question')}\n交易日: {state.get('trade_date')}\n\n"
             "请给出你的第一轮独立报告 (结论先行, 正文 ≤200 字, 末尾附 JSON 块 "
             '{"agent","stance","data_status","summary"})。'
-            "按 system 提示里的「思考模板」组织你的领域分析 (Step 1/2/3...), "
+            "按 system 提示里的「思考模板」组织你的领域分析 (用语义化小标题, "
+            "如 ## 动量 / ## 估值; **禁止 Step 1/2/3 或数字编号**), "
             "但优先回答用户问题: 与本次问题无关的步骤可标注『与本次问题无关, 跳过』, "
             "不得强行凑满步骤或分析不相关的数据。"
         )
@@ -1740,9 +1742,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             f"用户问题: {state.get('question')}\n交易日: {state.get('trade_date')}\n\n"
             f"你的第一轮报告:\n{my_report}\n\n"
             f"Moderator 提问 (找针对你的部分):\n{questions}\n\n"
-            "请回应针对你的提问 (修正/补充/澄清), 只输出你的回应 (≤200 字)。"
-            "严格按 system 提示里的「思考模板」分步推理：先把每一步分析过程写进报告"
-            "（Step 1/2/3...），再给结论；不要跳过推理直接给答案。"
+            "请回应针对你的提问 (修正/补充/澄清)。**输出格式与第一轮报告完全一致**: "
+            "语义化小标题分节 + 末尾 Markdown 总结表 (| 维度 | 数值/判断 | 依据 |), "
+            "禁止 Step/数字编号, 禁止纯段落文本。"
         )
         return spec["sys"], user_msg
 
@@ -1772,10 +1774,14 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                 )
         user_msg = (
             "你收到 4 份第一轮报告 + 第二轮回应。现在做最终裁定。\n"
-            "**输出完整论述 (300-500 字): 必须引用 4 位 agent 的核心数字"
-            "与 ev 证据 ID, 指出跨 agent 矛盾及裁定依据; 给出最终判断 + "
-            "ETF 推荐理由; 末尾含「不构成交易建议」。不要输出 JSON "
-            "(机读 JSON 由系统结构化通道单独获取)。**\n\n" + "\n\n".join(body)
+            "**输出一份结构化 Markdown 报告 (按 system 提示的 finalize 模板):\n"
+            "1. 裁定: 最终决策 (RECOMMEND/WATCH/REJECT) + 压力 + 一句话理由\n"
+            "2. 4 Agent 立场表: | Agent | 评分 | 立场 | 核心论点 |\n"
+            "3. 矛盾清单表: | 矛盾 | 涉及 Agent | 证据 | 解读 |\n"
+            "4. 下一步: 可观测信号 + 触发条件 + 时间窗口\n"
+            "必须引用 4 位 agent 的核心数字与 ev 证据 ID; 末尾含「不构成交易建议」。\n"
+            "不要输出 JSON (机读 JSON 由系统结构化通道单独获取)。**\n\n"
+            + "\n\n".join(body)
         )
         return spec["sys"], user_msg
 
@@ -1794,6 +1800,28 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         top_sectors = list(top_sectors or [])
         gainers = list(gainers or [])
         etf_pool = list(etf_pool or [])
+
+        # 2026-08-09 (System Agent 拒答, ADR-0025 路由扩展): 非量化问题直接返回
+        # 拒答结果 — 没有圆桌可收口, 不抛 moderator_json_missing。
+        _first = raw_messages[0] if raw_messages else {}
+        if str(
+            _first.get("source") or ""
+        ) == "System_Agent" and OUT_OF_SCOPE_REPLY in str(_first.get("content") or ""):
+            return MarketHotspotRoundtableResult(
+                summary=OUT_OF_SCOPE_REPLY,
+                verdict=OUT_OF_SCOPE_REPLY,
+                agent_outputs=[],
+                dialogue_records=[],
+                round_history=[],
+                raw_messages=raw_messages,
+                llm_provider=self.provider,
+                model=self.model,
+                trade_date=trade_date,
+                top_sectors=top_sectors,
+                gainers=gainers,
+                etf_pool=etf_pool,
+                status=RoundtableStatus.COMPLETED,
+            )
 
         warnings: list[str] = []
         # Extract auditor JSON block — last auditor message wins.

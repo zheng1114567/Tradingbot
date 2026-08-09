@@ -47,10 +47,12 @@ logger = logging.getLogger(__name__)
 # ── 输出排版要求 (v1.8.0, 2026-08-09): 让 agent 输出更清晰可读 ─────────
 # 参与者在 _compose_system_message 的「你要输出」之后注入; Moderator 用专属版。
 _OUTPUT_FORMAT_STYLE = (
-    "- 输出必须是一份**完整报告**, 不是步骤编号清单: 开篇 1 句结论 → ## 语义小标题分节 → 结尾单独一段立场\n"
-    "- 禁止输出 Step 1/2/3、STEP N 等编号, 小标题用语义词 (如 ## 情绪面 / ## 资金面)\n"
-    "- 报告末尾附一张 Markdown 总结表 (| 维度 | 数值/判断 | 依据 |) 组织关键点, 方便快速扫读\n"
+    # TradingAgents (TauricResearch) 同款强约束 — 报告末尾必须附表格组织关键点。
+    "- **报告末尾必须附一张 Markdown 总结表** (| 维度 | 数值/判断 | 依据 |) 把所有关键点组织成表格, 方便快速扫读; 表格是硬性要求, 不是可选\n"
+    "  即使数据缺失也要列出表格行, 数值列写 [数据缺失: xxx], 不得省略表格\n"
     "  表格示例: | 维度 | 数值/判断 | 依据 | / | 情绪面 | 温热 (分位 72) | 涨停 34 家 | / | 资金面 | 主力 +2.3 亿 | 东财 2026-08-09 |\n"
+    "- 输出必须是一份**完整报告**, 不是步骤编号清单: 开篇 1 句结论 → ## 语义小标题分节 → 末尾总结表 → 结尾 1 行立场\n"
+    "- **禁止任何数字编号**: 禁止 Step 1/2/3、STEP N、1. 2. 3. 等编号; 小标题只用语义词 (如 ## 情绪面 / ## 资金面)\n"
     "- 每个小节: 先 1 句结论, 再 2-4 条要点 (每条独立一行, 用 - 开头)\n"
     "- 关键数字一律加粗 (**主力净流入 +2.3 亿**), ETF 代码写全 (如 513090.SH)\n"
     "- 段与段之间空一行, 每段不超过 3 句; 禁止一坨长文本连着写\n"
@@ -62,6 +64,11 @@ _MODERATOR_FORMAT_STYLE = (
     "- 关键数字加粗, ETF 代码写全; 每节 2-3 句, 节与节之间空一行\n"
     "- 最终裁定必须输出 ModeratorOutput JSON (见 schema), 不得用 Markdown 代替"
 )
+
+
+# 2026-08-09 (System Agent 拒答): 用户问题与量化/股票完全无关时, System Agent
+# 返回这句固定提示, 不派任何 worker/Moderator (图在 dispatch_round1 短路到 END)。
+OUT_OF_SCOPE_REPLY = "本助手只负责回应量化相关的知识，暂不回答其他领域的问题。"
 
 
 # ── LangGraph state (ADR-0023/0025) ────────────────────────────────────
@@ -821,7 +828,10 @@ class BaseRoundtableEngine(ABC):
         builder.add_conditional_edges(
             "dispatch_round1",
             self._fanout_round1,
-            {f"worker_{k}": f"worker_{k}" for k in self.WORKER_KEYS},
+            {
+                **{f"worker_{k}": f"worker_{k}" for k in self.WORKER_KEYS},
+                "out_of_scope": END,
+            },
         )
         for key in self.WORKER_KEYS:
             builder.add_edge(f"worker_{key}", "collect_round1")
@@ -868,7 +878,10 @@ class BaseRoundtableEngine(ABC):
                 "2. 单 ETF/技术面问题 → analysis + risk\n"
                 "3. 政策/新闻类 → event (+ market)\n"
                 "4. 追问 (有历史对话) → 只派与追问相关的 worker, mode=followup\n"
-                "5. 不确定 → 全派 (mode=full_analysis)"
+                "5. 不确定 → 全派 (mode=full_analysis)\n"
+                "6. 明显与量化/股票/投资/市场完全无关的问题 (闲聊/编程/天气/写作/"
+                "生活等) → intent=out_of_scope, workers=[] — 不要派任何 worker, "
+                "系统将回答'本助手只负责回应量化相关的知识'"
             )
             user_msg = f"用户问题: {question}"
             # 2026-08-12 (NL2DSL): 把用户筛选条件带给 supervisor, 让它能区分
@@ -915,6 +928,42 @@ class BaseRoundtableEngine(ABC):
                 },
             )
         )
+        # 2026-08-09 (System Agent 拒答): 非量化问题 → 直接 emit System 拒答,
+        # 图在 dispatch_round1 短路到 END, 不派任何 worker/Moderator。
+        if str(decision.get("intent") or "").lower() == "out_of_scope":
+            _agent = "System_Agent"
+            _ts = _now_iso()
+            writer(("speaking", {"agent": _agent}))
+            writer(
+                (
+                    "speak",
+                    {
+                        "agent": _agent,
+                        "text": OUT_OF_SCOPE_REPLY,
+                        "call_id": "",
+                        "model": "",
+                        "ts": _ts,
+                        "token_usage": {},
+                        "machine_json": False,
+                    },
+                )
+            )
+            return {
+                "route_decision": decision,
+                "raw_messages": [
+                    {
+                        "type": "TextMessage",
+                        "source": _agent,
+                        "ts": _ts,
+                        "model": "",
+                        "latency_ms": 0,
+                        "content": OUT_OF_SCOPE_REPLY,
+                        "call_id": "",
+                        "token_usage": {},
+                        "input_turn_ids": [],
+                    }
+                ],
+            }
         return {"route_decision": decision}
 
     def _select_workers(self, state: RoundtableState) -> list[str]:
@@ -936,6 +985,10 @@ class BaseRoundtableEngine(ABC):
         }
 
     def _fanout_round1(self, state: RoundtableState):
+        # 2026-08-09 (System Agent 拒答): 非量化问题 → 单路径短路到 END。
+        decision = state.get("route_decision") or {}
+        if str(decision.get("intent") or "").lower() == "out_of_scope":
+            return "out_of_scope"
         from langgraph.types import Send
 
         base = self._worker_send_base(state)

@@ -48,53 +48,80 @@ const STANCE_STYLES_RC = {
  * 卡内 3 段: .rc-steps (结构化步骤) + .rc-tools (工具列表) + .rc-foot (立场 + 置信度)
  * @param {{role: string, stance?: string, round?: number}[]} agents
  */
+/**
+ * 单张角色卡模板 (v10: 横排全宽 / 渐进式创建 / R1+R2 双段)
+ * 卡内结构: 头(图标+名+立场+预览+chevron) + 体(R1: summary/steps/tools + R2: round2段) + 底(立场+置信度)
+ * @param {{role: string, stance?: string, round?: number}} agent
+ */
+export function renderRoleCard(agent = {}) {
+  const seat = agent.role || '';
+  const icon = ROLE_ICONS[seat] || '';
+  const name = ROLE_NAMES[seat] || seat || 'Agent';
+  const seatEn = ROLE_NAMES_EN[seat] || seat || 'agent';
+  const stance = (agent.stance || 'NEUTRAL').toUpperCase();
+  const s = STANCE_STYLES_RC[stance] || STANCE_STYLES_RC.NEUTRAL;
+  const round = agent.round || 1;
+  return `
+    <article class="role-card collapsed" data-seat="${escapeHtml(seat)}" data-round="${round}" data-expanded="false">
+      <div class="role-card-head rc-head">
+        <div class="rc-id">
+          <span class="role-icon rc-icon ${escapeHtml(seat)}">${icon}</span>
+          <div class="rc-name-stack">
+            <span class="rc-name">${escapeHtml(name)}</span>
+            <span class="rc-seat">SEAT ${escapeHtml(seatEn.toUpperCase())} · ROUND ${round}</span>
+            <span class="role-card-status-text">等待输入</span>
+          </div>
+        </div>
+        <span class="stance ${stance.toLowerCase()}" style="background:${s.bg};color:${s.color}">${s.mark} ${s.label}</span>
+        <span class="role-card-preview" data-preview hidden></span>
+        <span class="role-card-chevron chev">▾</span>
+      </div>
+      <div class="role-card-body rc-body">
+        <div class="role-card-summary"></div>
+        <div class="rc-steps"></div>
+        <div class="rc-tools" hidden></div>
+        <div class="rc-round2" hidden>
+          <div class="rc-round2-label">ROUND 2 · 回应追问</div>
+          <div class="rc-round2-summary"></div>
+          <div class="rc-round2-steps"></div>
+        </div>
+        <div class="role-card-meta" hidden>
+          <span class="role-card-sources"></span>
+          <span class="role-card-confidence" hidden>
+            置信度 <span class="conf-bar"></span><span class="role-card-conf-num"></span>
+          </span>
+          <span class="role-card-ts"></span>
+        </div>
+        <div class="role-card-extras"></div>
+      </div>
+    </article>`;
+}
+
+/** 折叠态预览: 摘要首行 (去 markdown 符号, 截断) */
+function _previewOf(src) {
+  const t = String(src || '')
+    .replace(/[*#`>_~|\[\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t.length > 64 ? `${t.slice(0, 64)}…` : t;
+}
+
+/** 折叠态预览可见性: 折叠且有内容才显示 */
+function _syncPreview(card) {
+  const p = card.querySelector('[data-preview]');
+  if (!p) return;
+  const collapsed = card.classList.contains('collapsed');
+  p.hidden = !collapsed || !p.textContent;
+}
+
+/**
+ * 渲染角色卡网格 — v10: 只渲染实际派发的 agent (0/1/2/5 皆可),
+ * 不兜底补 5 张假卡 (问题不派 agent 时就不显示席位)。
+ * @param {{role: string, stance?: string, round?: number}[]} agents
+ */
 export function renderRoleCards(agents = []) {
-  // 2026-08-08: 后端 conversation_started 的 agents 可能为空数组 —
-  // 兜底渲染 5 张标准角色卡, 保证卡片始终存在 (流式输出 + 最终折叠都需要它)。
-  const list = (Array.isArray(agents) && agents.length > 0)
-    ? agents
-    : [{ role: 'market' }, { role: 'event' }, { role: 'analysis' }, { role: 'risk' }, { role: 'moderator' }];
-  const cards = list.map((a) => {
-    const seat = a.role || '';
-    const icon = ROLE_ICONS[seat] || '';
-    const name = ROLE_NAMES[seat] || seat || 'Agent';
-    const seatEn = ROLE_NAMES_EN[seat] || seat || 'agent';
-    const stance = (a.stance || 'NEUTRAL').toUpperCase();
-    const s = STANCE_STYLES_RC[stance] || STANCE_STYLES_RC.NEUTRAL;
-    const round = a.round || 1;
-    return `
-      <article class="role-card" data-seat="${escapeHtml(seat)}" data-round="${round}" data-expanded="true">
-        <div class="role-card-head rc-head">
-          <div class="rc-id">
-            <span class="role-icon rc-icon ${escapeHtml(seat)}">${icon}</span>
-            <div class="rc-name-stack">
-              <span class="rc-name">${escapeHtml(name)}</span>
-              <span class="rc-seat">SEAT ${escapeHtml(seatEn.toUpperCase())} · ROUND ${round}</span>
-              <span class="role-card-status-text">等待输入</span>
-            </div>
-          </div>
-          <span class="stance ${stance.toLowerCase()}" style="background:${s.bg};color:${s.color}">${s.mark} ${s.label}</span>
-          <span class="role-card-chevron chev">▾</span>
-        </div>
-        <div class="role-card-body rc-body">
-          <div class="role-card-summary"></div>
-          <div class="rc-steps"></div>
-          <div class="rc-tools" hidden></div>
-          <div class="role-card-meta" hidden>
-            <span class="role-card-sources"></span>
-            <span class="role-card-confidence" hidden>
-              置信度 <span class="conf-bar"></span><span class="role-card-conf-num"></span>
-            </span>
-            <span class="role-card-ts"></span>
-          </div>
-          <div class="role-card-extras"></div>
-        </div>
-        <div class="rc-foot">
-          <span class="foot-l">立场 <b class="rc-foot-stance">${escapeHtml(s.label)}</b></span>
-          <span class="foot-r">置信度 <b class="rc-foot-conf">—</b></span>
-        </div>
-      </article>`;
-  }).join('');
+  if (!Array.isArray(agents) || agents.length === 0) return '';
+  const cards = agents.map(renderRoleCard).join('');
   return `<div class="role-cards rt-grid">${cards}</div>`;
 }
 
@@ -121,27 +148,25 @@ export function parseSummaryToSteps(summary) {
 
   const matchStepLine = (line) => {
     const clean = normalizeMarkerLine(line);
-    let m = clean.match(/^(?:#{1,4}\s*)?(?:\*\*)?\s*STEP\s*(\d+)\s*(?:[\(（]([^\)）\n]+)[\)）])?\s*(?:(?:[:：·\.]|[\-–—])\s*(.*?))?\s*(?:\*\*)?\s*$/i);
-    if (!m) {
-      m = clean.match(/^#{1,4}\s*(\d+)[\.、]\s*(.+?)\s*$/);
-      if (!m) return null;
-      return { num: parseInt(m[1], 10), label: m[2].trim(), firstBody: '' };
+    // 1) 显式 "STEP N (label): rest" / "STEP N · label" — 只取语义标签, 不加 STEP 前缀
+    let m = clean.match(/^(?:#{1,4}\s*)?(?:\*\*)?\s*STEP\s*\d+\s*(?:[\(（]([^\)）\n]+)[\)）])?\s*(?:(?:[:：·\.]|[\-–—])\s*(.*?))?\s*(?:\*\*)?\s*$/i);
+    if (m) {
+      const parenLabel = (m[1] || '').trim();
+      const rest = (m[2] || '').replace(/\*+$/, '').trim();
+      if (parenLabel) return { label: parenLabel, firstBody: rest };
+      if (!rest) return { label: '推理', firstBody: '' };
+      const labelBody = rest.match(/^([^:：]{1,18})\s*[:：]\s*(.+)$/);
+      if (labelBody) return { label: labelBody[1].trim(), firstBody: labelBody[2].trim() };
+      const isBodyLike = rest.length > 18 || /[，,；;。]|→|=|>|<|%|\[ev_/i.test(rest);
+      return isBodyLike ? { label: '推理', firstBody: rest } : { label: rest, firstBody: '' };
     }
-
-    const num = parseInt(m[1], 10);
-    const parenLabel = (m[2] || '').trim();
-    const rest = (m[3] || '').replace(/\*+$/, '').trim();
-    if (parenLabel) return { num, label: parenLabel, firstBody: rest };
-    if (!rest) return { num, label: '推理', firstBody: '' };
-
-    const labelBody = rest.match(/^([^:：]{1,18})\s*[:：]\s*(.+)$/);
-    if (labelBody) {
-      return { num, label: labelBody[1].trim(), firstBody: labelBody[2].trim() };
-    }
-    const isBodyLike = rest.length > 18 || /[，,；;。]|→|=|>|<|%|\[ev_/i.test(rest);
-    return isBodyLike
-      ? { num, label: '推理', firstBody: rest }
-      : { num, label: rest, firstBody: '' };
+    // 2) 编号标题 "### 1. 流动性" → 流动性
+    m = clean.match(/^#{1,4}\s*(\d+)[\.、]\s*(.+?)\s*$/);
+    if (m) return { label: m[2].trim(), firstBody: '' };
+    // 3) 语义化标题 "## 流动性" / "## 情绪面" (v10.1: 报告用语义小标题分节)
+    m = clean.match(/^#{1,4}\s+([^#\n]{1,24}?)\s*$/);
+    if (m) return { label: m[1].trim(), firstBody: '' };
+    return null;
   };
 
   let offset = 0;
@@ -172,7 +197,7 @@ export function parseSummaryToSteps(summary) {
     bodyParts.push(lines.slice(startLine, endLine).join('\n').trim());
     const body = bodyParts.filter(Boolean).join('\n').trim();
     return {
-      label: `STEP ${s.num} · ${s.label}`,
+      label: s.label,
       body: body ? md(body) : '',
     };
   });
@@ -184,12 +209,11 @@ export function parseSummaryToSteps(summary) {
  * @returns {string}
  */
 function renderToolList(tools) {
+  // v11: 工具只显示调用次数, 不逐个列出
   if (!Array.isArray(tools) || tools.length === 0) {
-    return `<div class="tools-list"><div class="tool-item is-empty">未触发 (事件真空 / 无关键词命中)</div></div>`;
+    return `<div class="tools-list"><div class="tool-item is-empty">未调用工具</div></div>`;
   }
-  return `<div class="tools-list">${
-    tools.map(t => `<div class="tool-item"><span class="tool-icon">⚙</span><span>${escapeHtml(t)}</span><span class="status">✓</span></div>`).join('')
-  }</div>`;
+  return `<div class="tools-list"><div class="tool-item">⚙ 调用工具 <b>${tools.length}</b> 次</div></div>`;
 }
 
 /**
@@ -200,8 +224,15 @@ function renderToolList(tools) {
  *          ts?: string, round?: number, tools?: string[]}} evidence
  */
 export function updateRoleCard(seat, evidence = {}) {
-  const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
+  // v10.2: 双轮各一组卡片 — 按轮次作用域查询 (R2 内容更新 R2 的卡, 不动 R1)
+  const qRound = Number(evidence.round) || 1;
+  const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"][data-round="${qRound}"]`)
+    || document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
   if (!card) return false;
+
+  // v10.2: 双轮各一组卡 — round 只用于选卡, 内容一律进该卡主 summary/steps
+  const round = Number(evidence.round) || Number(card.dataset.round) || 1;
+  card.dataset.round = String(round);
 
   const meta = card.querySelector('.role-card-meta');
   const sourcesEl = card.querySelector('.role-card-sources');
@@ -213,7 +244,7 @@ export function updateRoleCard(seat, evidence = {}) {
   const footStance = card.querySelector('.rc-foot-stance');
   const footConf = card.querySelector('.rc-foot-conf');
 
-  // 立场 — 头部 chip + 立场带
+  // 立场 — 头部 chip + 立场带 (两轮共用, 后者覆盖)
   if (evidence.stance) {
     const key = evidence.stance.toUpperCase();
     const s = STANCE_STYLES_RC[key] || STANCE_STYLES_RC.NEUTRAL;
@@ -229,12 +260,11 @@ export function updateRoleCard(seat, evidence = {}) {
 
   // Round
   if (evidence.round) {
-    card.dataset.round = String(evidence.round);
-    const seat = card.querySelector('.rc-seat');
-    if (seat) seat.textContent = `SEAT ${(ROLE_NAMES_EN[card.dataset.seat] || '').toUpperCase()} · ROUND ${evidence.round}`;
+    const seatEl = card.querySelector('.rc-seat');
+    if (seatEl) seatEl.textContent = `SEAT ${(ROLE_NAMES_EN[card.dataset.seat] || '').toUpperCase()} · ROUND ${evidence.round}`;
   }
 
-  // 结构化步骤 — 把 summary markdown 切分
+  // 结构化步骤 — 把 summary markdown 切分 (R1→主段, R2→round2 段)
   if (evidence.summary != null) {
     const steps = parseSummaryToSteps(evidence.summary);
     if (summaryEl) {
@@ -247,15 +277,20 @@ export function updateRoleCard(seat, evidence = {}) {
         ? '<div class="rc-step"><div class="rc-step-body">暂无推理</div></div>'
         : steps.map(s => `<div class="rc-step"><div class="rc-step-label">${escapeHtml(s.label)}</div><div class="rc-step-body">${s.body}</div></div>`).join('');
     }
+    // 折叠预览 (取摘要首行)
+    const preview = card.querySelector('[data-preview]');
+    if (preview) {
+      preview.textContent = _previewOf(evidence.summary);
+      _syncPreview(card);
+    }
   }
 
-  // 工具列表 (v8.0 新)
+  // 工具列表 (仅 R1 段)
   if (toolsEl) {
     if (Array.isArray(evidence.tools)) {
       toolsEl.innerHTML = renderToolList(evidence.tools);
       toolsEl.hidden = false;
     } else if (evidence.tools === null) {
-      // 后端明确说不调工具
       toolsEl.innerHTML = renderToolList([]);
       toolsEl.hidden = false;
     }
@@ -285,21 +320,20 @@ export function updateRoleCard(seat, evidence = {}) {
     else tsEl.textContent = '';
   }
 
-  // meta 可见性统一 (2026-08-11 D8): 任一字段有内容即显示 — 修复"只有 ts 时
-  // meta 仍 hidden"/纯空壳 div 的分支遗漏。须在全部字段分支之后计算。
+  // meta 可见性统一 (2026-08-11 D8): 任一字段有内容即显示
   meta.hidden = !(sourcesEl.children.length || !confWrap.hidden || tsEl.textContent);
 
   return true;
 }
-
 /**
  * 设置角色卡的状态文字 + 颜色
  * @param {string} seat
  * @param {'waiting'|'speaking'|'done'} status
  * @param {string} [extra]  状态文字附加内容（如追问文字）
  */
-export function setRoleCardState(seat, status = 'waiting', extra = '') {
-  const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
+export function setRoleCardState(seat, status = 'waiting', extra = '', round = 1) {
+  const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"][data-round="${round}"]`)
+    || document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
   if (!card) return false;
   const el = card.querySelector('.role-card-status-text');
   if (!el) return false;
@@ -320,12 +354,16 @@ export function setRoleCardState(seat, status = 'waiting', extra = '') {
  * 切换某角色卡的展开/折叠状态
  * @param {string} seat
  */
-export function toggleRoleCard(seat) {
-  const card = document.querySelector(`.role-card[data-seat="${CSS.escape(seat)}"]`);
+export function toggleRoleCard(seatOrCard) {
+  // v11: 直接操作传入的卡片元素 (R1/R2 两组卡都能独立折叠, 不再 query 第一个)
+  const card = typeof seatOrCard === 'string'
+    ? document.querySelector(`.role-card[data-seat="${CSS.escape(seatOrCard)}"]`)
+    : seatOrCard;
   if (!card) return false;
   const expanded = card.dataset.expanded === 'true';
   card.dataset.expanded = expanded ? 'false' : 'true';
   card.classList.toggle('collapsed', expanded);
+  _syncPreview(card);
   return !expanded;
 }
 
@@ -334,7 +372,7 @@ export function bindRoleCardClicks(container = document) {
   container.addEventListener('click', (e) => {
     const card = e.target.closest('.role-card');
     if (!card) return;
-    toggleRoleCard(card.dataset.seat);
+    toggleRoleCard(card);
   });
 }
 
@@ -344,6 +382,7 @@ export function collapseAllRoleCards(container = document) {
   cards.forEach((card) => {
     card.dataset.expanded = 'false';
     card.classList.add('collapsed');
+    _syncPreview(card);
   });
 }
 
@@ -375,7 +414,7 @@ export function renderRoleNode({ role, stance, summary, sources = [], conf, ts, 
 }
 
 export function renderRoundDivider(round, meta) {
-  const label = round === 1 ? '独立报告' : round === 2 ? '回应追问 + 修正' : `Round ${round}`;
+  const label = round === 1 ? '各席位独立研判' : round === 2 ? '回应追问 · 立场修正' : `Round ${round}`;
   const metaHtml = meta
     ? `<span class="meta">${escapeHtml(meta)}</span>`
     : (round === 1
@@ -454,7 +493,7 @@ export function renderToolActivity({ agent, calls = [], ts }) {
     })
     .join('');
   return `
-    <details class="tool-activity" data-role="${agent || ''}">
+    <details class="tool-activity" data-role="${agent || ''}" open>
       <summary>
         <span class="tl-role"><span class="role-icon ${agent || 'unknown'}">${ROLE_ICONS[agent] || ''}</span>${name}</span>
         <span class="tool-count">工具调用 ${calls.length} 次</span>
@@ -540,23 +579,6 @@ export function renderVerdictCard({
     .map(k => `<span class="vote-tally-counter ${k}"><span class="swatch"></span><span class="num">${v[k]}</span><span class="name">${counterLabels[k]}</span></span>`)
     .join('');
 
-  // ── 5 metric 盒 (核心: 跟用户真实会话数据对齐) ──
-  const m = metrics || {};
-  const metricTone = (explicit, fallback = '') => explicit || fallback || '';
-  const numericScore = parseFloat(m.composite_score);
-  const metricCells = [
-    { lbl: '板块涨幅',  val: m.sector_change   || '—', tone: metricTone(m.sector_change_tone, (m.sector_change || '').startsWith('+') ? 'good' : 'warn') },
-    { lbl: '宽度 / 涨跌停', val: m.width      || '—', tone: metricTone(m.width_tone, (m.width && /0\s*\/\s*0|0\s*家/.test(m.width)) ? 'warn' : '') },
-    { lbl: '主力净流入',    val: m.capital_inflow || '—', tone: metricTone(m.capital_inflow_tone, (m.capital_inflow || '').startsWith('+') ? 'good' : '') },
-    { lbl: '综合分 (修正后)', val: m.composite_score || '—', tone: metricTone(m.composite_score_tone, Number.isFinite(numericScore) ? (numericScore < 3.5 ? 'warn' : 'good') : 'warn') },
-    { lbl: '硬风控',        val: m.hard_risk  || '—', tone: metricTone(m.hard_risk_tone, (m.hard_risk && /^0\s*\//.test(m.hard_risk)) ? 'good' : 'warn') },
-  ];
-  const metricsHtml = metricCells.map(c => `
-    <div class="verdict-metric ${c.tone ? 'is-' + c.tone : ''}">
-      <span class="lbl">${escapeHtml(c.lbl)}</span>
-      <span class="val">${escapeHtml(c.val)}</span>
-    </div>`).join('');
-
   // ── 跨 agent 矛盾 ──
   const contradictionsHtml = (Array.isArray(contradictions) && contradictions.length > 0)
     ? `<div class="cross-contradictions">
@@ -620,7 +642,6 @@ export function renderVerdictCard({
         <span class="badge-large ${escapeHtml(decisionKey)}">${escapeHtml(decision)}</span>
       </header>
       <div class="verdict-headline ${escapeHtml(decisionKey)}">${escapeHtml(headline)}<span class="punct">.</span></div>
-      ${metricsHtml ? `<div class="verdict-metrics">${metricsHtml}</div>` : ''}
       ${totalVotes > 0 ? `
         <div class="vote-tally">
           <span class="label">投票</span>
@@ -637,6 +658,15 @@ export function renderVerdictCard({
       </div>
       ${metaHtml}
       <div class="verdict-disclaimer">${escapeHtml(disclaimerText)}</div>
+      <div class="msg-actions verdict-actions">
+        <button class="msg-action-btn" type="button"
+                data-action="reflection-audit"
+                data-msg-id="verdict-${Date.now()}"
+                title="对这份报告做挑刺审计 — 找出无数据支撑 / 过度推断 / 数据过期 / 矛盾论据">
+          <span aria-hidden="true">🔍</span> 挑刺
+        </button>
+      </div>
+      <div class="reflection-result verdict-reflection" hidden></div>
     </article>`;
 }
 
@@ -692,8 +722,14 @@ export function renderFinalReply(ev = {}) {
     v8.next_steps = String(legacy.action_items);
   }
 
-  // 委托给 v8 报告总结卡渲染 — 跟 renderVerdictCard 同模板, 视觉完全一致
-  return renderVerdictCard(v8);
+  // 委托给 v8 报告总结卡渲染 — 跟 renderVerdictCard 同模板, 视觉完全一致。
+  // 2026-08-09 (输出格式规范化): ev.full_report 存在时, 在摘要卡下方追加完整
+  // Markdown 长报告 (Moderator 原始输出, 含 4 Agent 立场表/矛盾清单/下一步)。
+  const cardHtml = renderVerdictCard(v8);
+  const fullReport = (ev && ev.full_report) || '';
+  if (!fullReport.trim()) return cardHtml;
+  return `${cardHtml}
+<article class="full-report">${md(fullReport)}</article>`;
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -730,11 +766,12 @@ function _renderETFCard(item, idx) {
         </div>
         ${sector ? `<span class="etf-sector-tag">${sector}</span>` : ''}
       </header>
+      ${latestPrice != null || changePct != null || premium != null ? `
       <div class="etf-card-stats">
         ${latestPrice != null ? `<div class="stat"><span class="lbl">现价</span><span class="val">${Number(latestPrice).toFixed(3)}</span></div>` : ''}
         ${changePct != null ? `<div class="stat"><span class="lbl">涨跌幅</span>${_pct(changePct)}</div>` : ''}
         ${premium != null ? `<div class="stat"><span class="lbl">溢价率</span><span class="val ${premium > 0.01 ? 'warn' : ''}">${(Number(premium) * 100).toFixed(2)}%</span></div>` : ''}
-      </div>
+      </div>` : ''}
       ${reason ? `<p class="etf-reason">${reason}</p>` : ''}
     </article>`;
 }

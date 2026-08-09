@@ -32,8 +32,8 @@ MODERATOR_SKILL = RoundtableSkill(
         "termination_kind"
     ),
     output_contract=(
-        "Step 1 提问阶段输出: 4 个针对性提问 (Markdown 列表)\n"
-        "Step 3 裁定阶段输出: Markdown 报告 + 嵌入 JSON 契约:\n"
+        "提问阶段输出: 4 个针对性提问 (Markdown 列表)\n"
+        "裁定阶段输出: Markdown 报告 + 嵌入 JSON 契约:\n"
         "- Markdown: 标题 + 综合裁定 + 4 agent 立场表 + 完整对话 (折叠)\n"
         "- JSON: {final_decision, pressure, scores, reason, "
         "termination_kind, termination_detail}\n"

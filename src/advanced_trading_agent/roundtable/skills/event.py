@@ -70,6 +70,10 @@ EVENT_SKILL = RoundtableSkill(
         "确定性利好",
         "无脑买入",
         "市场会 (反应)",
+        # 输出格式 (2026-08-09, TradingAgents 式强制): 禁止 Step/数字编号
+        "Step 1",
+        "STEP",
+        "第一步",
     ),
     few_shot_examples=(
         "正例: 政策发布 + 收入暴露 35% (2025 年报) + chain_quality=direct (1 跳) "
@@ -121,13 +125,12 @@ EVENT_SKILL = RoundtableSkill(
         "社交传闻 confidence ≤ 0.3"
     ),
     respond_template=(
-        "## Event Agent 第二轮回应\n"
-        "看到 Moderator 的针对性提问后:\n"
-        "- 收入暴露数据追问: 必须回答数据源 (年报几页/季报几页) + 时效\n"
-        "- chain_quality 追问: 必须解释为什么是 direct 而非 indirect, "
-        "或承认降级\n"
-        "- 证伪条件追问: 必须具体到数字 ('装机量 < 20GW' 而非 '装机量不及预期')\n"
-        "- 矛盾点: 直接承认 ('政策催化与板块下跌并存, 但属短期回吐')"
+        "## Event Agent 第二轮回应 (输出一份简短报告, 不是步骤清单)\n"
+        "对 Moderator 的提问, 按「输出排版要求」输出一份简短回应报告:\n"
+        "- 先 1 句结论 (是否修正立场)\n"
+        "- 用 1 张 Markdown 表格回应提问点: | 提问点 | 你的数据/依据 | 是否修正 |\n"
+        "- 结尾: 立场: **WATCH/EXCLUDE/... 不变或修正**\n"
+        "回应必须基于具体数字, 禁止“我感觉/可能吧”等模糊措辞; 数据缺失明说「数据不足」。"
     ),
     moderator_question_style=(
         "针对 Event Agent 的提问必须:\n"

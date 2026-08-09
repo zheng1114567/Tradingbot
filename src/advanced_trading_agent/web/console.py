@@ -885,6 +885,44 @@ def _loose_intent_fields(text: str) -> dict[str, Any] | None:
     return fields if "type" in fields else None
 
 
+def _is_generic_sector_target(target: str) -> bool:
+    """判断 LLM 提取的板块 target 是否泛化词 (如"板块ETF"/"观察池"), 而非真实板块。
+
+    2026-08-09: LLM 重分类常把"帮我找板块ETF"误判为 sector=板块ETF, 导致
+    roundtable 无候选可分析。真实板块 (命中 _SECTORS 或含具体行业词) 放行;
+    泛化短语转市场热点扫描。
+    """
+    t = (target or "").strip().lower()
+    if not t:
+        return True
+    if t in {s.lower() for s in _SECTORS}:
+        return False
+    # 纯泛化词: 无具体行业语义
+    if t in {
+        "板块etf",
+        "etf板块",
+        "板块",
+        "观察池",
+        "热点",
+        "热点板块",
+        "今天",
+        "值得关注",
+        "推荐",
+        "候选",
+        "观察",
+        "所有板块",
+        "全部板块",
+        "板块观察",
+    }:
+        return True
+    # "XXETF"/"XX板块" 但 XX 不是具体行业 (如 板块ETF / 热门ETF)
+    import re as _re
+
+    if _re.match(r"^(板块|热门|所有|全部|一些|几个|什么|哪些)?(etf|板块|概念)$", t):
+        return True
+    return False
+
+
 def _reclassify_open_with_llm(
     question: str,
     trade_date: str | None,
@@ -908,8 +946,10 @@ def _reclassify_open_with_llm(
         '"target": "股票代码或板块名称或null", "reason": "简短判断理由"}\n'
         "规则:\n"
         "- 提到具体公司（如'茅台'、'宁德时代'）→ type=ticker, target=股票代码（如 600519.SH / 300750.SZ）\n"
-        "- 提到板块/行业/赛道（如'新能源车'、'白酒'、'AI算力'）→ type=sector, target=板块名\n"
+        "- 提到具体板块/行业/赛道（如'新能源车'、'白酒'、'AI算力'、'证券'）→ type=sector, target=板块名\n"
         "- 问大盘/市场整体/热点扫描 → type=market_hotspot, target=null\n"
+        "- **找 ETF / 观察池 / 哪些板块值得关注 / 今天有什么机会 等泛化问法 (未点名具体板块) "
+        "→ type=market_hotspot, target=null — 不要把'板块ETF'或'ETF'当成板块名\n"
         "- 无法判断或与市场无关 → type=unknown, target=null\n"
         f"问题: {question}"
     )
@@ -937,6 +977,13 @@ def _reclassify_open_with_llm(
     suffix = f"（{reason}）" if reason else ""
 
     if rtype == "sector" and target:
+        # 2026-08-09: LLM 常把泛化问法误判为板块 (如"帮我找板块ETF" → target="板块ETF"),
+        # 导致 roundtable 显示"板块「板块ETF」暂无可用 ETF 候选"。泛化词转市场热点。
+        if _is_generic_sector_target(target):
+            return _make_intent(
+                "market_hotspot",
+                reason=f"泛化问法转市场热点: {target}{suffix}",
+            )
         return _make_intent(
             "sector", sector=target, reason=f"LLM 语义识别板块: {target}{suffix}"
         )
@@ -2322,12 +2369,37 @@ def _ticker_change_pct(ticker: str, trade_date: str) -> float | None:
     return (closes[-1] - closes[-2]) / closes[-2] * 100
 
 
+def _flatten_etf_candidates(
+    candidates: list[Any],
+) -> list[dict[str, Any]]:
+    """把 SectorETFSelector 的候选展开为 etf_pool 列表 (2026-08-09).
+
+    只保留 5XXXXX.SH / 1XXXXX.SZ 格式的 ETF 代码。
+    """
+    pool: list[dict[str, Any]] = []
+    for cand in candidates or []:
+        for etf in getattr(cand, "etfs", None) or []:
+            code = (etf.code or "").upper()
+            if not (re.match(r"^5\d{5}\.SH$", code) or re.match(r"^1\d{5}\.SZ$", code)):
+                continue
+            pool.append(
+                {
+                    "code": code,
+                    "name": etf.name or "",
+                    "sector": cand.sector_name or "",
+                    "score": float(cand.score or 0),
+                }
+            )
+    return pool
+
+
 def _collect_market_hotspot_data(
     trade_date: str,
     *,
     scan_results: list[Any] | None = None,
     scan_context: dict[str, Any] | None = None,
     risk_lists: dict[str, list[str]] | None = None,
+    sector_query: str | None = None,
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -2416,6 +2488,20 @@ def _collect_market_hotspot_data(
         key=lambda x: x["score"],
         reverse=True,
     )[:5]
+    # 2026-08-09: 用户显式指定的板块 (如"证券") 即使不热也补进 top_sectors,
+    # 让 Market 等 agent 的 tier1 注入能看到该板块上下文 (否则只有 etf_pool
+    # 有证券 ETF, 情绪/资金/轮动维度仍报"无证券板块数据")。
+    if sector_query and not any(s.get("sector") == sector_query for s in top_sectors):
+        top_sectors.append(
+            {
+                "sector": sector_query,
+                "score": 0.0,
+                "change_pct": 0.0,
+                "members": [],
+                # 2026-08-09: 标记为"用户指定", 供注入层区分热点/指定板块。
+                "source": "user_query",
+            }
+        )
 
     # Build gainers (top 10 by change_pct)
     flat_members: list[dict[str, Any]] = []
@@ -2442,24 +2528,31 @@ def _collect_market_hotspot_data(
                 trade_date,
                 scan_results=scan_results,
                 scan_context=scan_context,
+                # 2026-08-09: 用户显式指定板块 (如"证券板块") 时, 即使该板块
+                # 不在热点 Top N 也拉进来 + 匹配对应 ETF — 避免"问证券板块"
+                # 却只有医药 ETF 候选池的尴尬。
+                sector_query=sector_query,
             )
             or []
         )
-        for cand in candidates:
-            for etf in cand.etfs or []:
-                code = (etf.code or "").upper()
-                if not (
-                    re.match(r"^5\d{5}\.SH$", code) or re.match(r"^1\d{5}\.SZ$", code)
-                ):
-                    continue
-                etf_pool.append(
-                    {
-                        "code": code,
-                        "name": etf.name or "",
-                        "sector": cand.sector_name or "",
-                        "score": float(cand.score or 0),
-                    }
+        etf_pool = _flatten_etf_candidates(candidates)
+        # 2026-08-09 兜底: sector_query 是 LLM/关键词误判的泛化词 (如"板块ETF"
+        # "观察池") 时 selector 只返回空 ETF 候选 (candidates 非空但无 ETF)
+        # → 回退热点扫描, 不让用户看到"暂无可用 ETF 候选"。
+        if not etf_pool and sector_query:
+            logger.info(
+                "sector_query %r matched no ETF; fallback to hot-scan",
+                sector_query,
+            )
+            candidates = (
+                selector.select(
+                    trade_date,
+                    scan_results=scan_results,
+                    scan_context=scan_context,
                 )
+                or []
+            )
+            etf_pool = _flatten_etf_candidates(candidates)
     except Exception as exc:  # pragma: no cover
         logger.warning("SectorETFSelector failed: %s", exc)
 
@@ -2585,6 +2678,7 @@ def _run_market_hotspot_roundtable(
             scan_results=reuse_results,
             scan_context=scan_context,
             risk_lists=reuse_risk,
+            sector_query=_infer_sector(question),
         )
     _t_data_ms = int((_time.monotonic() - _t0_data) * 1000)
     yield {
@@ -3035,7 +3129,9 @@ def _run_market_hotspot_roundtable(
                 getattr(result, "stance_disagreements", []) or []
             ),
             "hard_veto_count": len(hard_vetoes),
-            "risk_veto_count": (1 if _result_error_code == "all_candidates_risk_blocked" else 0)
+            "risk_veto_count": (
+                1 if _result_error_code == "all_candidates_risk_blocked" else 0
+            )
             + (1 if hard_vetoes else 0),
             # 2026-08-09 (v9.2 UI 对齐): 完整 meta 行 — rounds / tokens / tools /
             # data_integrity / adr。从 result.raw_messages + agent_outputs 提取
@@ -3087,9 +3183,17 @@ def _accumulate_run_stats(result: Any) -> dict[str, Any]:
             source = str(msg.get("source") or msg.get("role") or "").lower()
             # assistant / final / tool / moderator / auditor = LLM 产出端
             if source in (
-                "assistant", "final", "tool", "moderator", "auditor",
-                "moderator_agent", "auditor_agent", "market", "event",
-                "analysis", "risk",
+                "assistant",
+                "final",
+                "tool",
+                "moderator",
+                "auditor",
+                "moderator_agent",
+                "auditor_agent",
+                "market",
+                "event",
+                "analysis",
+                "risk",
             ) or source.endswith("_agent"):
                 llm_calls += 1
             tcs = msg.get("tool_calls")
@@ -3098,7 +3202,8 @@ def _accumulate_run_stats(result: Any) -> dict[str, Any]:
         if llm_calls == 0 and msgs:
             # 兜底: 任何非 user 消息都算 1 次 LLM 调用
             llm_calls = sum(
-                1 for m in msgs
+                1
+                for m in msgs
                 if isinstance(m, dict)
                 and str(m.get("source") or m.get("role") or "").lower()
                 not in ("user", "system", "human")
@@ -3904,7 +4009,6 @@ _PENDING_RUNS_TTL_SECONDS = 600
 # 2026-08-13: 无引用 (前端直接消费后端 stance 字符串), 删除。
 
 
-
 def _frontend_role(name: str) -> str:
     """Map backend agent/role labels onto the 5 timeline role keys."""
     n = (name or "").lower()
@@ -4081,7 +4185,9 @@ def _parse_moderator_questions(text):
         )
         m = pat.search(text)
         if m:
-            q = " ".join(line.strip() for line in m.group(1).splitlines() if line.strip())
+            q = " ".join(
+                line.strip() for line in m.group(1).splitlines() if line.strip()
+            )
             if q and q not in (item["text"] for item in out):
                 out.append({"seat": seat, "text": q})
     return out
@@ -4344,11 +4450,25 @@ def _build_contradictions(
                 stance_raw = str(item.get("stance") or "").strip().lower()
                 # 标准化: support/include/recommend → 看多; caution/watch → 观望;
                 # block/exclude/downgrade → 看空; 其他 → 中性
-                if stance_raw in ("support", "include", "recommend", "long", "bull", "看多"):
+                if stance_raw in (
+                    "support",
+                    "include",
+                    "recommend",
+                    "long",
+                    "bull",
+                    "看多",
+                ):
                     stance_norm.append((agent, "看多"))
                 elif stance_raw in ("caution", "watch", "观望", "中性偏多"):
                     stance_norm.append((agent, "观望"))
-                elif stance_raw in ("block", "exclude", "downgrade", "short", "bear", "看空"):
+                elif stance_raw in (
+                    "block",
+                    "exclude",
+                    "downgrade",
+                    "short",
+                    "bear",
+                    "看空",
+                ):
                     stance_norm.append((agent, "看空"))
                 else:
                     stance_norm.append((agent, "中性"))
@@ -4361,7 +4481,9 @@ def _build_contradictions(
             if bulls and bears:
                 a1 = bulls[0][0].split("_")[0]
                 a2 = bears[0][0].split("_")[0]
-                out.append(f"**{a1}** 看多 vs **{a2}** 看空: 资金/事件支撑与风险约束冲突")
+                out.append(
+                    f"**{a1}** 看多 vs **{a2}** 看空: 资金/事件支撑与风险约束冲突"
+                )
             if bulls and watches:
                 a1 = bulls[0][0].split("_")[0]
                 a2 = watches[0][0].split("_")[0]
@@ -4369,7 +4491,9 @@ def _build_contradictions(
             if decision == "WATCH" and (bulls or bears):
                 # 终裁 WATCH 时, 把 moderator 立场列为冲突点
                 who = (bulls or bears)[0][0].split("_")[0]
-                out.append(f"**Moderator** 中立 vs **{who}** 倾向: 数据完整度不足以定调")
+                out.append(
+                    f"**Moderator** 中立 vs **{who}** 倾向: 数据完整度不足以定调"
+                )
             if not out and len(neutrals) >= 2:
                 a1 = neutrals[0][0].split("_")[0]
                 a2 = neutrals[1][0].split("_")[0]
@@ -4452,9 +4576,7 @@ def _build_next_steps(
     intro = ""
 
     if veto:
-        intro = (
-            "**热门候选被风控拦截** (硬风控触发), 建议**转向控制集中度的替代方向**"
-        )
+        intro = "**热门候选被风控拦截** (硬风控触发), 建议**转向控制集中度的替代方向**"
         items = [
             "检查被拦截原因 (ST / 停牌 / 退市 / 集中度), 等待解禁窗口",
             "关注其他低相关性板块的同一交易日 ETF, 替代热门方向",
@@ -4476,10 +4598,7 @@ def _build_next_steps(
         ]
     else:  # RECOMMEND / NEUTRAL
         if etf_items and sources:
-            intro = (
-                f"**候选清单已生成** ({len(sources)} 只), "
-                f"按 {decision} 立场配置"
-            )
+            intro = f"**候选清单已生成** ({len(sources)} 只), 按 {decision} 立场配置"
             items = [
                 "按 etf_payload 顺序评估每只 ETF 的流动性 + 跟踪纯度",
                 "设硬止损 (单只 -3%, 板块 -5%) 防极端行情",
@@ -4527,6 +4646,9 @@ def _frontend_final_reply(
     )
     return {
         "type": "final_reply",
+        # 2026-08-09 (输出格式规范化): 完整 Markdown 报告原样透传 (保留 # 标题),
+        # 前端渲染成 .full-report 长报告; summary 仍用于摘要条。
+        "full_report": text,
         # 旧字段 (向后兼容)
         "summary": summary,
         "recommendations": recommendations,

@@ -270,19 +270,23 @@ def test_output_contract_no_tool_json_block_teaching(key: str) -> None:
 
 TOOL_WORKFLOW_EXPECTATIONS = {
     "market": {
-        "version": "1.6.0",
+        # 2026-08-09: 必采清单 +0.1 (1.6.0 → 1.7.0)
+        "version": "1.7.0",
         "tools": ("get_capital_flow", "get_sector_rotation", "get_sector_rank"),
     },
     "event": {
-        "version": "1.8.0",
+        # 2026-08-09: 必采清单 +0.1 (1.8.0 → 1.9.0)
+        "version": "1.9.0",
         "tools": ("search_news", "web_search"),
     },
     "analysis": {
-        "version": "1.7.0",
+        # 2026-08-09: 必采清单 +0.1 (1.7.0 → 1.8.0)
+        "version": "1.8.0",
         "tools": ("get_daily_bars", "web_search"),
     },
     "risk": {
-        "version": "1.8.0",
+        # 2026-08-09: 必采清单 +0.1 (1.8.0 → 1.9.0)
+        "version": "1.9.0",
         "tools": ("get_etf_spot_detail", "web_search"),
     },
 }
@@ -320,6 +324,8 @@ def test_role_skill_version_bump_for_0027(key: str) -> None:
 
     2026-08-12: output_contract/input_contract 修复后再 +0.1
     (analysis 1.7.0 / event 1.8.0 / market 1.6.0 / risk 1.8.0).
+    2026-08-09: 必采清单 (输出格式规范化) 再 +0.1
+    (analysis 1.8.0 / event 1.9.0 / market 1.7.0 / risk 1.9.0).
     """
     skill = get_skill(key)
     expected = TOOL_WORKFLOW_EXPECTATIONS[key]["version"]
@@ -419,7 +425,7 @@ def test_skills_output_contract_has_must_collect() -> None:
         assert "必采清单" in skill.output_contract, f"{key} 缺必采清单"
         assert "[数据缺失: xxx]" in skill.output_contract, f"{key} 缺缺失标注"
         # 每个 agent 至少 4 个必采数据点
-        lines = [l for l in skill.output_contract.splitlines() if l.startswith("- ")]
+        lines = [line for line in skill.output_contract.splitlines() if line.startswith("- ")]
         assert len(lines) >= 4, f"{key} 必采数据点 < 4: {lines}"
 
 

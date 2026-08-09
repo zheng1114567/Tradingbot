@@ -71,6 +71,10 @@ ANALYSIS_SKILL = RoundtableSkill(
         "满仓",
         "抄底",
         "突破",
+        # 输出格式 (2026-08-09, TradingAgents 式强制): 禁止 Step/数字编号
+        "Step 1",
+        "STEP",
+        "第一步",
     ),
     few_shot_examples=(
         "正例: 动量 8/10 + PE 分位 50% + 拥挤度 low → "
@@ -108,13 +112,12 @@ ANALYSIS_SKILL = RoundtableSkill(
         "不要给'感觉'类结论, 必须用因子分数字."
     ),
     respond_template=(
-        "## Analysis Agent 第二轮回应\n"
-        "看到 Moderator 的针对性提问后:\n"
-        "- 估值高位追问: 必须回答'分位数据源 (申万 vs 中证) + 时效'\n"
-        "- 拥挤度追问: 必须回答'触发拥挤的具体指标 (换手率/资金集中度)'\n"
-        "- 综合分权重追问: 必须解释为什么动量/估值/拥挤各占 30/30/40\n"
-        "- 历史回测追问: 必须给出胜率数字 ('估值 >85% 后 6 月胜率 X%')\n"
-        "因子数据必须可追溯到 tier1.factors / tier2 动量 字段, 不允许编造."
+        "## Analysis Agent 第二轮回应 (输出一份简短报告, 不是步骤清单)\n"
+        "对 Moderator 的提问, 按「输出排版要求」输出一份简短回应报告:\n"
+        "- 先 1 句结论 (是否修正立场)\n"
+        "- 用 1 张 Markdown 表格回应提问点: | 提问点 | 你的数据/依据 | 是否修正 |\n"
+        "- 结尾: 立场: **WATCH/EXCLUDE/... 不变或修正**\n"
+        "回应必须基于具体数字, 禁止“我感觉/可能吧”等模糊措辞; 数据缺失明说「数据不足」。"
     ),
     moderator_question_style=(
         "针对 Analysis Agent 的提问必须:\n"

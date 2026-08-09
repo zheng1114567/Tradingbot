@@ -1356,6 +1356,10 @@ def get_cached_sector_valuation(
     返回 ``sector_valuation_<date>.json`` 里该行业的聚合记录:
     ``pe_ttm_median / pe_ttm_mean / pb_median / sample_count / pe_percentile``
     (pe_percentile 为行业间横截面分位)。无缓存/文件损坏 → {}。
+
+    2026-08-09: 支持模糊/别名匹配 — 东财板块命名与用户口语不一致
+    ("证券" 在缓存里可能是 "券商概念"/"参股券商"), 精确查不到时
+    按关键词包含匹配兜底。
     """
     td = trade_date or date.today().isoformat()
     path = LocalCache().cache_dir / f"sector_valuation_{td}.json"
@@ -1365,7 +1369,13 @@ def get_cached_sector_valuation(
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return {}
-    rec = data.get(sector_name) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return {}
+    rec = data.get(sector_name)
+    if not isinstance(rec, dict) or not rec:
+        # 2026-08-09: 模糊匹配 — 用户说"证券板块", 缓存 key 可能是
+        # "券商概念" / "参股券商" / "资本市场服务" 等 (东财概念板块命名)。
+        rec = _match_sector_valuation(data, sector_name)
     if not isinstance(rec, dict) or not rec:
         return {}
     meta = data.get("_meta") or {}
@@ -1374,6 +1384,33 @@ def get_cached_sector_valuation(
         "trade_date": str(meta.get("trade_date") or td),
         "data_source": str(meta.get("data_source") or ""),
     }
+
+
+def _match_sector_valuation(data: dict, sector_name: str) -> dict | None:
+    """按关键词在缓存里找匹配的板块估值记录 (2026-08-09).
+
+    匹配优先级: 别名关键词 (证券↔券商) > 双向包含 > None。
+    """
+    name = (sector_name or "").strip()
+    if not name:
+        return None
+    # 别名: 口语板块名 → 缓存 key 常见关键词
+    alias_keywords = {
+        "证券": ("券商", "证券", "资本市场"),
+        "券商": ("券商", "证券"),
+    }
+    keywords = alias_keywords.get(name)
+    if keywords:
+        for key, rec in data.items():
+            if isinstance(rec, dict) and any(k in key for k in keywords):
+                return rec
+    # 双向包含
+    for key, rec in data.items():
+        if not isinstance(rec, dict):
+            continue
+        if name in key or key in name:
+            return rec
+    return None
 
 
 def save_cached_financial(ticker: str, records: list[dict[str, Any]]) -> str:

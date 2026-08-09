@@ -6,6 +6,77 @@
 ## [Unreleased]
 
 ### Added
+- **feat(ui): v11.1 反馈批量修复 (2026-08-12)** — 玻璃质感按用户要求全部移除,
+  回归暖白极简纯色卡; 所有框统一宽度 920px (不再全屏); 占位卡隐藏头像/头部,
+  标题与深度思考卡对齐; 深度思考卡整体可折叠 (think-head 折叠按钮);
+  角色卡删除「立场/置信度」底部条; 工具只显示「⚙ 调用工具 N 次」;
+  修复 R2 卡无法折叠 bug; 报告总结卡加回 🔍挑刺按钮;
+  4 角色 respond_template 改「简短报告 + Markdown 表格」输出。
+- **fix(ui): v10.6 玻璃效果按经典配方重做 (2026-08-12)** — 参考
+  `Amani-dot/GLASSMORPHISM-CARD-` (★52) 的真实实现: 之前光斑太淡
+  (rgba 0.2-0.4 + blur 70px) + 卡片太实 (0.42-0.52 白) → 玻璃显不出来。
+  重做: thread 背景高饱和色块 (橙 0.55 / 绿 0.48 / 紫 0.46 径向渐变),
+  卡片大幅透明 (0.28-0.35 白) + blur 16-18px + 左上玻璃高光 sheen,
+  背景颜色清晰透出 + 磨砂模糊肉眼可见。
+- **fix(ui): v10.5 玻璃效果真正可见 (2026-08-12)** — 根因: 卡片在 `.thread` 滚动容器内,
+  body 上 `position:fixed` 的光斑被滚动容器隔离, backdrop-filter 采样不到 → 卡片透不出玻璃。
+  修复: 光斑直接画在 `.thread` 背景上 (radial-gradient ×3 + background-attachment:local),
+  卡片 0.48-0.58 半透明白 + blur 18-22px 磨砂, 暖橙/绿/紫光斑透出 (参考 css.glass 配方)。
+- **feat(roundtable): 输出格式规范化 + UI 字体调小 (2026-08-09)** — 参考
+  TradingAgents / TradingAgents-astock / Vibe-Trading 业界做法:
+  - **sub Agent 必采清单**: Market/Event/Analysis/Risk 四个 skill 的 output_contract
+    追加「📋 必采清单」— 强制数据点必须出现在报告中, 缺失标 `[数据缺失: xxx]`
+    (解决信息量少/漏报); 版本号 +0.1
+  - **System 最终报告 = 完整 Markdown 长报告**: console.py 的 final_reply 新增
+    `full_report` 字段原样透传 Moderator 完整报告 (不再剥 `#` 标题); 前端
+    timeline.js 渲染 `.full-report` 长报告 (裁定→四 agent 摘要→立场对比表→
+    矛盾清单→下一步), verdict 卡降为报告上方摘要条
+  - **Moderator 报告补结构**: finalize_template 加「矛盾清单」表
+    (矛盾/涉及 Agent/证据/解读) +「下一步」小节 (信号+触发条件+时间窗口)
+  - **UI 字体调小**: body 14→13px, markdown 标题 20/17/15→16/15/14px,
+    表格 12.5→12px, 新增 `.full-report` 样式族
+- **feat(ui): v10.3 布局/交互收口 (2026-08-12)** — 多轮反馈修复:
+  - **Round 2 新卡片组**: round_divider(2) 在追问面板**下方**新建一组角色卡
+    (「回应追问 · 圆桌 N 角色」), 不再覆盖 R1 卡片 — 不用翻回上面看 R2
+  - **滚动修复**: 流式输出时用户已上翻 (>200px) 则不再强制拉回底部, 不再卡住
+  - **宽度统一 1240px**: 用户消息/深度思考卡/轮次分隔/追问/报告卡全部同宽;
+    用户消息气泡加宽到 92%
+  - **去左侧色条**: 角色卡/报告卡/追问卡去掉左侧彩色竖条 → 细顶边 accent
+  - **卡片动画**: 入场淡入上滑 + hover 上浮 + 发言卡呼吸光晕 + 状态脉冲
+    (OpenHands 风格 cubic-bezier)
+  - **工具调用压缩**: 单行紧凑 chips, 不拉长
+  - **字体统一**: 角色卡内容/ROUND2/追问/报告全部 13px, 气泡 13.5px
+  - **parseSummaryToSteps 语义化**: 不再自动加 "STEP N ·" 前缀; 支持
+    `## 流动性` 语义标题自动分节 (报告即分节, 不再是单一"推理"块)
+- **feat(roundtable): Agent 报告输出强化 (参考 TradingAgents)**:
+  4 角色 skill 的 thinking/report 模板彻底去 `Step N` 编号 (仅保留语义化维度标签),
+  思考结构不再锁死 5 步/3 步 — 允许按需扩展/合并维度, 最后按 report_template 输出报告;
+  `roundtable_engine.py` 的共享「输出排版要求」持续生效 (标题/加粗/分段/ETF 代码写全)。
+- **fix(ui): 报告总结卡删 5 个小指标 + 再收窄 (2026-08-12)** — `renderVerdictCard`
+  删除板块涨幅/宽度/主力净流入/综合分/硬风控 5 个 metric 盒 (用户反馈无价值),
+  报告卡 max-width 920px 居中, Moderator 推理区排版优化。
+- **feat(ui): v10.0 视觉重写 — 暖白极简 AI 助手 (2026-08-12)** — 推翻 v8/v9 玻璃磨砂重风格,
+  改抄开源 AI Agent 助手 (ChatGPT/Claude.ai 式) 的极简暖白设计语言:
+  - 布局: 左侧会话历史栏 + 主对话流 + 底部悬浮输入卡; `base.html` 全部重写
+    (保留全部 JS 契约 ID), `app-refined.css` 从零重写 (保留原 token 体系)
+  - 圆桌角色卡: **横排全宽堆叠** (1-N 张纵向排列), 按实际派发 agent 数量渐进式创建
+    (不再兜底补 5 张假卡; 问题不派 agent 就只显示思考头)
+  - 每张卡内 R1 分析 + **ROUND 2 回应追问独立浅绿区块**, 双轮内容同时可见;
+    折叠态显示首行预览, 展开看完整 markdown 步骤/工具/证据
+  - 工具调用卡默认展开 (`<details open>`); Agent 发言全程 markdown 流式渲染
+  - 报告总结卡收窄居中 (max-width 1000px) + 瘦身; 追问面板可读性提升;
+    轮次分隔改为「各席位独立研判 / 回应追问·立场修正」
+  - 反思审计卡字体统一 (去中文斜体回退宋体) + 类型 chip 不换行
+  - LLM provider chip: 只显示名称 (去掉默认模型后缀), logo 统一品牌色
+  - 侧栏折叠 → 48px 窄轨道 (保留展开按钮, 修复收起后无法恢复)
+  - placeholder 去掉 🧠意图分析/📊数据等步骤小框框
+  - 修复 utils.js 表格正则跨行语法错误 (曾导致整个前端模块加载崩溃);
+    md() 重写段落处理 (无孤儿 `</p>`), 标题层级化, ETF 代码内联高亮 chip
+  - 修复「新建对话」按钮 (CSP `script-src 'self'` 禁内联脚本 → 绑定移入 main.js)
+- **feat(roundtable): Agent 输出排版规范 (2026-08-12)** — 5 角色 skill 输出格式
+  去机械 `Step 1/2/3` 编号改语义化小标题 (`## 情绪面` / `## 资金面` …),
+  `roundtable_engine.py` 注入共享「输出排版要求」(标题/加粗/分段/ETF 代码写全);
+  思考/决策逻辑不动; skill 版本 bump (market 1.5.0 / event 1.7.0 / analysis 1.6.0 / risk 1.7.0)
 - **feat(ui): ?demo=1 演示模式 (2026-08-09)** — 跳过真实 LLM, 直接播放
   hard-coded 完整圆桌事件流 (用户提供的真实 "证券板块" 会话数据), 让 v8.0 UI
   全套组件 (5 角色卡 5 列 + 双轮 + 主持人 4 问 + 报告总结) 无 API key 也能直接

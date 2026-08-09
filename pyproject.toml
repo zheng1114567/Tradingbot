@@ -59,6 +59,8 @@ build-cache = "advanced_trading_agent.data_agent.build_cache:main"
 # NOTE: `trading-agent` script removed 2026-07-31 — CLI/REPL 入口已删除,
 # 所有用户场景走 web console (见 docs/research/launch-readiness-2026-07-31.md § 12).
 console = "advanced_trading_agent.web.console:main"
+# ADR-0039: outcome / reflection 批量任务模块入口
+ata-outcomes = "advanced_trading_agent.cli.outcome_jobs:main"
 
 [tool.setuptools.package-data]
 "advanced_trading_agent.web" = ["static/*", "templates/*"]

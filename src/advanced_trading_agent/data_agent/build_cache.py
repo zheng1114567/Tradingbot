@@ -295,6 +295,8 @@ def build(
     # ADR-0035: outcome resolver hookup — EOD build 完成后结算 pending decisions。
     # 异常吞掉, 不阻塞 build_cache 主流程.
     _safe_run_outcome_resolver(cache_dir)
+    # ADR-0037: reflection writer hookup — outcome 已结算的 decision 写 LLM lesson.
+    _safe_run_reflection_writer(cache_dir)
 
     return cache_dir
 
@@ -321,6 +323,29 @@ def _safe_run_outcome_resolver(cache_dir: Path) -> None:
                 logger.warning("outcome_resolver error: %s", e)
     except Exception as exc:  # pragma: no cover - best-effort
         logger.warning("outcome_resolver failed (best-effort): %s", exc)
+
+
+def _safe_run_reflection_writer(cache_dir: Path) -> None:
+    """ADR-0037: build_cache 末尾调一次 reflection_writer。异常吞。"""
+    try:
+        from ..agents.memory_agent import MemoryStore
+        from ..agents.reflection_writer import write_reflections
+
+        mem = MemoryStore()
+        if mem._path is None:
+            logger.info("reflection_writer: memory_path not configured, skip")
+            return
+        summary = write_reflections(mem)
+        logger.info(
+            "reflection_writer: written=%d parse_failed=%d skipped_no_llm=%d skipped_disabled=%d errors=%d",
+            summary.written, summary.parse_failed,
+            summary.skipped_no_llm, summary.skipped_disabled, len(summary.errors),
+        )
+        if summary.errors:
+            for e in summary.errors[:5]:
+                logger.warning("reflection_writer error: %s", e)
+    except Exception as exc:  # pragma: no cover - best-effort
+        logger.warning("reflection_writer failed (best-effort): %s", exc)
 
 
 def ensure_scan_cache(

@@ -70,37 +70,3 @@ def check_field_availability(
         return True
     return field_pit.available_at <= run_time
 
-
-# A 股关键数据的时间约束
-A_SHARE_DATA_AVAILABILITY = {
-    "daily_close": {
-        "available_at": "15:05",  # 收盘后约 5 分钟
-        "is_critical": True,
-        "description": "日线收盘价",
-    },
-    "capital_flow": {
-        "available_at": "15:30",  # 资金流收盘后约 30 分钟
-        "is_critical": False,
-        "description": "资金流向",
-    },
-    "northbound_flow": {
-        "available_at": "17:30",  # 北向资金盘后才出
-        "is_critical": False,
-        "description": "北向资金",
-    },
-    "financial_data": {
-        "available_at": "next_day",  # 财务数据次日才完整
-        "is_critical": True,
-        "description": "财务指标",
-    },
-    "news": {
-        "available_at": "realtime",  # 新闻实时可用
-        "is_critical": False,
-        "description": "新闻",
-    },
-    "limit_up_down": {
-        "available_at": "15:05",  # 收盘后可知涨跌停
-        "is_critical": True,
-        "description": "涨跌停状态",
-    },
-}

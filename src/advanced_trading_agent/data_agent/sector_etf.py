@@ -34,7 +34,6 @@ RouteFn = Callable[..., Any]
 # Maximum days of history to keep for rotation analysis
 _ROTATION_HISTORY_DAYS = 20
 # Number of prior days to read when computing multi-timeframe momentum
-_ROTATION_LOOKBACK_DAYS = 5
 
 
 # ---------------------------------------------------------------------------

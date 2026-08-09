@@ -231,7 +231,6 @@ AGENT_SPEAKERS = {
 # production roundtables use names from ``AGENT_SPEAKERS``; market-hotspot uses
 # ``Auditor_Agent`` as its final synthesis seat.  Tests may use stub rosters
 # with generic names, so forwarding cannot rely only on the local roster names.
-BUSINESS_SPEAKER_SOURCES = frozenset({*AGENT_SPEAKERS, "Auditor_Agent"})
 
 # Five agents = one "round" (Market, Event, Analysis, Risk, Moderator).
 # Refactor's invariant: the segmenter increments ``round`` whenever a speaker

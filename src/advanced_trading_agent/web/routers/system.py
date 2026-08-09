@@ -24,7 +24,6 @@ router = APIRouter(tags=["system"])
 # Bounded probe budgets. Each check must return within this many seconds
 # or the orchestrator will time out. The check helpers are expected to
 # fail fast on local IO errors; 1s is a comfortable ceiling.
-_READY_CHECK_TIMEOUT_S = 1.0
 
 
 def _safe_check(probe: str, fn):

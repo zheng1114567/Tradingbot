@@ -1477,7 +1477,6 @@ def _safe_prune_cache(cache_dir: Path, prune_days: int | None) -> None:
         logger.warning("cache prune failed (best-effort): %s", exc)
 
 
-_INDEX_CODE_PREFIXES = {"000", "999", "399"}
 
 
 def _is_index_code(code: str) -> bool:

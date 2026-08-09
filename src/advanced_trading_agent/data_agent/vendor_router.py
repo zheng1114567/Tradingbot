@@ -23,10 +23,30 @@ import threading
 import time
 from enum import Enum
 from typing import Any, Callable
+from unittest.mock import patch
 
 from ..config import config
 from .contracts import ContractValidationError, validate_and_normalize
 from .vendor_throttle import VendorCoolingDownError, call_with_vendor_guard
+
+# 避免循环导入: collector 也 import vendor_router; UPSTREAM_FAMILY 在
+# route_to_vendor_with_meta 内 lazy import。
+_UPSTREAM_FAMILY: dict[str, str] | None = None
+
+
+def _upstream_family() -> dict[str, str]:
+    global _UPSTREAM_FAMILY
+    if _UPSTREAM_FAMILY is None:
+        from .collector import UPSTREAM_FAMILY as _UF
+        _UPSTREAM_FAMILY = _UF
+    return _UPSTREAM_FAMILY
+
+
+def _provider_family(vendor: str | None) -> str:
+    if not vendor:
+        return "unknown"
+    fam = _upstream_family().get(vendor, "unknown")
+    return fam
 
 logger = logging.getLogger(__name__)
 
@@ -581,3 +601,162 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
         )
 
     raise VendorFatalError(f"No vendor available for {method}")
+
+
+# ============================================================
+# ADR-0030 / ADR-0031：route_to_vendor_with_meta
+# ============================================================
+#
+# 与 route_to_vendor 等价, 但同步返回 VendorCallMeta, 供 health 端点 / worker view
+# 拆出 proxy 数据。不破坏既有 route_to_vendor 调用。
+
+
+from dataclasses import dataclass, field  # noqa: E402  (放后面仅为了靠近使用点)
+
+
+@dataclass
+class VendorCallMeta:
+    """单次路由调用的 provenance + PIT 概况。
+
+    - is_proxy: True 表示命中 vendor 的 upstream_family 与之前尝试的 vendor
+      相同 (同源 fallback) 或所有 vendor 都拿不到真数据 (DR-0031)。
+    - proxy_reason: 人类可读原因。
+    - method_data_status: 'ok' | 'degraded' | 'insufficient' | 'failed'.
+    - independent_upstream_count: 不算 proxy 的 vendor 中 unique upstream 数量。
+    - successful_vendor: 返回数据的 vendor (None 表示均失败)。
+    - chain_trace: 每个 vendor 的尝试状态 (vendor, status)。
+    """
+
+    is_proxy: bool = False
+    proxy_reason: str = ""
+    method_data_status: str = "ok"  # ok / degraded / insufficient / failed
+    independent_upstream_count: int = 0
+    successful_vendor: str | None = None
+    chain_trace: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _wrap_route_with_meta(result, trace, *, last_no_data, first_error, attempted_vendors):
+    """根据 trace / 调用结果构造 VendorCallMeta。"""
+    chain_trace = list(trace or [])
+    successful = next(
+        (a["vendor"] for a in reversed(chain_trace) if a.get("status") == "success"),
+        None,
+    )
+    # 实际尝试的 vendor（按出现顺序去重）
+    tried = list(dict.fromkeys(a["vendor"] for a in chain_trace if a.get("vendor")))
+    successful_chain = [v for v in tried if UPSTREAM_FAMILY.get(v)] or tried
+    # independent upstream count: 全部成功 vendor 中唯一 upstream_family 数
+    # （包含未尝试的 vendor 默认不计入; 这里只看 tried + successful）
+    upstream_families = {_provider_family(v) for v in tried} - {"unknown"}
+    independent = len(upstream_families)
+
+    # proxy 判定: 所有尝试都 no_data → 等同 insufficient; 成功 vendor 的
+    # upstream_family 在 tried 中出现 ≥2 次 → 同源 fallback, 算 proxy.
+    if successful:
+        succ_family = _provider_family(successful)
+        same_family = [v for v in tried if _provider_family(v) == succ_family]
+        is_proxy = len(same_family) >= 2 or independent < len(tried)
+        proxy_reason = (
+            f"successful_vendor={successful} same_upstream_fallback="
+            f"{','.join(v for v in same_family if v != successful)}"
+            if is_proxy
+            else ""
+        )
+        status = "ok" if not is_proxy else "degraded"
+    elif last_no_data is not None and first_error is None:
+        # 全部 vendor 都是 no_data（不算 error）
+        is_proxy = True
+        proxy_reason = "all_vendors_no_data"
+        status = "insufficient"
+    elif first_error is not None:
+        is_proxy = False
+        proxy_reason = f"vendor_error: {type(first_error).__name__}"
+        status = "failed"
+    else:
+        is_proxy = True
+        proxy_reason = "no_vendor_available"
+        status = "insufficient"
+
+    return VendorCallMeta(
+        is_proxy=is_proxy,
+        proxy_reason=proxy_reason,
+        method_data_status=status,
+        independent_upstream_count=independent,
+        successful_vendor=successful,
+        chain_trace=chain_trace,
+    )
+
+
+def route_to_vendor_with_meta(method: str, *args, **kwargs):
+    """路由 + 同步返回 VendorCallMeta（ADR-0030/0031）。
+
+    返回值: ``(result, meta)``.
+    - 正常 result: list / dict / 标量 (与 route_to_vendor 一致)。
+    - NO_DATA 哨兵字符串: 所有 vendor 都无数据；meta.method_data_status='insufficient'。
+    - VendorFatalError: 抛出（与 route_to_vendor 一致）。
+
+    实现：复用 ``route_to_vendor`` 的 ``_route_trace``，根据 trace 重建 meta，
+    不侵入既有实现。VendorFatalError 透传。
+    """
+    chain_override = kwargs.pop("_vendor_chain_override", None)
+    route_trace: list[dict[str, Any]] = []
+    kwargs["_route_trace"] = route_trace
+
+    if chain_override is not None:
+        with patch("advanced_trading_agent.data_agent.vendor_router.get_vendor_chain",
+                   return_value=list(chain_override)):
+            result = route_to_vendor(method, *args, **kwargs)
+    else:
+        result = route_to_vendor(method, *args, **kwargs)
+
+    # 重建 meta
+    successful = next(
+        (a["vendor"] for a in reversed(route_trace) if a.get("status") == "success"),
+        None,
+    )
+    tried = list(dict.fromkeys(a["vendor"] for a in route_trace if a.get("vendor")))
+    upstream_families = {_provider_family(v) for v in tried} - {"unknown"}
+    independent = len(upstream_families)
+
+    # chain_trace 汇总
+    chain_trace_summary = [
+        {"vendor": a.get("vendor"), "status": a.get("status"), "elapsed_ms": a.get("elapsed_ms")}
+        for a in route_trace
+    ]
+
+    # meta 判定
+    has_error = any(a.get("status") in {"error", "rate_limited", "schema_fail",
+                                         "not_configured", "missing_impl"} for a in route_trace)
+    has_no_data = any(a.get("status") == "no_data" for a in route_trace)
+    if successful:
+        succ_family = _provider_family(successful)
+        same_family = [v for v in tried if _provider_family(v) == succ_family]
+        is_proxy = len(same_family) >= 2 or independent < len(tried)
+        proxy_reason = (
+            f"successful_vendor={successful} same_upstream_fallback="
+            f"{','.join(v for v in same_family if v != successful)}"
+            if is_proxy else ""
+        )
+        status = "degraded" if is_proxy else "ok"
+    elif has_no_data and not has_error:
+        is_proxy = True
+        proxy_reason = "all_vendors_no_data"
+        status = "insufficient"
+    elif has_error:
+        is_proxy = False
+        proxy_reason = "vendor_error"
+        status = "failed"
+    else:
+        is_proxy = True
+        proxy_reason = "no_vendor_available"
+        status = "insufficient"
+
+    meta = VendorCallMeta(
+        is_proxy=is_proxy,
+        proxy_reason=proxy_reason,
+        method_data_status=status,
+        independent_upstream_count=independent,
+        successful_vendor=successful,
+        chain_trace=chain_trace_summary,
+    )
+    return result, meta

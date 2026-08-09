@@ -102,8 +102,8 @@ def _active_worker_keys(state: RoundtableState) -> list[str]:
         if active:
             return active
     reports = state.get("reports") or {}
-    active = [k for k in _WORKER_DISPLAY_NAMES if reports.get(k)]
-    return active or list(_WORKER_DISPLAY_NAMES)
+    # 审计 P1-2 (2026-08-10): 不再无条件回退全 4 — 只返回实际有报告的 worker
+    return [k for k in _WORKER_DISPLAY_NAMES if reports.get(k)]
 
 
 def _active_worker_label(state: RoundtableState) -> str:
@@ -1888,6 +1888,16 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         participant_count = len([k for k in active_workers if reports.get(k)])
         # 2026-08-13: 主 Agent 本轮对话记忆 — 终裁前注入历史 Q/A 摘要
         hist = _format_history_block(state.get("conversation_history") or [])
+        # 审计 P1-2 (2026-08-10): info_only 模式 — Moderator 关推荐通道
+        _route = state.get("route_decision") or {}
+        _mode = str(_route.get("mode") or "").lower()
+        _mode_note = ""
+        if _mode == "info_only":
+            _mode_note = (
+                "\n【纯信息模式 (info_only)】本轮只回答信息/事件类问题："
+                "禁止输出 ETF 推荐 / 买入评级 / etf_recommendations，"
+                "最终裁定只能是 WATCH/REJECT (不产出建议)。\n"
+            )
         user_msg = (
             f"你收到 {participant_count} 份第一轮报告 + 第二轮回应。实际参与 Agent: {active_label}。"
             "现在做最终裁定。\n"
@@ -1898,7 +1908,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             "3. 矛盾清单表: | 矛盾 | 涉及 Agent | 证据 | 解读 |\n"
             "4. 下一步: 可观测信号 + 触发条件 + 时间窗口\n"
             "必须引用实际参与 agent 的核心数字与 ev 证据 ID; 末尾含「不构成交易建议」。\n"
-            "不要输出 JSON (机读 JSON 由系统结构化通道单独获取)。**\n\n"
+            "不要输出 JSON (机读 JSON 由系统结构化通道单独获取)。**\n"
+            + _mode_note
+            + "\n\n"
             + "\n\n".join(body)
             + hist
         )
@@ -1999,6 +2011,23 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             recs_raw,
             fallback_pool=etf_pool,
         )
+
+        # 审计 P1-2 (2026-08-10): info_only 模式确定性强制 — 纯信息问题不产出
+        # 推荐 (减员的前提是不产出建议; 即使 LLM 违例输出推荐也剥离)。
+        route_mode = ""
+        for _m in raw_messages or []:
+            if isinstance(_m, dict) and _m.get("type") == "RouteDecisionRecord":
+                route_mode = str(_m.get("mode") or "").lower()
+                break
+        if route_mode == "info_only":
+            if etf_recs or recs_raw:
+                warnings.append(
+                    "info_only_forced: recommendations removed (纯信息模式不产出推荐)"
+                )
+            etf_recs = []
+            is_fallback = False
+            final_decision = "WATCH"
+            pressure = "neutral"
 
         # Phase 2: Risk veto is now *real* — any ETF the Risk Agent
         # explicitly block-stanced in its last message is removed from

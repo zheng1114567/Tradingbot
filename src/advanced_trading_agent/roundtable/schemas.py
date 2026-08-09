@@ -109,8 +109,11 @@ class SupervisorRouteDecision(BaseModel):
     workers: list[str] = Field(
         description="要派发的 worker 子集, 可选: market / event / analysis / risk"
     )
-    mode: Literal["full_analysis", "followup"] = Field(
-        description="full_analysis=完整分析(含 Moderator 终裁); followup=追问(增量)"
+    mode: Literal["full_analysis", "followup", "info_only"] = Field(
+        description=(
+            "full_analysis=完整分析(含 Moderator 终裁, 必含 risk); "
+            "followup=追问(增量); info_only=纯信息(允许减员, Moderator 不产出推荐)"
+        )
     )
     note: str = Field(description="简短说明为什么这么派发 (≤ 80 字)", default="")
 

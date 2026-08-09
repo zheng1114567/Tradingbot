@@ -92,6 +92,31 @@ def _is_out_of_scope_protected(question: str) -> bool:
     return any(kw.lower() in q for kw in _QUANT_KEYWORDS)
 
 
+# 路由 worker 白名单 (与 BaseRoundtableEngine.WORKER_KEYS 一致, 模块级供
+# _ensure_risk_present 使用 — 避免在函数内引类属性造成循环)。
+_RT_WORKER_KEYS: tuple[str, ...] = ("market", "event", "analysis", "risk")
+
+
+def _ensure_risk_present(decision: dict[str, Any]) -> dict[str, Any]:
+    """路由决策的确定性补回 (审计 P1-2, 2026-08-10 用户确认).
+
+    规则: 决策模式 (full_analysis / followup) workers 必含 risk — 决策路径
+    风控不可缺 (对齐 AGENTS.md §3.1 三层硬风控不可覆盖 + TradingAgents 固定
+    风控团模式)。纯信息模式 (info_only) 允许减员 — Moderator 关推荐通道。
+    out_of_scope 保持 workers=[] (拒答路径不补)。
+    """
+    workers = [
+        w for w in (decision.get("workers") or []) if w in _RT_WORKER_KEYS
+    ]
+    scope = str(decision.get("intent") or "").lower()
+    mode = str(decision.get("mode") or "full_analysis").lower()
+    if scope == "out_of_scope":
+        return decision
+    if mode != "info_only" and "risk" not in workers:
+        workers.append("risk")
+    return {**decision, "workers": workers}
+
+
 # ── 证据门禁 (审计 P0-2, 2026-08-10) ───────────────────────────────────
 # 参照 GroundGuard OrphanNumberChecker: 无工具证据的精确声明/孤儿数字从终裁
 # 剥离 + 记 violation。两层检查:
@@ -995,7 +1020,14 @@ class BaseRoundtableEngine(ABC):
                 "5. 不确定 → 全派 (mode=full_analysis)\n"
                 "6. 明显与量化/股票/投资/市场完全无关的问题 (闲聊/编程/天气/写作/"
                 "生活等) → intent=out_of_scope, workers=[] — 不要派任何 worker, "
-                "系统将回答'本助手只负责回应量化相关的知识'"
+                "系统将回答'本助手只负责回应量化相关的知识'\n"
+                "7. 只问市场情绪/资金/板块强弱 (无事件、无具体 ETF、无推荐诉求) "
+                "→ workers=[market], mode=info_only\n"
+                "8. 只问新闻/政策/事件催化 (不涉技术面、不选 ETF) → workers=[event], "
+                "mode=info_only\n"
+                "9. 纯信息类一律 mode=info_only (Moderator 不产出推荐)；可能产出"
+                "推荐/评级/值得买/持有建议 → mode=full_analysis, workers 必含 risk "
+                "(风控角色不可缺, 系统会自动补回)"
             )
             user_msg = f"用户问题: {question}"
             # 2026-08-12 (NL2DSL): 把用户筛选条件带给 supervisor, 让它能区分
@@ -1032,6 +1064,10 @@ class BaseRoundtableEngine(ABC):
                 "workers": list(self.WORKER_KEYS),
                 "mode": "full_analysis",
             }
+        # 审计 P1-2 (2026-08-10, 用户确认): 决策模式必含 risk — 路由按
+        # "决策/信息"两模式切, risk 补回是确定性逻辑 (langgraph-supervisor 的
+        # post-model hook 思路)。
+        decision = _ensure_risk_present(decision)
         _scope = str(decision.get("intent") or "").lower()
         _protected_quant_scope = _is_out_of_scope_protected(question)
         _raw_workers = decision.get("workers")
@@ -1053,6 +1089,15 @@ class BaseRoundtableEngine(ABC):
                 },
             )
         )
+        # 2026-08-10 (审计 P1-2): RouteDecisionRecord — 把路由决策落 raw_messages,
+        # 供 _parse_output 做 info_only 确定性强制 (关推荐通道) 与审计回看。
+        _route_record = {
+            "type": "RouteDecisionRecord",
+            "source": "System_Agent",
+            "intent": str(decision.get("intent") or ""),
+            "workers": _event_workers,
+            "mode": str(decision.get("mode") or ""),
+        }
         # 2026-08-09 (System Agent 拒答): 非量化问题 → 直接 emit System 拒答,
         # 图在 dispatch_round1 短路到 END, 不派任何 worker/Moderator。
         # 2026-08-13 (q9 e2e): LLM 路由不稳定 — "分析一下 2026-08-05 的板块
@@ -1090,10 +1135,11 @@ class BaseRoundtableEngine(ABC):
                         "call_id": "",
                         "token_usage": {},
                         "input_turn_ids": [],
-                    }
+                    },
+                    _route_record,
                 ],
             }
-        return {"route_decision": decision}
+        return {"route_decision": decision, "raw_messages": [_route_record]}
 
     def _select_workers(self, state: RoundtableState) -> list[str]:
         """Route workers (supervisor 决策, 兜底全派)."""

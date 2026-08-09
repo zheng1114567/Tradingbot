@@ -552,6 +552,72 @@ def test_worker_specs_no_binding_when_no_mentioned_code():
     assert "用户问题中指定的 ETF 代码" not in specs["analysis"]["view"]
 
 
+def test_decision_mode_always_includes_risk():
+    """用户确认规则 (2026-08-10): 决策模式 (full_analysis/followup) 必含 risk。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _ensure_risk_present,
+    )
+
+    fixed = _ensure_risk_present(
+        {"intent": "market_hotspot", "workers": ["market"], "mode": "full_analysis"}
+    )
+    assert "risk" in fixed["workers"], fixed
+    fixed2 = _ensure_risk_present(
+        {"intent": "followup", "workers": ["event", "risk"], "mode": "followup"}
+    )
+    assert "risk" in fixed2["workers"]
+
+
+def test_info_only_allows_reduced_workers():
+    """纯信息模式可减员 (Risk 不强制) — 但 Moderator 关推荐通道。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _ensure_risk_present,
+    )
+
+    fixed = _ensure_risk_present(
+        {"intent": "policy_news", "workers": ["event"], "mode": "info_only"}
+    )
+    assert "risk" not in fixed["workers"], fixed
+
+
+def test_out_of_scope_keeps_empty_workers():
+    """out_of_scope 保持 workers=[] (拒答路径不补 risk)。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _ensure_risk_present,
+    )
+
+    fixed = _ensure_risk_present(
+        {"intent": "out_of_scope", "workers": [], "mode": "followup"}
+    )
+    assert fixed["workers"] == []
+
+
+def test_info_only_forces_no_recommendation():
+    """info_only 结果: final_decision 强制 WATCH + etf_recommendations 清空。"""
+
+    class _InfoLLM(_MockLLM):
+        def chat(self, messages, response_format=None, **kwargs):
+            if response_format is SupervisorRouteDecision:
+                return SupervisorRouteDecision(
+                    intent="policy_news", workers=["event"], mode="info_only"
+                )
+            return super().chat(messages, response_format=response_format, **kwargs)
+
+    rt = _make_rt(_InfoLLM())
+    result = rt.run(
+        question="今天有什么政策新闻",
+        trade_date="2026-08-08",
+        top_sectors=[],
+        gainers=[],
+        etf_pool=[
+            {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}
+        ],
+    )
+    assert result.final_decision == "WATCH", result.final_decision
+    assert result.etf_recommendations == [], result.etf_recommendations
+    assert any("info_only" in w for w in result.warnings), result.warnings
+
+
 def test_history_injection_carries_trade_date(monkeypatch):
     """审计 F3: 历史注入必须带 trade_date 标签, 防口径混用。
 

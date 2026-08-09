@@ -168,6 +168,11 @@ class MarketHotspotRoundtableResult(BaseRoundtableResult):
     # 里捡3 只低相关性 ETF 作为「换句话说: Risk 否决了热门, 这些是同一交易日不那么热但能
     # 控制板块集中度的 ETF」。前端 verdict 块会拿这个列表显示「反方案」, 用户不至于白等。
     risk_veto_alternatives: list[dict[str, Any]] = field(default_factory=list)
+    # 2026-08-10 (审计 P1-3): 真实运行统计 — 引擎从 raw_messages 汇总
+    # tool_calls_total / data_status；Task 4 证据门禁 violations 也放这里。
+    tool_calls_total: int = 0
+    data_status: dict[str, str] = field(default_factory=dict)
+    evidence_gate_violations: list[str] = field(default_factory=list)
 
     def to_summary_dict(self) -> dict[str, Any]:
         base = super().to_summary_dict()
@@ -1909,6 +1914,22 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             )
 
         warnings: list[str] = []
+        # 2026-08-10 (审计 P1-3): 汇总真实运行统计 (Task 1) —
+        # tool_calls_total 来自 worker 的 ToolCallRecord；data_status 来自
+        # worker TextMessage 的 data_status 字段 (引擎 _node_worker 落)。
+        tool_calls_total = 0
+        data_status: dict[str, str] = {}
+        for _m in raw_messages or []:
+            if not isinstance(_m, dict):
+                continue
+            if _m.get("type") == "ToolCallRecord":
+                tool_calls_total += len(_m.get("tool_calls") or [])
+            if (
+                _m.get("type") == "TextMessage"
+                and _m.get("source")
+                and _m.get("data_status")
+            ):
+                data_status[str(_m.get("source"))] = str(_m.get("data_status"))
         # Extract auditor JSON block — last auditor message wins.
         auditor_payload = self._extract_auditor_payload(raw_messages)
         # ADR-0018: 透传 Moderator 终裁 JSON 的机器可读字段 (供 SSE verdict 卡用)。
@@ -2029,6 +2050,8 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             status=status,
             error_code=error_code,
             is_fallback_recommendation=is_fallback_recommendation,
+            tool_calls_total=tool_calls_total,
+            data_status=data_status,
             termination_reason=(
                 "risk_veto" if status == RoundtableStatus.DEGRADED else "converged"
             ),

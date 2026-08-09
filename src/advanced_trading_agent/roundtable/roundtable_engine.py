@@ -1401,6 +1401,27 @@ class BaseRoundtableEngine(ABC):
                 logger.info(
                     "worker %s stance=%s data_status=%s", key, stance, data_status
                 )
+            # 2026-08-10 (审计 P1-3): 真实统计落 raw_messages —
+            # 1) 最后一条 worker TextMessage 带 data_status;
+            # 2) 有工具调用时追加 ToolCallRecord (工具名列表), 供 _parse_output
+            #    汇总 tool_calls_total / data_status 进 result, console 不再估算。
+            for _rec in reversed(raw_msgs):
+                if isinstance(_rec, dict) and _rec.get("source") == agent_name:
+                    _rec["data_status"] = data_status
+                    break
+            tool_count = sum(len(tm.get("calls") or []) for tm in tool_memory)
+            if tool_count:
+                raw_msgs.append(
+                    {
+                        "type": "ToolCallRecord",
+                        "source": agent_name,
+                        "tool_calls": [
+                            c.get("name") or ""
+                            for tm in tool_memory
+                            for c in (tm.get("calls") or [])
+                        ],
+                    }
+                )
             return {
                 "reports": {key: content},
                 "stances": {key: stance},

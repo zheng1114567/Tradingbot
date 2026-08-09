@@ -430,6 +430,94 @@ def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
     assert "基于工具返回的报告" in speaks, "工具结果未回注到二次分析"
 
 
+def test_worker_tool_calls_recorded_in_result():
+    """审计 P1-3: 工具调用计数必须进 result，供 console 统计真实 tool_calls_total。
+
+    此前 tool_call 只发 SSE 事件不落 raw_messages → console 的
+    _accumulate_run_stats 从 raw_messages 数永远拿不到，统计失真 (审计原文:
+    "事件流实际有 14/24 次 tool_call，但 tool_calls_total 可能为 0")。
+    """
+    import json as _json
+    from unittest.mock import patch as _patch
+
+    verdict = _json.dumps(
+        {
+            "summary": "s",
+            "verdict": "v 不构成交易建议",
+            "final_decision": "WATCH",
+            "pressure": "neutral",
+            "etf_recommendations": [],
+        },
+        ensure_ascii=False,
+    )
+
+    class _ToolLLM(_MockLLM):
+        def chat_stream(self, messages, max_tokens=4096, tools=None):
+            user = messages[-1]["content"] if messages else ""
+
+            def gen():
+                if "最终裁定" in user:
+                    yield ("text", verdict)
+                    return {
+                        "content": verdict,
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                if "【工具返回" in user:
+                    body = (
+                        '{"agent":"test","stance":"support",'
+                        '"data_status":"ok","summary":"mock"}'
+                    )
+                    yield ("text", body)
+                    return {
+                        "content": body,
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                yield ("text", "需要核实")
+                return {
+                    "content": "需要核实",
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "name": "get_sector_rank",
+                            "arguments": '{"trade_date": "2026-08-08"}',
+                        }
+                    ],
+                }
+
+            return gen()
+
+    def get_sector_rank(trade_date="", top_n=10):
+        return {"trade_date": trade_date, "top": [{"sector": "半导体", "score": 8.5}]}
+
+    rt = _make_rt(_ToolLLM())
+    with (
+        _patch.dict("os.environ", {"ATA_ROUNDTABLE_TOOLS": "1"}),
+        _patch(
+            "advanced_trading_agent.tool_nodes.registry.get_agent_tools",
+            return_value=[get_sector_rank],
+        ),
+    ):
+        result = rt.run(
+            question="今日市场热点分析",
+            trade_date="2026-08-08",
+            top_sectors=[{"sector": "半导体", "score": 8}],
+            gainers=[],
+            etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+        )
+    assert result.tool_calls_total >= 1, f"tool_calls_total={result.tool_calls_total}"
+    assert result.data_status, "data_status 未进 result"
+    assert any(
+        str(v).lower() == "ok" for v in result.data_status.values()
+    ), result.data_status
+
+
 def test_tool_round_empty_text_does_not_emit_empty_speak():
     """工具轮次 LLM 只返回 tool_calls 无正文 → 不得发空 speak (前端空卡 + 轮次误计).
 

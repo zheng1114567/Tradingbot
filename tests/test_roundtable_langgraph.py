@@ -430,6 +430,90 @@ def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
     assert "基于工具返回的报告" in speaks, "工具结果未回注到二次分析"
 
 
+def test_evidence_gate_strips_unevidenced_claims():
+    """审计 P0-2: 无工具证据的 PDF 页码/sha256/权重/回测胜率/孤儿数字 → 剥离。
+
+    参照 GroundGuard OrphanNumberChecker: 不只查高危关键词, 还查精确数字
+    (百分比/亿/万) — 证据串里没出现过就视为孤儿声明。
+    """
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _strip_unevidenced_claims,
+    )
+
+    text = "依据报告 PDF 第 12 页，sha256=abc123 的权重为 2.17%，历史回测胜率 68%。"
+    clean, violations = _strip_unevidenced_claims(text, evidence_sources="")
+    assert "PDF" not in clean and "sha256" not in clean and "2.17%" not in clean
+    assert "68%" not in clean
+    assert violations
+
+
+def test_evidence_gate_keeps_tool_grounded_numbers():
+    """工具/注入上下文里出现过的数字 → 放行 (不误删真数据)。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _strip_unevidenced_claims,
+    )
+
+    clean, violations = _strip_unevidenced_claims(
+        "主力净流入 2.3 亿，回测胜率 68%",
+        evidence_sources="主力净流入 2.3 亿；回测胜率 68%",
+    )
+    assert "2.3 亿" in clean and "68%" in clean
+    assert not violations
+
+
+def test_evidence_gate_records_violations_in_result():
+    """终裁含无证据声明 → violations 进 result.evidence_gate_violations。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        RoundtableRunError,
+    )
+
+    class _GatedLLM(_MockLLM):
+        def chat_stream(self, messages, max_tokens=4096, tools=None):
+            user = messages[-1]["content"] if messages else ""
+
+            def gen():
+                if "最终裁定" in user:
+                    body = _verdict_json()
+                    yield ("text", "PDF 第 12 页显示权重 2.17%。" + body)
+                    return {
+                        "content": body,
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                if "整合以下" in user:
+                    yield ("text", "提问")
+                    return {
+                        "content": "提问",
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                body = (
+                    '{"agent":"test","stance":"support",'
+                    '"data_status":"ok","summary":"mock"}'
+                )
+                yield ("text", body)
+                return {
+                    "content": body,
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+
+            return gen()
+
+    rt = _make_rt(_GatedLLM())
+    result = rt.run(
+        question="今日市场热点分析",
+        trade_date="2026-08-08",
+        top_sectors=[{"sector": "半导体", "score": 8}],
+        gainers=[],
+        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+    )
+    assert result.evidence_gate_violations, "证据门禁未记录 violations"
+
+
 def test_worker_specs_inject_entity_binding_for_mentioned_codes():
     """审计 P0-1: 问题含 ETF 代码时, worker prompt 必须注入实体绑定规则。
 

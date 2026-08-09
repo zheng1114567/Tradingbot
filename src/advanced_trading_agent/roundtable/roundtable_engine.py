@@ -92,6 +92,87 @@ def _is_out_of_scope_protected(question: str) -> bool:
     return any(kw.lower() in q for kw in _QUANT_KEYWORDS)
 
 
+# ── 证据门禁 (审计 P0-2, 2026-08-10) ───────────────────────────────────
+# 参照 GroundGuard OrphanNumberChecker: 无工具证据的精确声明/孤儿数字从终裁
+# 剥离 + 记 violation。两层检查:
+# 1) 高危声明关键词 — PDF 页码 / sha256 / hash / 回测胜率 / 精确权重
+# 2) 孤儿数字 — 百分比 / 亿 / 万 金额 (证据串里没出现过 = 可能幻觉)
+_EVIDENCE_CLAIM_RE = re.compile(
+    r"(?:PDF|pdf|第\s*\d+\s*页|页码|sha[- ]?256|hash|哈希|"
+    r"回测.{0,6}胜率|胜率\s*\d+%|\d+\.\d+%权重|权重\s*[\d.]+%)",
+    re.IGNORECASE,
+)
+_NUMBER_CLAIM_RE = re.compile(
+    r"(?:\d+\.\d+%|\d+\s*%|\d+\.\d+\s*亿|\d+\s*亿|\d+\.\d+\s*万)",
+    re.IGNORECASE,
+)
+
+
+def _evidence_claims_in_text(text: str) -> list[str]:
+    return sorted({m.group(0) for m in _EVIDENCE_CLAIM_RE.finditer(text or "")})
+
+
+def _orphan_numbers_in_text(text: str) -> list[str]:
+    return sorted({m.group(0) for m in _NUMBER_CLAIM_RE.finditer(text or "")})
+
+
+def _strip_unevidenced_claims(
+    text: str, *, evidence_sources: str
+) -> tuple[str, list[str]]:
+    """剥离无工具证据支撑的精确声明 (审计 P0-2)。
+
+    证据 = 本轮工具真实返回 + 注入 worker 的确定性 context 视图 (由
+    ``_collect_evidence_sources`` 提供)。任何声明/孤儿数字在证据串里出现过 →
+    放行；否则把该声明所在句子 (到句号/换行) 替换为占位并记 violation。
+    """
+    if not text:
+        return text, []
+    evidence = evidence_sources or ""
+    violations: list[str] = []
+    for c in _evidence_claims_in_text(text) + _orphan_numbers_in_text(text):
+        if c.lower() in evidence.lower():
+            continue
+        # 剥离: 该声明所在句子替换为占位 (到句号/换行)
+        text = re.sub(
+            rf"[^。\n]*{re.escape(c)}[^。\n]*[。\n]?",
+            "【该声明无工具证据，已移除】。",
+            text,
+        )
+        violations.append(f"removed_unevidenced_claim:{c}")
+    return text, violations
+
+
+def _strip_unevidenced_claims_from_dict(
+    payload: dict[str, Any] | None, *, evidence_sources: str
+) -> tuple[dict[str, Any], list[str]]:
+    """对终裁 JSON dict 的字符串字段 (verdict/summary/推荐 reason) 应用门禁。
+
+    直接操作解析后的字段, 不碰 JSON 结构 — 避免破坏结构化通道。
+    """
+    if not isinstance(payload, dict):
+        return payload or {}, []
+    violations: list[str] = []
+    for _field in ("verdict", "summary"):
+        _val = payload.get(_field)
+        if not isinstance(_val, str) or not _val:
+            continue
+        _clean, _v = _strip_unevidenced_claims(_val, evidence_sources=evidence_sources)
+        if _v:
+            payload[_field] = _clean
+            violations.extend(_v)
+    _recs = payload.get("etf_recommendations")
+    if isinstance(_recs, list):
+        for _rec in _recs:
+            if isinstance(_rec, dict) and _rec.get("reason"):
+                _clean, _v = _strip_unevidenced_claims(
+                    str(_rec["reason"]), evidence_sources=evidence_sources
+                )
+                if _v:
+                    _rec["reason"] = _clean
+                    violations.extend(_v)
+    return payload, violations
+
+
 
 # ── LangGraph state (ADR-0023/0025) ────────────────────────────────────
 def _merge_dict(a: dict[str, Any] | None, b: dict[str, Any] | None) -> dict[str, Any]:
@@ -1106,6 +1187,26 @@ class BaseRoundtableEngine(ABC):
     def _node_collect_round2(state: RoundtableState) -> dict[str, Any]:
         return {}
 
+    def _collect_evidence_sources(self, state: RoundtableState) -> str:
+        """确定性证据源 = 工具真实返回 + 注入 worker 的确定性 context 视图.
+
+        注意: 不含 worker 报告 (报告是 LLM 输出, 本身可能幻觉 — 不能当证据)。
+        供证据门禁 (_strip_unevidenced_claims) 判定声明是否有依据。
+        """
+        parts: list[str] = []
+        tm = state.get("tool_memory") or {}
+        for _records in tm.values():
+            for _rec in _records or []:
+                parts.extend(str(r) for r in (_rec.get("results") or []))
+        try:
+            specs = self._worker_specs_from_state(state)
+            for _spec in specs.values():
+                if isinstance(_spec, dict) and _spec.get("view"):
+                    parts.append(str(_spec["view"]))
+        except Exception:  # noqa: BLE001 - 证据源构建失败不影响主流程
+            pass
+        return "\n".join(parts)
+
     def _node_moderator_finalize(self, state: RoundtableState) -> dict[str, Any]:
         agent_name = "Auditor_Agent"
         system_message, user_message = self._moderator_finalize_prompt(state)
@@ -1123,7 +1224,40 @@ class BaseRoundtableEngine(ABC):
             system_message, user_message, raw_msgs, usage, model
         )
         final = self._parse_final_decision(structured_text, state, raw_msgs)
-        return {"final_decision": final, "raw_messages": raw_msgs}
+        # 3) 证据门禁 (审计 P0-2, 2026-08-10): 无工具证据的精确声明
+        #    (PDF 页码/sha256/回测胜率/权重/孤儿数字) 从终裁剥离 + 记 violation。
+        _evidence_src = self._collect_evidence_sources(state)
+        _final_clean, _violations = _strip_unevidenced_claims_from_dict(
+            dict(final), evidence_sources=_evidence_src
+        )
+        _content_clean, _v2 = _strip_unevidenced_claims(
+            content, evidence_sources=_evidence_src
+        )
+        _violations += _v2
+        if _violations:
+            from langgraph.config import get_stream_writer
+
+            writer = get_stream_writer()
+            # 同步修正 raw_messages 里 Auditor 长报告文本 (审计轨迹干净)
+            for _rec in reversed(raw_msgs):
+                if (
+                    isinstance(_rec, dict)
+                    and _rec.get("source") == agent_name
+                    and _rec.get("content")
+                ):
+                    _rec["content"] = _content_clean
+                    break
+            raw_msgs.append(
+                {
+                    "type": "EvidenceGateRecord",
+                    "source": agent_name,
+                    "violations": _violations,
+                }
+            )
+            writer(
+                ("evidence_gate", {"agent": agent_name, "violations": _violations})
+            )
+        return {"final_decision": _final_clean, "raw_messages": raw_msgs}
 
     def _call_structured_moderator_verdict(
         self,

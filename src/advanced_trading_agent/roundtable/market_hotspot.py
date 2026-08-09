@@ -1446,6 +1446,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             "  - 只引用实际参与且有报告的 Agent 核心数字；禁止补写未派发/无报告 Agent 的评分或立场\n"
             "  - **必须引用 ev 证据 ID** (如 [ev_news_sector_xxx]/[ev_sector_xxx]), "
             "不引用数字和证据 = 论述无效\n"
+            "  - **证据门禁 (硬约束)**: 没有工具返回/注入数据支撑的 PDF 页码、"
+            "sha256/hash、历史回测胜率、精确权重等声明一律不写；拿不到就写 "
+            "[数据缺失: 未查到]；系统会确定性移除无证据的精确声明\n"
             "  - 指出跨 agent 矛盾及你的裁定依据 (谁对谁错, 为什么)；无矛盾则写无重大矛盾\n"
             "  - 给出最终判断 + ETF 推荐理由 (选 1-3 只, 全否决则说明理由)\n"
             "  - 末尾含「不构成交易建议」\n"
@@ -1943,11 +1946,14 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         # worker TextMessage 的 data_status 字段 (引擎 _node_worker 落)。
         tool_calls_total = 0
         data_status: dict[str, str] = {}
+        evidence_gate_violations: list[str] = []
         for _m in raw_messages or []:
             if not isinstance(_m, dict):
                 continue
             if _m.get("type") == "ToolCallRecord":
                 tool_calls_total += len(_m.get("tool_calls") or [])
+            if _m.get("type") == "EvidenceGateRecord":
+                evidence_gate_violations = list(_m.get("violations") or [])
             if (
                 _m.get("type") == "TextMessage"
                 and _m.get("source")
@@ -2049,6 +2055,15 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             warnings.append(f"all_candidates_risk_blocked: {risk_blocked_codes}")
 
         verdict_text = self._build_verdict_text(etf_recs, raw_messages)
+        # 审计 P0-2 (2026-08-10): 证据门禁 violations 透传到 verdict + warnings
+        if evidence_gate_violations:
+            warnings.append(
+                "evidence_gate: " + ", ".join(evidence_gate_violations[:5])
+            )
+            verdict_text += (
+                "\n\n> ⚠️ 证据门禁: %d 条无工具证据的精确声明已从终裁移除"
+                " (详见对话记录)。" % len(evidence_gate_violations)
+            )
 
         return MarketHotspotRoundtableResult(
             summary=verdict_text,
@@ -2076,6 +2091,7 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             is_fallback_recommendation=is_fallback_recommendation,
             tool_calls_total=tool_calls_total,
             data_status=data_status,
+            evidence_gate_violations=evidence_gate_violations,
             termination_reason=(
                 "risk_veto" if status == RoundtableStatus.DEGRADED else "converged"
             ),

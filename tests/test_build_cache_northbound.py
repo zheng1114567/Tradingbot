@@ -55,7 +55,9 @@ def test_northbound_prefers_dragon_tiger(tmp_path, monkeypatch):
         lambda td: rows,
     )
     _cache_northbound_proxy(tmp_path, "2026-08-07")
-    out = json.loads((tmp_path / "northbound_top10_2026-08-07.json").read_text("utf-8"))
+    out = json.loads(
+        (tmp_path / "northbound_top10_2026-08-07_proxy.json").read_text("utf-8")
+    )
     assert len(out) == 3
     assert out[0]["code"] == "600030"  # 按净买降序
     assert out[0]["name"] == "中信证券"  # 龙虎榜带名称
@@ -92,7 +94,10 @@ def test_northbound_fallback_excludes_indices(tmp_path, monkeypatch):
         "advanced_trading_agent.data_agent.build_cache.DailyStore", _FakeStore
     )
     _cache_northbound_proxy(tmp_path, "2026-08-07")
-    out = json.loads((tmp_path / "northbound_top10_2026-08-07.json").read_text("utf-8"))
+    # ADR-0031: proxy 数据显式命名 `_proxy.json`
+    out = json.loads(
+        (tmp_path / "northbound_top10_2026-08-07_proxy.json").read_text("utf-8")
+    )
     codes = [r["code"] for r in out]
     assert "000001.SH" not in codes  # 指数被排除
     assert "399001.SZ" not in codes  # 深证成指被排除

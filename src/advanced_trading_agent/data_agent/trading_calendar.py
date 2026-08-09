@@ -276,6 +276,7 @@ def resolve_data_trade_date(
         _DATA_TRADE_DATE_CACHE[cache_key] = d
         return d
     from .collector import get_daily_baostock
+    from .vendor_router import VendorRateLimitError
 
     for _ in range(max_lookback):
         try:
@@ -283,6 +284,10 @@ def resolve_data_trade_date(
             if isinstance(rows, list) and rows:
                 _DATA_TRADE_DATE_CACHE[cache_key] = d
                 return d
+        except VendorRateLimitError:
+            # 2026-08-10 (用户反馈 e2e): vendor 连接失败 (凌晨 baostock 无响应) —
+            # 逐会话探测无意义 (每次 login 30s), 立即用日历回落, 不再重试。
+            break
         except Exception:
             pass
         # 严格向前一个交易日回落 (effective 返回的是 ISO 字符串, 先解析成 date)

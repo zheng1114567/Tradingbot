@@ -1261,7 +1261,10 @@ def get_cached_northbound_top10(trade_date: str | None = None) -> list[dict[str,
 
     td = trade_date or date.today().isoformat()
     cache = LocalCache()
+    # 2026-08-10 (ADR-0031 一致性): 写入端 proxy 显式命名 `_proxy.json`,
+    # 读端必须优先读 proxy 名 (否则写新名没人读 = 生产断链), 再兼容旧名。
     candidates = [
+        cache.cache_dir / f"northbound_top10_{td}_proxy.json",
         cache.cache_dir / f"northbound_top10_{td}.json",
         cache.cache_dir / f"northbound_{td}.json",
     ]
@@ -1282,8 +1285,12 @@ def get_cached_northbound_top10(trade_date: str | None = None) -> list[dict[str,
         return []
     for offset in range(1, 6):
         prev = (base - _td(days=offset)).isoformat()
-        for prefix in ("northbound_top10_", "northbound_"):
-            prev_path = cache.cache_dir / f"{prefix}{prev}.json"
+        for prefix in (
+            "northbound_top10_",
+            "northbound_",
+        ):
+            for suffix in ("_proxy.json", ".json"):
+                prev_path = cache.cache_dir / f"{prefix}{prev}{suffix}"
             if prev_path.exists():
                 try:
                     data = json.loads(prev_path.read_text("utf-8"))

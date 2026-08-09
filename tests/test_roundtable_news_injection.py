@@ -127,7 +127,7 @@ def test_load_news_context_focus_sector_first(tmp_path, monkeypatch):
         "化学制药": [_news("化药消息2")],
         "医药生物": [_news("医药消息")],
         "半导体": [_news("半导体消息")],
-        "证券": [_news("北京证监局：加力服务新质生产力", "2026-08-08 00:51:00")],
+        "证券": [_news("北京证监局：加力服务新质生产力", "2026-08-07 10:00:00")],
     }
     cache = _make_news_cache(tmp_path, sectors)
     _patch_local_cache(monkeypatch, cache)

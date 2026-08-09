@@ -157,6 +157,11 @@ def build_local_cache_readiness(
 
 
 def _file_check(id_: str, label: str, path: Path, *, required: bool) -> CacheCheck:
+    # 2026-08-10 (ADR-0031 一致性): proxy 显式命名时兼容 `_proxy.json` 别名。
+    if not path.exists():
+        proxy_path = Path(str(path) + "_proxy.json")
+        if proxy_path.exists():
+            path = proxy_path
     if not path.exists():
         return CacheCheck(
             id_, label, "missing", required, path=str(path), detail="文件不存在"

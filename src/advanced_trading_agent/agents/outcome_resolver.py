@@ -10,14 +10,11 @@ excess_return / max_drawdown / tradable。LLM reflection 留待 ADR-0035 后续 
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
-from ..config import config
 from ..core.atomic_write import atomic_write_jsonl
 from .memory_agent import MemoryStore
 

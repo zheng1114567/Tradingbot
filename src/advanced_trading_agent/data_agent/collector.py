@@ -14,6 +14,7 @@ import logging
 import os
 import random
 import re
+import socket as _socket
 import threading
 import time
 from datetime import date, timedelta
@@ -71,6 +72,11 @@ def provider_upstream_family(vendor: str | None) -> str:
 _BAOSTOCK_LOCK = threading.Lock()
 _BAOSTOCK_LOGGED_IN = False
 _BAOSTOCK_CLIENT: Any | None = None
+_BAOSTOCK_LOGIN_FAILED = False  # 2026-08-10: 进程内登录失败缓存 — 失败后不再重试
+# 2026-08-10 (用户反馈 e2e): baostock 登录无超时 — 凌晨服务器无响应时
+# bs.login() 无限挂起, 卡死 health 探针/数据准备 (审计"baostock 登录"问题)。
+# login 期间给新建 socket 设默认超时, 完成后恢复进程级默认。
+_BAOSTOCK_LOGIN_TIMEOUT_S = 15
 _BAOSTOCK_SHUTDOWN_REGISTERED = False
 # 独立于登录锁的查询锁: baostock 客户端是进程级单 socket (见上方注释),
 # 并发 query_history/query_all 会交错响应 — 健康探针多线程场景正是如此.
@@ -90,15 +96,32 @@ def _ensure_baostock_session() -> Any:
     Thread-safe: concurrent callers will see ``_BAOSTOCK_LOGGED_IN`` flip to
     True after the first login completes and will reuse the existing session.
     """
-    global _BAOSTOCK_LOGGED_IN, _BAOSTOCK_CLIENT, _BAOSTOCK_SHUTDOWN_REGISTERED
+    global _BAOSTOCK_LOGGED_IN, _BAOSTOCK_CLIENT, _BAOSTOCK_SHUTDOWN_REGISTERED, _BAOSTOCK_LOGIN_FAILED
     if _BAOSTOCK_LOGGED_IN and _BAOSTOCK_CLIENT is not None:
         return _BAOSTOCK_CLIENT
+    # 2026-08-10 (用户反馈 e2e): 本进程内登录已失败 (baostock 服务器无响应) —
+    # 直接抛, 不再重复 30s 登录尝试 (resolve_data_trade_date 逐会话探测会乘 N)。
+    if _BAOSTOCK_LOGIN_FAILED:
+        raise VendorRateLimitError(
+            "baostock login already failed in this process (server unreachable)",
+            vendor="baostock",
+        )
     with _BAOSTOCK_LOCK:
         if _BAOSTOCK_LOGGED_IN and _BAOSTOCK_CLIENT is not None:
             return _BAOSTOCK_CLIENT
         bs = _get_baostock()
-        login_result = bs.login()
+        # 2026-08-10 (用户反馈 e2e): baostock 登录/建连无超时 — 凌晨服务器
+        # 无响应时 bs.login() 无限挂起 (socket 无 default timeout), 卡死
+        # health 探针/数据准备。login 期间设 socket 默认超时 (仅影响新建
+        # socket, login 完成即恢复), 超时抛 socket.timeout → 走 vendor 回落。
+        _old_to = _socket.getdefaulttimeout()
+        _socket.setdefaulttimeout(_BAOSTOCK_LOGIN_TIMEOUT_S)
+        try:
+            login_result = bs.login()
+        finally:
+            _socket.setdefaulttimeout(_old_to)
         if getattr(login_result, "error_code", "0") != "0":
+            _BAOSTOCK_LOGIN_FAILED = True
             raise VendorRateLimitError(
                 getattr(login_result, "error_msg", "baostock login failed"),
                 vendor="baostock",

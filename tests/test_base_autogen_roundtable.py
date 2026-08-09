@@ -221,6 +221,11 @@ def test_event_serialize_contract_shared_by_subclasses():
     result = next(p for k, p in events if k == "result")
     assert result.raw_messages
     for record in result.raw_messages:
+        # 2026-08-10: raw_messages 含 meta 记录 (RouteDecisionRecord /
+        # ToolCallRecord / EvidenceGateRecord) — 只对 TextMessage 断言旧契约。
+        if record.get("type") != "TextMessage":
+            assert record.get("source")
+            continue
         assert record["type"] == "TextMessage"
         assert record["source"]
         assert isinstance(record["content"], str)

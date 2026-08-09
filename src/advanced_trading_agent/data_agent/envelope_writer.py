@@ -11,12 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-from .envelope import ENVELOPE_VERSION, DataEnvelope
+from .envelope import ENVELOPE_VERSION
 
 
 def _stable_payload_bytes(payload: Any) -> bytes:

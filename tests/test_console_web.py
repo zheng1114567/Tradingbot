@@ -256,6 +256,21 @@ def test_verdict_metadata_engine_is_langgraph(monkeypatch):
     assert verdict["metadata"]["roundtable_engine"] == "langgraph"
     assert verdict["metadata"]["autogen_requested"] is False
 
+def test_extract_tickers_plural_preserves_order():
+    """审计 P0-1: 复数提取全部代码 (单只 `_extract_ticker` 只取第一个)。"""
+    assert console._extract_tickers("对比 512480.SH 和 513310.SH 谁好") == [
+        "512480.SH",
+        "513310.SH",
+    ]
+    assert console._extract_tickers("今天热点") == []
+    assert console._extract_tickers("512480.SH 512480.SH") == ["512480.SH"]
+    # 裸代码也提取 (与 _extract_ticker 的 bare 分支一致)
+    assert console._extract_tickers("512480 和 513310 对比") == [
+        "512480.SH",
+        "513310.SH",
+    ]
+
+
 def test_client_ip_from_headers_ignores_untrusted_x_forwarded_for():
     """Regression: spoofed XFF must not bypass per-IP rate limiting by default."""
 

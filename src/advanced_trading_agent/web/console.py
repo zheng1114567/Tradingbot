@@ -1683,6 +1683,27 @@ def _infer_sector(q: str) -> str | None:
     return None
 
 
+def _extract_tickers(question: str) -> list[str]:
+    """Return ALL ETF/stock codes mentioned in the question (question order).
+
+    审计 P0-1 (2026-08-10): 单只 `_extract_ticker` 只取第一个代码 — q5 事故里
+    用户问 512480.SH + 513310.SH, 第二个代码丢失后仍出现在问题原文里, LLM 混用。
+    """
+    seen: list[str] = []
+    for m in _TICKER_RE.finditer(question or ""):
+        code = m.group(1).upper()
+        if code not in seen:
+            seen.append(code)
+    for m in _BARE_CODE_RE.finditer(question or ""):
+        try:
+            code = _normalize_bare_etf_ticker(m.group(1))
+        except Exception:  # noqa: BLE001 - 裸代码归一失败则跳过
+            continue
+        if code and code not in seen:
+            seen.append(code)
+    return seen
+
+
 def _extract_ticker(question: str) -> str | None:
     m = _TICKER_RE.search(question or "")
     if m:
@@ -2054,6 +2075,8 @@ def run_roundtable(
                 api_key=api_key,
                 data_provider=data_provider,
                 data_model=data_model,
+                # 审计 P0-1 (2026-08-10): 实体绑定 — 问题里全部代码传给评估器
+                mentioned_codes=_extract_tickers(q),
             ):
                 if ev.get("type") == "verdict" and not _persisted:
                     _persist_conversation_history(
@@ -3410,6 +3433,7 @@ def _run_single_etf_evaluation(
     api_key: str | None = None,
     data_provider: str | None = None,
     data_model: str | None = None,
+    mentioned_codes: list[str] | None = None,
 ) -> Generator[dict, None, None]:
     """功能 2: 单只 ETF 评估 — 数据采集 + 确定性风控/技术面 + 历史回测 → LLM 综合.
 
@@ -3660,10 +3684,23 @@ def _run_single_etf_evaluation(
     # ── 兜底: 单轮 LLM 综合 (圆桌不可用时) ──
     from ..core._common import get_llm
 
+    # 审计 P0-1 (2026-08-10): 实体绑定 — 问题里其他代码标注为参照, 禁止混用
+    binding_note = ""
+    if mentioned_codes:
+        _others = [c for c in mentioned_codes if c.upper() != etf_code.upper()]
+        if _others:
+            binding_note = (
+                f"\n\n问题中还提到: {', '.join(_others)}。本次只评估目标代码 "
+                f"{etf_code}；这些代码仅作对比参照，严禁把它们的指标/结论写到 "
+                f"{etf_code} 头上，严禁用其他代码替代目标代码输出。若用户是要对比"
+                "多只 ETF，请明确说明当前仅支持单只 ETF 分析。"
+            )
+
     prompt = (
         f"你是 A 股 ETF 研究员。评估 {etf_code} 当前是否值得关注/买入。\n"
         "以下证据全部来自确定性计算, 只基于这些数据回答, 不臆测:\n"
         + json.dumps(evidence, ensure_ascii=False, indent=2)
+        + binding_note
         + "\n\n请用中文给出 ≤250 字结论, Markdown, 结构:\n"
         "## 结论: 合适 / 关注 / 不合适\n"
         f"**评分**: {score}/100\n"
@@ -3698,6 +3735,22 @@ def _run_single_etf_evaluation(
             f"60日涨跌 {ret_60:.1%}；回测胜率 {bt_win}。\n"
             f"**风险**: LLM 综合失败, 以上为确定性指标直接结论。"
         )
+
+    # 审计 P0-1 (2026-08-10): 确定性守卫 — 其他代码混入目标答案时标记复核
+    entity_binding_warning = ""
+    if mentioned_codes:
+        _others = [c for c in mentioned_codes if c.upper() != etf_code.upper()]
+        for _oc in _others:
+            _target_mentions = answer.upper().count(etf_code.upper())
+            _other_mentions = answer.upper().count(_oc.upper())
+            if _other_mentions and _other_mentions > _target_mentions:
+                entity_binding_warning = (
+                    f"\n\n> ⚠️ 实体绑定: 回复中 {_oc} 出现次数 ({_other_mentions}) 超过"
+                    f"目标代码 {etf_code} ({_target_mentions})，疑似混用代码，已标记需复核。"
+                )
+                break
+    if entity_binding_warning:
+        answer += entity_binding_warning
 
     yield {
         "type": "agent_speak",

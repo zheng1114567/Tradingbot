@@ -430,6 +430,44 @@ def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
     assert "基于工具返回的报告" in speaks, "工具结果未回注到二次分析"
 
 
+def test_worker_specs_inject_entity_binding_for_mentioned_codes():
+    """审计 P0-1: 问题含 ETF 代码时, worker prompt 必须注入实体绑定规则。
+
+    q5 事故: 用户问 512480.SH + 513310.SH, Analysis worker 混用两个代码的数据。
+    修复: _worker_specs 从问题提取所有代码, 注入 "只分析用户指定代码" 硬约束。
+    """
+    rt = _make_rt()
+    specs = rt._worker_specs(
+        question="对比 512480.SH 和 513310.SH 哪个半导体 ETF 更值得关注",
+        trade_date="2026-08-08",
+        top_sectors=[{"sector": "半导体", "score": 8}],
+        gainers=[],
+        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+    )
+    # 绑定块同时含目标代码与参照代码 (用户原话)
+    assert "512480.SH" in specs["analysis"]["view"]
+    assert "513310.SH" in specs["analysis"]["view"]
+    # 硬约束: 只分析用户指定代码, 禁止混用
+    assert "实体绑定" in specs["analysis"]["view"]
+    assert "禁止" in specs["analysis"]["view"]
+    # 会碰代码的角色都注入 (analysis / risk / moderator)
+    for key in ("analysis", "risk", "moderator"):
+        assert "用户问题中指定的 ETF 代码" in specs[key]["view"], key
+
+
+def test_worker_specs_no_binding_when_no_mentioned_code():
+    """无代码问题不注入绑定块 (不污染普通热点分析)。"""
+    rt = _make_rt()
+    specs = rt._worker_specs(
+        question="今天哪个板块最强",
+        trade_date="2026-08-08",
+        top_sectors=[{"sector": "半导体", "score": 8}],
+        gainers=[],
+        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+    )
+    assert "用户问题中指定的 ETF 代码" not in specs["analysis"]["view"]
+
+
 def test_worker_tool_calls_recorded_in_result():
     """审计 P1-3: 工具调用计数必须进 result，供 console 统计真实 tool_calls_total。
 

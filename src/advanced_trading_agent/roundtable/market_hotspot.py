@@ -404,6 +404,16 @@ _SKIP_FOCUS_WORDS = (
 )
 
 
+# 审计 P0-1 (2026-08-10): 实体绑定 — 从问题提取全部 ETF 代码, 注入 worker prompt
+# 防 LLM 混用 (q5 事故: 用户问 512480.SH + 513310.SH, Analysis 混写两个代码的数据)。
+_ENTITY_CODE_RE = re.compile(r"\b(\d{6}\.(?:SH|SZ|BJ))\b", re.IGNORECASE)
+
+
+def _extract_codes_from_text(text: str) -> list[str]:
+    """Return all ETF codes mentioned in *text* (uppercased, de-duplicated)."""
+    return sorted({m.group(1).upper() for m in _ENTITY_CODE_RE.finditer(text or "")})
+
+
 def _infer_focus_sector(question: str) -> str | None:
     """从用户问题提取被点名的板块名 (如「证券板块」→「证券」, 「512880 证券ETF」→「证券」)。
 
@@ -1580,9 +1590,23 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
 
         _now_str = _dt.now().strftime("%Y-%m-%d %H:%M")
         nl2dsl_block = _format_nl2dsl_filters(self._nl2dsl)
+        # 审计 P0-1 (2026-08-10): 实体绑定 — 问题里的 ETF 代码注入 common_head,
+        # 硬约束 worker 只分析用户指定代码, 禁止混用候选池代码。
+        mentioned_codes = _extract_codes_from_text(question)
+        entity_block = ""
+        if mentioned_codes:
+            entity_block = (
+                f"\n\n用户问题中指定的 ETF 代码: {', '.join(mentioned_codes)}\n"
+                "【实体绑定硬约束】只分析/引用上述用户指定代码；候选池中的其他代码"
+                "仅作参照，禁止用候选池代码替换或混用用户指定代码。输出任何代码必须"
+                "与上述列表严格一致；若用户指定代码不在候选池或无数据，必须明说 "
+                "[数据缺失: 该代码] 并分析候选池中语义最接近的代码（必须标注是替代品，"
+                "不得当成用户指定代码）。"
+            )
         common_head = (
             f"用户问题: {question}\n交易日: {trade_date}\n当前日期: {_now_str}\n"
             + (nl2dsl_block + "\n\n" if nl2dsl_block else "")
+            + entity_block
         )
         sectors_block = _build_sector_context(top_sectors)
         gainers_block = _build_gainers_context(gainers)

@@ -34,6 +34,34 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
+# Provider → upstream 族（ADR-0030）
+# ---------------------------------------------------------------------------
+# 同一族内多个 vendor 共享反爬策略 / 同一上游服务器，不能视为独立冗余。
+# efinance / akshare 多数 endpoint 是东财 push2 套壳 → 与 eastmoney 同源。
+# 业务方读 ``provider_upstream_family(vendor)`` 判断 ``independent_upstream_count``。
+UPSTREAM_FAMILY: dict[str, str] = {
+    "eastmoney": "eastmoney_push2",
+    "akshare": "eastmoney_push2",
+    "efinance": "efinance_push2",
+    "baostock": "baostock_socket",
+    "mootdx": "tdx_socket",
+    "tushare": "tushare_http",
+    "sina": "sina_push",
+    "cls": "cls_http",
+    "tencent": "tencent_push",
+    "eastmoney_global": "eastmoney_global",
+    "local_cache": "local_cache",
+}
+
+
+def provider_upstream_family(vendor: str | None) -> str:
+    """返回 vendor 对应的 upstream 族；未知返回 ``"unknown"``。"""
+    if not vendor:
+        return "unknown"
+    return UPSTREAM_FAMILY.get(vendor, "unknown")
+
+
+# ---------------------------------------------------------------------------
 # BaoStock session singleton
 # ---------------------------------------------------------------------------
 # BaoStock's login/logout is expensive (round-trip per call) and is *not* safe

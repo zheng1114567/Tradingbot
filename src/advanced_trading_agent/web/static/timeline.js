@@ -590,11 +590,17 @@ export function renderVerdictCard({
   const disclaimerText = disclaimer
     || '本结论仅为研究输出, 不构成交易建议。系统不下单, 不推荐单只标的。';
 
-  // ── meta 行 (跟 07-preview 的 v-meta 对齐: 交易日 / 耗时 / 候选数) ──
+  // ── meta 行 (跟 07-preview 的 v-meta 对齐 + v9.2 设计稿加 rounds/tokens/tools/
+  // data_integrity/adr) ──
   const metaItems = [];
   if (meta && meta.trade_date) metaItems.push(`交易日 <b>${escapeHtml(String(meta.trade_date))}</b>`);
   if (meta && Number(meta.total_ms) > 0) metaItems.push(`耗时 <b>${(Number(meta.total_ms) / 1000).toFixed(1)}s</b>`);
   if (meta && Number(meta.etf_count) > 0) metaItems.push(`候选 ETF <b>${Number(meta.etf_count)}</b>`);
+  if (meta && Number(meta.rounds) > 0) metaItems.push(`圆桌轮次 <b>${Number(meta.rounds)}</b>`);
+  if (meta && Number(meta.tokens) > 0) metaItems.push(`token <b>${Number(meta.tokens).toLocaleString()}</b>`);
+  if (meta && Number(meta.tools) > 0) metaItems.push(`工具调用 <b>${Number(meta.tools)}</b>`);
+  if (meta && Number(meta.data_integrity) > 0) metaItems.push(`数据完整度 <b>${Number(meta.data_integrity).toFixed(2)}</b>`);
+  if (meta && meta.adr) metaItems.push(`Risk <b>${escapeHtml(String(meta.adr))}</b>`);
   const metaHtml = metaItems.length > 0
     ? `<div class="verdict-meta">${metaItems.map(s => `<span>${s}</span>`).join('')}</div>`
     : '';

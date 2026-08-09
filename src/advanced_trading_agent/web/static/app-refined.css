@@ -2638,9 +2638,9 @@ body::after {
 .verdict-headline { padding: 18px 22px 8px; font-size: 26px; font-weight: 700; color: var(--ink-0); line-height: 1.2; background: var(--bg-1); }
 .verdict-headline .punct { color: var(--accent); }
 .verdict-metrics { display: grid !important; grid-template-columns: repeat(5, 1fr) !important; background: var(--border-soft) !important; border-bottom: 1px solid var(--border-soft) !important; gap: 0 !important; margin: 0 !important; }
-.verdict-metric { background: var(--bg-1) !important; padding: 14px 18px !important; display: flex !important; flex-direction: column !important; gap: 4px !important; border-radius: 0 !important; border: 0 !important; }
-.verdict-metric .lbl { font-size: 11px !important; color: var(--ink-2) !important; font-weight: 600 !important; text-transform: uppercase !important; letter-spacing: 0.4px !important; }
-.verdict-metric .val { font-size: 18px !important; font-weight: 700 !important; color: var(--ink-0) !important; font-family: var(--font-mono) !important; letter-spacing: -0.01em !important; line-height: 1.2 !important; }
+.verdict-metric { background: var(--bg-1) !important; padding: 7px 10px !important; display: flex !important; flex-direction: row !important; align-items: baseline !important; gap: 6px !important; border-radius: 0 !important; border: 0 !important; min-width: 0 !important; overflow: hidden !important; }
+.verdict-metric .lbl { font-size: 10px !important; color: var(--ink-2) !important; font-weight: 500 !important; text-transform: none !important; letter-spacing: 0 !important; white-space: nowrap !important; flex-shrink: 0 !important; }
+.verdict-metric .val { font-size: 13px !important; font-weight: 600 !important; color: var(--ink-0) !important; font-family: var(--font-mono) !important; letter-spacing: -0.01em !important; line-height: 1.2 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
 .verdict-metric.is-warn .val { color: var(--st-rej-fg) !important; }
 .verdict-metric.is-good .val { color: var(--st-rec-fg) !important; }
 .verdict-metric.is-watch .val { color: var(--st-watch-fg) !important; }

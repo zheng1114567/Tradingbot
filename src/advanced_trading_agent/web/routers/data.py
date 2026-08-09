@@ -150,6 +150,13 @@ async def api_data_health(trade_date: str | None = Query(None)):
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("envelope_summary scan failed: %s", exc)
         payload["envelope_summary"] = {"error": safe_error_message(exc)}
+    # ADR-0038: outcome summary (pending / resolved / reflections counts)
+    try:
+        from ...data_agent.outcome_summary import compute_outcome_summary
+        payload["outcome_summary"] = compute_outcome_summary()
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("outcome_summary scan failed: %s", exc)
+        payload["outcome_summary"] = {"error": safe_error_message(exc)}
     state = session_state(trade_date)
     payload["session"] = {
         "requested_date": state["date"],

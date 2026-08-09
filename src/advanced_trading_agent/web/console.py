@@ -1417,7 +1417,7 @@ def _stream_build_cache_progress(
             if msg != last_msg or time.time() - last_emit_at > 3.0:
                 yield {
                     "type": "build_cache_progress",
-                    "elapsed_s": max(0, int(ts - started)),
+                    "elapsed_s": max(0, int(time.time() - started)),
                     "stage": msg,
                     "level": level,
                 }

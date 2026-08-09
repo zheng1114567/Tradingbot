@@ -244,7 +244,13 @@ def _news_item_date(record: dict[str, Any]) -> str | None:
 
 
 def _is_fresh_news(record: dict[str, Any], trade_date: str) -> bool:
-    """True when the record was published within ``_NEWS_FRESH_DAYS`` of ``trade_date``.
+    """True when the record was published within ``_NEWS_FRESH_DAYS`` of ``trade_date``
+    **and not after it**.
+
+    2026-08-10 (用户洞察 + TradingAgents-astock 佐证): 新闻是实时可拿的,
+    但历史日分析 (如 8/7) 不能用"未来"新闻 — 否则 8/10 凌晨刷新 8/7 新闻
+    目录会把当天新闻混进 8/7 口径 (审计"2026-07-30 混入 2026-08-10 口径"
+    的同类根源)。发布日晚于 trade_date 的新闻不注入。
 
     没有可解析日期的记录保留 (无法证明它过期); 阈值以 trade_date 为基准,
     所以隔夜美股收盘等"前一交易日晚上"的新闻仍算新鲜上下文。
@@ -262,7 +268,8 @@ def _is_fresh_news(record: dict[str, Any], trade_date: str) -> bool:
         pub = datetime.strptime(d[:10], "%Y-%m-%d")
     except ValueError:
         return True
-    return (trade_dt - pub).days <= _NEWS_FRESH_DAYS
+    days = (trade_dt - pub).days
+    return 0 <= days <= _NEWS_FRESH_DAYS
 
 
 def _sector_matches(stem: str, focus: str) -> bool:
@@ -341,13 +348,18 @@ def _load_news_context(
                     continue
                 # 截短 summary 到 80 字符, 避免 prompt 爆炸
                 summary = (it.get("summary") or "").strip()[:80]
+                # 2026-08-10 (口径声明): 每条新闻带发布日, LLM 能区分新旧
+                _dtag = ""
+                _d = _news_item_date(it)
+                if _d:
+                    _dtag = f"（发布 {_d}）"
                 if summary:
                     lines.append(
-                        f"  - [ev_news_sector_{len(lines):03d}] [{sector_name}] {title} — {summary}"
+                        f"  - [ev_news_sector_{len(lines):03d}] [{sector_name}] {title} — {summary}{_dtag}"
                     )
                 else:
                     lines.append(
-                        f"  - [ev_news_sector_{len(lines):03d}] [{sector_name}] {title}"
+                        f"  - [ev_news_sector_{len(lines):03d}] [{sector_name}] {title}{_dtag}"
                     )
     else:
         lines.append("## 板块新闻: 无")
@@ -372,15 +384,36 @@ def _load_news_context(
                 title = (it.get("title") or "").strip()
                 if not title:
                     continue
+                _dtag = ""
+                _d = _news_item_date(it)
+                if _d:
+                    _dtag = f"（发布 {_d}）"
                 lines.append(
-                    f"  - [ev_news_ticker_{len(lines):03d}] [{ticker}] {title}"
+                    f"  - [ev_news_ticker_{len(lines):03d}] [{ticker}] {title}{_dtag}"
                 )
     else:
         lines.append("\n## 个股新闻: 无")
 
     if len(lines) <= 2 and all("无" in ln for ln in lines):
         return "(暂无新闻数据, 仅按盘面分析)"
-    return "\n".join(lines)
+    # 2026-08-10 (用户洞察 + astock _snapshot_notice): 口径声明 + 快照警告。
+    # 历史日分析 (trade_date < 今天) 时注入头部声明: 只含当日及之前的新闻
+    # (_is_fresh_news 已挡未来), 工具实时返回的新数据晚于分析日属快照, 不得
+    # 当作分析日事实 (治审计"历史口径混入")。
+    try:
+        from datetime import datetime as _dt2
+
+        _is_historical = _dt2.strptime(trade_date, "%Y-%m-%d").date() < _dt2.now().date()
+    except (TypeError, ValueError):
+        _is_historical = False
+    if _is_historical:
+        _header = [
+            f"⚠️ 快照声明: 分析日为 {trade_date} (历史日)，以下新闻仅含当日及之前发布；"
+            "工具实时返回的新数据若晚于分析日属实时快照，不得当作当日事实。"
+        ]
+    else:
+        _header = [f"## 新闻口径: 分析日 {trade_date} 及之前发布"]
+    return "\n".join(_header + lines)
 
 
 _SECTOR_QUERY_RE = re.compile(r"([\u4e00-\u9fa5A-Za-z0-9]{2,8})(?:板块|概念|行业|ETF)")

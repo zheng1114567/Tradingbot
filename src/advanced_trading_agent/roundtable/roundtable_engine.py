@@ -752,6 +752,10 @@ class BaseRoundtableEngine(ABC):
             "调用工具; 未实际调用时, 不要编造'我调用了 X 工具返回 Y' — 一律写"
             "「基于注入 context 数据」, 数据不足就明说。虚构工具调用 = 幻觉, 违者拒答。\n"
             "\n"
+            "【历史日口径 (2026-08-10)】分析历史交易日 (trade_date 早于今天) 时: "
+            "工具实时返回的数据若日期晚于分析日, 必须标注『实时快照』, "
+            "不得当作分析日当天的既定事实 (未来数据不参与当日结论)。\n"
+            "\n"
             "【完整报告 + 总结/全文分离 (硬约束)】\n"
             "  正文必须按当前角色的 report_template 输出完整 Markdown 报告，结论先行，"
             "不得只返回‘数据不足’一句或只返回 JSON。缺失维度要逐项说明，已有数据仍需完成分析。\n"
@@ -1417,7 +1421,6 @@ class BaseRoundtableEngine(ABC):
         # 2026-08-10 (e2e): MiniMax-M3 结构化输出偶发截断 (Unterminated string) —
         # 重试 1 次再降级自由文本, 降低整轮失败概率。
         obj = None
-        last_exc: Exception | None = None
         for _attempt in range(2):
             try:
                 obj = llm.chat(
@@ -1425,7 +1428,6 @@ class BaseRoundtableEngine(ABC):
                 )
                 break
             except Exception as exc:  # noqa: BLE001 - 重试后仍失败才降级
-                last_exc = exc
                 logger.warning(
                     "structured moderator verdict attempt %d failed (%s)",
                     _attempt + 1,

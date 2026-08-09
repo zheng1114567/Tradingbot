@@ -715,6 +715,22 @@ def test_moderator_degraded_fallback_keeps_run_alive():
     )
 
 
+def test_is_fresh_news_rejects_future_publication():
+    """用户洞察 (2026-08-10): 历史日分析不能用"未来"新闻。
+
+    8/7 分析注入 8/10 的新闻 = 口径混用根源 (凌晨刷新 8/7 新闻目录会把
+    当天新闻混进去)。发布日晚于 trade_date 的新闻必须过滤。
+    """
+    from advanced_trading_agent.roundtable.market_hotspot import _is_fresh_news
+
+    assert _is_fresh_news({"title": "x", "time": "2026-08-07 09:30"}, "2026-08-07") is True
+    assert _is_fresh_news({"title": "x", "time": "2026-08-06 22:00"}, "2026-08-07") is True
+    # 未来新闻 (8/10 发布) 不得注入 8/7 分析
+    assert _is_fresh_news({"title": "x", "time": "2026-08-10 00:30"}, "2026-08-07") is False
+    # 太旧 (8/1) 也不注入
+    assert _is_fresh_news({"title": "x", "time": "2026-08-01 10:00"}, "2026-08-07") is False
+
+
 def test_history_injection_carries_trade_date(monkeypatch):
     """审计 F3: 历史注入必须带 trade_date 标签, 防口径混用。
 

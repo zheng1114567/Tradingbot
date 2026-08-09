@@ -519,6 +519,7 @@ def test_etf_code_question_routes_to_etf_eval(monkeypatch):
 def test_open_question_falls_back_to_recommendation(monkeypatch, mock_data_prep_agent):
     monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
     monkeypatch.setattr(console, "_is_scan_cache_cold", lambda td: False)
+    monkeypatch.setattr(console, "_stream_build_cache_progress", lambda td: iter(()))
     monkeypatch.setattr(console, "_reclassify_open_with_llm", lambda q, td, i, llm: i)
     monkeypatch.setattr(console, "_scan_market_hotspots", lambda td: (None, {}))
     monkeypatch.setattr(
@@ -548,6 +549,7 @@ def test_open_question_falls_back_to_recommendation(monkeypatch, mock_data_prep_
 def test_agent_stance_event_propagates(monkeypatch, mock_data_prep_agent):
     monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
     monkeypatch.setattr(console, "_is_scan_cache_cold", lambda td: False)
+    monkeypatch.setattr(console, "_stream_build_cache_progress", lambda td: iter(()))
     monkeypatch.setattr(console, "_scan_market_hotspots", lambda td: (None, {}))
     monkeypatch.setattr(
         console,
@@ -570,6 +572,7 @@ def test_agent_stance_event_propagates(monkeypatch, mock_data_prep_agent):
 
 def test_market_hotspot_query_stays_market_wide(monkeypatch, mock_data_prep_agent):
     cache_ensures = []
+    monkeypatch.setattr(console, "_stream_build_cache_progress", lambda td: iter(()))
 
     class FakeScanner:
         calls = []
@@ -1484,6 +1487,7 @@ def test_market_hotspot_verdict_persists_to_conversation_history(
     config.update({"memory_path": str(tmp_path / "memory.jsonl")})
     monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
     monkeypatch.setattr(console, "_is_scan_cache_cold", lambda td: False)
+    monkeypatch.setattr(console, "_stream_build_cache_progress", lambda td: iter(()))
     monkeypatch.setattr(console, "_knowledge_snippets", lambda question: [])
     monkeypatch.setattr(console, "_collect_data", lambda question, td: ("ctx", []))
     monkeypatch.setattr(
@@ -1549,6 +1553,7 @@ def test_data_audit_endpoint_streams_sse_text(monkeypatch):
         lambda: {"memory": {}, "knowledge_base": {}},
     )
     monkeypatch.setattr(console, "_scan_market_hotspots", fake_scan_market_hotspots)
+    monkeypatch.setattr(console, "_stream_build_cache_progress", lambda td: iter(()))
 
     client = TestClient(
         app,

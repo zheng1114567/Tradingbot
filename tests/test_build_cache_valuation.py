@@ -104,6 +104,8 @@ def test_aggregate_empty_inputs():
 
 
 def test_cache_skips_without_token(tmp_path, monkeypatch):
+    # 2026-08-13: 东财优先 (免费不限额, 无需 token) — 无 token 时仍试东财;
+    # 东财也失败 → 不写缓存。
     monkeypatch.setattr(
         "advanced_trading_agent.data_agent.build_cache.config",
         type(
@@ -111,6 +113,14 @@ def test_cache_skips_without_token(tmp_path, monkeypatch):
             (),
             {"get": lambda self, k, d=None: "" if k == "tushare_token" else d},
         )(),
+    )
+
+    def _eastmoney_fail(*a, **k):
+        raise RuntimeError("eastmoney down")
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.collector.get_valuation_eastmoney",
+        _eastmoney_fail,
     )
     _cache_sector_valuation(tmp_path, "2026-08-07")
     assert not (tmp_path / "sector_valuation_2026-08-07.json").exists()
@@ -124,8 +134,15 @@ def test_cache_skips_on_api_failure(tmp_path, monkeypatch):
     def _fail(*a, **k):
         raise RuntimeError("daily_basic rate limited (1/hour)")
 
+    def _eastmoney_fail(*a, **k):
+        raise RuntimeError("eastmoney down")
+
     monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.config", cfg)
     monkeypatch.setattr("tushare.pro_api", lambda tok: _fail)
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.collector.get_valuation_eastmoney",
+        _eastmoney_fail,
+    )
     _cache_sector_valuation(tmp_path, "2026-08-07")
     assert not (tmp_path / "sector_valuation_2026-08-07.json").exists()
 
@@ -142,8 +159,16 @@ def test_cache_writes_aggregation(tmp_path, monkeypatch):
         def stock_basic(self, **kw):
             return _industry_map_df()
 
+    # 2026-08-13: 东财失败 → fallback tushare 路径
+    def _eastmoney_fail(*a, **k):
+        raise RuntimeError("eastmoney down")
+
     monkeypatch.setattr("advanced_trading_agent.data_agent.build_cache.config", cfg)
     monkeypatch.setattr("tushare.pro_api", lambda tok: _Pro())
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.collector.get_valuation_eastmoney",
+        _eastmoney_fail,
+    )
     _cache_sector_valuation(tmp_path, "2026-08-07")
     path = tmp_path / "sector_valuation_2026-08-07.json"
     assert path.exists()

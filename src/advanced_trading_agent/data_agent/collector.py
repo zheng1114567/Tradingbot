@@ -2959,6 +2959,14 @@ def parse_moneyflow_eastmoney_response(data: dict[str, Any]) -> list[dict[str, A
     return rows
 
 
+# 东财板块资金流/估值接口 (push2delay 主源避开 DPI 屏蔽, push2 备用)
+_MONEYFLOW_EASTMONEY_URLS = (
+    "https://push2delay.eastmoney.com/api/qt/clist/get",
+    "https://push2.eastmoney.com/api/qt/clist/get",
+)
+_MONEYFLOW_EASTMONEY_FIELDS = "f12,f14,f3,f62,f66,f72,f78,f84,f184"
+
+
 def get_moneyflow_eastmoney(
     top_n: int = 30, **kwargs: Any
 ) -> list[dict[str, Any]]:

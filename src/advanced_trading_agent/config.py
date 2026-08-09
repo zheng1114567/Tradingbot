@@ -179,6 +179,8 @@ class Config:
                 "etf_data": "local_cache,akshare,eastmoney,tushare",
                 # get_factors 仅 local_cache 实现 (baostock 无 get_factors)
                 "analysis": "local_cache",
+                # 2026-08-13: get_valuation (东财板块估值, 免费不限额) 接入链
+                "valuation_data": "eastmoney",
                 # 2026-08-08: risk_data 补 eastern/sina 兜底 (baostock 挂了不至于挂)
                 # 2026-08-13: 删 sina — get_suspended/st_status/delisting 无 sina
                 # 实现 (baostock + eastmoney 已兜底)。

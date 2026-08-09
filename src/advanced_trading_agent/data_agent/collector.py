@@ -2453,6 +2453,80 @@ def get_etf_daily_eastmoney(
     return records
 
 
+def get_etf_daily_tencent(
+    code: str = "",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    **kwargs: Any,
+) -> list[dict[str, Any]]:
+    """ETF daily OHLCV via Tencent fqkline (免费, 东财 push2his 被 DPI 屏蔽时的兜底).
+
+    2026-08-13: 东财 push2his / akshare fund_etf_hist_em 全被 DPI 屏蔽
+    (RemoteDisconnected), push2delay 无 kline 端点; 腾讯 web.ifzq.gtimg.cn
+    实测可用。腾讯 K 线行序: [date, open, close, high, low, volume, ...].
+    """
+    del kwargs
+    if not code:
+        raise NoMarketDataError("ETF daily requires code", vendor="tencent")
+    etf_code = _normalize_ticker_code(code)
+    digits = _digits(code)
+    prefix = "sh" if etf_code.upper().endswith(".SH") else "sz"
+    start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
+    end = _fmt_yyyymmdd(end_date, date.today())
+    try:
+        response = call_with_vendor_guard(
+            "tencent",
+            lambda: requests.get(
+                "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+                # 腾讯 param 格式: {symbol},day,,,{count},qfq (空日期 + 最近 N 根)
+                params={"param": f"{prefix}{digits},day,,,320,qfq"},
+                headers=_http_headers(),
+                timeout=10,
+            ),
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except Exception as exc:
+        raise NoMarketDataError(
+            f"Tencent ETF daily failed for {code}: {exc}", symbol=code, vendor="tencent"
+        ) from exc
+    data = (payload.get("data") or {}).get(f"{prefix}{digits}") or {}
+    klines = data.get("qfqday") or data.get("day") or []
+    records: list[dict[str, Any]] = []
+    for row in klines:
+        if not isinstance(row, list) or len(row) < 6:
+            continue
+        try:
+            records.append(
+                {
+                    "trade_date": str(row[0]),
+                    "open": float(row[1]),
+                    "close": float(row[2]),
+                    "high": float(row[3]),
+                    "low": float(row[4]),
+                    "volume": float(row[5]),
+                    "data_source": "tencent",
+                }
+            )
+        except (TypeError, ValueError):
+            continue
+    if not records:
+        raise NoMarketDataError(
+            f"No Tencent ETF daily data for {code}", symbol=code, vendor="tencent"
+        )
+    try:
+        from .local_cache import save_cached_etf_daily
+
+        save_cached_etf_daily(etf_code, records)
+    except Exception as cache_exc:
+        logger.debug(
+            "ETF daily write-through cache failed for %s via tencent: %s",
+            code,
+            cache_exc,
+        )
+    return records
+
+
 def get_etf_daily_sina(
     code: str = "",
     start_date: str | None = None,
@@ -3160,6 +3234,9 @@ def register_all_vendors() -> None:
     register_vendor_impl("get_etf_daily", "akshare", get_etf_daily_akshare)
     register_vendor_impl("get_etf_daily", "sina", get_etf_daily_sina)
     register_vendor_impl("get_etf_daily", "eastmoney", get_etf_daily_eastmoney)
+    # 2026-08-13: 腾讯 K 线兜底 — 东财 push2his 被 DPI 屏蔽 (akshare fund_etf_hist_em
+    # / eastmoney kline 全挂), push2delay 无 kline 端点; 腾讯 fqkline 实测可用。
+    register_vendor_impl("get_etf_daily", "tencent", get_etf_daily_tencent)
     register_vendor_impl("get_etf_daily", "tushare", get_etf_daily_tushare)
     register_vendor_impl("get_etf_info", "akshare", get_etf_info_akshare)
     register_vendor_impl(

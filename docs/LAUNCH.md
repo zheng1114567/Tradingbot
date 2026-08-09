@@ -31,6 +31,12 @@
 - [ ] 检查 `~/.advanced_trading_agent/results/local_cache/` 有数据
 - [ ] 至少 `board_index.json` + `daily/*.parquet` 存在
 
+> **冷缓存行为（审计 P1-2，2026-08-10）**：未缓存交易日首次提问时，后端不再同步阻塞
+> SSE——检测到冷缓存后后台 daemon 构建，前端收到 `data_not_ready` 事件（卡片
+> “数据正在后台准备”），轮询 `GET /api/v1/roundtable/data-status` 就绪后自动续流。
+> 首次冷启动（约 1-3 分钟）期间用户看到等待卡而非冻结画面；建议上线前仍按上方
+> checklist 预构建常用交易日缓存，避免首日每个提问都走后台构建。
+
 ### 1.4 文档
 
 - [ ] [README.md](../README.md) 与代码同步

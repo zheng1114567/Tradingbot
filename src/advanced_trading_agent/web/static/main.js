@@ -417,6 +417,101 @@ async function sendMessage(text) {
   }
 }
 
+// ═══════════════════════════════════════════════════════════════
+//  冷缓存异步数据准备 (审计 P1-2, 2026-08-10) — data_not_ready 轮询续流
+// ═══════════════════════════════════════════════════════════════
+let dataReadyTimer = null;
+
+function handleDataNotReady(ev) {
+  stopPlaceholderTimer();
+  removePlaceholder();
+  const container = document.getElementById('chatScroll');
+  if (container) {
+    container.insertAdjacentHTML('beforeend', `
+      <div class="bubble data-not-ready-card">
+        <div class="data-not-ready-title">⏳ 数据正在后台准备</div>
+        <div class="data-not-ready-sub">${escapeHtml(ev.message || '缓存构建中…')}</div>
+        <div class="data-not-ready-hint">构建完成后将自动继续，无需操作。</div>
+      </div>`);
+    scrollToBottom();
+  }
+  if (ev.trade_date) {
+    pollDataReady(ev.trade_date);
+  } else {
+    updateDataReadyCard('缺少交易日信息，请重新提问');
+  }
+}
+
+function updateDataReadyCard(msg) {
+  const card = document.querySelector('.data-not-ready-card');
+  if (card) {
+    const sub = card.querySelector('.data-not-ready-sub');
+    if (sub) sub.textContent = msg;
+  }
+}
+
+function pollDataReady(tradeDate) {
+  if (dataReadyTimer) clearInterval(dataReadyTimer);
+  let tries = 0;
+  const MAX_TRIES = 24; // 24 × 10s ≈ 4 分钟上限
+  const poll = async () => {
+    tries += 1;
+    try {
+      const json = await apiFetch(
+        `/api/v1/roundtable/data-status?trade_date=${encodeURIComponent(tradeDate)}`,
+        { method: 'GET' }
+      );
+      if (json && json.ready) {
+        clearInterval(dataReadyTimer);
+        dataReadyTimer = null;
+        updateDataReadyCard('数据已就绪，继续分析…');
+        await retryRunInSameConversation();
+        return;
+      }
+    } catch (e) {
+      // 网络抖动 — 继续轮询
+    }
+    if (tries >= MAX_TRIES) {
+      clearInterval(dataReadyTimer);
+      dataReadyTimer = null;
+      updateDataReadyCard('数据构建超时（约 4 分钟），请稍后重试');
+    }
+  };
+  poll();
+  dataReadyTimer = setInterval(poll, 10000);
+}
+
+async function retryRunInSameConversation() {
+  document.querySelectorAll('.data-not-ready-card').forEach((el) => el.remove());
+  const placeholderId = `conv-${Date.now()}`;
+  appendAssistantPlaceholder(placeholderId);
+  currentConvId = placeholderId;
+  gotTerminal = false;
+  window.__toolCounts = {};
+  startPlaceholderTimer();
+  try {
+    const json = await apiFetch(CONV_ENDPOINT, {
+      method: 'POST',
+      body: { message: lastMessage, conversation_id: currentConvId },
+    });
+    currentConvId = json.conversation_id || currentConvId;
+    setConversationBadge(currentConvId);
+    if (json.type === 'locked' || json.data_status === 'insufficient') {
+      removePlaceholder();
+      showConfirmInChat({
+        session_token: json.session_token || '',
+        message: json.message || '数据准备中，是否确认继续？',
+      });
+      return;
+    }
+    if (sseHandle) sseHandle.close();
+    sseHandle = subscribeToSSE();
+  } catch (e) {
+    replacePlaceholder(currentConvId, `<div class="bubble">错误：${escapeHtml(e.message)}</div>`);
+  }
+}
+
+
 function subscribeToSSE() {
   return connectSSE(`${SSE_ENDPOINT}?conversation_id=${currentConvId}`, onSSEEvent, updateSseStatus);
 }
@@ -790,6 +885,10 @@ function onSSEEvent(ev) {
         session_token: ev.session_token || '',
         message: ev.message || '数据不足，是否确认继续？',
       });
+      break;
+    case 'data_not_ready':
+      // 审计 P1-2 (2026-08-10): 冷缓存 → 后台构建 + 轮询就绪后自动续流
+      handleDataNotReady(ev);
       break;
     case 'final_reply':
       gotTerminal = true; // 2026-08-11 (D6): 已收到终结事件, 'failed' 不再补重试卡

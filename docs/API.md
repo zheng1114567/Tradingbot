@@ -385,6 +385,23 @@ SSE 流 — 订阅圆桌执行结果（chat-first 两步契约第二步）。后
 
 ---
 
+#### `GET /api/v1/roundtable/data-status`
+
+冷缓存构建状态轮询（审计 P1-2，2026-08-10）。前端收到 `data_not_ready` 事件后每 10s 轮询；`ready=true` 表示该交易日缓存已就绪，可带原问题重跑（hot path 快速通过数据准备）。
+
+**Query 参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `trade_date` | string | ✅ | 交易日 YYYY-MM-DD（`data_not_ready` 事件携带）|
+
+**响应**（envelope `data`）：
+```json
+{ "ready": false, "cold": true, "trade_date": "2026-08-07", "message": "数据未就绪，正在后台构建" }
+```
+
+---
+
 #### `POST /api/v1/roundtable/audit`
 
 数据源审计 — 执行市场扫描 + 数据质量审计，以 SSE 流返回进度和结果。需要 `live_confirmed=true`，同时只允许一个审计运行（互斥锁）。
@@ -737,6 +754,7 @@ data: {"event": "stream_close"}\n\n
 | `round_divider` | 轮次分隔线（round 编号）|
 | `thinking_progress` | 意图分析/数据路由实时进度（stage / message）|
 | `supervisor_decision` | 主 Agent 派发决策（workers / intent / mode）|
+| `data_not_ready` | 冷缓存：数据未就绪，后台构建中（审计 P1-2，前端轮询 data-status 后自动续流）|
 | `agent_token` | 某 agent 正文 token 增量（打字机；seat_id / text）|
 | `agent_thought` | 某 agent 推理过程（深度思考折叠区；seat_id / text / delta）|
 | `agent_evidence` | 角色节点（role / stance / summary / sources / ts / round）|

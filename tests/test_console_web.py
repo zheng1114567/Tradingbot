@@ -271,6 +271,55 @@ def test_extract_tickers_plural_preserves_order():
     ]
 
 
+def test_cold_cache_returns_data_not_ready(monkeypatch):
+    """审计 P1-2: 冷缓存 → data_not_ready 快速返回, 不阻塞扫描/圆桌。"""
+    scan_calls: list[str] = []
+    bg_calls: list[str] = []
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._is_scan_cache_cold",
+        lambda td: True,
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._ensure_bg_cache_build",
+        lambda td: bg_calls.append(td),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console.require_llm_api_key",
+        lambda *a, **k: None,
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._scan_market_hotspots",
+        lambda td: scan_calls.append(td) or (None, {}),
+    )
+
+    evs = list(console.run_roundtable("今天热点板块", trade_date="2026-08-07"))
+
+    assert bg_calls == ["2026-08-07"], "应启动后台构建"
+    assert not scan_calls, "冷缓存不应阻塞扫描"
+    assert any(e["type"] == "data_not_ready" for e in evs)
+    assert not any(e["type"] == "verdict" for e in evs)
+
+
+def test_data_status_endpoint(monkeypatch):
+    """数据就绪轮询端点 (审计 P1-2): 冷→ready False, 热→ready True。"""
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._is_scan_cache_cold",
+        lambda td: True,
+    )
+    client = TestClient(app, headers={"Origin": "http://testserver"})
+    r = client.get("/api/v1/roundtable/data-status?trade_date=2026-08-07")
+    assert r.status_code == 200
+    assert r.json()["data"]["ready"] is False
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._is_scan_cache_cold",
+        lambda td: False,
+    )
+    r2 = client.get("/api/v1/roundtable/data-status?trade_date=2026-08-07")
+    assert r2.status_code == 200
+    assert r2.json()["data"]["ready"] is True
+
+
 def test_out_of_scope_skips_data_prep(monkeypatch):
     """审计 P1-1: 闲聊问题不得触发缓存/数据准备。
 
@@ -304,6 +353,10 @@ def test_out_of_scope_quant_protected_still_analyzes(monkeypatch):
     monkeypatch.setattr(
         "advanced_trading_agent.web.console.require_llm_api_key",
         lambda *a, **k: None,
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._is_scan_cache_cold",
+        lambda td: False,
     )
     monkeypatch.setattr(
         "advanced_trading_agent.web.console._reclassify_open_with_llm",
@@ -416,6 +469,7 @@ def test_etf_code_question_routes_to_etf_eval(monkeypatch):
 
 def test_open_question_falls_back_to_recommendation(monkeypatch, mock_data_prep_agent):
     monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
+    monkeypatch.setattr(console, "_is_scan_cache_cold", lambda td: False)
     monkeypatch.setattr(console, "_reclassify_open_with_llm", lambda q, td, i, llm: i)
     monkeypatch.setattr(console, "_scan_market_hotspots", lambda td: (None, {}))
     monkeypatch.setattr(
@@ -444,6 +498,7 @@ def test_open_question_falls_back_to_recommendation(monkeypatch, mock_data_prep_
 
 def test_agent_stance_event_propagates(monkeypatch, mock_data_prep_agent):
     monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
+    monkeypatch.setattr(console, "_is_scan_cache_cold", lambda td: False)
     monkeypatch.setattr(console, "_scan_market_hotspots", lambda td: (None, {}))
     monkeypatch.setattr(
         console,
@@ -763,7 +818,7 @@ def test_market_hotspot_query_stays_market_wide(monkeypatch, mock_data_prep_agen
     )
     assert risk_event["phase"] == "risk"
     assert risk_event["role"] == "risk"
-    assert cache_ensures == ["2026-07-15"]
+    assert cache_ensures.count("2026-07-15") >= 1  # 冷检测 + 准备段各 resolve 一次
     assert FakeScanner.calls
     assert FakeScanner.calls[0]["cache_only"] is True
     assert FakeScanner.calls[0]["auto_refresh_cache"] is False
@@ -1379,6 +1434,7 @@ def test_market_hotspot_verdict_persists_to_conversation_history(
     old_path = config.get("memory_path")
     config.update({"memory_path": str(tmp_path / "memory.jsonl")})
     monkeypatch.setattr(console, "require_llm_api_key", lambda provider: None)
+    monkeypatch.setattr(console, "_is_scan_cache_cold", lambda td: False)
     monkeypatch.setattr(console, "_knowledge_snippets", lambda question: [])
     monkeypatch.setattr(console, "_collect_data", lambda question, td: ("ctx", []))
     monkeypatch.setattr(

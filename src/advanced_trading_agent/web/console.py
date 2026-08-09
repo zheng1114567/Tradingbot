@@ -2240,6 +2240,19 @@ def run_roundtable(
                 return
 
             # ── 准备段: 数据准备 + LLM 报告 + 等待确认 ──
+            # 审计 P1-2 (2026-08-10): 冷缓存 → 后台构建 + 快速返回, 不阻塞 SSE
+            # (build cache / CLS 404 / vendor cooling / baostock 登录全在后台)。
+            if _is_scan_cache_cold(td):
+                _ensure_bg_cache_build(td)
+                yield {
+                    "type": "data_not_ready",
+                    "trade_date": td,
+                    "message": (
+                        "该交易日数据缓存未就绪，正在后台构建（约 1-3 分钟），"
+                        "构建完成后将自动继续…"
+                    ),
+                }
+                return
             # Phase 0.7 (F2 hot-path latency fix): stream build_cache progress
             # events while the cold-start scan cache is being built. Without
             # this the SSE stream is silent for 3-6 min on a fresh deploy
@@ -4160,6 +4173,82 @@ def _mark_data_ready(token: str, coverage: dict[str, Any]) -> None:
             _DATA_PREP_SESSIONS[token]["coverage"] = coverage
 
 
+# ── 冷缓存后台构建 (审计 P1-2, 2026-08-10) ────────────────────────────
+# 未缓存日不再同步阻塞 SSE (build cache/CLS 404/vendor cooling/baostock 登录
+# 全在后台 daemon 跑), 前端轮询 data-status 就绪后自动续流。
+_BG_CACHE_BUILD_LOCK = threading.Lock()
+_BG_CACHE_BUILD_STARTED: dict[str, bool] = {}
+_BG_CACHE_BUILD_DONE: dict[str, bool] = {}
+
+
+def _is_scan_cache_cold(trade_date: str) -> bool:
+    """True = 该交易日扫描缓存陈旧/缺失 → 需要后台构建。
+
+    用 DataCoordinator 的工件判定 (纯只读) — 与 ``_stream_build_cache_progress``
+    内部逻辑一致; 判定失败时兑底看主缓存文件。
+    """
+    try:
+        from ..data_agent.data_coordinator import (
+            DataCoordinator,
+            market_hotspot_needs,
+        )
+
+        coord = DataCoordinator()
+        res = coord.resolve(market_hotspot_needs(), trade_date, background=False)
+        return bool(res.refresh_actions)
+    except Exception:  # noqa: BLE001 - 判定失败兑底文件检查
+        logger.warning(
+            "cache cold check failed for %s; falling back to file check",
+            trade_date,
+        )
+        from pathlib import Path
+
+        from ..config import config
+
+        path = (
+            Path(str(config.get("results_dir"))) / "local_cache"
+            / f"short_term_signals_{trade_date}.json"
+        )
+        try:
+            return not path.exists() or path.stat().st_size == 0
+        except OSError:
+            return True
+
+
+def _ensure_bg_cache_build(trade_date: str) -> None:
+    """幂等地启动后台缓存构建 daemon (进程内按 trade_date 去重).
+
+    前台快速返回 data_not_ready; 构建完成后端 (data-status 轮询) 检测缓存
+    就绪 → 前端自动重跑。daemon 线程不阻塞、不投递, 进程退出即消亡。
+    """
+    with _BG_CACHE_BUILD_LOCK:
+        if _BG_CACHE_BUILD_DONE.get(trade_date):
+            return
+        if _BG_CACHE_BUILD_STARTED.get(trade_date):
+            return
+        _BG_CACHE_BUILD_STARTED[trade_date] = True
+
+    def _worker() -> None:
+        try:
+            from ..data_agent.data_coordinator import (
+                DataCoordinator,
+                market_hotspot_needs,
+            )
+
+            coord = DataCoordinator()
+            res = coord.resolve(market_hotspot_needs(), trade_date, background=False)
+            coord.run_plan(res.refresh_actions, trade_date)
+        except BaseException as exc:  # noqa: BLE001 - 后台构建失败不影响主请求
+            logger.warning("bg cache build failed for %s: %s", trade_date, exc)
+        finally:
+            with _BG_CACHE_BUILD_LOCK:
+                _BG_CACHE_BUILD_DONE[trade_date] = True
+
+    threading.Thread(
+        target=_worker, daemon=True, name=f"bg-cache-{trade_date}"
+    ).start()
+
+
 def confirm_data_prep(token: str) -> bool:
     """用户点确认: 校验会话存在 + 数据已就绪 (幂等)."""
     with _DATA_PREP_LOCK:
@@ -4940,6 +5029,10 @@ def _adapt_frontend_events(events):
             # 到前端 round_divider round=2 触发的 .mod-questions 渲染。
             yield from _kickstart()
             yield ev
+        elif t == "data_not_ready":
+            # 审计 P1-2 (2026-08-10): 冷缓存快速返回 — 透传给前端轮询续流
+            yield from _kickstart()
+            yield {**ev}
         elif t == "build_cache_progress":
             # 数据未采集好: 先回复“正在采集数据” (进度事件 → data_prep_progress)
             yield from _kickstart()
@@ -5080,6 +5173,38 @@ async def api_roundtable_confirm(payload: RoundtableConfirmRequest):
         )
     return JSONResponse(
         content={"type": "confirmed", "ok": True, "session_token": token},
+        status_code=200,
+    )
+
+
+@app.get("/api/v1/roundtable/data-status")
+async def api_roundtable_data_status(
+    trade_date: str = Query(..., description="交易日 YYYY-MM-DD"),
+):
+    """冷缓存构建状态轮询 (审计 P1-2, 2026-08-10).
+
+    ready=True → 缓存已就绪, 前端可带原问题重跑 (hot path 快速通过数据准备)。
+    冷缓存时后台 daemon 正在构建, 前端每 10s 轮询。
+    """
+    try:
+        cold = _is_scan_cache_cold(trade_date)
+    except Exception as exc:  # noqa: BLE001 - 判定失败按未就绪处理
+        return JSONResponse(
+            content={
+                "ready": False,
+                "cold": True,
+                "trade_date": trade_date,
+                "message": safe_error_message(exc),
+            },
+            status_code=200,
+        )
+    return JSONResponse(
+        content={
+            "ready": not cold,
+            "cold": cold,
+            "trade_date": trade_date,
+            "message": "数据未就绪，正在后台构建" if cold else "数据已就绪",
+        },
         status_code=200,
     )
 

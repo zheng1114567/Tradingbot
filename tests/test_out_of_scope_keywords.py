@@ -29,7 +29,8 @@ def test_is_out_of_scope_protected_irrelevant():
     assert _is_out_of_scope_protected("今天天气怎么样") is False
     assert _is_out_of_scope_protected("写一段 Python 代码") is False
     assert _is_out_of_scope_protected("讲个笑话") is False
-    assert _is_out_of_scope_protected("推荐一本书") is False
+    assert _is_out_of_scope_protected("作一首诗") is False
+    assert _is_out_of_scope_protected("什么是相对论") is False
 
 
 def test_is_out_of_scope_protected_empty_returns_true():

@@ -56,7 +56,7 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 | 数据准备 | `src/advanced_trading_agent/agents/data_prep_agent.py`（ReAct 指挥者）+ `tool_nodes/data_prep_tools.py`（4 个白名单确定性工具，无 vendor 层）|
 | 圆桌 | `src/advanced_trading_agent/roundtable/base_autogen_roundtable.py`（基类 + `_build_graph_flow` 双轮拓扑） + `etf_watchlist_autogen.py` / `market_hotspot_autogen.py` + `skills/`（5 个角色 skill） |
 | 风控 | `src/advanced_trading_agent/risk/hard_risk.py`（**单一事实源，不可改不改**）+ `soft_risk.py` |
-| 数据采集 | `src/advanced_trading_agent/data_agent/scanner.py`（扫描）+ `collector.py`（供应商适配）+ `vendor_router.py`（回退链）+ `local_cache.py`（缓存）|
+| 数据采集 | `src/advanced_trading_agent/data_agent/scanner.py`（扫描）+ `collector.py`（供应商适配）+ `vendor_router.py`（回退链）+ `local_cache.py`（缓存）+ `envelope.py`（DataEnvelope，PIT/Provenance 单一事实源，ADR-0030）|
 | LLM | `src/advanced_trading_agent/llm/client.py`（重试+熔断+多 provider）+ `provider_registry.py` |
 | Web 后端 | `src/advanced_trading_agent/web/console.py`（主入口）+ `metrics.py`（prometheus）+ `security.py`（鉴权+限流）|
 | Web 前端 | `src/advanced_trading_agent/web/templates/base.html` + `static/app.css` + `static/console.js`（单页 SPA，Layer 2-F 会拆 5 tab）|
@@ -225,12 +225,29 @@ risk=`get_etf_spot_detail/web_search`；moderator=无；data_prep=`check_*/trigg
 - 扩 state 字段会破坏 LangGraph 兼容性
 
 ### 7.6 数据
-- 北向资金数据**依赖** push2.eastmoney.com，无替代源
-- ST/停牌名单**部分**（仅 5 只启发式黑名单）
+- 北向资金数据**依赖** push2.eastmoney.com，无替代源（ADR-0031 禁止 proxy 伪装；
+  缺源时 `is_proxy=True / proxy_reason="dragon_tiger_proxy_for_northbound"`，
+  文件名 `*_proxy_*`，不进 worker view）
+- ST/停牌名单**部分**（仅 5 只启发式黑名单）；2026-08-10 工作树缓存已扩到
+  ST 205 / 停牌 4，但来源元数据待 ADR-0030 接入
 - 日线走 mootdx TCP（绕过 HTTP DPI）
 - 新闻缓存薄（样本 ~50 条）
+- **DataEnvelope（PIT/Provenance 强制，ADR-0030）**：所有数据记录必须带
+  `as_of_date/event_time/available_at/ingested_at/source/source_endpoint/
+  upstream_family/schema_version/raw_hash/quality_flags/is_proxy`；
+  `available_at > run_time` → 字段标记 unavailable → 关键字段缺失走
+  `data_status=insufficient` → 触发 `force_neutral` 路径
+- **proxy 旁证约束（ADR-0031）**：worker prompt 头部硬约束"is_proxy=true 仅旁证、
+  不得作为推荐主因"；`market_hotspot._worker_specs.block_proxy_methods` 默认含
+  `get_northbound_top10`
 
-### 7.7 部署 (v7)
+### 7.7 Memory Outcome 闭环（ADR-0035 占位）
+- `decision.pending` 在 1/3/5/10 交易日后由 `agents/outcome_resolver.py` deterministic 结算
+- 失败不阻塞 outcome 写入（记 `errors[]`）
+- LLM reflection 留作 ADR-0035 后续 task，本 Sprint 只 deterministic
+- `pending` 永不因 rotation 删除；resolved 才按容量/年龄淘汰
+
+### 7.8 部署 (v7)
 - v7 起项目无内置 token 鉴权; 生产环境必须用反向代理 (nginx / Caddy / cloud LB) 做 TLS + 鉴权
 - Dockerfile 走 `requirements.lock`（不用 `requirements.txt`，锁版本）
 - docker-compose 不再要求 `ATA_WEB_AUTH_TOKEN` env

@@ -5,6 +5,30 @@
 
 ## [Unreleased]
 
+### Added
+- **Sprint 0 · DataEnvelope + PIT + Proxy 禁伪装 + Outcome Resolver (2026-08-10)** —
+  对应 ADR-0030/0031/0035 与 Sprint 计划
+  `docs/superpowers/plans/2026-08-10-p0-data-and-memory.md`：
+  - `data_agent/envelope.py` 新增 `DataEnvelope[T]` 单一事实源（envelope_version=v1，
+    `as_of_date/event_time/available_at/ingested_at/source/source_endpoint/upstream_family/
+    schema_version/vendor_version/raw_hash/quality_flags/is_proxy/proxy_reason`）；
+  - `contracts.py` 新增 `BaseEnvelopeFields` mixin + 3 个新 canonical schema
+    `CapitalFlowRecord/RiskStatusRecord/ValuationRecord`；
+  - `vendor_router.route_to_vendor` 返回 `meta`（`is_proxy/proxy_reason/
+    method_data_status/independent_upstream_count`）；
+  - `build_cache` 写盘同步生成 `.meta.json` sidecar，proxy 数据文件名带 `_proxy_`；
+  - `scripts/backfill_envelope.py` 老缓存一次性补 `envelope_version="legacy"` +
+    `legacy_unknown=true`，命中 `northbound_top10_*` 文件改 `*_proxy_*`；
+  - `market_hotspot._worker_specs` 注入 `block_proxy_methods`，
+    4 角色 skill prompt 头部加"proxy 旁证"硬约束；
+  - `agents/outcome_resolver.py` deterministic outcome 结算（1/3/5/10 日）
+    接入 `build_cache` EOD 钩子；
+  - `/api/v1/data/health` 暴露 `envelope_summary.{is_proxy_count,
+    legacy_unknown_count, last_ingested_at}`；
+  - 文档：`docs/research/2026-08-10-github-benchmark-and-replan.md`、
+    `docs/research/2026-08-10-deepseek-v4-flash-external-review.md`、
+    `docs/ADR/0030-data-envelope-pit.md`、`docs/ADR/0031-no-proxy-impersonation.md`。
+
 ### Fixed
 - **未来日期直接报错 / 节假日回落 (2026-08-13)**：`effective_data_trade_date` 对未来日期抛 `FutureDateError`（不再静默回落），console 用户路径转友好错误 `future_trade_date`；节假日/周末仍回落上一交易日；`resolve_data_trade_date`（health 探针）兼容未来日期回落。
 - **worker 跨轮工具记忆 (2026-08-13)**：Round 1 已调工具拿到的数据存 `tool_memory`，Round 2 追问时从记忆注入 user 消息（"第一轮工具记忆，勿重复调工具"），避免重复调用 + 防止追问压力下编造数字圆场。

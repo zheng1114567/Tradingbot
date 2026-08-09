@@ -587,6 +587,29 @@ class MemoryStore:
         except (ValueError, TypeError):
             return False
 
+    # ------------------------------------------------------------------
+    # Outcome 闭环 (ADR-0035)
+    # ------------------------------------------------------------------
+
+    def resolve_pending(self, *, daily_store=None, horizons=None, benchmark: str | None = None) -> dict[str, Any]:
+        """结算所有 pending decision 到 outcome (ADR-0035).
+
+        Returns ``ResolverSummary`` dict-like: ``{resolved, errors, ...}``.
+        单条失败不阻塞其他; 异常被吞, log warning.
+        """
+        # Lazy import: outcome_resolver import memory_agent → 避免循环
+        from .outcome_resolver import (
+            DEFAULT_BENCHMARK as _BM,
+            DEFAULT_HORIZONS as _HZ,
+            resolve_pending_outcomes,
+        )
+        return resolve_pending_outcomes(
+            self,
+            daily_store=daily_store,
+            horizons=tuple(horizons) if horizons else _HZ,
+            benchmark=benchmark or _BM,
+        )
+
 
 def create_memory_agent(llm: LLMClient):
     """Create Memory Agent node for System Agent context injection."""

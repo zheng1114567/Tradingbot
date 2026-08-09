@@ -1569,9 +1569,21 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
             }
             for r in dt_valid[:20]
         ]
-        atomic_write_text(path, json.dumps(top20, ensure_ascii=False, indent=2))
+        # ADR-0030/0031: 强制 proxy 标记 + sidecar (实际是 dragon_tiger proxy for northbound)
+        from .envelope_writer import write_with_envelope
+        write_with_envelope(
+            path=path,
+            records=top20,
+            method="get_northbound_top10",
+            source="local_cache",
+            source_endpoint=f"local://{path}",
+            upstream_family="local_cache",
+            as_of_date=trade_date,
+            is_proxy=True,
+            proxy_reason="dragon_tiger_proxy_for_northbound",
+        )
         logger.info(
-            "Northbound snapshot: %d stocks from dragon_tiger (real net_buy)",
+            "Northbound snapshot: %d stocks from dragon_tiger (real net_buy) [ADR-0031 proxy tagged]",
             len(top20),
         )
         return
@@ -1626,9 +1638,21 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
     top20 = top_stocks[:20]
 
     if top20:
-        atomic_write_text(path, json.dumps(top20, ensure_ascii=False, indent=2))
+        # ADR-0030/0031: 强制 proxy 标记 + sidecar (实际是 turnover proxy for northbound)
+        from .envelope_writer import write_with_envelope
+        write_with_envelope(
+            path=path,
+            records=top20,
+            method="get_northbound_top10",
+            source="local_cache",
+            source_endpoint=f"local://{path}",
+            upstream_family="local_cache",
+            as_of_date=trade_date,
+            is_proxy=True,
+            proxy_reason="turnover_proxy_for_northbound",
+        )
         logger.info(
-            "Northbound proxy: %d stocks saved (top turnover, no dragon_tiger)",
+            "Northbound proxy: %d stocks saved (top turnover, no dragon_tiger) [ADR-0031 proxy tagged]",
             len(top20),
         )
     else:

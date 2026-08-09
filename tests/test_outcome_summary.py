@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from advanced_trading_agent.config import config
 from advanced_trading_agent.data_agent.outcome_summary import compute_outcome_summary
 
 
@@ -18,17 +19,23 @@ def _write_memory(path: Path, entries: list[dict]):
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
 
 
-def test_compute_outcome_summary_empty(tmp_path, monkeypatch):
-    monkeypatch.setenv("ATA_RESULTS_DIR", str(tmp_path))
+@pytest.fixture
+def memory_path(monkeypatch, tmp_path):
+    """指向 tmp_path/memory.jsonl 的 memory_path."""
+    mem = tmp_path / "memory.jsonl"
+    monkeypatch.setattr(config, "_config", {"memory_path": str(mem),
+                                               "results_dir": str(tmp_path)})
+    yield mem
+
+
+def test_compute_outcome_summary_empty(memory_path):
     s = compute_outcome_summary()
     assert s["pending_decisions"] == 0
     assert s["outcomes_resolved"] == 0
     assert s["reflections"]["written"] == 0
 
 
-def test_compute_outcome_summary_counts_pending_resolved_unresolved(tmp_path, monkeypatch):
-    monkeypatch.setenv("ATA_RESULTS_DIR", str(tmp_path))
-    mem = tmp_path / "memory.jsonl"
+def test_compute_outcome_summary_counts_pending_resolved_unresolved(memory_path):
     entries = [
         # pending
         {"kind": "decision", "date": "2026-08-10", "ticker": "X", "pending": True},
@@ -44,7 +51,7 @@ def test_compute_outcome_summary_counts_pending_resolved_unresolved(tmp_path, mo
         # not a decision
         {"kind": "conversation", "question": "x", "answer": "y"},
     ]
-    _write_memory(mem, entries)
+    _write_memory(memory_path, entries)
     s = compute_outcome_summary()
     assert s["pending_decisions"] == 1
     assert s["outcomes_resolved"] == 1
@@ -53,9 +60,7 @@ def test_compute_outcome_summary_counts_pending_resolved_unresolved(tmp_path, mo
     assert s["last_resolved_at"] == "2026-08-10T15:30:00"
 
 
-def test_compute_outcome_summary_counts_reflections(tmp_path, monkeypatch):
-    monkeypatch.setenv("ATA_RESULTS_DIR", str(tmp_path))
-    mem = tmp_path / "memory.jsonl"
+def test_compute_outcome_summary_counts_reflections(memory_path):
     entries = [
         {"kind": "decision", "date": "2026-08-10", "ticker": "A",
          "outcome": {"horizons": [{"horizon": 1}]},
@@ -74,7 +79,7 @@ def test_compute_outcome_summary_counts_reflections(tmp_path, monkeypatch):
          "reflection": {"reflection_status": "skipped_no_llm",
                          "generated_at": "2026-08-10T16:03:00"}},
     ]
-    _write_memory(mem, entries)
+    _write_memory(memory_path, entries)
     s = compute_outcome_summary()
     assert s["reflections"]["written"] == 1
     assert s["reflections"]["parse_failed"] == 1
@@ -83,10 +88,8 @@ def test_compute_outcome_summary_counts_reflections(tmp_path, monkeypatch):
     assert s["last_reflection_at"] == "2026-08-10T16:03:00"
 
 
-def test_compute_outcome_summary_corrupt_line_skipped(tmp_path, monkeypatch):
-    monkeypatch.setenv("ATA_RESULTS_DIR", str(tmp_path))
-    mem = tmp_path / "memory.jsonl"
-    with mem.open("w", encoding="utf-8") as f:
+def test_compute_outcome_summary_corrupt_line_skipped(memory_path):
+    with memory_path.open("w", encoding="utf-8") as f:
         f.write("{not-json\n")
         f.write(json.dumps({"kind": "decision", "date": "2026-08-10", "ticker": "X",
                               "pending": True}) + "\n")

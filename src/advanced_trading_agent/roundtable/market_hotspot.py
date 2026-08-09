@@ -79,6 +79,8 @@ def _format_history_block(conversation_history: list[Any]) -> str:
         return ""
     return (
         "\n\n## 本轮之前的对话摘要 (供连续性参考, 不是本轮新数据)\n"
+        "注意: 这些是历史日期的问答，其中出现的数字/结论以标注的日期为准；"
+        "不得把历史日期的数据口径当作本轮交易日的数据。\n"
         + "\n".join(lines[-6:])
     )
 

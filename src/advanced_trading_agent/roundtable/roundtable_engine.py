@@ -882,7 +882,14 @@ class BaseRoundtableEngine(ABC):
                     q = str(entry.get("question") or "").strip()
                     a = str(entry.get("answer") or "").strip()
                     if q or a:
-                        conversation_history.append(f"问: {q[:80]}\n答: {a[:200]}")
+                        # 审计 F3 (2026-08-10): 带 trade_date 标签注入 — 防
+                        # 2026-07-30 的问题混入 2026-08-10 采集口径 (LLM 无法
+                        # 区分历史日期数据与本轮数据)。
+                        _td = str(entry.get("trade_date") or "").strip()
+                        _tag = f"[{_td}] " if _td else ""
+                        conversation_history.append(
+                            f"{_tag}问: {q[:80]}\n{_tag}答: {a[:200]}"
+                        )
                 # 2026-08-12 (双层记忆): 长期 LLM 摘要优先注入 (长会话早期结论)
                 summary = ms.get_conversation_summary(
                     str(kwargs.get("conversation_id"))

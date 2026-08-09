@@ -552,6 +552,47 @@ def test_worker_specs_no_binding_when_no_mentioned_code():
     assert "用户问题中指定的 ETF 代码" not in specs["analysis"]["view"]
 
 
+def test_history_injection_carries_trade_date(monkeypatch):
+    """审计 F3: 历史注入必须带 trade_date 标签, 防口径混用。
+
+    2026-07-30 的问题混入 2026-08-10 采集口径 — 注入文本带日期标签后,
+    LLM 能区分"历史日期的旧数据"与"本轮数据"。
+    """
+
+    class _FakeMS:
+        def get_conversation(self, cid):
+            return [
+                {
+                    "question": "昨天板块怎么样",
+                    "answer": "半导体强",
+                    "trade_date": "2026-07-30",
+                },
+                {
+                    "question": "今天呢",
+                    "answer": "还是半导体",
+                    "trade_date": "2026-08-10",
+                },
+            ]
+
+        def get_conversation_summary(self, cid):
+            return ""
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.agents.memory_agent.MemoryStore",
+        lambda: _FakeMS(),
+    )
+    rt = _make_rt()
+    state = rt._initial_state(
+        question="今天呢",
+        trade_date="2026-08-10",
+        conversation_id="test-mem",
+    )
+    hist = list(state.get("conversation_history") or [])
+    assert hist, "conversation_history 未注入"
+    assert any("[2026-07-30]" in h for h in hist), hist
+    assert any("[2026-08-10]" in h for h in hist), hist
+
+
 def test_worker_tool_calls_recorded_in_result():
     """审计 P1-3: 工具调用计数必须进 result，供 console 统计真实 tool_calls_total。
 

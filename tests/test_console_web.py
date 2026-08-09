@@ -271,6 +271,79 @@ def test_extract_tickers_plural_preserves_order():
     ]
 
 
+def test_out_of_scope_skips_data_prep(monkeypatch):
+    """审计 P1-1: 闲聊问题不得触发缓存/数据准备。
+
+    "今天天气怎么样" → intent=open, LLM 重分类仍 unknown, 无量化关键词
+    → 直接 System 拒答返回, 不跑 _scan_market_hotspots。
+    """
+    scan_calls: list[str] = []
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console.require_llm_api_key",
+        lambda *a, **k: None,
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._reclassify_open_with_llm",
+        lambda q, td, intent, llm: intent,  # 保持 unknown
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._scan_market_hotspots",
+        lambda td: scan_calls.append(td) or (None, {}),
+    )
+
+    evs = list(console.run_roundtable("今天天气怎么样"))
+
+    assert not scan_calls, "out-of-scope 问题不应触发数据扫描"
+    verdict = next(e for e in evs if e["type"] == "verdict")
+    assert "暂不回答" in str(verdict.get("text", ""))
+
+
+def test_out_of_scope_quant_protected_still_analyzes(monkeypatch):
+    """含量化关键词的问题不受拒答影响 (走正常流程)。"""
+    scan_calls: list[str] = []
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console.require_llm_api_key",
+        lambda *a, **k: None,
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._reclassify_open_with_llm",
+        lambda q, td, intent, llm: console._make_intent(
+            "market_hotspot", reason="测试"
+        ),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._scan_market_hotspots",
+        lambda td: scan_calls.append(td) or (None, {"items": []}),
+    )
+    monkeypatch.setattr(
+        "advanced_trading_agent.web.console._stream_build_cache_progress",
+        lambda td: iter(()),
+    )
+
+    class _FakePrep:
+        def prepare(self, q, trade_date, domains, semantic):
+            return SimpleNamespace(
+                coverage_score=80,
+                status="ready",
+                gaps=[],
+                degraded=False,
+                summary="ok",
+                model_dump=lambda: {},
+            )
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.agents.data_prep_agent.DataPrepReactAgent",
+        lambda: _FakePrep(),
+    )
+
+    evs = list(console.run_roundtable("今天大盘怎么样"))
+
+    assert scan_calls, "含量化关键词的问题应正常扫描"
+    assert not any(
+        e["type"] == "verdict" and "暂不回答" in str(e.get("text", "")) for e in evs
+    )
+
+
 def test_client_ip_from_headers_ignores_untrusted_x_forwarded_for():
     """Regression: spoofed XFF must not bypass per-IP rate limiting by default."""
 

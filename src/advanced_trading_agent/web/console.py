@@ -64,6 +64,8 @@ from ..llm.client import (
     set_thread_api_key,
     set_thread_llm_overrides,
 )
+# 审计 P1-1 (2026-08-10): 先路由再数据准备 — 复用引擎的拒答保护 (量化关键词)
+from ..roundtable.roundtable_engine import _is_out_of_scope_protected  # noqa: E402
 from .metrics import METRICS
 from .routers.data import router as data_router
 from .routers.memory import router as memory_router
@@ -2000,6 +2002,36 @@ def run_roundtable(
                 intent = _reclassify_open_with_llm(q, td, intent, get_llm())
             except Exception as exc:
                 logger.warning("LLM open-intent reclassify failed: %s", exc)
+        # 审计 P1-1 (2026-08-10): 先路由再数据准备 — LLM 重分类后仍 unknown
+        # (intent=open) 且问题无量化关键词 → 直接 System 拒答, 不跑缓存/数据准备。
+        # 与引擎内 supervisor 的 out_of_scope 短路规则保持一致 (拒答只用于真正无关话题)。
+        if intent.get("intent") == "open" and not _is_out_of_scope_protected(q):
+            from ..roundtable.roundtable_engine import OUT_OF_SCOPE_REPLY
+
+            yield {"type": "speaking", "agent": "System_Agent"}
+            yield {
+                "type": "agent_speak",
+                "agent": "System_Agent",
+                "label": "System",
+                "icon": "🛡️",
+                "call_id": f"system-{uuid.uuid4().hex[:8]}",
+                "ts": datetime.utcnow().isoformat() + "Z",
+                "text": OUT_OF_SCOPE_REPLY,
+                "phase": "discussion",
+                "role": "system",
+                "seat_id": "system",
+                "status": "speaking",
+            }
+            yield {
+                "type": "verdict",
+                "text": OUT_OF_SCOPE_REPLY,
+                "metadata": {
+                    "mode": "out_of_scope",
+                    "roundtable_engine": "langgraph",
+                    "autogen_requested": False,
+                },
+            }
+            return
         yield {
             "type": "thinking_progress",
             "stage": "data_route",

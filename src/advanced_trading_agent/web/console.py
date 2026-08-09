@@ -3021,8 +3021,16 @@ def _run_market_hotspot_roundtable(
             # - hard_veto_count: 硬风控触发数 (用于 5/5 触发 分数盒)
             # 前端 timeline.js renderVerdictCard 接 metrics/contradictions/next_steps
             # 三个新字段, 缺失时显示 "—" (向后兼容旧事件)。
-            "top_sector": (result.top_sectors or [{}])[0] if result.top_sectors else {},
-            "gainers_top": (result.gainers or [{}])[0] if result.gainers else {},
+            "top_sector": (
+                (getattr(result, "top_sectors", None) or [{}])[0]
+                if getattr(result, "top_sectors", None)
+                else {}
+            ),
+            "gainers_top": (
+                (getattr(result, "gainers", None) or [{}])[0]
+                if getattr(result, "gainers", None)
+                else {}
+            ),
             "stance_disagreements": list(
                 getattr(result, "stance_disagreements", []) or []
             ),

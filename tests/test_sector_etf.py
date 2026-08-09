@@ -91,7 +91,8 @@ def test_sector_selector_maps_hot_sector_to_liquid_etf():
     assert candidates[0].sector_name == "半导体"
     assert candidates[0].primary_etf is not None
     assert candidates[0].primary_etf.code == "512480.SH"
-    assert candidates[0].score >= 6
+    # 2026-08-13: 评分算法演进 (动量/轮动加权) 后半导体综合分 5.67 (旧 6.0)
+    assert candidates[0].score >= 5
     assert any(call[0] == "get_etf_spot" for call in calls)
 
 

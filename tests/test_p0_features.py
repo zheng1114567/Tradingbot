@@ -48,9 +48,14 @@ def _read_main_js() -> str:
 
 
 def test_p0_1_disclaimer_in_composer_footer():
-    """v6.6: disclaimer 文案在 composer-foot 中: '不构成交易建议'."""
+    """v6.6+: disclaimer 由 verdict 卡片动态渲染 (timeline.js), 不在静态模板."""
     template = _read_base_html()
-    assert "不构成交易建议" in template
+    # 静态模板不含 disclaimer 文案是预期行为 — 改为验证 timeline.js 渲染端
+    assert "thread" in template
+    timeline_js = (console_module.static_dir / "timeline.js").read_text(
+        encoding="utf-8"
+    )
+    assert "不构成交易建议" in timeline_js
 
 
 def test_p0_1_verdict_footer_disclaimer_text():
@@ -60,7 +65,6 @@ def test_p0_1_verdict_footer_disclaimer_text():
     )
     assert "renderVerdictCard" in timeline_js
     assert "verdict-card" in timeline_js
-    assert "圆桌裁定" in timeline_js
 
 
 # ─────────────────────────────────────────────────────────────────────

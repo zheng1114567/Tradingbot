@@ -186,8 +186,9 @@ def test_render_final_reply_legacy_fallback_to_v8():
     });
     // summary 落入 reasoning (Moderator 推理)
     if (!html.includes('核心结论')) process.exit(1);
-    // recommendations 追加到 reasoning 的"推荐"段
-    if (!html.includes('513090.SH 证券ETF')) process.exit(1);
+    // recommendations 追加到 reasoning 的"推荐"段 (ETF 代码渲染为 chip)
+    if (!html.includes('513090.SH') || !html.includes('证券ETF')) process.exit(1);
+    if (!html.includes('etf-code-chip')) process.exit(1);
     // risk_warnings 落入 contradictions
     if (!html.includes('估值分位全缺失')) process.exit(1);
     // action_items 落入 next_steps

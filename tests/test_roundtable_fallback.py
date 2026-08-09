@@ -93,6 +93,22 @@ class MockLLM:
                 workers=["market", "event", "analysis", "risk"],
                 mode="full_analysis",
             )
+        if response_format is not None:
+            # 2026-08-13: 引擎结构化终裁通道 (ModeratorFinalVerdict) — mock 返回 schema 对象
+            if self.no_final_json:
+                # no_final_json 失败路径: 结构化通道也失败 → 终裁 JSON 缺失
+                raise RuntimeError("no final json (mock)")
+            from advanced_trading_agent.roundtable.schemas import ModeratorFinalVerdict
+
+            return ModeratorFinalVerdict(
+                summary="半导体资金面强, 风险可控",
+                verdict="半导体动量和资金面较强, 可列入观察池。本结论不构成交易建议。",
+                final_decision="RECOMMEND",
+                pressure="upgrade",
+                etf_recommendations=[
+                    {"code": "512480.SH", "name": "半导体ETF", "reason": "板块热度靠前"}
+                ],
+            )
         return "ok"
 
     def chat_stream(self, messages: list[dict[str, Any]], max_tokens: int = 4096, **kwargs: Any):

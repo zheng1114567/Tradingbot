@@ -23,8 +23,8 @@ def _run(js):
 
 def test_role_color():
     js = """
-    if (m.roleColor('market') !== '#5a7a8a') process.exit(1);
-    if (m.roleColor('risk') !== '#a85046') process.exit(1);
+    if (m.roleColor('market') !== '#6B89A8') process.exit(1);
+    if (m.roleColor('risk') !== '#9E5A52') process.exit(1);
     if (m.roleColor('unknown') !== '#9c8e7c') process.exit(1);
     console.log('ok');
     """
@@ -34,7 +34,7 @@ def test_role_color():
 def test_format_stance_chip():
     js = """
     const html = m.formatStanceChip('RECOMMEND');
-    if (!html.includes('RECOMMEND') || !html.includes('#4f7558')) process.exit(1);
+    if (!html.includes('RECOMMEND') || !html.includes('#4A7C59')) process.exit(1);
     const html2 = m.formatStanceChip('NEUTRAL');
     if (!html2.includes('neutral')) process.exit(1);
     console.log('ok');

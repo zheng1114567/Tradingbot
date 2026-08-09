@@ -46,13 +46,28 @@ class _MockLLM:
     def chat(self, messages, response_format=None, **kwargs):
         if response_format is not None:
             from advanced_trading_agent.roundtable.schemas import (
+                ModeratorFinalVerdict,
                 SupervisorRouteDecision,
             )
 
-            return SupervisorRouteDecision(
-                intent="full_analysis",
-                workers=["market", "event", "analysis", "risk"],
-                mode="full_analysis",
+            if response_format is SupervisorRouteDecision:
+                return SupervisorRouteDecision(
+                    intent="full_analysis",
+                    workers=["market", "event", "analysis", "risk"],
+                    mode="full_analysis",
+                )
+            if self._finalize_text is not None:
+                # Markdown 散文裁定 (finalize_text) → 结构化通道失败 → 终裁 JSON 缺失
+                raise RuntimeError("markdown verdict (mock)")
+            # 2026-08-13: 引擎结构化终裁通道 (ModeratorFinalVerdict) — mock 返回 schema 对象
+            return ModeratorFinalVerdict(
+                summary="半导体强势, 风险可控",
+                verdict="半导体动量和资金面较强, 可列入观察池。本结论不构成交易建议。",
+                final_decision="RECOMMEND",
+                pressure="upgrade",
+                etf_recommendations=[
+                    {"code": "512480.SH", "name": "国联安半导体ETF", "reason": "半导体动量最强, 资金面确认"}
+                ],
             )
         return "ok"
 
@@ -135,8 +150,11 @@ def test_worker_specs_inject_scene_forced_tool_workflow():
         etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
     )
     for key in ("market", "event", "analysis", "risk"):
-        assert "场景强制" in specs[key]["sys"], (
-            f"{key} system prompt 应注入场景强制 tool_workflow"
+        # 2026-08-12: skill tool_workflow 从"场景强制"演进到"强制前置" (event v1.5.0)
+        assert ("场景强制" in specs[key]["sys"]) or (
+            "强制前置" in specs[key]["sys"]
+        ), (
+            f"{key} system prompt 应注入 ADR-0027 强制 tool_workflow"
         )
         assert "## 工作范式" in specs[key]["sys"], (
             f"{key} system prompt 应含工作范式段落"

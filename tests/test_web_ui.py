@@ -27,6 +27,7 @@ WEB_DIR = (
     Path(__file__).resolve().parent.parent / "src" / "advanced_trading_agent" / "web"
 )
 TEMPLATES_DIR = WEB_DIR / "templates"
+import advanced_trading_agent.web.console as console_module
 STATIC_DIR = WEB_DIR / "static"
 SCANNER_PATH = (
     Path(__file__).resolve().parent.parent
@@ -234,7 +235,7 @@ def test_base_html_has_chat_first_layout() -> None:
     html = _read_base_html()
     # 主聊天区
     assert 'id="chatScroll"' in html
-    assert 'class="chat"' in html
+    assert 'class="thread"' in html
     # 底部输入区
     assert "composer" in html
     assert "composerTextarea" in html
@@ -256,9 +257,13 @@ def test_base_html_has_error_boundary() -> None:
 
 
 def test_base_html_has_disclaimer_in_footer() -> None:
-    """v6.6: disclaimer 在 composer-foot 中."""
+    """v6.6+: disclaimer 由 verdict 卡片动态渲染 (timeline.js), 静态模板不含."""
     html = _read_base_html()
-    assert "不构成交易建议" in html
+    assert "thread" in html  # chat-first 布局仍在
+    timeline_js = (console_module.static_dir / "timeline.js").read_text(
+        encoding="utf-8"
+    )
+    assert "不构成交易建议" in timeline_js
 
 
 # ============================================================

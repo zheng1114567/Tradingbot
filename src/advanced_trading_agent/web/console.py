@@ -2024,70 +2024,79 @@ def run_roundtable(
         # ── 1a. Sector ETF intent → 圆桌分析 (2026-08-08 接入) ──
         # 板块问询: 选板块主 ETF → 注入圆桌 5 角色 (替代原确定性 SectorETFTradingSystem)
         if intent.get("intent") == "sector":
-            yield {"type": "data_start", "data_scope": "sector_etf"}
-            sector_items = [
-                {"name": "ETF日线", "icon": "📈", "count": 1, "status": "ok"},
-                {"name": "板块级事件", "icon": "📰", "count": 0, "status": "ok"},
-                {"name": "ETF流动性", "icon": "💧", "count": 1, "status": "ok"},
-            ]
-            yield {
-                "type": "data_source",
-                "data_scope": "sector_etf",
-                "data_plan": intent.get("data_plan", []),
-                "items": sector_items,
-                "msg": "板块ETF专用链路：读取首选ETF日线趋势、板块级事件和ETF流动性。",
-            }
-            yield {
-                "type": "evidence_kpi",
-                "items": _evidence_kpi_from_data_items(sector_items),
-            }
             sector_name = str(intent.get("sector") or "")
             etf_override = _sector_etf_override(sector_name, td)
             if not etf_override:
+                # 2026-08-09: 不再硬拦截 "板块「XX」暂无可用 ETF 候选" —
+                # 回退市场热点圆桌, 让 Agent 做语义分析后回答 (指定板块仍作
+                # sector_query 传入数据收集; 匹配不到 ETF 时 Agent 会如实说
+                # "该板块无对应 ETF 候选", 而不是死板 error 卡死)。
+                logger.info(
+                    "sector %r has no primary ETF; fallback to hotspot roundtable",
+                    sector_name,
+                )
+                intent = _make_intent(
+                    "market_hotspot",
+                    sector=sector_name,
+                    reason=f"板块无主 ETF, 回退热点分析: {sector_name}",
+                )
+            else:
+                yield {"type": "data_start", "data_scope": "sector_etf"}
+                sector_items = [
+                    {"name": "ETF日线", "icon": "📈", "count": 1, "status": "ok"},
+                    {"name": "板块级事件", "icon": "📰", "count": 0, "status": "ok"},
+                    {"name": "ETF流动性", "icon": "💧", "count": 1, "status": "ok"},
+                ]
                 yield {
-                    "type": "error",
-                    "message": f"板块「{sector_name}」暂无可用 ETF 候选，无法分析。",
+                    "type": "data_source",
+                    "data_scope": "sector_etf",
+                    "data_plan": intent.get("data_plan", []),
+                    "items": sector_items,
+                    "msg": "板块ETF专用链路：读取首选ETF日线趋势、板块级事件和ETF流动性。",
                 }
+                yield {
+                    "type": "evidence_kpi",
+                    "items": _evidence_kpi_from_data_items(sector_items),
+                }
+                try:
+                    _persisted_sector = False
+                    _ws_top, _ws_pool = _etf_override_to_worker_inputs(etf_override)
+                    for ev in _run_market_hotspot_roundtable(
+                        q,
+                        trade_date=td,
+                        etf_override=etf_override,
+                        top_sectors=_ws_top,
+                        gainers=[],
+                        etf_pool=_ws_pool,
+                        provider=provider,
+                        model=model,
+                        api_key=api_key,
+                        data_provider=data_provider,
+                        data_model=data_model,
+                    ):
+                        if ev.get("type") == "verdict":
+                            md = ev.setdefault("metadata", {})
+                            md["mode"] = "sector_etf"
+                            md["trade_date"] = td
+                            md["sector"] = sector_name
+                            md["roundtable"] = True
+                            if not _persisted_sector:
+                                _persist_conversation_history(
+                                    q,
+                                    str(ev.get("text") or ""),
+                                    td,
+                                    intent,
+                                    conversation_id,
+                                )
+                                _persisted_sector = True
+                        yield ev
+                except Exception as exc:
+                    logger.error("sector ETF roundtable failed: %s", exc)
+                    yield {
+                        "type": "error",
+                        "message": f"sector_etf 圆桌分析失败: {safe_error_message(exc)}",
+                    }
                 return
-            try:
-                _persisted_sector = False
-                _ws_top, _ws_pool = _etf_override_to_worker_inputs(etf_override)
-                for ev in _run_market_hotspot_roundtable(
-                    q,
-                    trade_date=td,
-                    etf_override=etf_override,
-                    top_sectors=_ws_top,
-                    gainers=[],
-                    etf_pool=_ws_pool,
-                    provider=provider,
-                    model=model,
-                    api_key=api_key,
-                    data_provider=data_provider,
-                    data_model=data_model,
-                ):
-                    if ev.get("type") == "verdict":
-                        md = ev.setdefault("metadata", {})
-                        md["mode"] = "sector_etf"
-                        md["trade_date"] = td
-                        md["sector"] = sector_name
-                        md["roundtable"] = True
-                        if not _persisted_sector:
-                            _persist_conversation_history(
-                                q,
-                                str(ev.get("text") or ""),
-                                td,
-                                intent,
-                                conversation_id,
-                            )
-                            _persisted_sector = True
-                    yield ev
-            except Exception as exc:
-                logger.error("sector ETF roundtable failed: %s", exc)
-                yield {
-                    "type": "error",
-                    "message": f"sector_etf 圆桌分析失败: {safe_error_message(exc)}",
-                }
-            return
 
         # ── 1. Data collection ──
         yield {"type": "data_start"}

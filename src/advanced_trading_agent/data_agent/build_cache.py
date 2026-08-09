@@ -292,7 +292,35 @@ def build(
     _safe_prune_cache(cache_dir, prune_days)
     _print_summary(cache_dir)
 
+    # ADR-0035: outcome resolver hookup — EOD build 完成后结算 pending decisions。
+    # 异常吞掉, 不阻塞 build_cache 主流程.
+    _safe_run_outcome_resolver(cache_dir)
+
     return cache_dir
+
+
+def _safe_run_outcome_resolver(cache_dir: Path) -> None:
+    """ADR-0035: build_cache 末尾调一次 outcome_resolver。异常吞。"""
+    try:
+        from ..agents.memory_agent import MemoryStore
+        from ..agents.outcome_resolver import resolve_pending_outcomes
+        from .daily_store import DailyStore
+
+        mem = MemoryStore()
+        if mem._path is None:
+            logger.info("outcome_resolver: memory_path not configured, skip")
+            return
+        ds = DailyStore(cache_dir=cache_dir)
+        summary = resolve_pending_outcomes(mem, daily_store=ds)
+        logger.info(
+            "outcome_resolver: resolved=%d errors=%d",
+            summary.resolved, len(summary.errors),
+        )
+        if summary.errors:
+            for e in summary.errors[:5]:
+                logger.warning("outcome_resolver error: %s", e)
+    except Exception as exc:  # pragma: no cover - best-effort
+        logger.warning("outcome_resolver failed (best-effort): %s", exc)
 
 
 def ensure_scan_cache(

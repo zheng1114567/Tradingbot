@@ -94,6 +94,8 @@ def _parse_reflection_response(text: str) -> str:
     text = re.sub(r"(?m)^\s*\d+\.\s+", "", text)
     # 去除 thinking 包裹
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    # 规范化换行: 避免 bullet 移除后残留的多行结构
+    text = re.sub(r"\s*\n\s*", " ", text)
     # 截取前 4 句 (中文 / 英文句号)
     sentences = re.split(r"(?<=[。.!?！？])", text)
     sentences = [s.strip() for s in sentences if s.strip()]

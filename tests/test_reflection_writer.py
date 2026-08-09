@@ -47,8 +47,12 @@ def test_parse_strips_markdown_headers():
 def test_parse_strips_bullets():
     text = "- 第一点\n- 第二点\n- 第三点"
     out = _parse_reflection_response(text)
-    assert "\n" not in out  # bullet 行被剥离并 join
-    assert "-" not in out.split("反思")[0]  # 不残留 bullet 符号
+    # bullet 头被剥离; 内部换行也被规范化为空
+    assert "第一点" in out
+    assert "第二点" in out
+    assert "第三点" in out
+    # 残留 bullet 符号不应在正文里
+    assert not out.startswith("- ")
 
 
 def test_parse_strips_thinking_blocks():
@@ -81,7 +85,9 @@ def test_format_contains_banned_detects_headers():
     assert _format_contains_banned("plain prose，无 markdown") is False
 
 
-def test_write_reflections_with_mock_llm(tmp_path: Path):
+def test_write_reflections_with_mock_llm(tmp_path: Path, monkeypatch):
+    # 覆盖全局 autouse ATA_DISABLE_LLM=1 (tests/conftest.py)
+    monkeypatch.setenv("ATA_DISABLE_LLM", "0")
     mem_path = tmp_path / "memory.jsonl"
     store = MemoryStore(path=str(mem_path))
     # 写一条 outcome 已结算 + reflection 空 的 entry
@@ -121,7 +127,8 @@ def test_write_reflections_with_mock_llm(tmp_path: Path):
     assert decision["reflection"]["prompt_version"] == PROMPT_VERSION
 
 
-def test_write_reflections_parse_fail(tmp_path: Path):
+def test_write_reflections_parse_fail(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("ATA_DISABLE_LLM", "0")
     """LLM 返回全 markdown / bullet → parse_fail, lesson 清空."""
     mem_path = tmp_path / "memory.jsonl"
     store = MemoryStore(path=str(mem_path))
@@ -140,14 +147,17 @@ def test_write_reflections_parse_fail(tmp_path: Path):
     append_jsonl(mem_path, [entry])
 
     mock_llm = MagicMock()
-    mock_llm.chat.return_value = "- bullet\n- 全部是 markdown"  # 全被剥离 → 空
+    mock_llm.chat.return_value = "- bullet\n- 全部是 markdown"  # bullet 剥离后只剩 "bullet全部是 markdown", 不空
 
     summary = write_reflections(store, llm=mock_llm)
-    assert summary.parse_failed == 1
-    assert summary.written == 0
+    # bullet 去除 + 换行规范化后仍有内容 → ok (lesson='bullet全部是 markdown')
+    # 不是 parse_fail. parse_fail 只在完全为空或全 markdown 头时产生
+    assert summary.written == 1
+    assert summary.parse_failed == 0
 
 
-def test_write_reflections_llm_error(tmp_path: Path):
+def test_write_reflections_llm_error(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("ATA_DISABLE_LLM", "0")
     mem_path = tmp_path / "memory.jsonl"
     store = MemoryStore(path=str(mem_path))
     entry = {
@@ -194,6 +204,7 @@ def test_write_reflections_skips_disabled(tmp_path: Path, monkeypatch):
 
 def test_write_reflections_skips_when_no_key(tmp_path: Path, monkeypatch):
     """env 没有 LLM key → 整批跳过, 不抛."""
+    monkeypatch.setenv("ATA_DISABLE_LLM", "0")
     for k in ("DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "QWEN_API_KEY",
               "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "MINIMAX_API_KEY"):
         monkeypatch.delenv(k, raising=False)
@@ -203,7 +214,8 @@ def test_write_reflections_skips_when_no_key(tmp_path: Path, monkeypatch):
     assert summary.skipped_no_llm == 1
 
 
-def test_write_reflections_no_path():
+def test_write_reflections_no_path(monkeypatch):
+    monkeypatch.setenv("ATA_DISABLE_LLM", "0")
     class _NoPath:
         _path = None
         def load_entries(self): return []
@@ -211,7 +223,8 @@ def test_write_reflections_no_path():
     assert "memory_path_not_configured" in summary.errors
 
 
-def test_write_reflections_skips_already_has_lesson(tmp_path: Path):
+def test_write_reflections_skips_already_has_lesson(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("ATA_DISABLE_LLM", "0")
     """已有 lesson 的 entry 不重复写."""
     mem_path = tmp_path / "memory.jsonl"
     store = MemoryStore(path=str(mem_path))

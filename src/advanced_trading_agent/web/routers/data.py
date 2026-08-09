@@ -143,6 +143,13 @@ async def api_data_health(trade_date: str | None = Query(None)):
             },
             "probes": {},
         }
+    # ADR-0030/0031: envelope summary (proxy / legacy / last_ingested_at)
+    try:
+        from ...data_agent.envelope_summary import compute_envelope_summary
+        payload["envelope_summary"] = compute_envelope_summary()
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("envelope_summary scan failed: %s", exc)
+        payload["envelope_summary"] = {"error": safe_error_message(exc)}
     state = session_state(trade_date)
     payload["session"] = {
         "requested_date": state["date"],

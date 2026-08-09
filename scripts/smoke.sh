@@ -184,6 +184,46 @@ else
   fail "GraphFlow roundtable contract failed"
 fi
 
+# Sprint 0 T8: envelope summary guard (ADR-0030/0031)
+if "$python_exe" - <<'PY'
+from advanced_trading_agent.data_agent.envelope import DataEnvelope, ENVELOPE_VERSION
+from advanced_trading_agent.data_agent.envelope_writer import write_with_envelope, proxy_filename
+from advanced_trading_agent.data_agent.envelope_summary import compute_envelope_summary
+from advanced_trading_agent.agents.outcome_resolver import resolve_pending_outcomes, _resolve_one_pending
+import tempfile, json
+from pathlib import Path
+
+env = DataEnvelope.from_record({"x": 1}, method="get_daily", source="eastmoney",
+                                source_endpoint="x", upstream_family="eastmoney_push2",
+                                as_of_date="2026-08-10")
+assert env.envelope_version == ENVELOPE_VERSION == "v1"
+assert env.raw_hash != ""
+
+import pathlib
+p = pathlib.Path("foo_2026-08-10.json")
+assert "proxy" in proxy_filename(p)
+assert proxy_filename(pathlib.Path("foo_2026-08-10_proxy.json")) == "foo_2026-08-10_proxy.json"
+
+with tempfile.TemporaryDirectory() as d:
+    p = Path(d) / "test_2026-08-10.json"
+    main, meta = write_with_envelope(path=p, records=[{"x": 1}], method="get_daily",
+                                      source="eastmoney", source_endpoint="x",
+                                      upstream_family="eastmoney_push2",
+                                      as_of_date="2026-08-10", is_proxy=False)
+    assert main.exists() and meta.exists()
+    assert json.loads(meta.read_text())["envelope_version"] == "v1"
+
+s = compute_envelope_summary()
+assert "is_proxy_count" in s
+assert "legacy_unknown_count" in s
+print("envelope guards ok")
+PY
+then
+  pass "Envelope summary guards: round-trip + proxy + summary"
+else
+  fail "Envelope summary guards failed"
+fi
+
 echo
 echo -e "${GREEN}════════════════════════════════════════════${NC}"
 echo -e "${GREEN}  smoke test passed ✓${NC}"

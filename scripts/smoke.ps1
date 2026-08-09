@@ -174,6 +174,54 @@ assert "pressure" in contract
         $fail++
     }
 
+    # Sprint 0 T8: envelope summary guard (ADR-0030/0031)
+    Write-Host "→ Test: envelope summary guards" -ForegroundColor Yellow
+    $EnvScript = @'
+from advanced_trading_agent.data_agent.envelope import DataEnvelope, ENVELOPE_VERSION
+from advanced_trading_agent.data_agent.envelope_writer import write_with_envelope, proxy_filename
+from advanced_trading_agent.data_agent.envelope_summary import compute_envelope_summary
+from advanced_trading_agent.agents.outcome_resolver import resolve_pending_outcomes, _resolve_one_pending
+import tempfile, json
+from pathlib import Path
+
+# Envelope round-trip
+env = DataEnvelope.from_record({"x": 1}, method="get_daily", source="eastmoney",
+                                source_endpoint="x", upstream_family="eastmoney_push2",
+                                as_of_date="2026-08-10")
+assert env.envelope_version == ENVELOPE_VERSION == "v1"
+assert env.raw_hash != ""
+
+# proxy_filename idempotence
+import pathlib
+p = pathlib.Path("foo_2026-08-10.json")
+assert "proxy" in proxy_filename(p)
+assert proxy_filename(pathlib.Path("foo_2026-08-10_proxy.json")) == "foo_2026-08-10_proxy.json"
+
+# write_with_envelope writes sidecar
+with tempfile.TemporaryDirectory() as d:
+    p = Path(d) / "test_2026-08-10.json"
+    main, meta = write_with_envelope(path=p, records=[{"x": 1}], method="get_daily",
+                                      source="eastmoney", source_endpoint="x",
+                                      upstream_family="eastmoney_push2",
+                                      as_of_date="2026-08-10", is_proxy=False)
+    assert main.exists() and meta.exists()
+    assert json.loads(meta.read_text())["envelope_version"] == "v1"
+
+# envelope_summary runs without crash
+s = compute_envelope_summary()
+assert "is_proxy_count" in s
+assert "legacy_unknown_count" in s
+print("envelope guards ok")
+'@
+    $EnvScript | & $PythonExe -
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "  ✓ Envelope summary guards: round-trip + proxy + summary" -ForegroundColor Green
+        $pass++
+    } else {
+        Write-Host "  ✗ Envelope summary guards failed" -ForegroundColor Red
+        $fail++
+    }
+
     if ($fail -eq 0) {
         Write-Host "`n════════════════════════════════════════════" -ForegroundColor Green
         Write-Host "  smoke test passed ✓ ($pass/$pass)" -ForegroundColor Green

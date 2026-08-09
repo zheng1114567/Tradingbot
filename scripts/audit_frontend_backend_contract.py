@@ -35,6 +35,13 @@ def _extract_endpoint_from_call(call_text: str, text: str, endpoints: set[str]) 
         quote = arg[0]
         inner = arg[1:].split(quote)[0]
         path = inner
+    elif arg.startswith("`") and "${" in arg and not re.match(r"`\s*\$\{", arg):
+        # 2026-08-09 (审计盲区修复): 字面量开头 + 路径参数模板串
+        # ``/api/v1/roundtable/conversations/${id}`` — 旧逻辑只解析常量开头
+        # 的模板串, 漏检 main.js 的 conversations 调用。常量开头的
+        # ```${CONST}/...``` 仍走下方 else (变量解析)。
+        inner = arg[1:].split("`")[0]
+        path = inner
     else:
         # 常量引用: CONST 或 `${CONST}...` 或 `...${CONST}...`
         # 剥掉外层反引号再解析
@@ -75,7 +82,7 @@ def extract_js_endpoints():
     的调用覆盖, 此处只解析调用点所在文件能解析的常量。
     """
     call_pattern = re.compile(
-        r"""(?:fetch|apiFetch|connectSSE)\s*\(\s*((?:[^,()]|\([^)]*\))*)"""
+        r"""(?:fetch|apiFetch|connectSSE)\s*\(\s*((?:[^,()]|\([^)]*\)|`[^`]*`)*)"""
     )
     endpoints: set[str] = set()
     for js_file in sorted(JS_DIR.glob("*.js")):
@@ -129,7 +136,11 @@ def main():
     for jp in js_norm:
         for pp in py_prefix_norm:
             if jp != pp and pp.startswith(jp + "/"):
-                js_matched_by_prefix.add(jp)
+                # 2026-08-09 (审计 bug 修复): 前缀匹配应把 **py 端点** (带路径
+                # 参数, 如 /roundtable/conversations/{id}) 加入 matched — 旧代码
+                # 误加 jp (JS 端点, 已在前缀本身), 导致带参数的 py 端点永远
+                # 报 unused。
+                js_matched_by_prefix.add(pp)
                 break
 
     matched = (js_norm & py_norm) | js_matched_by_prefix

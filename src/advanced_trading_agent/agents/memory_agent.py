@@ -28,6 +28,14 @@ logger = logging.getLogger(__name__)
 # (test_memory_agent_conversations.py) assert this exact value.
 MAX_CONVERSATIONS = 50
 
+# 双层记忆 (2026-08-12): 窗口原文 + LLM 摘要压缩。
+# 窗口层保留最近 N 轮完整 Q/A; 更早的轮次由 LLM 总结成会话摘要 (长期记忆),
+# 注入时用 "摘要 + 最近 N 轮原文", 避免长会话丢早期结论 / token 线性膨胀。
+SUMMARY_WINDOW = 6  # 保留最近 6 轮原文
+SUMMARY_ROUND_THRESHOLD = 10  # 累计轮数超过 → 触发总结
+SUMMARY_TOKEN_THRESHOLD = 5000  # 累计 token (估算) 超过 → 触发总结
+SUMMARY_MAX_OLD = 12  # 单次总结最多处理旧轮数 (分批渐进压缩)
+
 
 class MemoryStore:
     """Thread-safe JSONL-backed memory store for decisions and conversations."""
@@ -179,6 +187,12 @@ class MemoryStore:
             else:
                 # 未裁剪 → 追加式, 避免每次 O(N) 全量重写
                 append_jsonl(self._path, [entry])
+        # 2026-08-12 (双层记忆): 轮数/token 超阈值 → 后台压缩旧轮为摘要。
+        # 失败静默 (不阻塞回答, 下次 persist 再触发)。
+        try:
+            self.maybe_summarize(str(conversation_id))
+        except Exception as exc:  # noqa: BLE001 - 压缩失败不影响主流程
+            logger.debug("conversation summarize trigger failed: %s", exc)
 
     # ------------------------------------------------------------------
     # Conversation history API (used by web console history drawer)
@@ -271,6 +285,151 @@ class MemoryStore:
         for summary in summaries:
             summary.pop("_last_seq", None)
         return summaries[:MAX_CONVERSATIONS]
+
+    def get_conversation_summary(self, conversation_id: str) -> str:
+        """读该会话的长期摘要 (LLM 压缩产物), 无则空串."""
+        if not conversation_id:
+            return ""
+        for entry in self.load():
+            if (
+                entry.get("kind") == "conv_summary"
+                and entry.get("conversation_id") == conversation_id
+            ):
+                return str(entry.get("summary") or "")
+        return ""
+
+    def _last_summarized_seq(self, conversation_id: str) -> int:
+        """该会话已总结到的轮次序号 (0 = 未总结)."""
+        if not conversation_id:
+            return 0
+        for entry in self.load():
+            if (
+                entry.get("kind") == "conv_summary"
+                and entry.get("conversation_id") == conversation_id
+            ):
+                try:
+                    return int(entry.get("last_seq") or 0)
+                except (TypeError, ValueError):
+                    return 0
+        return 0
+
+    def summarize_conversation(
+        self, conversation_id: str, llm: Any | None = None
+    ) -> bool:
+        """把该会话"未总结的旧轮次" LLM 总结, 合并进会话摘要 (双层记忆).
+
+        - 保留最近 ``SUMMARY_WINDOW`` 轮原文不动
+        - 总结区间 = [已总结序号, len-WINDOW), 单次最多 ``SUMMARY_MAX_OLD`` 轮
+        - 结果存 ``conv_summary`` 条目 (JSONL), 记录 ``last_seq`` 防重复总结
+        - LLM 失败静默返回 False (下次再触发)
+        """
+        if not conversation_id:
+            return False
+        try:
+            entries = [
+                e
+                for e in self.load()
+                if e.get("kind") == "conversation"
+                and self._conversation_id(e) == conversation_id
+            ]
+        except Exception:  # noqa: BLE001 - 防御
+            return False
+        if len(entries) <= SUMMARY_WINDOW:
+            return False
+        last_seq = self._last_summarized_seq(conversation_id)
+        if last_seq >= len(entries) - SUMMARY_WINDOW:
+            return False  # 没有可总结的新旧轮
+        to_summarize = entries[last_seq : len(entries) - SUMMARY_WINDOW]
+        to_summarize = to_summarize[:SUMMARY_MAX_OLD]
+        if not to_summarize:
+            return False
+        if llm is None:
+            try:
+                from ..core._common import get_llm
+
+                llm = get_llm()
+            except Exception:  # noqa: BLE001 - 无 LLM 不总结
+                return False
+        lines = []
+        for e in to_summarize:
+            lines.append(
+                f"问: {str(e.get('question') or '')[:200]}\n"
+                f"答: {str(e.get('answer') or '')[:500]}"
+            )
+        prev_summary = self.get_conversation_summary(conversation_id)
+        prompt = (
+            "你是对话总结器。把以下对话轮次压缩成结构化摘要 (≤300字):\n"
+            "- 关键结论 (每个标的/板块的立场与理由)\n"
+            "- 立场/决策变化 (如从 WATCH 变 RECOMMEND, 原因)\n"
+            "- 重要数据点 (资金/涨幅/估值数字)\n"
+            "- 未解决的矛盾点\n"
+            f"已有摘要 (继续合并, 不要丢失已有结论):\n{prev_summary if prev_summary else '(无)'}\n\n"
+            "待总结的新轮次:\n" + "\n\n".join(lines)
+        )
+        try:
+            summary = str(
+                llm.chat(
+                    [("system", "你是对话总结器, 只输出结构化摘要"), ("user", prompt)],
+                    temperature=0.2,
+                    max_tokens=600,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - 失败下次再总结
+            logger.warning("conversation summarize failed: %s", exc)
+            return False
+        new_last_seq = last_seq + len(to_summarize)
+        with self._lock:
+            entries_all = self.load()
+            found = False
+            for e in entries_all:
+                if (
+                    e.get("kind") == "conv_summary"
+                    and e.get("conversation_id") == conversation_id
+                ):
+                    e["summary"] = summary
+                    e["last_seq"] = new_last_seq
+                    e["updated_at"] = datetime.now().isoformat()
+                    found = True
+                    break
+            if not found:
+                entries_all.append(
+                    {
+                        "kind": "conv_summary",
+                        "conversation_id": conversation_id,
+                        "summary": summary,
+                        "last_seq": new_last_seq,
+                        "created_at": datetime.now().isoformat(),
+                    }
+                )
+            # summary 是更新语义 (非追加), 全量重写
+            atomic_write_jsonl(self._path, entries_all)
+        return True
+
+    def maybe_summarize(self, conversation_id: str, llm: Any | None = None) -> bool:
+        """store_conversation 后触发: 轮数或累计 token 超阈值 → 总结旧轮.
+
+        不阻塞回答 (LLM 失败静默, 下次再触发); 返回是否实际总结了。
+        """
+        if not conversation_id:
+            return False
+        try:
+            entries = [
+                e
+                for e in self.load()
+                if e.get("kind") == "conversation"
+                and self._conversation_id(e) == conversation_id
+            ]
+            if len(entries) <= SUMMARY_ROUND_THRESHOLD:
+                total_chars = sum(
+                    len(str(e.get("question") or "")) + len(str(e.get("answer") or ""))
+                    for e in entries
+                )
+                if total_chars // 2 < SUMMARY_TOKEN_THRESHOLD:
+                    return False
+            return self.summarize_conversation(conversation_id, llm=llm)
+        except Exception as exc:  # noqa: BLE001 - 触发失败不影响主流程
+            logger.debug("maybe_summarize failed: %s", exc)
+            return False
 
     def get_conversation(self, conversation_id: str) -> list[dict[str, Any]]:
         """Return ordered Q&A entries for a single conversation group.

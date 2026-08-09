@@ -236,19 +236,19 @@ def test_event_skill_has_chain_quality_rule() -> None:
 
 TOOL_WORKFLOW_EXPECTATIONS = {
     "market": {
-        "version": "1.3.0",
+        "version": "1.4.0",
         "tools": ("get_capital_flow", "get_sector_rotation", "get_sector_rank"),
     },
     "event": {
-        "version": "1.5.0",
+        "version": "1.6.0",
         "tools": ("search_news", "web_search"),
     },
     "analysis": {
-        "version": "1.4.0",
+        "version": "1.5.0",
         "tools": ("get_daily_bars", "web_search"),
     },
     "risk": {
-        "version": "1.5.0",
+        "version": "1.6.0",
         "tools": ("get_etf_spot_detail", "web_search"),
     },
 }

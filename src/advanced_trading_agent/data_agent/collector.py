@@ -97,19 +97,6 @@ def _shutdown_baostock_session() -> None:
         _BAOSTOCK_CLIENT = None
 
 
-def reset_baostock_session_for_tests() -> None:
-    """Test helper: drop the cached BaoStock session so the next call re-logs in."""
-    global _BAOSTOCK_LOGGED_IN, _BAOSTOCK_CLIENT
-    with _BAOSTOCK_LOCK:
-        if _BAOSTOCK_CLIENT is not None and _BAOSTOCK_LOGGED_IN:
-            try:
-                _BAOSTOCK_CLIENT.logout()
-            except Exception:
-                pass
-        _BAOSTOCK_LOGGED_IN = False
-        _BAOSTOCK_CLIENT = None
-
-
 def _vendor_jitter(min_seconds: float = 0.8, max_seconds: float = 2.0) -> None:
     """Best-effort jitter to reduce bursty free-endpoint access."""
     time.sleep(random.uniform(min_seconds, max_seconds))
@@ -2471,8 +2458,6 @@ def get_etf_daily_tencent(
     etf_code = _normalize_ticker_code(code)
     digits = _digits(code)
     prefix = "sh" if etf_code.upper().endswith(".SH") else "sz"
-    start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
-    end = _fmt_yyyymmdd(end_date, date.today())
     try:
         response = call_with_vendor_guard(
             "tencent",
@@ -2927,46 +2912,6 @@ def get_snapshot_tencent(code: str, **kwargs: Any) -> dict[str, Any]:
         raise NoMarketDataError(
             f"Tencent snapshot failed for {code}: {exc}", symbol=code, vendor="tencent"
         ) from exc
-
-
-def get_snapshot_tencent_batch(codes: list[str]) -> list[dict[str, Any]]:
-    """Batch real-time snapshot from Tencent Finance (multiple codes per call)."""
-    query = ",".join(f"{_market_suffix(c)}{_digits(c)}" for c in codes)
-    try:
-        response = requests.get(
-            f"https://qt.gtimg.cn/q={query}",
-            headers=_http_headers(),
-            timeout=30,
-        )
-        response.raise_for_status()
-        response.encoding = "gbk"
-        text = response.text.strip()
-    except Exception as exc:
-        raise NoMarketDataError(
-            f"Tencent batch snapshot failed: {exc}", vendor="tencent"
-        ) from exc
-
-    results: list[dict[str, Any]] = []
-    for line in text.splitlines():
-        parsed = _parse_tencent_response(line, "")
-        if parsed.get("code"):
-            results.append(parsed)
-    return results
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  get_moneyflow — 板块级主力净流入 (东财 push2/push2delay, 免费不限额)
-# ═══════════════════════════════════════════════════════════════════
-# 2026-08-12: 补齐「板块资金 vs 板块涨幅」对位字段 — 用户问"资金流入但
-# 板块没涨"这类背离筛选问题时, Market Agent / divergence atom 需要真实
-# 的板块级主力净流入。数据源: 东财板块资金流榜单 (fs=m:90+t:2 行业板块,
-# fid=f62 按主力净流入排序)。push2 常被 DPI 屏蔽 → 主源 push2delay (延迟
-# 数据域名, 实测可用), 备用 push2。
-_MONEYFLOW_EASTMONEY_URLS = (
-    "https://push2delay.eastmoney.com/api/qt/clist/get",
-    "https://push2.eastmoney.com/api/qt/clist/get",
-)
-_MONEYFLOW_EASTMONEY_FIELDS = "f12,f14,f3,f62,f66,f72,f78,f84,f184"
 
 
 def _parse_moneyflow_number(value: Any) -> float | None:

@@ -362,23 +362,6 @@ _SECURITY_HEADERS = {
 }
 
 
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
-
-
-def _is_loopback_request(request: Request) -> bool:
-    """基于 socket peer 判断本机访问, 不受 Host 头欺骗。
-
-    修复 Phase 0.4: 旧实现读 Host 头, 攻击者 curl 加 ``Host: localhost`` 即可
-    绕过所有 IP 限制。改用 ``request.client.host`` 是 transport 层真实对端。
-
-    v7: 该函数仅用于诊断, 不再参与鉴权 (ATA_WEB_AUTH_TOKEN 已删, 开源代码
-    不考虑单租户 token; 实际部署请走反向代理做访问控制)。
-    """
-    if not request.client or not request.client.host:
-        return False
-    return request.client.host in _LOOPBACK_HOSTS
-
-
 def _is_same_origin(request: Request) -> bool:
     origin = request.headers.get("origin")
     if not origin:
@@ -679,12 +662,6 @@ _INTENT_HOTSPOT_KEYWORDS = (
     "市场扫描",
     "热点扫描",
     "今日热点",
-)
-_INTENT_SECTOR_HINTS = (
-    "板块",
-    "ETF",
-    "行业",
-    "概念",
 )
 _TICKER_RE = re.compile(r"\b(\d{6}\.(SH|SZ|BJ))\b", re.IGNORECASE)
 _DATE_ISO_RE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
@@ -3915,19 +3892,9 @@ def confirm_data_prep(token: str) -> bool:
 _PENDING_RUNS: dict[str, dict[str, Any]] = {}
 _PENDING_RUNS_LOCK = threading.Lock()
 _PENDING_RUNS_TTL_SECONDS = 600
-
 # 前端 timeline.js 的 stance chip 枚举 (renderRoleNode / renderVoteChip)
-_FRONTEND_STANCE_MAP = {
-    "support": "RECOMMEND",
-    "recommend": "RECOMMEND",
-    "caution": "WATCH",
-    "watch": "WATCH",
-    "block": "REJECT",
-    "reject": "REJECT",
-    "downgrade": "DOWNGRADE",
-    "veto": "VETO",
-    "neutral": "NEUTRAL",
-}
+# 2026-08-13: 无引用 (前端直接消费后端 stance 字符串), 删除。
+
 
 
 def _frontend_role(name: str) -> str:

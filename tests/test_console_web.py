@@ -320,6 +320,55 @@ def test_data_status_endpoint(monkeypatch):
     assert r2.json()["data"]["ready"] is True
 
 
+def test_is_scan_cache_cold_ignores_optional_stale(monkeypatch):
+    """用户反馈 (2026-08-10): 8/7 必需数据在 + 可选 news/etf_spot TTL 过期 →
+    不算冷。凌晨请求历史日不能被新闻 30 分钟 TTL 卡成 data_not_ready。
+    """
+    from advanced_trading_agent.data_agent.data_coordinator import ArtifactStatus
+
+    def fake_resolve(*args, **kwargs):
+        return SimpleNamespace(
+            statuses=[
+                ArtifactStatus("sector_ranking", "fresh"),  # 必需, 在
+                ArtifactStatus("limit_up", "fresh"),
+                ArtifactStatus("risk", "fresh"),
+                ArtifactStatus("news", "stale"),  # 可选, TTL 过期
+                ArtifactStatus("etf_spot", "stale"),  # 可选, TTL 过期
+            ],
+            refresh_actions=[
+                ("news_batch", "2026-08-07"),
+                ("etf_spot", "2026-08-07"),
+            ],
+        )
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.data_coordinator.DataCoordinator.resolve",
+        fake_resolve,
+    )
+    assert console._is_scan_cache_cold("2026-08-07") is False
+
+
+def test_is_scan_cache_cold_true_when_required_missing(monkeypatch):
+    """必需工件 (板块排名) 缺失 → 真冷, 才需要后台构建。"""
+    from advanced_trading_agent.data_agent.data_coordinator import ArtifactStatus
+
+    def fake_resolve(*args, **kwargs):
+        return SimpleNamespace(
+            statuses=[
+                ArtifactStatus("sector_ranking", "missing"),  # 必需, 缺失
+                ArtifactStatus("limit_up", "fresh"),
+                ArtifactStatus("news", "stale"),
+            ],
+            refresh_actions=[("scan_cache", "2026-08-07")],
+        )
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.data_coordinator.DataCoordinator.resolve",
+        fake_resolve,
+    )
+    assert console._is_scan_cache_cold("2026-08-07") is True
+
+
 def test_out_of_scope_skips_data_prep(monkeypatch):
     """审计 P1-1: 闲聊问题不得触发缓存/数据准备。
 

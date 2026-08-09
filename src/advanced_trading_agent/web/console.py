@@ -3951,20 +3951,28 @@ _BG_CACHE_BUILD_DONE: dict[str, bool] = {}
 
 
 def _is_scan_cache_cold(trade_date: str) -> bool:
-    """True = 该交易日扫描缓存陈旧/缺失 → 需要后台构建。
+    """True = 该交易日的**必需**扫描缓存缺失 → 需要后台构建。
 
-    用 DataCoordinator 的工件判定 (纯只读) — 与 ``_stream_build_cache_progress``
-    内部逻辑一致; 判定失败时兑底看主缓存文件。
+    2026-08-10 修订 (用户反馈 + TradingAgents-astock 佐证): 交易数据是 T+1
+    语义 (盘后才完整), 新闻/ETF 现货是实时可拿的 — 不能同一套 TTL 判定。
+    因此只把「必需工件 missing」判为冷; 可选工件 (news/sector_news/etf_spot)
+    即使 TTL 过期 (stale) 也**可先用缓存 + 降级说明**, 不阻塞用户。
+    否则凌晨请求 8/7 会被 news 30 分钟 TTL 卡住 → data_not_ready 死循环。
     """
     try:
         from ..data_agent.data_coordinator import (
+            ARTIFACT_POLICY,
             DataCoordinator,
             market_hotspot_needs,
         )
 
         coord = DataCoordinator()
         res = coord.resolve(market_hotspot_needs(), trade_date, background=False)
-        return bool(res.refresh_actions)
+        for st in res.statuses:
+            policy = ARTIFACT_POLICY.get(st.artifact)
+            if getattr(policy, "required", False) and st.state == "missing":
+                return True
+        return False
     except Exception:  # noqa: BLE001 - 判定失败兑底文件检查
         logger.warning(
             "cache cold check failed for %s; falling back to file check",

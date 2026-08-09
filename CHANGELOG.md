@@ -6,6 +6,11 @@
 ## [Unreleased]
 
 ### Added
+- **fix(llm): 默认模型统一为通义千问 (2026-08-09)** — 后端默认
+  qwen-plus 不变; 前端设置面板改为服务端 active provider (qwen) 优先显示,
+  localStorage 残留的旧 provider (deepseek) 不再覆盖默认; 请求 header 的
+  provider/model 仅在配套 apiKey 存在时才发送 (无 key 残留回退 qwen),
+  消除"设置面板 DeepSeek / 实际连接千问"不一致。
 - **feat(ui): v11.1 反馈批量修复 (2026-08-12)** — 玻璃质感按用户要求全部移除,
   回归暖白极简纯色卡; 所有框统一宽度 920px (不再全屏); 占位卡隐藏头像/头部,
   标题与深度思考卡对齐; 深度思考卡整体可折叠 (think-head 折叠按钮);

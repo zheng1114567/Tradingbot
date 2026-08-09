@@ -61,8 +61,11 @@ export function clearLlmSettings() {
 export function llmHeaders() {
   const cfg = getLlmSettings();
   const headers = {};
-  if (cfg.provider) headers['X-LLM-Provider'] = String(cfg.provider);
-  if (cfg.model) headers['X-LLM-Model'] = String(cfg.model);
+  // 2026-08-09: provider/model 仅在配套 apiKey 存在时才发送 — 防 localStorage
+  // 残留的旧 provider (如 deepseek) 在无 key 时覆盖后端默认 qwen, 造成
+  // "设置面板显示 DeepSeek 但实际连接千问" 的不一致。
+  if (cfg.provider && cfg.apiKey) headers['X-LLM-Provider'] = String(cfg.provider);
+  if (cfg.model && cfg.apiKey) headers['X-LLM-Model'] = String(cfg.model);
   if (cfg.apiKey) headers['X-LLM-API-Key'] = String(cfg.apiKey);
   // ADR-0026 双模型: data 槽 = 数据准备/工具模型 (thinking 模型不支持
   // tool_choice 时由 DataPrep 优先使用)。

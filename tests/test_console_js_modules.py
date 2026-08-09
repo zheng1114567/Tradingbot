@@ -335,3 +335,30 @@ def test_render_api_key_section():
     console.log('ok');
     """
     assert _run("drawer.js", js).stdout.strip() == "ok"
+
+
+# === api.js ===
+def test_llm_headers_skips_provider_without_key():
+    """2026-08-09 (默认千问): localStorage 残留的 provider (如旧 deepseek)
+    在没有配套 apiKey 时不应发送 X-LLM-Provider — 否则覆盖后端默认 qwen,
+    造成"设置面板 DeepSeek / 实际连接千问"不一致。"""
+    js = """
+    globalThis.localStorage = {
+      _d: JSON.stringify({ provider: 'deepseek', model: 'deepseek-chat' }),
+      getItem(k) { return this._d; },
+      setItem(k, v) { this._d = v; },
+      removeItem(k) { this._d = null; },
+    };
+    const h = m.llmHeaders();
+    // 无 apiKey → 不发送 provider/model, 回退后端默认 qwen
+    if (h['X-LLM-Provider']) process.exit(1);
+    if (h['X-LLM-Model']) process.exit(1);
+    // 有 apiKey → 发送 (尊重用户显式配置)
+    globalThis.localStorage._d = JSON.stringify({ provider: 'deepseek', model: 'deepseek-chat', apiKey: 'sk-test' });
+    const h2 = m.llmHeaders();
+    if (h2['X-LLM-Provider'] !== 'deepseek') process.exit(1);
+    if (h2['X-LLM-Model'] !== 'deepseek-chat') process.exit(1);
+    if (h2['X-LLM-API-Key'] !== 'sk-test') process.exit(1);
+    console.log('ok');
+    """
+    assert _run("api.js", js).stdout.strip() == "ok"

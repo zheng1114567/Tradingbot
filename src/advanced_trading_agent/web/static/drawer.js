@@ -40,16 +40,16 @@ function _getModelOptions(providerId) {
 }
 
 export function renderProviderChip({ id, active, defaultModel, name, meta, apiKeyMasked, apiKeyEnv }) {
-  const fallback = PROVIDER_META[id] || { name: id, bg: '#9c8e7c' };
+  const fallback = PROVIDER_META[id] || { name: id };
   const displayName = name || fallback.name;
   const shownMeta = meta ?? defaultModel ?? '';
   return `
     <div class="provider-chip ${active ? 'active' : ''}" data-provider="${id}" data-default-model="${escapeAttr(shownMeta)}"
-         data-api-key-masked="${escapeAttr(apiKeyMasked)}" data-api-key-env="${escapeAttr(apiKeyEnv)}">
-      <span class="logo" style="background:${fallback.bg}">${displayName[0]}</span>
-      <span class="provider-name">${displayName}</span>
-      <span class="meta">${shownMeta}</span>
-      ${active ? '<span class="check">✓</span>' : ''}
+         data-api-key-masked="${escapeAttr(apiKeyMasked)}" data-api-key-env="${escapeAttr(apiKeyEnv)}"
+         title="${escapeAttr(shownMeta ? `默认模型 ${shownMeta}` : id)}">
+      <span class="logo" aria-hidden="true">${escapeAttr(String(displayName)[0])}</span>
+      <span class="provider-name">${escapeAttr(displayName)}</span>
+      ${active ? '<span class="check" aria-hidden="true">✓</span>' : ''}
     </div>`;
 }
 
@@ -65,8 +65,11 @@ export function apiKeyPlaceholder(apiKeyMasked, apiKeyEnv) {
 
 export function renderApiKeySection({ providers = [], apiKey, model }) {
   const saved = getLlmSettings();
-  // 优先级: 本地已保存 > 后端 active provider
-  const activeId = (saved.provider || (providers.find(p => p.active) || {}).id || 'qwen').toLowerCase();
+  // 优先级: 后端 active provider (默认 qwen) > 本地已保存 > qwen。
+  // 2026-08-09: 旧逻辑 localStorage 优先导致残留的 deepseek 覆盖默认显示,
+  // 出现"设置面板 DeepSeek / 实际连接千问"不一致 — 改为服务端配置优先。
+  const serverActive = ((providers.find(p => p.active) || {}).id || 'qwen').toLowerCase();
+  const activeId = (serverActive || saved.provider || 'qwen').toLowerCase();
   // 后端给的 provider 列表 (合并本地 PROVIDER_META, 字母排序)
   const backendById = Object.fromEntries((providers || []).map(p => [p.id.toLowerCase(), p]));
   const chipIds = Array.from(new Set([...PROVIDER_IDS, ...Object.keys(backendById)]));
@@ -273,8 +276,15 @@ export function bindLlmPane() {
     return modelSelect.value || '';
   }
 
-  // Provider chip 选择
-  let selectedProvider = (saved.provider || modelSelect?.dataset.provider || '').toLowerCase();
+  // Provider chip 选择 — 2026-08-09: 后端 active provider (qwen) 优先,
+  // 防 localStorage 残留的旧 provider (deepseek) 在保存时再次写回。
+  const _serverActiveId = (
+    (Array.isArray(providers) && (providers.find(p => p.active) || {}).id) ||
+    'qwen'
+  ).toLowerCase();
+  let selectedProvider = (
+    _serverActiveId || saved.provider || modelSelect?.dataset.provider || ''
+  ).toLowerCase();
   llmPane.querySelectorAll('.provider-chip').forEach(chip => {
     chip.addEventListener('click', () => {
       llmPane.querySelectorAll('.provider-chip').forEach(c => c.classList.remove('active'));

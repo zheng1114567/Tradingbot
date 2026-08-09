@@ -618,6 +618,103 @@ def test_info_only_forces_no_recommendation():
     assert any("info_only" in w for w in result.warnings), result.warnings
 
 
+def test_strip_think_blocks_removes_mid_and_end():
+    """e2e 发现: MiniMax CoT 混在报告中间/结尾 — 解析前必须全量剥离。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _strip_think_blocks,
+    )
+
+    text = "报告正文 <thinking>内部推理</thinking> 结尾 </think>更多内容"
+    clean = _strip_think_blocks(text)
+    assert "<thinking>" not in clean and "</think>" not in clean
+    assert "报告正文" in clean and "更多内容" in clean
+
+
+def test_extract_decision_from_report_text():
+    """结构化终裁失败 → 报告文本确定性提取 (保守兜底, 强制空推荐)。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _extract_decision_from_report_text,
+    )
+
+    r = _extract_decision_from_report_text(
+        "## 裁定\n最终决策: WATCH\n压力: neutral\n理由: 数据不足"
+    )
+    assert r is not None
+    assert r["final_decision"] == "WATCH"
+    assert r["pressure"] == "neutral"
+    assert r["etf_recommendations"] == []
+    assert r.get("_degraded") is True
+    assert _extract_decision_from_report_text("没有决策关键词的散文") is None
+
+
+def test_moderator_degraded_fallback_keeps_run_alive():
+    """e2e 发现 (MiniMax-M3): 结构化终裁截断 → 文本兜底, 不整轮失败。"""
+
+    class _DegradedLLM(_MockLLM):
+        def chat(self, messages, response_format=None, **kwargs):
+            if response_format is SupervisorRouteDecision:
+                return SupervisorRouteDecision(
+                    intent="market_hotspot",
+                    workers=["market", "event", "analysis", "risk"],
+                    mode="full_analysis",
+                )
+            if response_format is ModeratorFinalVerdict:
+                raise ValueError("Unterminated string starting at...")  # MiniMax 截断
+            return "最终决策: WATCH 压力: neutral"
+
+        def chat_stream(self, messages, max_tokens=4096, tools=None):
+            user = messages[-1]["content"] if messages else ""
+
+            def gen():
+                if "最终裁定" in user:
+                    yield ("text", "## 裁定\n最终决策: WATCH\n压力: neutral\n理由: 观望")
+                    return {
+                        "content": "## 裁定\n最终决策: WATCH\n压力: neutral",
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                if "整合以下" in user:
+                    yield ("text", "提问")
+                    return {
+                        "content": "提问",
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                body = (
+                    '{"agent":"test","stance":"support",'
+                    '"data_status":"ok","summary":"mock"}'
+                )
+                yield ("text", "mock 第一轮 " + body)
+                return {
+                    "content": "mock 第一轮 " + body,
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+
+            return gen()
+
+    rt = _make_rt(_DegradedLLM())
+    result = rt.run(
+        question="今天热点板块",
+        trade_date="2026-08-08",
+        top_sectors=[{"sector": "半导体", "score": 8}],
+        gainers=[],
+        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+    )
+    assert result.final_decision == "WATCH", result.final_decision
+    assert result.etf_recommendations == []
+    # 降级 JSON 已落 raw_messages (Auditor TextMessage)
+    assert any(
+        isinstance(m, dict)
+        and m.get("source") == "Auditor_Agent"
+        and "结构化终裁失败" in str(m.get("content") or "")
+        for m in result.raw_messages
+    )
+
+
 def test_history_injection_carries_trade_date(monkeypatch):
     """审计 F3: 历史注入必须带 trade_date 标签, 防口径混用。
 

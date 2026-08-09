@@ -167,6 +167,57 @@ def _strip_unevidenced_claims(
     return text, violations
 
 
+def _strip_think_blocks(text: str) -> str:
+    """Strip ALL <think>/<thinking> ... </think>/</thinking> blocks (anywhere).
+
+    2026-08-10 (e2e): MiniMax-M3 的 CoT 可能出现在报告中间/结尾 (非开头),
+    LLMClient 只剥开头块 — 解析前统一剥离, 防泄漏进 JSON/报告。
+    """
+    text = text or ""
+    text = re.sub(
+        r"<think(?:ing)?>.*?</think(?:ing)?>", "", text, flags=re.S
+    )
+    return re.sub(r"</?think(?:ing)?>", "", text)
+
+
+def _extract_decision_from_report_text(content: str) -> dict[str, Any] | None:
+    """从 Moderator 长报告文本确定性提取终裁 (结构化 JSON 失败时的保守兜底).
+
+    2026-08-10 (e2e): MiniMax-M3 结构化终裁偶发截断 (Unterminated string),
+    自由文本也未必带 JSON — 报告文本若明确写了「最终决策: WATCH」+ 压力,
+    提取 + **强制空推荐** (不造推荐, 保持 ADR-0019 精神), 避免整轮失败。
+    找不到明确决策关键词 → 返回 None (调用方保持硬失败)。
+    """
+    text = _strip_think_blocks(content)
+    if not text:
+        return None
+    m = re.search(
+        r"(?:最终决策|final_decision)[^\n：:]*[：:]\s*(RECOMMEND|WATCH|REJECT)",
+        text,
+        re.I,
+    )
+    if not m:
+        return None
+    decision = m.group(1).upper()
+    pm = re.search(
+        r"(?:压力|pressure)[^\n：:]*[：:]\s*(upgrade|neutral|downgrade)",
+        text,
+        re.I,
+    )
+    pressure = pm.group(1).lower() if pm else "neutral"
+    return {
+        "summary": "结构化终裁失败，已从报告文本确定性提取（降级）",
+        "verdict": (
+            f"结构化终裁 JSON 生成失败，已降级为报告文本提取："
+            f"最终决策 {decision} / 压力 {pressure}。不构成交易建议。"
+        ),
+        "final_decision": decision,
+        "pressure": pressure,
+        "etf_recommendations": [],
+        "_degraded": True,
+    }
+
+
 def _strip_unevidenced_claims_from_dict(
     payload: dict[str, Any] | None, *, evidence_sources: str
 ) -> tuple[dict[str, Any], list[str]]:
@@ -1277,6 +1328,27 @@ class BaseRoundtableEngine(ABC):
             system_message, user_message, raw_msgs, usage, model
         )
         final = self._parse_final_decision(structured_text, state, raw_msgs)
+        # 2026-08-10 (e2e): 结构化终裁降级兜底 — 把降级 JSON 落 raw_msgs
+        # (Auditor TextMessage), 供 _parse_output 的 _extract_auditor_payload 读取。
+        if final.get("_degraded"):
+            _clean = {k: v for k, v in final.items() if not k.startswith("_")}
+            raw_msgs.append(
+                {
+                    "type": "TextMessage",
+                    "source": agent_name,
+                    "ts": _now_iso(),
+                    "model": model,
+                    "latency_ms": 0,
+                    "content": json.dumps(_clean, ensure_ascii=False),
+                    "call_id": "",
+                    "token_usage": usage,
+                    "input_turn_ids": [],
+                }
+            )
+            logger.warning(
+                "moderator final JSON degraded to report-text extraction (%s)",
+                _clean.get("final_decision"),
+            )
         # 3) 证据门禁 (审计 P0-2, 2026-08-10): 无工具证据的精确声明
         #    (PDF 页码/sha256/回测胜率/权重/孤儿数字) 从终裁剥离 + 记 violation。
         _evidence_src = self._collect_evidence_sources(state)
@@ -1342,15 +1414,24 @@ class BaseRoundtableEngine(ABC):
             },
         ]
         writer(("speaking", {"agent": "Auditor_Agent"}))
-        try:
-            obj = llm.chat(
-                messages, response_format=ModeratorFinalVerdict, max_tokens=2048
-            )
-        except Exception as exc:  # pragma: no cover - 结构化失败降级到自由文本
-            logger.warning(
-                "structured moderator verdict failed (%s); falling back to free text",
-                type(exc).__name__,
-            )
+        # 2026-08-10 (e2e): MiniMax-M3 结构化输出偶发截断 (Unterminated string) —
+        # 重试 1 次再降级自由文本, 降低整轮失败概率。
+        obj = None
+        last_exc: Exception | None = None
+        for _attempt in range(2):
+            try:
+                obj = llm.chat(
+                    messages, response_format=ModeratorFinalVerdict, max_tokens=2048
+                )
+                break
+            except Exception as exc:  # noqa: BLE001 - 重试后仍失败才降级
+                last_exc = exc
+                logger.warning(
+                    "structured moderator verdict attempt %d failed (%s)",
+                    _attempt + 1,
+                    type(exc).__name__,
+                )
+        if obj is None:
             try:
                 text = str(llm.chat(messages, max_tokens=2048))
             except Exception:
@@ -1426,6 +1507,8 @@ class BaseRoundtableEngine(ABC):
         from .schemas import ModeratorFinalVerdict
 
         payload: dict[str, Any] = {}
+        # 2026-08-10 (e2e): 先剥全部 think 块 — MiniMax CoT 可能混在报告中间/结尾
+        content = _strip_think_blocks(content)
         for candidate in _extract_balanced_json(_strip_markdown_code_fence(content)):
             try:
                 obj = json.loads(candidate)
@@ -1447,6 +1530,11 @@ class BaseRoundtableEngine(ABC):
         if not isinstance(recs, list):
             missing.append("etf_recommendations(list)")
         if missing:
+            # 2026-08-10 (e2e): 结构化终裁失败 → 报告文本确定性提取 (保守兜底,
+            # 强制空推荐, 不造推荐 — ADR-0019 精神); 提取不到才硬失败。
+            fallback = _extract_decision_from_report_text(content)
+            if fallback is not None:
+                return fallback
             raise RoundtableRunError(
                 "Auditor final JSON missing or invalid; missing/invalid fields: "
                 + ", ".join(missing),

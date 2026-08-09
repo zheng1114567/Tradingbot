@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 EVENT_SKILL = RoundtableSkill(
     key="event",
     display_name="Event Agent",
-    version="1.9.0",
+    version="1.14.0",
     role_contract=(
         "我是钱盾·圆桌的事件分析师, 唯一职责是按反伪链条规则评估事件的交易价值。"
         "只关心『实体映射 / 收入暴露 / 传导长度 / 已定价 / 证据等级』5 个维度,"
@@ -26,12 +26,10 @@ EVENT_SKILL = RoundtableSkill(
         "web_search (宏观政策/行业事件通用搜索)"
     ),
     output_contract=(
-        "Markdown 报告 (5 个分析维度, 用语义化小标题, 不用 Step 编号):\n"
-        "## 实体映射: <政策主体 → 上市公司 / 板块, chain_quality 候选>\n"
-        "## 收入暴露: <目标公司业务占比 %, 数据来源 + 时效>\n"
-        "## 传导长度: <跳数 + chain_quality ∈ {direct, indirect, weak}>\n"
-        "## 已定价: <pricing_status ∈ {未定价, 部分定价, 过度定价}>\n"
-        "## 证伪条件: <2-3 个具体可观测证伪信号>\n"
+        "默认输出为表格版 Markdown；需要解释时可在表格后追加长报告段落。\n"
+        "结构固定为: 第一行结论 + 证据表 + 数据口径问题(如有) + 证伪/触发条件。\n"
+        "证据表列固定: | 判断项 | 结论 | 关键证据 | 解读 | 对立场影响 |。\n"
+        "不要按因子逐段机械枚举，不要使用『实体映射/收入暴露/传导长度/已定价/证伪条件』作为正文小标题。\n"
         "最终: event_score 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE) 加粗; 排版细节见「输出排版要求」。\n"
         "工具核实: 数据缺失/需核实时, 用框架注入的原生 function calling 工具通道 "
         "(白名单) 调用, 框架自动执行并回注结果; 不要把工具调用写进报告正文。"
@@ -50,10 +48,13 @@ EVENT_SKILL = RoundtableSkill(
         "4. 证据等级=社交传闻 → confidence ≤ 0.3 且 chain_quality ≤ indirect",
         "5. 不补造实体、不替其他 Agent 解释",
         "6. 收入暴露数据必须标数据源 + 时效 (年报/季报/公告/估算)",
+        "7. 禁止编造数据源字段名/表名/更新时间戳/阈值数字；注入 context 未给出的细节一律写 [数据缺失]",
+        "8. Moderator 追问时若工具未返回具体数字 (如权重%、页码、日期), 必须写 [数据缺失: 未查到], "
+        "禁止编造精确数字圆场 (如'权重 2.17% / 季报第12页' — 工具返回空时这些是幻觉); "
+        "web_search 返回'未找到结果'时, 明说'工具未查到', 不得声称已验证",
     ),
     failure_modes=(
-        "IF tier2.events 为空 → 返回 chain_quality=weak, event_score=2, "
-        "立场=WATCH (数据不足)",
+        "IF tier2.events 为空 → 仍按 report_template 输出完整报告：逐项说明实体映射/收入暴露/传导/定价缺口，chain_quality=weak, event_score=2, 立场=WATCH",
         "IF 工具全部失败 → 只读 tier2, evidence_level 强制 行业媒体, confidence ≤ 0.4",
         "IF search_news/web_search 全部失败 → 退化为板块级映射, 标 chain_quality=indirect",
         "IF 收入暴露数据缺失 → 在收入暴露部分明说, event_score 扣 2 分",
@@ -109,28 +110,30 @@ EVENT_SKILL = RoundtableSkill(
         "分析完成后, 按 report_template 输出报告。"
     ),
     report_template=(
-        "## Event Agent 第一轮报告\n"
-        "按「输出排版要求」输出一份 Markdown 报告 (开篇结论 → ## 语义小节 → 末尾总结表 → 立场):\n"
-        "- 实体映射: 事件主体 + 映射目标 + chain_quality 候选\n"
-        "- 收入暴露: 收入占比 % + 数据源 + 时效\n"
-        "- 传导长度: 跳数 + 最终 chain_quality\n"
-        "- 已定价: 近 5 日涨跌幅 + 龙头股表现 + pricing_status\n"
-        "- 证伪条件: 2-3 个可观测证伪信号\n"
-        "- 最终: event_score 0-10 + 立场\n"
-        "若新闻/事件数据为空, 不能只输出 JSON 或空代码块; 必须写出: "
-        "实体映射: 无可验证事件主体; 收入暴露: 数据不足; "
-        "传导长度: chain_quality=weak; 已定价: 仅能参考盘面情况; "
-        "证伪条件: 给 2 个观察点, 最终 event_score=2 + 立场=WATCH/neutral。\n"
-        "证据等级必须明确 (公告/权威媒体/行业媒体/社交传闻), "
-        "社交传闻 confidence ≤ 0.3"
+        "## Event Agent 报告\n\n"
+        "**立场: INCLUDE / WATCH / EXCLUDE · event_score: X/10** — [≤40字一句话结论]\n\n"
+        "| 判断项 | 结论 | 关键证据 | 解读 | 对立场影响 |\n"
+        "|---|---|---|---|---|\n"
+        "| 事件相关性 | <direct/indirect/weak> | <事件主体、映射板块/公司、证据ID> | <是否真能传导到候选ETF> | <正面/中性/负面> |\n"
+        "| 收入暴露 | <高/中/低/缺失> | <占比%、数据源、时效> | <事件对基本面的量级> | <正面/中性/负面> |\n"
+        "| 传导链条 | <短/中/长> | <跳数、chain_quality> | <链条越长越降权> | <正面/中性/负面> |\n"
+        "| 定价状态 | <未定价/部分定价/过度定价> | <近5日表现、龙头/板块反应> | <是否还有重新定价空间> | <正面/中性/负面> |\n"
+        "| 事件评分 | <X/10> | <主要加分/扣分项> | <为什么是该档位> | <支撑/压制最终立场> |\n\n"
+        "## 数据口径问题\n"
+        "[仅在新闻源、收入暴露或时效存在缺失/冲突时写 1-2 句；无问题写『无重大口径冲突』]\n\n"
+        "## 证伪与触发条件\n"
+        "- 证伪: [2-3 个具体可观测信号]\n"
+        "- 升级/降级: [pricing_status 或 chain_quality 改变的条件]\n\n"
+        "不要按因子逐段机械枚举；不要把必采清单逐条改写成小标题。\n"
+        "表格语法: 每行以 | 开头和结尾，列之间用单个 | 分隔，禁止空格分隔列；"
+        "分隔行完整书写 |---| 每个单元格；表格前后各空一行。\n"
     ),
     respond_template=(
-        "## Event Agent 第二轮回应 (输出一份简短报告, 不是步骤清单)\n"
-        "对 Moderator 的提问, 按「输出排版要求」输出一份简短回应报告:\n"
-        "- 先 1 句结论 (是否修正立场)\n"
-        "- 用 1 张 Markdown 表格回应提问点: | 提问点 | 你的数据/依据 | 是否修正 |\n"
-        "- 结尾: 立场: **WATCH/EXCLUDE/... 不变或修正**\n"
-        "回应必须基于具体数字, 禁止“我感觉/可能吧”等模糊措辞; 数据缺失明说「数据不足」。"
+        "## Event Agent 第二轮回应\n\n"
+        "**结论**: [不修正/修正为 INCLUDE/WATCH/EXCLUDE] — [≤40字理由]\n\n"
+        "| 追问 | 回答 | 数据/口径 | 是否修正 |\n"
+        "|---|---|---|---|\n"
+        "| <Moderator 追问核心> | <直接回答> | <引用具体新闻/收入暴露/chain_quality 或写数据不足> | <不修正/修正> |\n"
     ),
     moderator_question_style=(
         "针对 Event Agent 的提问必须:\n"

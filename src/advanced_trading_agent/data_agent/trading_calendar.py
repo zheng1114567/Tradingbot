@@ -203,7 +203,9 @@ def effective_data_trade_date(
     - 凌晨 / 盘前打开: 请求今日 → 回落到上一交易日, 采集只请求已发布的 K 线,
       不会把"上一交易日"的数据标成当日, 也不会把未发布的当日写进稳定缓存。
     - 下午收盘后: 用当日数据。
-    - 未来日期 / 非交易日: 回落到上一交易日 (未来不可能有数据)。
+    - 未来日期: 数据不可能已发布 → 抛 :class:`FutureDateError`
+      (2026-08-13: 此前静默回落, 用户要求未来日期直接报错)。
+    - 非交易日 (周末/节假日): 回落到上一交易日 (节假日不是错误, 数据存在)。
     - 显式历史日期: 原样返回。
     """
     d = _parse_date(value)
@@ -214,13 +216,21 @@ def effective_data_trade_date(
     now = now or datetime.now()
     today = now.date()
     if d > today:
-        # 未来会话日: 数据不可能已发布
-        return resolve_market_trade_date(d - timedelta(days=1))
+        # 未来会话日: 数据不可能已发布 → 报错 (不再回落)
+        raise FutureDateError(
+            f"requested trade_date {d.isoformat()} is in the future; "
+            f"today is {today.isoformat()}"
+        )
     if d == today and now.time() < _data_publish_cutoff():
         # 今日盘前: 当日 K 线尚未发布 → 严格之前的交易日
         # (注意: session_state["previous_session"] 在会话日返回它自己, 不能用)
         return resolve_market_trade_date(d - timedelta(days=1))
     return st["date"]
+
+
+class FutureDateError(ValueError):
+    """请求的交易日晚于今天 — 数据不可能已发布 (2026-08-13)."""
+
 
 
 def resolve_data_trade_date(
@@ -254,7 +264,11 @@ def resolve_data_trade_date(
     if cached is not None:
         return cached
 
-    d = effective_data_trade_date(value, now=now)
+    try:
+        d = effective_data_trade_date(value, now=now)
+    except FutureDateError:
+        # 未来日期: 数据未发布 → 从最近可探测日回落
+        d = resolve_market_trade_date(_parse_date(value) - timedelta(days=1))
     today = now.date()
     # 超过 ~10 个自然日的历史日期: 数据早已发布, 直接返回, 不探测 (快, 不依赖网络)。
     # 只有今天 / 最近几天的日期才需要探测确认 + 回落 (当日未发布 / 供应商缺口)。
@@ -273,7 +287,13 @@ def resolve_data_trade_date(
             pass
         # 严格向前一个交易日回落 (effective 返回的是 ISO 字符串, 先解析成 date)
         d = resolve_market_trade_date(_parse_date(d) - timedelta(days=1))
-    result = effective_data_trade_date(value, now=now)
+    # 2026-08-13: effective_data_trade_date 对未来日期抛 FutureDateError
+    # (不再静默回落); resolve_data_trade_date 是探测/回落路径, 未来日期等价
+    # 于"数据未发布", 这里捕获后按最近可探测日回落, 不抛给 health 探针。
+    try:
+        result = effective_data_trade_date(value, now=now)
+    except FutureDateError:
+        result = resolve_market_trade_date(_parse_date(value) - timedelta(days=1))
     if len(_DATA_TRADE_DATE_CACHE) < 256:
         _DATA_TRADE_DATE_CACHE[cache_key] = result
     return result

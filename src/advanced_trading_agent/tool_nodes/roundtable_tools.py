@@ -39,7 +39,8 @@ _UA = (
 
 
 def web_search(query: str = "", limit: int = 5) -> dict[str, Any]:
-    """通用 web 搜索 (cn.bing.com, 免费无 API key, 不限 A 股数据域).
+    """通用 web 搜索, 后端可插拔: Brave Search API (需 BRAVE_API_KEY, ~0.5s)
+    优先, 无 key 时回退 cn.bing.com 免费爬取 (~3s)。
 
     参数:
         query: 搜索词 (如"创新药政策 2026" / "美联储 利率决议" / 任何主题)
@@ -48,8 +49,51 @@ def web_search(query: str = "", limit: int = 5) -> dict[str, Any]:
     返回: {"ok", "query", "count", "records": [{title, url, snippet}]}
     网络失败/被拦截 → ok=False + error (不抛异常, 不阻断圆桌)。
     """
+    import os
+
     import requests
 
+    q = str(query or "").strip()
+    if not q:
+        return {"ok": False, "query": q, "records": [], "error": "query 必填"}
+    limit = max(1, min(int(limit or 5), 10))
+
+    # 1) Brave Search API (2026-08-13 接入): 有 key 时最快 (~0.5s, 稳定不反爬)
+    brave_key = os.environ.get("BRAVE_API_KEY", "")
+    if brave_key:
+        try:
+            r = requests.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                params={"q": q, "count": str(limit), "search_lang": "zh-hans"},
+                headers={"Accept": "application/json", "X-Subscription-Token": brave_key},
+                timeout=6,
+            )
+            r.raise_for_status()
+            data = r.json()
+            results = (data.get("web") or {}).get("results") or []
+            records = [
+                {
+                    "title": str(x.get("title") or "")[:120],
+                    "url": str(x.get("url") or ""),
+                    "snippet": " ".join(
+                        str(x.get("description") or "").split()
+                    )[:300],
+                }
+                for x in results[:limit]
+                if x.get("url") and not str(x.get("url") or "").startswith("javascript:")
+            ]
+            if records:
+                return {
+                    "ok": True,
+                    "query": q,
+                    "count": len(records),
+                    "records": records,
+                    "source": "brave",
+                }
+        except Exception as exc:  # noqa: BLE001 - 回退 bing
+            logger.debug("brave search failed for %s: %s", q, exc)
+
+    # 2) 回退: cn.bing.com 免费爬取
     from bs4 import BeautifulSoup
 
     from ..data_agent.vendor_throttle import call_with_vendor_guard
@@ -65,6 +109,34 @@ def web_search(query: str = "", limit: int = 5) -> dict[str, Any]:
             "Accept-Language": "zh-CN,zh;q=0.9",
             "Referer": "https://cn.bing.com/",
         }
+        # 2026-08-13: 先查 Bing News 接口 — 通用 bing web 搜索对中文财经新闻
+        # 几乎无效 (返回百科/门户首页), 但 bing.com/news/search 能精确命中
+        # 当日财经快讯 (实测 "北京证监局 新质生产力" 首条即命中)。
+        try:
+            nr = requests.get(
+                "https://www.bing.com/news/search",
+                params={"q": q, "setlang": "zh-hans", "count": str(limit)},
+                headers=headers,
+                timeout=8,
+            )
+            nr.raise_for_status()
+            nsoup = BeautifulSoup(nr.text, "html.parser")
+            news_out: list[dict[str, Any]] = []
+            for a in nsoup.select("a"):
+                t = " ".join(a.get_text(" ", strip=True).split())
+                href = str(a.get("href") or "")
+                if len(t) < 12 or not href or href.startswith("javascript:"):
+                    continue
+                if t in [x["title"] for x in news_out]:
+                    continue
+                news_out.append({"title": t[:120], "url": href, "snippet": t[:300]})
+                if len(news_out) >= limit:
+                    break
+            if news_out:
+                return news_out
+        except Exception:  # noqa: BLE001 - 回退通用搜索
+            pass
+        # 回退: 通用 bing web 搜索
         params = {"q": q, "count": str(limit), "setlang": "zh-hans"}
         r = requests.get(_BING_SEARCH_URL, params=params, headers=headers, timeout=10)
         r.raise_for_status()
@@ -143,6 +215,90 @@ def _search_em_news(keyword: str, limit: int) -> list[dict[str, Any]]:
     return call_with_vendor_guard("eastmoney", _fetch)
 
 
+def _search_news_local_cache(
+    keyword: str, trade_date: str, limit: int
+) -> dict[str, Any] | None:
+    """优先读本地 news/sector_news 缓存; 命中返回 records, 否则 None.
+
+    2026-08-13 (提速): worker 工具调用频繁触发网络 vendor 链 (东财/cls/sina),
+    其中一些 vendor 连续失败会进 60-300s 熔断冷却, 导致"明明有缓存却卡死"。
+    这里先查 build_cache 已落盘的板块/个股新闻缓存, 命中即毫秒返回。
+    """
+    import json as _json
+    from pathlib import Path
+
+    from ..config import config
+
+    cache_dir = Path(config.get("results_dir")) / "local_cache"
+    kw = keyword.strip()
+    records: list[dict[str, Any]] = []
+
+    def _append_file(path: Path, source: str) -> None:
+        try:
+            if not path.exists():
+                return
+            data = _json.loads(path.read_text(encoding="utf-8"))
+            rows = data if isinstance(data, list) else [data]
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                records.append(
+                    {
+                        "title": str(r.get("title") or r.get("content") or "")[:120],
+                        "time": str(
+                            r.get("time")
+                            or r.get("publish_time")
+                            or r.get("date")
+                            or ""
+                        ),
+                        "source": source,
+                        "summary": str(
+                            r.get("summary") or r.get("content") or ""
+                        )[:300],
+                    }
+                )
+        except Exception:  # noqa: BLE001 - 单文件损坏不影响
+            pass
+
+    # 1) 板块新闻缓存 sector_news/<td>/<kw>.json
+    _append_file(cache_dir / "sector_news" / trade_date / f"{kw}.json", "local_cache")
+    # 2) 个股新闻缓存 news/<td>/<code>.json (kw 可能是 6 位代码)
+    if kw.isdigit() and len(kw) == 6:
+        _append_file(cache_dir / "news" / trade_date / f"{kw}.json", "local_cache")
+        _append_file(cache_dir / "news" / trade_date / f"{kw}_SZ.json", "local_cache")
+        _append_file(cache_dir / "news" / trade_date / f"{kw}_SH.json", "local_cache")
+    # 3) 宽容匹配: sector_news/<td>/ 下文件名含 kw (如 "证券" 命中 "证券")
+    if not records:
+        _dir = cache_dir / "sector_news" / trade_date
+        try:
+            if _dir.exists():
+                for p in _dir.glob(f"*{kw}*.json"):
+                    _append_file(p, "local_cache")
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not records:
+        return None
+    # 去重 (同标题只留一条) + 截断
+    seen: set[str] = set()
+    uniq: list[dict[str, Any]] = []
+    for r in records:
+        k = str(r.get("title") or "")
+        if k and k in seen:
+            continue
+        if k:
+            seen.add(k)
+        uniq.append(r)
+    return {
+        "ok": True,
+        "keyword": kw,
+        "trade_date": trade_date,
+        "count": len(uniq[:limit]),
+        "records": uniq[:limit],
+        "source": "local_cache",
+    }
+
+
 def search_news(
     keyword: str = "",
     trade_date: str = "",
@@ -170,6 +326,13 @@ def search_news(
     from ..data_agent.trading_calendar import resolve_market_trade_date
 
     td = str(trade_date or "").strip() or resolve_market_trade_date(_today_iso())
+
+    # 0) 本地缓存优先 (2026-08-13 提速): 板块新闻缓存 sector_news/<td>/<kw>.json
+    #    + 个股新闻缓存 news/<td>/<code>.json — 命中直接返回, 不触发网络 vendor
+    #    链 (此前 vendor 连续失败熔断冷却 60-300s, worker 每次工具调用都卡死)。
+    cached = _search_news_local_cache(kw, td, limit)
+    if cached is not None:
+        return cached
 
     # 1) 东财 search-api-web 直拉 (keyword 搜索)
     try:
@@ -199,7 +362,38 @@ def search_news(
     except Exception as exc:  # noqa: BLE001 - 降级
         logger.debug("eastmoney search failed for %s: %s", kw, exc)
 
-    # 2) 降级: get_news vendor 链
+    # 2) 降级: bing news (2026-08-13) — 本地/东财都没有时, bing.com/news/search
+    #    对中文财经新闻精确命中 (实测"北京证监局 新质生产力"首条即命中,
+    #    "证券 板块"返回 5 条当日券商新闻), 免费无 key, ~1.5s。
+    try:
+        ws = web_search(query=kw, limit=limit)
+        if ws.get("ok") and ws.get("records"):
+            out = []
+            for r in (ws.get("records") or [])[:limit]:
+                if not isinstance(r, dict):
+                    continue
+                out.append(
+                    {
+                        "title": str(r.get("title") or "")[:120],
+                        "time": str(r.get("time") or ""),
+                        "source": "bing",
+                        "summary": str(r.get("snippet") or r.get("title") or "")[:300],
+                    }
+                )
+            if out:
+                return {
+                    "ok": True,
+                    "keyword": kw,
+                    "trade_date": td,
+                    "count": len(out),
+                    "records": out,
+                    "source": "bing",
+                }
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("search_news(%s) bing fallback failed: %s", kw, exc)
+
+    # 3) 最终降级: get_news vendor 链 (东财→akshare→sina→cls) — 2026-08-13 提速:
+    #    链内每个 vendor 失败快速跳过 (不重试), 避免 17.7s 卡死。
     from ..data_agent.vendor_router import route_to_vendor
 
     try:
@@ -208,6 +402,7 @@ def search_news(
             keyword=kw,
             trade_date=td,
             limit=limit,
+            _retry_max=0,  # 2026-08-13: 新闻源失败重试无意义, 快速失败
         )
     except Exception as exc:  # noqa: BLE001 - 工具容错
         logger.debug("search_news(%s) vendor chain failed: %s", kw, exc)

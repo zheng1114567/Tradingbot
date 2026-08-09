@@ -66,6 +66,49 @@ MARKET_HOTSPOT_TEAM_SIZE = 5
 DISCLAIMER = "本结论仅为研究输出, 不构成交易建议; 系统不下单、不接券商接口。"
 
 
+def _format_history_block(conversation_history: list[Any]) -> str:
+    """把会话历史格式化成 Moderator/主 Agent 可读的上下文块 (2026-08-13).
+
+    空历史返回空串 (不污染 prompt); 有历史时明确标注这是"本轮之前的对话",
+    提醒终裁时考虑追问连续性 (如上一轮已 WATCH 某板块, 本轮问它是否升级)。
+    """
+    if not conversation_history:
+        return ""
+    lines = [str(x) for x in conversation_history if str(x or "").strip()]
+    if not lines:
+        return ""
+    return (
+        "\n\n## 本轮之前的对话摘要 (供连续性参考, 不是本轮新数据)\n"
+        + "\n".join(lines[-6:])
+    )
+
+
+_WORKER_DISPLAY_NAMES: dict[str, str] = {
+    "market": "Market",
+    "event": "Event",
+    "analysis": "Analysis",
+    "risk": "Risk",
+}
+
+
+def _active_worker_keys(state: RoundtableState) -> list[str]:
+    """Return the actually routed workers, preserving route order when present."""
+    decision = state.get("route_decision") or {}
+    raw = decision.get("workers") if isinstance(decision, dict) else None
+    if isinstance(raw, list):
+        active = [str(k) for k in raw if str(k) in _WORKER_DISPLAY_NAMES]
+        if active:
+            return active
+    reports = state.get("reports") or {}
+    active = [k for k in _WORKER_DISPLAY_NAMES if reports.get(k)]
+    return active or list(_WORKER_DISPLAY_NAMES)
+
+
+def _active_worker_label(state: RoundtableState) -> str:
+    names = [_WORKER_DISPLAY_NAMES[k] for k in _active_worker_keys(state)]
+    return ", ".join(names) if names else "无"
+
+
 @dataclass
 class ETFRecommendation:
     """A single ETF pick from the roundtable."""
@@ -1385,11 +1428,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         return (
             "【终裁长报告 (硬约束)】\n"
             "输出**完整论述** (300-500 字, 贵精不贵长):\n"
-            "  - **必须引用 4 位 agent 的核心数字** (如 Market 评分/资金量、"
-            "Analysis 动量/拥挤度、Event 事件链、Risk 风控结论), 标注各自立场\n"
+            "  - 只引用实际参与且有报告的 Agent 核心数字；禁止补写未派发/无报告 Agent 的评分或立场\n"
             "  - **必须引用 ev 证据 ID** (如 [ev_news_sector_xxx]/[ev_sector_xxx]), "
             "不引用数字和证据 = 论述无效\n"
-            "  - 指出跨 agent 矛盾及你的裁定依据 (谁对谁错, 为什么)\n"
+            "  - 指出跨 agent 矛盾及你的裁定依据 (谁对谁错, 为什么)；无矛盾则写无重大矛盾\n"
             "  - 给出最终判断 + ETF 推荐理由 (选 1-3 只, 全否决则说明理由)\n"
             "  - 末尾含「不构成交易建议」\n"
             "不要输出 JSON (机读 JSON 由系统结构化通道获取)。"
@@ -1698,8 +1740,8 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                 "skill_key": "moderator",
                 "view": moderator_view,
                 "extra": (
-                    "你是 Auditor (审计 + 综合), 负责交叉核对 Market/Analysis/Risk "
-                    "的意见, 给出最终 ETF 推荐.\n"
+                    "你是 Auditor (审计 + 综合), 负责交叉核对实际参与 Agent "
+                    "的意见, 给出最终 ETF 推荐。禁止引用未派发/无报告的 Agent。\n"
                     "**两阶段出**:\n"
                     "  第 1 轮 = 整合报告 + 逐人提问, 禁止输出终裁 JSON;\n"
                     "  第 2 轮 = 输出终裁 JSON (不要 Markdown 包装).\n"
@@ -1725,12 +1767,15 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         spec = self._worker_specs_from_state(state)[key]
         user_msg = (
             f"用户问题: {state.get('question')}\n交易日: {state.get('trade_date')}\n\n"
-            "请给出你的第一轮独立报告 (结论先行, 正文 ≤200 字, 末尾附 JSON 块 "
+            + _format_history_block(state.get("conversation_history") or [])
+            + "请严格按 system 中当前角色的 report_template 给出第一轮独立报告，"
+            "默认输出表格版: 第一行结论 + 证据表 + 数据口径问题 + 触发条件；"
+            "末尾附 JSON 块 "
             '{"agent","stance","data_status","summary"})。'
-            "按 system 提示里的「思考模板」组织你的领域分析 (用语义化小标题, "
-            "如 ## 动量 / ## 估值; **禁止 Step 1/2/3 或数字编号**), "
-            "但优先回答用户问题: 与本次问题无关的步骤可标注『与本次问题无关, 跳过』, "
-            "不得强行凑满步骤或分析不相关的数据。"
+            "禁止机械分节枚举，禁止 Step 1/2/3 或数字编号。"
+            "优先回答用户问题；与本次问题无关的维度可简短放入证据表。"
+            "即使部分数据缺失，也必须列出已收到的数据、缺失字段、可得出的中性结论和补采项，"
+            "禁止只返回‘数据不足’一句或只返回 JSON。"
         )
         return spec["sys"], user_msg
 
@@ -1738,26 +1783,55 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         spec = self._worker_specs_from_state(state)[key]
         my_report = (state.get("reports") or {}).get(key, "")
         questions = state.get("moderator_questions") or ""
+        # 2026-08-13: 跨轮工具记忆 — 第一轮已调工具拿到的数据从 memory 注入,
+        # 追问时直接引用, 不重复调工具 (提速 + 防幻觉)。
+        tool_memory = (state.get("tool_memory") or {}).get(key) or []
+        mem_block = ""
+        if tool_memory:
+            parts = []
+            for i, tm in enumerate(tool_memory, 1):
+                calls = ", ".join(
+                    str(c.get("name") or "") for c in (tm.get("calls") or [])
+                )
+                results = "\n".join(
+                    str(r) for r in (tm.get("results") or [])
+                )[:2000]
+                parts.append(f"[{i}] 工具调用: {calls}\n返回:\n{results}")
+            mem_block = (
+                "\n\n## 你的第一轮工具记忆 (已查到的数据, 直接引用, 勿重复调工具)\n"
+                + "\n".join(parts)
+            )
         user_msg = (
             f"用户问题: {state.get('question')}\n交易日: {state.get('trade_date')}\n\n"
             f"你的第一轮报告:\n{my_report}\n\n"
             f"Moderator 提问 (找针对你的部分):\n{questions}\n\n"
-            "请回应针对你的提问 (修正/补充/澄清)。**输出格式与第一轮报告完全一致**: "
-            "语义化小标题分节 + 末尾 Markdown 总结表 (| 维度 | 数值/判断 | 依据 |), "
-            "禁止 Step/数字编号, 禁止纯段落文本。"
+            "请按 system 中当前角色的 respond_template 回应针对你的提问，明确是否修正立场。"
+            "第二轮也必须使用回应表，列为 | 追问 | 回答 | 数据/口径 | 是否修正 |；"
+            "引用已收到的具体数据；缺失项写清楚，但不得只输出‘数据不足’。"
+            "优先用第一轮已查到的数据回答，不要重复调用工具。"
+            + mem_block
         )
         return spec["sys"], user_msg
 
     def _moderator_questions_prompt(self, state: RoundtableState) -> tuple[str, str]:
         spec = self._worker_specs_from_state(state)["moderator"]
         reports = state.get("reports") or {}
+        active_workers = _active_worker_keys(state)
+        active_label = _active_worker_label(state)
         reports_block = "\n\n".join(
-            f"## {self._worker_agent_name(k)}\n{v}" for k, v in reports.items() if v
+            f"## {self._worker_agent_name(k)}\n{reports[k]}"
+            for k in active_workers
+            if reports.get(k)
         )
+        # 2026-08-13: 主 Agent 本轮对话记忆 — 终裁/提问前注入历史 Q/A 摘要
+        hist = _format_history_block(state.get("conversation_history") or [])
         user_msg = (
-            "你是 Auditor/Moderator。整合以下 4 份第一轮报告, 对每个 agent "
+            f"你是 Auditor/Moderator。整合以下 {len([k for k in active_workers if reports.get(k)])} 份第一轮报告。"
+            f"实际参与 Agent: {active_label}。只允许向实际参与 Agent 提问；"
+            "不得提问或引用未派发/无报告的 Agent。对每个实际参与 agent "
             "给出 1 个针对性提问 (引用具体数字)。不要输出终裁 JSON。\n\n"
             + (reports_block or "(无报告)")
+            + hist
         )
         return spec["sys"], user_msg
 
@@ -1765,23 +1839,34 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         spec = self._worker_specs_from_state(state)["moderator"]
         reports = state.get("reports") or {}
         round2 = state.get("round2") or {}
+        active_workers = _active_worker_keys(state)
+        active_label = _active_worker_label(state)
         body: list[str] = []
-        for k, v in reports.items():
+        for k in active_workers:
+            v = reports.get(k)
+            if not v:
+                continue
             body.append(f"## {self._worker_agent_name(k)} 第一轮\n{str(v)[:300]}")
             if round2.get(k):
                 body.append(
                     f"## {self._worker_agent_name(k)} 第二轮\n{str(round2[k])[:300]}"
                 )
+        participant_count = len([k for k in active_workers if reports.get(k)])
+        # 2026-08-13: 主 Agent 本轮对话记忆 — 终裁前注入历史 Q/A 摘要
+        hist = _format_history_block(state.get("conversation_history") or [])
         user_msg = (
-            "你收到 4 份第一轮报告 + 第二轮回应。现在做最终裁定。\n"
+            f"你收到 {participant_count} 份第一轮报告 + 第二轮回应。实际参与 Agent: {active_label}。"
+            "现在做最终裁定。\n"
             "**输出一份结构化 Markdown 报告 (按 system 提示的 finalize 模板):\n"
             "1. 裁定: 最终决策 (RECOMMEND/WATCH/REJECT) + 压力 + 一句话理由\n"
-            "2. 4 Agent 立场表: | Agent | 评分 | 立场 | 核心论点 |\n"
+            f"2. {participant_count} Agent 立场表: | Agent | 评分 | 立场 | 核心论点 |\n"
+            "   立场表只能包含实际参与 Agent；禁止补写未派发/无报告的 Agent。\n"
             "3. 矛盾清单表: | 矛盾 | 涉及 Agent | 证据 | 解读 |\n"
             "4. 下一步: 可观测信号 + 触发条件 + 时间窗口\n"
-            "必须引用 4 位 agent 的核心数字与 ev 证据 ID; 末尾含「不构成交易建议」。\n"
+            "必须引用实际参与 agent 的核心数字与 ev 证据 ID; 末尾含「不构成交易建议」。\n"
             "不要输出 JSON (机读 JSON 由系统结构化通道单独获取)。**\n\n"
             + "\n\n".join(body)
+            + hist
         )
         return spec["sys"], user_msg
 

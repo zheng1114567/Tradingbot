@@ -52,8 +52,11 @@ def test_main_no_longer_calls_render_role_node_in_agent_evidence():
 
 
 def test_main_renders_role_cards_in_think_header():
+    """v10: think-header 渲染空 .role-cards 容器, 卡片由 ensureRoleCard 渐进创建 (按实际派发数量)."""
     text = MAIN.read_text(encoding="utf-8")
-    assert "renderRoleCards(" in text, "renderThinkHeader must call renderRoleCards"
+    assert "role-cards rt-grid" in text, "renderThinkHeader must emit role-cards container"
+    assert "ensureRoleCard" in text, "main.js must define ensureRoleCard"
+    assert "renderRoleCard(" in text, "ensureRoleCard must call renderRoleCard"
     assert "renderVoteChip" not in text, "renderVoteChip must be removed"
 
 
@@ -135,7 +138,7 @@ def test_placeholder_timeout_backstop():
         / "chat.js"
     )
     chat_text = chat.read_text(encoding="utf-8")
-    assert "PLACEHOLDER_MAX_MS" in chat_text, "chat.js must define placeholder max-age"
+    assert "PLACEHOLDER_MAX_MS = 600000" in chat_text, "frontend timeout must match the 600s roundtable budget"
     assert "ata:placeholder-timeout" in chat_text, "chat.js must dispatch timeout event"
     assert "stopPlaceholderTimer" in chat_text, "stop must clear the timeout too"
     main_text = MAIN.read_text(encoding="utf-8")

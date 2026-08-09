@@ -138,6 +138,28 @@ def test_market_hotspot_builds_5_agents() -> None:
     assert rt._worker_max_tokens("market") == 4096
 
 
+def test_market_hotspot_worker_prompts_do_not_reintroduce_conflicting_output_rules() -> None:
+    """Worker user prompts must defer to versioned skill templates."""
+    from advanced_trading_agent.roundtable.market_hotspot import MarketHotspotRoundtable
+
+    rt = MarketHotspotRoundtable()
+    state = {
+        "question": "半导体板块怎么样",
+        "trade_date": "2026-08-08",
+        "top_sectors": [{"sector": "半导体", "score": 8}],
+        "gainers": [],
+        "etf_pool": [{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+        "reports": {"market": "第一轮报告"},
+        "moderator_questions": "Market: 请补充",
+    }
+    _, round1 = rt._worker_prompt("market", state)
+    _, round2 = rt._round2_prompt("market", state)
+    assert "正文 ≤200 字" not in round1
+    assert "只返回‘数据不足’" in round1
+    assert "末尾 Markdown 总结表" not in round2
+    assert "respond_template" in round2
+
+
 def test_market_hotspot_tier1_tier2_views_injected() -> None:
     """_worker_specs 的 market view 注入 tier1.sentiment/tier1.capital,
     analysis view 注入 tier2 动量 (ADR-0027 注入层补数据).

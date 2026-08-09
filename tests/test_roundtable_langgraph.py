@@ -129,21 +129,45 @@ def _make_rt(llm: _MockLLM | None = None) -> MarketHotspotRoundtable:
 
 
 async def _collect(rt, **kwargs):
+    params = {
+        "question": "今日市场热点分析",
+        "trade_date": "2026-08-08",
+        "top_sectors": [{"sector": "半导体", "score": 8}],
+        "gainers": [],
+        "etf_pool": [{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
+        "conversation_id": "test-1",
+    }
+    params.update(kwargs)
     events = []
-    async for kind, payload in rt.run_stream(
-        question="今日市场热点分析",
-        trade_date="2026-08-08",
-        top_sectors=[{"sector": "半导体", "score": 8}],
-        gainers=[],
-        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
-        conversation_id="test-1",
-        **kwargs,
-    ):
+    async for kind, payload in rt.run_stream(**params):
         events.append((kind, payload))
     return events
 
 
 # ── supervisor 派发 + 并行 fan-out ────────────────────────────────────
+def test_supervisor_decision_event_preserves_empty_worker_list():
+    """out_of_scope 路由事件必须显示 workers=[]，不能用全 4 worker 兜底误导前端。"""
+
+    class _OutOfScopeLLM(_MockLLM):
+        def chat(self, messages, response_format=None, **kwargs):
+            if response_format is SupervisorRouteDecision:
+                return SupervisorRouteDecision(
+                    intent="out_of_scope", workers=[], mode="followup"
+                )
+            return super().chat(messages, response_format=response_format, **kwargs)
+
+    events = asyncio.run(_collect(_make_rt(_OutOfScopeLLM()), question="写一首诗"))
+    decision = next(p for k, p in events if k == "supervisor_decision")
+    assert decision["intent"] == "out_of_scope"
+    assert decision["workers"] == []
+    assert not any(
+        k == "speaking"
+        and p.get("agent")
+        in {"Market_Agent", "Event_Agent", "Analysis_Agent", "Risk_Agent"}
+        for k, p in events
+    )
+
+
 def test_supervisor_decision_and_parallel_workers():
     events = asyncio.run(_collect(_make_rt()))
     kinds = [k for k, _ in events]
@@ -404,3 +428,237 @@ def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
     ), "工具未执行成功"
     speaks = "".join(str(p.get("text", "")) for k, p in events if k == "speak")
     assert "基于工具返回的报告" in speaks, "工具结果未回注到二次分析"
+
+
+def test_tool_round_empty_text_does_not_emit_empty_speak():
+    """工具轮次 LLM 只返回 tool_calls 无正文 → 不得发空 speak (前端空卡 + 轮次误计).
+
+    2026-08-13 probe 发现: Market/Event 第一轮先调工具 (正文为空) 再出报告,
+    旧逻辑每次 LLM 调用都 emit speak → 出现 2 个空发言卡。
+    """
+    import json as _json
+    from unittest.mock import patch as _patch
+
+    verdict = _json.dumps(
+        {
+            "summary": "s",
+            "verdict": "v 不构成交易建议",
+            "final_decision": "WATCH",
+            "pressure": "neutral",
+            "etf_recommendations": [],
+        },
+        ensure_ascii=False,
+    )
+
+    class _EmptyToolLLM(_MockLLM):
+        def chat_stream(self, messages, max_tokens=4096, tools=None):
+            user = messages[-1]["content"] if messages else ""
+
+            def gen():
+                if "最终裁定" in user:
+                    yield ("text", verdict)
+                    return {
+                        "content": verdict,
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                # 工具回注后: 完整报告
+                if "【工具返回" in user:
+                    yield ("text", "基于工具返回的完整报告")
+                    return {
+                        "content": "基于工具返回的完整报告",
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                # 第一轮: 只返回 tool_calls, 正文为空 (真实 qwen 行为)
+                return {
+                    "content": "",
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "name": "get_sector_rank",
+                            "arguments": '{"trade_date": "2026-08-08"}',
+                        }
+                    ],
+                }
+
+            return gen()
+
+    def get_sector_rank(trade_date="", top_n=10):
+        return {"trade_date": trade_date, "top": [{"sector": "半导体", "score": 8.5}]}
+
+    rt = _make_rt(_EmptyToolLLM())
+    with (
+        _patch.dict("os.environ", {"ATA_ROUNDTABLE_TOOLS": "1"}),
+        _patch(
+            "advanced_trading_agent.tool_nodes.registry.get_agent_tools",
+            return_value=[get_sector_rank],
+        ),
+    ):
+        events = asyncio.run(_collect(rt))
+    speaks = [p for k, p in events if k == "speak"]
+    # 每个 speak 必须有正文; 工具轮次空文本不得产生空 speak
+    for p in speaks:
+        text = str(p.get("text") or "").strip()
+        assert text, f"空 speak 事件: {p}"
+    # 完整报告必须出现 (工具回注后)
+    all_speaks = "".join(str(p.get("text", "")) for p in speaks)
+    assert "基于工具返回的完整报告" in all_speaks, "工具回注后的完整报告缺失"
+
+
+def test_out_of_scope_protection_keeps_quant_questions():
+    """含量化关键词的问题不得被拒答 (LLM 路由误判 out_of_scope 保护).
+
+    2026-08-13 q9 e2e: "分析一下 2026-08-05 的板块轮动情况" 被 qwen 误判
+    out_of_scope → 拒答, 0 worker 发言。关键词保护强制这类问题派 worker。
+    """
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _is_out_of_scope_protected,
+    )
+
+    quant_ok = [
+        "分析一下 2026-08-05 的板块轮动情况",
+        "512480 半导体ETF 技术面如何",
+        "今天大盘怎么样",
+        "美国大选对A股有什么影响",
+        "近期哪些板块 ETF 有流动性风险",
+    ]
+    non_quant = [
+        "今天天气怎么样",
+        "帮我写个 python 排序",
+        "你会写诗吗",
+        "你好",
+        "推荐一本小说",
+    ]
+    for q in quant_ok:
+        assert _is_out_of_scope_protected(q), f"量化问题被误拒答: {q}"
+    for q in non_quant:
+        assert not _is_out_of_scope_protected(q), f"闲聊问题被误放行: {q}"
+
+
+def test_round2_prompt_injects_tool_memory():
+    """Round 2 追问必须注入第一轮工具记忆 — worker 直接引用已查数据, 不重复调工具.
+
+    2026-08-13: worker 工具结果存 tool_memory, _round2_prompt 拼进 user 消息,
+    避免追问时重新调工具 (提速) + 防止编造数字 (有据可查)。
+    """
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        MarketHotspotRoundtable,
+    )
+
+    rt = MarketHotspotRoundtable()
+    state = {
+        "question": "证券板块怎么样",
+        "trade_date": "2026-08-07",
+        "top_sectors": [{"sector": "证券", "score": 3.6}],
+        "gainers": [],
+        "etf_pool": [{"code": "513090.SH", "name": "香港证券ETF", "sector": "证券"}],
+        "reports": {"risk": "第一轮报告"},
+        "moderator_questions": "Risk: 请说明成交额口径",
+        "tool_memory": {
+            "risk": [
+                {
+                    "calls": [{"name": "get_etf_spot_detail", "arguments": "513090.SH"}],
+                    "results": ["513090.SH 成交 29.99亿 折溢价 +0.34%"],
+                }
+            ]
+        },
+    }
+    _, round2 = rt._round2_prompt("risk", state)
+    assert "你的第一轮工具记忆" in round2, "round2 prompt 缺工具记忆块"
+    assert "get_etf_spot_detail" in round2, "工具调用名未注入"
+    assert "29.99亿" in round2, "工具结果未注入"
+    assert "不要重复调用工具" in round2, "缺'勿重复调工具'约束"
+
+
+def test_round2_prompt_omits_memory_when_none():
+    """无工具记忆时 (未调工具) round2 prompt 不注入记忆块."""
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        MarketHotspotRoundtable,
+    )
+
+    rt = MarketHotspotRoundtable()
+    state = {
+        "question": "证券板块怎么样",
+        "trade_date": "2026-08-07",
+        "top_sectors": [{"sector": "证券", "score": 3.6}],
+        "gainers": [],
+        "etf_pool": [],
+        "reports": {"analysis": "第一轮报告"},
+        "moderator_questions": "",
+        "tool_memory": {},
+    }
+    _, round2 = rt._round2_prompt("analysis", state)
+    assert "你的第一轮工具记忆" not in round2
+
+
+def test_moderator_prompts_only_reference_active_workers():
+    """政策/新闻等 2-worker 路由不得让 Moderator 追问或终裁伪造未派发角色。"""
+    from advanced_trading_agent.roundtable.market_hotspot import MarketHotspotRoundtable
+
+    rt = MarketHotspotRoundtable()
+    state = {
+        "question": "最近有什么政策或新闻影响医药板块？",
+        "trade_date": "2026-07-30",
+        "top_sectors": [{"sector": "医药", "score": 9}],
+        "gainers": [],
+        "etf_pool": [],
+        "reports": {"event": "Event 报告", "market": "Market 报告"},
+        "round2": {"event": "Event 回应", "market": "Market 回应"},
+        "route_decision": {"workers": ["event", "market"]},
+        "conversation_history": [],
+    }
+
+    _, questions_prompt = rt._moderator_questions_prompt(state)
+    _, finalize_prompt = rt._moderator_finalize_prompt(state)
+
+    assert "2 份第一轮报告" in questions_prompt
+    assert "Event_Agent" in questions_prompt and "Market_Agent" in questions_prompt
+    assert "Analysis_Agent" not in questions_prompt
+    assert "Risk_Agent" not in questions_prompt
+    assert "2 Agent 立场表" in finalize_prompt
+    assert "实际参与 Agent: Event, Market" in finalize_prompt
+    assert "4 Agent" not in finalize_prompt
+    assert "必须引用 4 位" not in finalize_prompt
+
+    """多轮追问时, 上一轮 Q/A 结论必须注入 4 个记忆通道:
+
+    1. worker Round 1 (追问时分析有连续性)
+    2. Moderator 提问 (知道上一轮结论再追问)
+    3. Moderator 终裁 (终裁考虑上一轮 WATCH 是否升级/降级)
+    worker Round 2 不需要原始历史 — 它已有第一轮报告 + 工具记忆 (本轮记忆,
+    用户明确: worker 只要单次一次性记忆即可)。
+    """
+    from advanced_trading_agent.roundtable.market_hotspot import (
+        MarketHotspotRoundtable,
+    )
+
+    rt = MarketHotspotRoundtable()
+    state = {
+        "question": "那新能源板块呢？",
+        "trade_date": "2026-08-07",
+        "top_sectors": [{"sector": "新能源", "score": 5}],
+        "gainers": [],
+        "etf_pool": [],
+        "conversation_history": [
+            "问: 证券板块怎么样\n答: 板块圆桌裁定: 证券 WATCH"
+        ],
+        "reports": {"analysis": "第一轮报告"},
+        "round2": {},
+        "moderator_questions": "Analysis: 请说明",
+        "tool_memory": {},
+    }
+    _, r1 = rt._worker_prompt("analysis", state)
+    assert "对话摘要" in r1 and "证券板块怎么样" in r1
+    _, mq = rt._moderator_questions_prompt(state)
+    assert "本轮之前的对话摘要" in mq
+    _, mf = rt._moderator_finalize_prompt(state)
+    assert "本轮之前的对话摘要" in mf and "证券板块怎么样" in mf
+    # R2 worker 不需要原始历史 (有第一轮报告 + 工具记忆就够)
+    _, r2 = rt._round2_prompt("analysis", state)
+    assert "本轮之前的对话摘要" not in r2

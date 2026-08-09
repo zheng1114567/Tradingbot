@@ -182,14 +182,14 @@ def test_trigger_data_collection_tolerates_bool_errors(monkeypatch):
     assert result["refreshed"] is False
 
 
-def test_get_coverage_report_aggregates_gaps(monkeypatch):
-    """get_coverage_report 汇总 readiness 的 missing/warn 项为 gaps."""
+def test_get_coverage_report_only_blocks_on_required_gaps(monkeypatch):
+    """可选缓存缺失只降级解释力，不得把 DataPrep 判成 insufficient."""
     from advanced_trading_agent.tool_nodes import data_prep_tools as dpt
 
     items = [
-        {"id": "board_index", "status": "ok"},
-        {"id": "northbound", "status": "missing"},
-        {"id": "news", "status": "warn"},
+        {"id": "board_index", "status": "ok", "required": True},
+        {"id": "northbound", "status": "missing", "required": True},
+        {"id": "news", "status": "warn", "required": False},
     ]
     monkeypatch.setattr(
         dpt,
@@ -204,5 +204,70 @@ def test_get_coverage_report_aggregates_gaps(monkeypatch):
     monkeypatch.setattr(dpt, "check_data_health", lambda domain="": {})
     report = dpt.get_coverage_report("2026-08-06")
     assert report["coverage_score"] == 40
-    assert "northbound" in report["gaps"]
-    assert "news" in report["gaps"]
+    assert report["gaps"] == ["northbound"]
+    assert report["degraded"] == ["news"]
+
+
+# ============================================================
+# warn vs missing 语义 (2026-08-13 probe 修复)
+# ============================================================
+
+import pytest
+
+
+def test_coverage_gaps_only_missing_not_warn(monkeypatch):
+    """get_coverage_report 的 gaps 只含 required+missing; warn (文件在但 0 记录)
+    不算阻断 — 数据源为空应降级分析, 不挡圆桌."""
+    import advanced_trading_agent.tool_nodes.data_prep_tools as dpt
+
+    # 构造 fake readiness: board_index 为 warn, limit_up 为 missing
+    # (check_cache_readiness 返回的是 readiness dict, 顶层即 items/score/status)
+    fake_items = [
+        {"id": "board_index", "required": True, "status": "warn", "detail": "文件存在但没有可计数记录"},
+        {"id": "limit_up", "required": True, "status": "missing", "detail": "文件不存在"},
+        {"id": "news", "required": False, "status": "warn"},
+    ]
+
+    def fake_check(td=""):
+        return {
+            "trade_date": td or "2026-08-07",
+            "items": fake_items,
+            "score": 60,
+            "status": "degraded",
+        }
+
+    monkeypatch.setattr(dpt, "check_cache_readiness", fake_check)
+    cov = dpt.get_coverage_report("2026-08-07")
+    # warn 的 board_index 不进 gaps (不再阻断), 但 missing 的 limit_up 进
+    assert cov["gaps"] == ["limit_up"], cov["gaps"]
+    assert "board_index" not in cov["gaps"]
+
+
+def test_deterministic_prepare_warn_is_degraded_not_insufficient(monkeypatch):
+    """_deterministic_prepare: 只有 required+missing 才 insufficient; warn → degraded."""
+    from advanced_trading_agent.agents.data_prep_agent import DataPrepReactAgent
+    import advanced_trading_agent.tool_nodes.data_prep_tools as dpt
+
+    fake_items = [
+        {"id": "board_index", "required": True, "status": "warn", "detail": "文件存在但没有可计数记录"},
+        {"id": "limit_up", "required": True, "status": "ok"},
+        {"id": "northbound", "required": True, "status": "ok"},
+        {"id": "dragon_tiger", "required": True, "status": "ok"},
+        {"id": "risk_snapshot", "required": True, "status": "ok"},
+        {"id": "etf_spot", "required": True, "status": "ok"},
+    ]
+
+    def fake_cov(td=""):
+        return {
+            "trade_date": td or "2026-08-07",
+            "coverage_score": 80,
+            "gaps": [],
+            "degraded": ["board_index"],
+            "readiness": {"items": fake_items, "score": 80, "status": "degraded"},
+        }
+
+    monkeypatch.setattr(dpt, "get_coverage_report", fake_cov)
+    r = DataPrepReactAgent()._deterministic_prepare("2026-08-07")
+    assert r.status == "degraded", f"warn 不应 insufficient, got {r.status}"
+    assert r.gaps == []
+    assert "board_index" in r.degraded

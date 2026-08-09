@@ -268,6 +268,7 @@ export function updateRoleCard(seat, evidence = {}) {
   if (evidence.summary != null) {
     const steps = parseSummaryToSteps(evidence.summary);
     if (summaryEl) {
+      summaryEl.classList.remove('streaming-raw'); // 2026-08-13: 完整文本到达 → 结束纯文本占位
       summaryEl.innerHTML = md(evidence.summary);
       summaryEl.hidden = steps.length > 0;
     }
@@ -480,27 +481,18 @@ export function renderAgentSpeech({ agent = '', text = '', seat_id = '' }) {
     </div>`;
 }
 
-// 工具调用日志 (2026-08-08): 可折叠, 只显示工具名 + 状态 (发起/成功/失败),
-// 不展开参数。status: 'call' (LLM 发起 function call) | 'ok' | 'error'。
+// 工具调用日志 (v11.2): 只显示累计次数, 不逐个列工具明细 (用户报"工具调用
+// 太多条, 分开显示很吵"); 次数由 main.js 的 tool_activity 聚合逻辑维护。
 export function renderToolActivity({ agent, calls = [], ts }) {
   const name = ROLE_NAMES[agent] || agent || 'Agent';
-  const items = calls
-    .map(c => {
-      const st = c.status || (c.ok === false ? 'error' : 'ok');
-      const mark = st === 'ok' ? '✓' : st === 'error' ? '✕' : '⚡';
-      const label = st === 'ok' ? '成功' : st === 'error' ? '失败' : '发起';
-      return `<li class="tool-item ${st}"><span class="tool-mark">${mark}</span>${escapeHtml(c.tool || '?')}<span class="tool-status">${label}</span></li>`;
-    })
-    .join('');
+  const n = Array.isArray(calls) ? calls.length : 0;
+  const ic = ROLE_ICONS[agent] || '';
   return `
-    <details class="tool-activity" data-role="${agent || ''}" open>
-      <summary>
-        <span class="tl-role"><span class="role-icon ${agent || 'unknown'}">${ROLE_ICONS[agent] || ''}</span>${name}</span>
-        <span class="tool-count">工具调用 ${calls.length} 次</span>
-        <span class="tl-time">${ts || ''}</span>
-      </summary>
-      <ul class="tool-list">${items || '<li class="tool-item">—</li>'}</ul>
-    </details>`;
+    <div class="tool-count-line" data-role="${agent || ''}">
+      <span class="role-icon ${agent || 'unknown'}">${ic}</span>
+      <span>${escapeHtml(name)} · 工具调用 <b>${n}</b> 次</span>
+      ${ts ? `<span class="tl-time">${ts}</span>` : ''}
+    </div>`;
 }
 
 export function renderModeratorQuestion(text, ts) {
@@ -630,7 +622,7 @@ export function renderVerdictCard({
   return `
     <article class="verdict-card" data-decision="${escapeHtml(decisionKey)}">
       <header class="verdict-head">
-        <div class="icon-wrap">⛯</div>
+        <div class="icon-wrap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg></div>
         <div>
           <h3>报告总结</h3>
           <small>Moderator final · ${escapeHtml(pressure || 'neutral')}</small>
@@ -726,7 +718,10 @@ export function renderFinalReply(ev = {}) {
   // 2026-08-09 (输出格式规范化): ev.full_report 存在时, 在摘要卡下方追加完整
   // Markdown 长报告 (Moderator 原始输出, 含 4 Agent 立场表/矛盾清单/下一步)。
   const cardHtml = renderVerdictCard(v8);
-  const fullReport = (ev && ev.full_report) || '';
+  // 2026-08-09: auditor 总结区块 — auditor 已映射至 moderator, 不单独渲染
+  const fullReportRaw = (ev && ev.full_report) || '';
+  // 剥离可能的 "Auditor 总结" 标题 (后端残留)
+  const fullReport = fullReportRaw.replace(/^#{1,6}\s*Auditor\s*总结\s*\n*/m, '');
   if (!fullReport.trim()) return cardHtml;
   return `${cardHtml}
 <article class="full-report">${md(fullReport)}</article>`;
@@ -895,7 +890,7 @@ export function getOrCreateSpeechCard(seat_id, agent = '', label = '', icon = ''
   const ic = icon || (ROLE_ICONS[role] || '');
   const roleHtml = ic
     ? `<span class="role-icon ${_cssEsc(role)}">${ic}</span>${escapeHtml(name)}`
-    : `<span class="role-icon ${_cssEsc(role)}">${escapeHtml(name)}</span>`;
+    : `<span class="role-icon ${_cssEsc(role)}">●</span>${escapeHtml(name)}`;
   const el = document.createElement('div');
   el.className = 'tl-item speech';
   el.dataset.seat = seat;

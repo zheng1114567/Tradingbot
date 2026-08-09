@@ -217,7 +217,7 @@ export function initDrawer(onTabSwitch) {
  * - 保存 → localStorage + POST /api/v1/system/llm-config (后端 audit)
  * - Test → POST /api/v1/system/llm-test (真打 LLM ping)
  */
-export function bindLlmPane() {
+export function bindLlmPane(providers) {
   const llmPane = document.getElementById('llmPane');
   if (!llmPane) return;
   if (llmPane.dataset.bound === '1') return;

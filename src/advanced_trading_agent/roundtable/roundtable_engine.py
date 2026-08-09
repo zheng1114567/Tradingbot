@@ -44,19 +44,19 @@ from .skills import RoundtableSkill
 logger = logging.getLogger(__name__)
 
 
-# ── 输出排版要求 (v1.8.0, 2026-08-09): 让 agent 输出更清晰可读 ─────────
-# 参与者在 _compose_system_message 的「你要输出」之后注入; Moderator 用专属版。
+# 参与者统一输出证据表，减少不同模型对分节/列表的随机发挥。
 _OUTPUT_FORMAT_STYLE = (
-    # TradingAgents (TauricResearch) 同款强约束 — 报告末尾必须附表格组织关键点。
-    "- **报告末尾必须附一张 Markdown 总结表** (| 维度 | 数值/判断 | 依据 |) 把所有关键点组织成表格, 方便快速扫读; 表格是硬性要求, 不是可选\n"
-    "  即使数据缺失也要列出表格行, 数值列写 [数据缺失: xxx], 不得省略表格\n"
-    "  表格示例: | 维度 | 数值/判断 | 依据 | / | 情绪面 | 温热 (分位 72) | 涨停 34 家 | / | 资金面 | 主力 +2.3 亿 | 东财 2026-08-09 |\n"
-    "- 输出必须是一份**完整报告**, 不是步骤编号清单: 开篇 1 句结论 → ## 语义小标题分节 → 末尾总结表 → 结尾 1 行立场\n"
-    "- **禁止任何数字编号**: 禁止 Step 1/2/3、STEP N、1. 2. 3. 等编号; 小标题只用语义词 (如 ## 情绪面 / ## 资金面)\n"
-    "- 每个小节: 先 1 句结论, 再 2-4 条要点 (每条独立一行, 用 - 开头)\n"
-    "- 关键数字一律加粗 (**主力净流入 +2.3 亿**), ETF 代码写全 (如 513090.SH)\n"
-    "- 段与段之间空一行, 每段不超过 3 句; 禁止一坨长文本连着写\n"
-    "- 数据缺失就明写「数据不足」, 不要用占位数字"
+    "【排版规则】\n"
+    "1. 默认输出为表格版：第一行结论，随后一张 Markdown 证据表\n"
+    "2. 证据表固定为 | 判断项 | 结论 | 关键证据 | 解读 | 对立场影响 |\n"
+    "3. **表格必须是标准竖线语法**: 表头行、分隔行、每行数据都必须以 | 开头和结尾，"
+    "单元格之间用单个 | 分隔，禁止用空格/多个空格分隔列\n"
+    "4. **分隔行必须完整书写**: 每个单元格都要有分隔符，如 |---|---| 或 |-----|-----|，"
+    "禁止只写 --- --- ---（省略竖线）\n"
+    "5. **表格前后各空一行**: 表格块与上、下文本之间都必须留一个空行，保证表格独立成块\n"
+    "6. 不要按因子逐段机械枚举；解释和触发条件放在表格后\n"
+    "7. 数据缺失也保留对应表格行，写 [数据缺失: 字段名]，不得只输出‘数据不足’\n"
+    "8. 关键数字加粗，ETF 代码写全；末尾仍附结构化 JSON 摘要\n"
 )
 
 _MODERATOR_FORMAT_STYLE = (
@@ -69,6 +69,28 @@ _MODERATOR_FORMAT_STYLE = (
 # 2026-08-09 (System Agent 拒答): 用户问题与量化/股票完全无关时, System Agent
 # 返回这句固定提示, 不派任何 worker/Moderator (图在 dispatch_round1 短路到 END)。
 OUT_OF_SCOPE_REPLY = "本助手只负责回应量化相关的知识，暂不回答其他领域的问题。"
+
+# 2026-08-13 (q9 e2e): 问题含这些量化关键词时, 即使 LLM 路由误判 out_of_scope
+# 也强制派 worker — 拒答只能用于真正无关话题 (闲聊/编程/天气等)。
+# 注意: 不要放"怎么样/如何/分析"等泛化词 (会把"今天天气怎么样"误保护)。
+_QUANT_KEYWORDS = (
+    "板块", "轮动", "行业", "ETF", "行情", "涨幅", "跌幅", "热点",
+    "资金", "流入", "流出", "涨停", "跌停", "北向", "主力", "估值",
+    "动量", "拥挤", "观察池", "值得买", "值得关注", "介入", "走势",
+    "K线", "技术面", "趋势", "支撑", "压力位", "买入", "卖出", "仓位",
+    "大盘", "指数", "市场", "股票", "股价", "基本面", "财报", "业绩",
+    "利率", "降息", "加息", "政策", "监管", "龙头", "细分", "景气",
+    "A股", "a股", "股市", "牛市", "熊市", "反弹", "回调", "放量", "缩量",
+)
+
+
+def _is_out_of_scope_protected(question: str) -> bool:
+    """True = 问题含量化关键词, 不应被拒答 (LLM 误判保护)."""
+    q = (question or "").strip().lower()
+    if not q:
+        return True
+    return any(kw.lower() in q for kw in _QUANT_KEYWORDS)
+
 
 
 # ── LangGraph state (ADR-0023/0025) ────────────────────────────────────
@@ -93,6 +115,9 @@ class RoundtableState(TypedDict, total=False):
     data_status: Annotated[dict[str, str], _merge_dict]
     moderator_questions: str
     round2: Annotated[dict[str, str], _merge_dict]
+    # 2026-08-13: worker 跨轮工具记忆 — Round 1 已调工具拿到的数据存这里,
+    # Round 2 追问时直接从记忆读, 不重复调工具 (提速 + 防幻觉)。
+    tool_memory: Annotated[dict[str, list[dict[str, Any]]], _merge_dict]
     final_decision: dict[str, Any] | None
     raw_messages: Annotated[list[dict[str, Any]], operator.add]
 
@@ -551,10 +576,9 @@ class BaseRoundtableEngine(ABC):
     def _build_participant_contract(self) -> str:
         """Common participant rules — overridable but rarely needed.
 
-        v6.2 (issue 0002 S4): 限长 + summary/full 分离 + 协调改进
-        - 圆桌席位只显示短总结 (≤ 50 字), 完整发言进"对话记录"
-        - 每个 agent 必须严格遵守 ≤ 200 字上限, 关键信息前置
-        - 输出格式固定为「结论: 1 句 + 理由: 2-3 短句 + 风险/条件: 1 短句」
+        完整报告 + summary/full 分离 + 协调约束:
+        - 圆桌席位只显示短总结 (≤ 50 字), 完整 Markdown 发言进详情
+        - 正文遵守角色 skill 的 report_template，不再叠加互相冲突的 200 字限制
         - 末尾追加 JSON {agent, stance, summary, reasons} 四个字段
         """
         return (
@@ -571,15 +595,17 @@ class BaseRoundtableEngine(ABC):
             "调用工具; 未实际调用时, 不要编造'我调用了 X 工具返回 Y' — 一律写"
             "「基于注入 context 数据」, 数据不足就明说。虚构工具调用 = 幻觉, 违者拒答。\n"
             "\n"
-            "【限长 + 总结/全文分离 (硬约束)】\n"
-            "  全文 text 字段 ≤ 200 中文字符, 关键信息前置, 结论先行, 不寒暄。\n"
+            "【完整报告 + 总结/全文分离 (硬约束)】\n"
+            "  正文必须按当前角色的 report_template 输出完整 Markdown 报告，结论先行，"
+            "不得只返回‘数据不足’一句或只返回 JSON。缺失维度要逐项说明，已有数据仍需完成分析。\n"
             "  summary 字段 ≤ 50 中文字符, 是发言的「圆桌席位卡片」显示内容 — "
             "必须能让人扫一眼就知道你的立场和最关键的 1 个理由。\n"
             '  例如 summary: "推荐: 半导体板块资金净流入 + 政策面支持, 流动性 OK"; '
             "  完整理由在 text 字段展开。\n"
             "\n"
             "【输出格式 (严格按此)】\n"
-            "  1) 一段不超过 200 字的发言 (text 全文), 顺序: 结论 → 1-2 条关键理由 → 风险/条件。\n"
+            "  1) 按角色 report_template 输出完整 Markdown 正文；数据不足时也要写清已收到的数据、"
+            "缺失字段、可得出的中性结论和需要补采的内容。\n"
             "  2) 末尾追加 JSON 块 (必须含 summary 字段):\n"
             "```json\n"
             "{\n"
@@ -918,19 +944,34 @@ class BaseRoundtableEngine(ABC):
                 "workers": list(self.WORKER_KEYS),
                 "mode": "full_analysis",
             }
+        _scope = str(decision.get("intent") or "").lower()
+        _protected_quant_scope = _is_out_of_scope_protected(question)
+        _raw_workers = decision.get("workers")
+        if isinstance(_raw_workers, list):
+            _event_workers = [w for w in _raw_workers if w in self.WORKER_KEYS]
+        else:
+            _event_workers = list(self.WORKER_KEYS)
+        if not _event_workers and not (
+            _scope == "out_of_scope" and not _protected_quant_scope
+        ):
+            _event_workers = list(self.WORKER_KEYS)
         writer(
             (
                 "supervisor_decision",
                 {
                     "intent": decision.get("intent", "full_analysis"),
-                    "workers": list(decision.get("workers") or self.WORKER_KEYS),
+                    "workers": _event_workers,
                     "mode": decision.get("mode", "full_analysis"),
                 },
             )
         )
         # 2026-08-09 (System Agent 拒答): 非量化问题 → 直接 emit System 拒答,
         # 图在 dispatch_round1 短路到 END, 不派任何 worker/Moderator。
-        if str(decision.get("intent") or "").lower() == "out_of_scope":
+        # 2026-08-13 (q9 e2e): LLM 路由不稳定 — "分析一下 2026-08-05 的板块
+        # 轮动情况" 被误判 out_of_scope (qwen 对无强量化词句式的误判)。
+        # 加关键词保护: 问题含板块/轮动/ETF/行情/涨幅/热点等量化词时, 即使
+        # LLM 判 out_of_scope 也强制全派 (拒答只能用于真正无关话题)。
+        if _scope == "out_of_scope" and not _protected_quant_scope:
             _agent = "System_Agent"
             _ts = _now_iso()
             writer(("speaking", {"agent": _agent}))
@@ -982,12 +1023,18 @@ class BaseRoundtableEngine(ABC):
             "gainers": list(state.get("gainers") or []),
             "etf_pool": list(state.get("etf_pool") or []),
             "reports": dict(state.get("reports") or {}),
+            # 2026-08-13: 跨轮工具记忆 — Round 2 读 Round 1 已查数据, 不重复调工具
+            "tool_memory": dict(state.get("tool_memory") or {}),
         }
 
     def _fanout_round1(self, state: RoundtableState):
         # 2026-08-09 (System Agent 拒答): 非量化问题 → 单路径短路到 END。
+        # 2026-08-13: 含量化关键词时保护 (LLM 误判 out_of_scope 不短路)。
         decision = state.get("route_decision") or {}
-        if str(decision.get("intent") or "").lower() == "out_of_scope":
+        _scope = str(decision.get("intent") or "").lower()
+        if _scope == "out_of_scope" and not _is_out_of_scope_protected(
+            str(state.get("question") or "")
+        ):
             return "out_of_scope"
         from langgraph.types import Send
 
@@ -1296,6 +1343,9 @@ class BaseRoundtableEngine(ABC):
                 content = ""
                 tool_calls: list[dict[str, Any]] = []
                 tool_results_text: str = ""
+                # 2026-08-13: worker 跨轮工具记忆 — 本轮工具结果存 memory,
+                # Round 2 追问时从记忆读, 不重复调工具 (提速 + 防幻觉)。
+                tool_memory: list[dict[str, Any]] = []
                 # 原生 function calling 循环 (ADR-0029): think(带 tools) →
                 # LLM 原生返回 tool_calls → 白名单执行 → **文本回注** (工具
                 # 结果拼进 user 消息, 不依赖 role=tool 协议 — MiniMax 2013
@@ -1326,6 +1376,18 @@ class BaseRoundtableEngine(ABC):
                     tool_results_text = "\n".join(
                         f"[{tc.get('name')}] {r}" for tc, r in zip(tool_calls, results)
                     )
+                    tool_memory.append(
+                        {
+                            "calls": [
+                                {
+                                    "name": tc.get("name") or "",
+                                    "arguments": (tc.get("arguments") or "")[:500],
+                                }
+                                for tc in tool_calls
+                            ],
+                            "results": [str(r)[:1200] for r in results],
+                        }
+                    )
                     tool_calls = []
 
             except Exception as exc:
@@ -1343,6 +1405,7 @@ class BaseRoundtableEngine(ABC):
                 "reports": {key: content},
                 "stances": {key: stance},
                 "data_status": {key: data_status},
+                "tool_memory": {key: tool_memory},
                 "raw_messages": raw_msgs,
             }
 
@@ -1445,6 +1508,7 @@ class BaseRoundtableEngine(ABC):
                     )
                 )
                 continue
+            status = "error"
             try:
                 raw_args = tc.get("arguments") or "{}"
                 args = json.loads(raw_args) if raw_args.strip() else {}
@@ -1452,6 +1516,7 @@ class BaseRoundtableEngine(ABC):
                     args = {}
                 out = fn(**self._filter_tool_args(fn, args))
                 results.append(json.dumps(out, ensure_ascii=False, default=str)[:800])
+                status = "ok"
                 writer(
                     (
                         "tool_call",
@@ -1472,6 +1537,19 @@ class BaseRoundtableEngine(ABC):
                         },
                     )
                 )
+            raw_msgs.append(
+                {
+                    "type": "tool_call",
+                    "source": agent_name,
+                    "tool_calls": [
+                        {
+                            "name": name,
+                            "arguments": tc.get("arguments") or "{}",
+                            "status": status,
+                        }
+                    ],
+                }
+            )
         logger.info("worker %s native tool round: %d calls", key, len(tool_calls))
         return results
 
@@ -1589,32 +1667,35 @@ class BaseRoundtableEngine(ABC):
             raise
         content = "".join(texts)
         ts = _now_iso()
-        writer(
-            (
-                "speak",
-                {
-                    "agent": agent_name,
-                    "text": content,
-                    "call_id": "",
-                    "model": model,
-                    "ts": ts,
-                    "token_usage": usage,
-                },
+        if content.strip():
+            # 2026-08-13 (probe): 工具轮次 LLM 可能只返回 tool_calls 无正文 →
+            # 不发空 speak (前端会渲染空发言卡, 且 _number_rounds 误计轮次)。
+            writer(
+                (
+                    "speak",
+                    {
+                        "agent": agent_name,
+                        "text": content,
+                        "call_id": "",
+                        "model": model,
+                        "ts": ts,
+                        "token_usage": usage,
+                    },
+                )
             )
-        )
-        raw_msgs.append(
-            {
-                "type": "TextMessage",
-                "source": agent_name,
-                "ts": ts,
-                "model": model,
-                "latency_ms": 0,
-                "content": content,
-                "call_id": "",
-                "token_usage": usage,
-                "input_turn_ids": [],
-            }
-        )
+            raw_msgs.append(
+                {
+                    "type": "TextMessage",
+                    "source": agent_name,
+                    "ts": ts,
+                    "model": model,
+                    "latency_ms": 0,
+                    "content": content,
+                    "call_id": "",
+                    "token_usage": usage,
+                    "input_turn_ids": [],
+                }
+            )
         return content, "".join(thoughts), usage, model
 
     def _extract_worker_meta(self, content: str) -> tuple[str, str]:

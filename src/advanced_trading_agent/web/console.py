@@ -662,8 +662,23 @@ _INTENT_HOTSPOT_KEYWORDS = (
     "市场扫描",
     "热点扫描",
     "今日热点",
+    "板块轮动",  # 2026-08-13: 显式补上, 否则"分析一下 2026-08-05 的板块轮动"
+    #               落入 open → LLM 重分类失败 → 误拒答 (q9 e2e 复现)
+    "轮动",
+    "板块强弱",
+    "板块行情",
+    "哪些板块",
+    "哪些行业",
+    "板块机会",
+    "值得关注",
+    "值得放进",
+    "观察池",
+    "今日板块",
+    "今天板块",
+    "板块涨幅",
 )
 _TICKER_RE = re.compile(r"\b(\d{6}\.(SH|SZ|BJ))\b", re.IGNORECASE)
+_BARE_CODE_RE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
 _DATE_ISO_RE = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 _DATE_COMPACT_RE = re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)")
 
@@ -777,11 +792,10 @@ def _classify_roundtable_intent(
     in :func:`_reclassify_open_with_llm` before the stream hard-errors.
     """
     q = (question or "").strip()
-    ticker_match = _TICKER_RE.search(q)
-    ticker = ticker_match.group(1).upper() if ticker_match else None
+    ticker = _extract_ticker(q)
     sector = _infer_sector(q)
 
-    if _is_market_hotspot_query(q):
+    if _is_market_hotspot_query(q) and not _is_etf_ticker(ticker):
         return _make_intent(
             "market_hotspot",
             ticker=ticker,
@@ -1671,7 +1685,12 @@ def _infer_sector(q: str) -> str | None:
 
 def _extract_ticker(question: str) -> str | None:
     m = _TICKER_RE.search(question or "")
-    return m.group(1).upper() if m else None
+    if m:
+        return m.group(1).upper()
+    bare = _BARE_CODE_RE.search(question or "")
+    if bare:
+        return _normalize_bare_etf_ticker(bare.group(1))
+    return None
 
 
 # A 股 ETF 代码前缀白名单（沪市 5 / 深市 159/16/18 + 部分跨市场）
@@ -1725,6 +1744,18 @@ def _is_etf_ticker(ticker: str | None) -> bool:
     if suffix == "SZ":
         return any(code.startswith(p) for p in _ETF_PREFIXES_SZ)
     return False
+
+
+def _normalize_bare_etf_ticker(code: str | None) -> str | None:
+    """Normalize bare 6-digit ETF code to exchange-qualified ticker when possible."""
+    code = str(code or "").strip()
+    if not code.isdigit() or len(code) != 6:
+        return None
+    if any(code.startswith(p) for p in _ETF_PREFIXES_SH):
+        return f"{code}.SH"
+    if any(code.startswith(p) for p in _ETF_PREFIXES_SZ):
+        return f"{code}.SZ"
+    return None
 
 
 def _etf_code_from_intent(
@@ -1881,7 +1912,23 @@ def run_roundtable(
             "error": "question_too_long",
         }
         return
-    td = _resolve_query_trade_date(q, trade_date)
+    try:
+        td = _resolve_query_trade_date(q, trade_date)
+    except Exception as exc:  # 2026-08-13: 未来日期 → FutureDateError → 友好报错
+        err = str(exc)
+        if "in the future" in err:
+            yield {
+                "type": "error",
+                "message": f"trade_date 是未来日期，无法分析：{err}",
+                "error": "future_trade_date",
+            }
+        else:
+            yield {
+                "type": "error",
+                "message": f"交易日解析失败: {err}",
+                "error": "trade_date_resolve_error",
+            }
+        return
     yield {
         "type": "thinking_progress",
         "stage": "intent",
@@ -3089,8 +3136,8 @@ def _run_market_hotspot_roundtable(
             # 2026-08-09: 透传 result.summary (finalize markdown 含 "4 Agent 立场"
             # 段), 给 contradictions fallback 提供源文。
             "summary": result.summary or "",
-            "roundtable_engine": "autogen",
-            "autogen_requested": True,
+            "roundtable_engine": "langgraph",
+            "autogen_requested": False,
             "etf_count": len(etf_payload),
             "trade_date": trade_date,
             # 2026-08-04 圆桌复盘: 这些字段之前一直缺, UI 端
@@ -3178,46 +3225,61 @@ def _accumulate_run_stats(result: Any) -> dict[str, Any]:
     }
     if result is None:
         return out
-    # 1. tokens 估算: raw_messages 里 "非 user / 非 system" 的消息条数 × 1500
-    #    1 次 LLM chat_completion 约 1.2-1.8k token (含 prompt + completion),
-    #    估值取中位数 1500。前端 meta 行展示 "token 12,847" 类似数字时, 数字
-    #    数量级与真实一致, 用户感知是 "真的跑了不少 token"。
+    # 1. tokens: 优先累加真实 token_usage；没有 trace 时才退回估算。
     try:
         msgs = list(getattr(result, "raw_messages", []) or [])
         llm_calls = 0
+        tokens_total = 0
+        has_token_usage = False
         tool_calls_total = 0
         for msg in msgs:
             if not isinstance(msg, dict):
                 continue
             source = str(msg.get("source") or msg.get("role") or "").lower()
-            # assistant / final / tool / moderator / auditor = LLM 产出端
-            if source in (
-                "assistant",
-                "final",
-                "tool",
-                "moderator",
-                "auditor",
-                "moderator_agent",
-                "auditor_agent",
-                "market",
-                "event",
-                "analysis",
-                "risk",
-            ) or source.endswith("_agent"):
+            msg_type = str(msg.get("type") or "").lower()
+            usage = msg.get("token_usage") or {}
+            if isinstance(usage, dict):
+                prompt_tokens = int(usage.get("prompt_tokens") or 0)
+                completion_tokens = int(usage.get("completion_tokens") or 0)
+                total_tokens = int(usage.get("total_tokens") or 0)
+                usage_total = total_tokens or prompt_tokens + completion_tokens
+                if usage_total:
+                    tokens_total += usage_total
+                    has_token_usage = True
+            # assistant / final / moderator / auditor = LLM 产出端；tool_call 不算 LLM 调用
+            if msg_type != "tool_call" and (
+                source
+                in (
+                    "assistant",
+                    "final",
+                    "moderator",
+                    "auditor",
+                    "moderator_agent",
+                    "auditor_agent",
+                    "market",
+                    "event",
+                    "analysis",
+                    "risk",
+                )
+                or source.endswith("_agent")
+            ):
                 llm_calls += 1
             tcs = msg.get("tool_calls")
             if isinstance(tcs, list) and tcs:
                 tool_calls_total += len(tcs)
-        if llm_calls == 0 and msgs:
-            # 兜底: 任何非 user 消息都算 1 次 LLM 调用
-            llm_calls = sum(
-                1
-                for m in msgs
-                if isinstance(m, dict)
-                and str(m.get("source") or m.get("role") or "").lower()
-                not in ("user", "system", "human")
-            )
-        out["tokens_total"] = llm_calls * 1500
+        if not has_token_usage:
+            if llm_calls == 0 and msgs:
+                # 兜底: 任何非 user/system/tool_call 消息都算 1 次 LLM 调用
+                llm_calls = sum(
+                    1
+                    for m in msgs
+                    if isinstance(m, dict)
+                    and str(m.get("type") or "").lower() != "tool_call"
+                    and str(m.get("source") or m.get("role") or "").lower()
+                    not in ("user", "system", "human")
+                )
+            tokens_total = llm_calls * 1500
+        out["tokens_total"] = tokens_total
         out["tool_calls_total"] = tool_calls_total
     except Exception:
         pass

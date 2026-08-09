@@ -153,6 +153,22 @@ def test_market_hotspot_intent_wins_over_incidental_ticker():
     assert "市场热点" in meta["reason"]
 
 
+def test_accumulate_run_stats_counts_tool_call_records():
+    """tool_call 原始记录也应计入 metadata，避免前端显示工具调用 0。"""
+    result = SimpleNamespace(
+        raw_messages=[
+            {"source": "Market_Agent", "token_usage": {"prompt_tokens": 3, "completion_tokens": 4}},
+            {"type": "tool_call", "source": "Market_Agent", "tool_calls": [{"name": "get_sector_rank"}]},
+            {"type": "tool_call", "source": "Risk_Agent", "tool_calls": [{"name": "get_etf_spot_detail"}, {"name": "web_search"}]},
+        ]
+    )
+
+    stats = console._accumulate_run_stats(result)
+
+    assert stats["tokens_total"] == 7
+    assert stats["tool_calls_total"] == 3
+    assert stats["data_integrity"] == 0.5
+
 def test_client_ip_from_headers_ignores_untrusted_x_forwarded_for():
     """Regression: spoofed XFF must not bypass per-IP rate limiting by default."""
 
@@ -187,6 +203,14 @@ def test_dated_market_hotspot_question_still_stays_market_wide():
     assert meta["data_scope"] == "market_wide"
     assert meta["ticker"] == "000001.SZ"
     assert meta["route"] == "MarketScanner.scan_and_collect"
+
+
+def test_bare_etf_code_question_routes_to_exact_etf():
+    """用户常写裸 6 位 ETF 代码；应补交易所后缀并优先走单 ETF，不被板块词抢路由。"""
+    intent = _classify_roundtable_intent("512480 半导体ETF 技术面如何", "2026-07-30")
+    assert intent["ticker"] == "512480.SH"
+    assert console._etf_code_from_intent(intent) == "512480.SH"
+    assert intent["intent"] == "sector"
 
 
 def test_etf_code_from_intent():

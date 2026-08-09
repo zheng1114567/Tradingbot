@@ -456,15 +456,16 @@ def test_discussion_budget_and_phase_contract():
     """发言模式: 默认 3 条自由讨论上限 (roundtable_discussion_messages)
     + 两阶段契约 + 语言要求.
 
-    2026-08-05 (H5): 默认 3 → 5; 2026-08-06 (v6.2): 字数上限 120 → 200;
-    ADR-0023/0025 (LangGraph): 自由讨论消息上限已不在拓扑中使用, 默认值
+    2026-08-05 (H5): 默认 3 → 5; 2026-08-13: 完整分节报告不再受 200 字
+    约束, 只保留 summary ≤ 50 字; ADR-0023/0025 (LangGraph): 自由讨论消息上限已不在拓扑中使用, 默认值
     回到 cfg 兜底 3。测试同步更新。
     """
     rt = _MinimalRoundtable()
     assert rt.max_discussion_messages == 3
     contract = rt._build_participant_contract()
     assert "自由讨论" in contract
-    assert "200" in contract and "≤ 200" in contract
+    assert "完整 Markdown 报告" in contract
+    assert "全文 text 字段 ≤ 200" not in contract
     assert "summary" in contract and "50" in contract
     assert "第 1 轮" in contract
 

@@ -119,15 +119,24 @@ def get_coverage_report(trade_date: str = "") -> dict[str, Any]:
     """汇总覆盖/缺口 (readiness + health), 供 LLM 写报告用. 只读."""
     readiness = check_cache_readiness(trade_date)
     health = check_data_health()
+    items = readiness.get("items") or []
     return {
         "trade_date": trade_date or _today_iso(),
         "readiness": readiness,
         "health": health,
         "coverage_score": readiness.get("score", 0),
+        # 只有 required 缓存**缺失** (文件不存在) 才阻断 DataPrep。warn
+        # (文件存在但 0 记录 = 数据源为空) 与 optional 域缺失只降低解释力，
+        # 交给 worker 明确标注"数据不足"并降级分析 — 2026-08-13 probe 修复。
         "gaps": [
             item.get("id")
-            for item in (readiness.get("items") or [])
-            if item.get("status") in ("missing", "warn")
+            for item in items
+            if item.get("required") is True and item.get("status") == "missing"
+        ],
+        "degraded": [
+            item.get("id")
+            for item in items
+            if item.get("status") in ("missing", "warn") and item.get("required") is not True
         ],
     }
 

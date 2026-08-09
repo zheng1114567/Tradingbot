@@ -89,7 +89,7 @@ def test_prepare_deterministic_fallback_when_llm_unavailable(monkeypatch):
 
 
 def test_prepare_deterministic_fallback_reports_insufficient_gaps(monkeypatch):
-    """确定性兜底: 有缺口 → insufficient (数据不足真实报告, 不伪造)."""
+    """确定性兜底: required 域缺失 → insufficient (数据不足真实报告, 不伪造)."""
     from advanced_trading_agent.agents.data_prep_agent import DataPrepReactAgent
     from advanced_trading_agent.tool_nodes import data_prep_tools
 
@@ -97,8 +97,16 @@ def test_prepare_deterministic_fallback_reports_insufficient_gaps(monkeypatch):
         return {
             "trade_date": "2026-08-08",
             "coverage_score": 30,
-            "gaps": ["news", "northbound"],
-            "readiness": {"items": []},
+            "gaps": ["northbound"],
+            "degraded": [],
+            "readiness": {
+                "items": [
+                    {"id": "northbound", "required": True, "status": "missing"},
+                    {"id": "news", "required": False, "status": "warn"},
+                ],
+                "score": 30,
+                "status": "missing_required",
+            },
         }
 
     monkeypatch.setattr(data_prep_tools, "get_coverage_report", fake_coverage)
@@ -111,4 +119,4 @@ def test_prepare_deterministic_fallback_reports_insufficient_gaps(monkeypatch):
     report, _trace = agent.prepare("今日市场热点", trade_date="2026-08-08")
     assert report is not None
     assert report.status == "insufficient"
-    assert report.gaps == ["news", "northbound"]
+    assert report.gaps == ["northbound"]

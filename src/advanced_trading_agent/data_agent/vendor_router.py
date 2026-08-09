@@ -331,7 +331,12 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
     4. 频率限制/未配置 -> 尝试下一个
     5. 无数据 -> 返回 NO_DATA 哨兵
     6. 所有供应商失败 -> 抛异常
+
+    ``_retry_max`` (2026-08-13): 同 vendor 瞬态错误重试上限。默认用全局
+    ``_RETRY_MAX`` (3); 新闻等慢链可传 0 快速失败 — 新闻源失败重试不会成功,
+    只会把 worker 工具调用拖到 17s+。
     """
+    retry_max = int(kwargs.pop("_retry_max", _RETRY_MAX))
     route_trace = kwargs.pop("_route_trace", None)
     if method in {tool for info in TOOL_CATEGORIES.values() for tool in info["tools"]}:
         ensure_default_vendor_registration()
@@ -361,7 +366,7 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
         last_transient_error: Exception | None = None
         # vendor_outcome: "success" | "no_data" | "fail" (限流/未配/fatal/transient 用尽)
         vendor_outcome = "fail"
-        for attempt_idx in range(1 + _RETRY_MAX):
+        for attempt_idx in range(1 + retry_max):
             attempt_count = attempt_idx + 1
             try:
                 start = time.perf_counter()

@@ -185,20 +185,20 @@ export function renderAssistantPlaceholder(conversationId) {
             </div>
             <span class="ai-progress-elapsed" data-elapsed>0s</span>
           </div>
+          <div class="ai-thinking-steps" data-thinking-steps>
+            <span class="thinking-step" data-step="intent">意图分析</span>
+            <span class="thinking-step" data-step="llm">LLM 推理</span>
+            <span class="thinking-step" data-step="route">数据路由</span>
+          </div>
+          <div class="ai-progress-stages" data-stages>
+            <span class="stage" data-stage-key="data_prep">准备数据</span>
+            <span class="stage" data-stage-key="market">Market</span>
+            <span class="stage" data-stage-key="event">Event</span>
+            <span class="stage" data-stage-key="analysis">Analysis</span>
+            <span class="stage" data-stage-key="risk">Risk</span>
+            <span class="stage" data-stage-key="moderator">Moderator</span>
+          </div>
           <div class="ai-thinking-detail" data-thinking-detail></div>
-          <div class="ai-thinking-steps">
-            <span class="thinking-step is-active" data-step="intent">🧠 意图分析</span>
-            <span class="thinking-step" data-step="llm_reclassify">🤖 LLM 推理</span>
-            <span class="thinking-step" data-step="data_route">📡 数据路由</span>
-          </div>
-          <div class="ai-progress-stages">
-            <span class="stage" data-stage-key="data_prep">📊 数据</span>
-            <span class="stage" data-stage-key="market">📈 市场</span>
-            <span class="stage" data-stage-key="event">📰 事件</span>
-            <span class="stage" data-stage-key="analysis">🔬 技术</span>
-            <span class="stage" data-stage-key="risk">🛡️ 风控</span>
-            <span class="stage" data-stage-key="moderator">🎯 终裁</span>
-          </div>
         </div>
       </div>
     </div>`;
@@ -265,11 +265,10 @@ export function updateAssistantProgressElapsed(elapsedS) {
 let _placeholderTimerId = null;
 let _placeholderStartTime = 0;
 
-// 2026-08-11: placeholder 总超时兜底 — SSE 连接保持 open 但无任何事件
-// (后端 data_prep 扫描卡死 / LLM 调用挂起) 时, final_reply/error/ended/failed
-// 都不会触发, 卡片会永久残留。到时派发 ata:placeholder-timeout, main.js 走
-// 标准清理序列 + 超时重试卡。
-const PLACEHOLDER_MAX_MS = 120000; // 120s: 圆桌 5 agent 流式通常 < 90s
+// placeholder 总超时兜底 — 与后端 roundtable_timeout=600s 对齐。
+// thinking_progress 会重置这个 watchdog，因此它表示“最长无进展时间”，不是
+// 整场圆桌的固定总时长；正常 SSE 事件持续到达时不会误杀长任务。
+const PLACEHOLDER_MAX_MS = 600000;
 let _placeholderTimeoutId = null;
 
 function _formatElapsed(s) {
@@ -459,7 +458,9 @@ async function _runReflectionAudit(btn) {
   const resultEl = document.querySelector(`.reflection-result[data-msg-id="${msgId}"]`);
   if (!resultEl) return;
   const bubble = btn.closest('.assistant-message')?.querySelector('.assistant-bubble');
-  const text = (bubble?.innerText || bubble?.textContent || '').trim();
+  // v11: 报告总结卡也支持挑刺 — 取 .verdict-callout (Moderator 推理) 文本
+  const verdictCallout = btn.closest('.verdict-card')?.querySelector('.verdict-callout');
+  const text = (bubble?.innerText || bubble?.textContent || verdictCallout?.innerText || verdictCallout?.textContent || '').trim();
   if (text.length < 10) {
     resultEl.hidden = false;
     resultEl.innerHTML = `<div class="reflection-error">原文太短 (${text.length} 字), 无法审计</div>`;
@@ -515,7 +516,11 @@ export function appendAssistantPlaceholder(conversationId) {
 
 export function scrollToBottom() {
   const c = document.getElementById('chatScroll');
-  if (c) c.scrollTop = c.scrollHeight;
+  if (!c) return;
+  // 用户已向上滚动时不强制拉回底部 (流式输出时不打扰阅读)
+  const distFromBottom = c.scrollHeight - c.scrollTop - c.clientHeight;
+  if (distFromBottom > 200) return;
+  c.scrollTop = c.scrollHeight;
 }
 
 export function isChatEmpty() {

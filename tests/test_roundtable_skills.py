@@ -270,23 +270,23 @@ def test_output_contract_no_tool_json_block_teaching(key: str) -> None:
 
 TOOL_WORKFLOW_EXPECTATIONS = {
     "market": {
-        # 2026-08-09: 必采清单 +0.1 (1.6.0 → 1.7.0)
-        "version": "1.7.0",
+        # 2026-08-13: 数据代理口径 + 完整报告契约对齐 +0.1
+        "version": "1.11.0",
         "tools": ("get_capital_flow", "get_sector_rotation", "get_sector_rank"),
     },
     "event": {
-        # 2026-08-09: 必采清单 +0.1 (1.8.0 → 1.9.0)
-        "version": "1.9.0",
+        # 2026-08-13: 反幻觉 (Moderator 追问不得编造数字圆场) +0.1
+        "version": "1.14.0",
         "tools": ("search_news", "web_search"),
     },
     "analysis": {
-        # 2026-08-09: 必采清单 +0.1 (1.7.0 → 1.8.0)
-        "version": "1.8.0",
+        # 2026-08-13: 数据不足仍完整输出 +0.1
+        "version": "1.12.0",
         "tools": ("get_daily_bars", "web_search"),
     },
     "risk": {
-        # 2026-08-09: 必采清单 +0.1 (1.8.0 → 1.9.0)
-        "version": "1.9.0",
+        # 2026-08-13: 只允许 neutral/downgrade/veto (禁止 WATCH 越界) +0.1
+        "version": "1.14.0",
         "tools": ("get_etf_spot_detail", "web_search"),
     },
 }
@@ -417,6 +417,111 @@ def test_skills_independent_from_agents_specs() -> None:
 # ============================================================
 
 
+@pytest.mark.parametrize("key", sorted(ROLE_KEYS))
+def test_role_report_template_defaults_to_evidence_table(key: str) -> None:
+    """角色报告默认用证据表, 避免按「动量/估值/拥挤度」机械分段枚举。"""
+    skill = get_skill(key)
+    assert "| 判断项 | 结论 | 关键证据 | 解读 | 对立场影响 |" in skill.report_template
+    assert "默认输出为表格版" in skill.output_contract
+    assert "不要按因子逐段机械枚举" in skill.report_template
+
+
+@pytest.mark.parametrize("key", sorted(ROLE_KEYS))
+def test_role_report_template_avoids_factor_heading_checklist(key: str) -> None:
+    """报告模板不能继续诱导 LLM 输出丑陋的逐项标题清单。"""
+    skill = get_skill(key)
+    banned_fragments = (
+        "### 情绪面",
+        "### 资金面",
+        "### 动量与趋势",
+        "### 估值与拥挤度",
+        "### 事件映射",
+        "### 传导与定价",
+        "### 流动性与折溢价",
+        "### 估值与政策风险",
+    )
+    for fragment in banned_fragments:
+        assert fragment not in skill.report_template, (
+            f"{key} report_template should not contain checklist heading {fragment!r}"
+        )
+
+
+@pytest.mark.parametrize("key", sorted(ROLE_KEYS))
+def test_role_respond_template_defaults_to_response_table(key: str) -> None:
+    """第二轮回应也必须表格化, 避免回到散文追问解释。"""
+    skill = get_skill(key)
+    assert "| 追问 | 回答 | 数据/口径 | 是否修正 |" in skill.respond_template
+    assert "不修正/修正" in skill.respond_template
+    assert "[2-3句回应 Moderator 提问" not in skill.respond_template
+
+
+def test_worker_prompts_request_table_first_for_both_rounds() -> None:
+    """运行时 user prompt 也必须要求两轮表格优先, 不与 skill 冲突。"""
+    from advanced_trading_agent.roundtable.market_hotspot import MarketHotspotRoundtable
+
+    rt = MarketHotspotRoundtable()
+    state = {
+        "question": "证券板块怎么样",
+        "trade_date": "2026-08-07",
+        "top_sectors": [{"sector": "证券", "score": 3.6}],
+        "gainers": [],
+        "etf_pool": [{"code": "513090.SH", "name": "香港证券ETF", "sector": "证券"}],
+        "reports": {"analysis": "第一轮报告"},
+        "moderator_questions": "Analysis: 请说明宽度=0口径",
+    }
+    _, round1 = rt._worker_prompt("analysis", state)
+    _, round2 = rt._round2_prompt("analysis", state)
+    assert "表格版" in round1
+    assert "证据表" in round1
+    assert "语义化小标题组织领域分析" not in round1
+    assert "回应表" in round2
+    assert "| 追问 | 回答 | 数据/口径 | 是否修正 |" in round2
+
+
+def test_roundtable_output_style_enforces_table_first_report() -> None:
+    """全局排版规则必须要求表格优先, 而不是一句一行的小节枚举。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import _OUTPUT_FORMAT_STYLE
+
+    assert "默认输出为表格版" in _OUTPUT_FORMAT_STYLE
+    assert "证据表" in _OUTPUT_FORMAT_STYLE
+    assert "不要按因子逐段机械枚举" in _OUTPUT_FORMAT_STYLE
+
+
+@pytest.mark.parametrize("key", sorted(ROLE_KEYS))
+def test_role_report_template_enforces_pipe_table_syntax(key: str) -> None:
+    """报告模板必须强制标准竖线表格: 竖线分隔列、完整分隔行、表格前后空行。"""
+    skill = get_skill(key)
+    assert "| 判断项 | 结论 | 关键证据 | 解读 | 对立场影响 |" in skill.report_template
+    assert "|---|---|---|---|---|" in skill.report_template
+    assert "禁止空格分隔列" in skill.report_template
+    assert "表格前后各空一行" in skill.report_template
+
+
+def test_roundtable_output_style_enforces_pipe_table_syntax() -> None:
+    """全局排版规则必须强制: 每行以 | 开头结尾、分隔行完整、表格前后空行。"""
+    from advanced_trading_agent.roundtable.roundtable_engine import _OUTPUT_FORMAT_STYLE
+
+    assert "标准竖线语法" in _OUTPUT_FORMAT_STYLE
+    assert "禁止用空格/多个空格分隔列" in _OUTPUT_FORMAT_STYLE
+    assert "分隔行必须完整书写" in _OUTPUT_FORMAT_STYLE
+    assert "表格前后各空一行" in _OUTPUT_FORMAT_STYLE
+
+
+def test_roundtable_thin_specs_do_not_promote_step_enumeration() -> None:
+    """agents.specs 薄壳也不能保留 Step/5步结构, 避免审计展示和实际 skill 冲突。"""
+    from advanced_trading_agent.agents.specs import AGENT_SKILLS
+
+    for key in ("market", "event", "analysis", "risk"):
+        spec = AGENT_SKILLS[key]
+        combined = "\n".join(
+            [spec.react_prompt, spec.output_contract, spec.description]
+        )
+        assert "Step 1" not in combined
+        assert "5 步结构" not in combined
+        assert "3 步结构" not in combined
+        assert "证据表" in spec.output_contract
+
+
 def test_skills_output_contract_has_must_collect() -> None:
     """4 个 sub Agent 的 output_contract 必须含「必采清单」 — 强制数据点 +
     [数据缺失: xxx] 标注 (参考 TradingAgents-astock)。"""
@@ -430,14 +535,61 @@ def test_skills_output_contract_has_must_collect() -> None:
 
 
 def test_moderator_finalize_has_conflict_table_and_next_steps() -> None:
-    """Moderator finalize_template 必须含「矛盾清单」表 +「下一步」小节 —
-    System 完整报告的 6 段结构 (裁定/摘要/立场表/矛盾/下一步/JSON)。"""
+    """Moderator finalize_template 必须含「矛盾清单」表 +「下一步」小节。
+
+    立场表需支持动态参与 Agent，不能硬编码 4 Agent，避免 2-worker 路由时
+    终裁编造未派发角色的评分。
+    """
     tpl = MODERATOR_SKILL.finalize_template
     assert "矛盾清单" in tpl
     assert "| 矛盾 | 涉及 Agent | 证据 | 解读 |" in tpl
     assert "下一步" in tpl
+    assert "Agent 立场" in tpl
+    assert "4 Agent 立场" not in tpl
+    assert "展开完整对话" not in tpl
     # 顺序: 立场表 → 矛盾清单 → 下一步 → 提问与回应
-    pos_table = tpl.index("4 Agent 立场")
+    pos_table = tpl.index("Agent 立场")
     pos_conflict = tpl.index("矛盾清单")
     pos_next = tpl.index("下一步")
     assert pos_table < pos_conflict < pos_next, "立场表/矛盾清单/下一步顺序错误"
+
+
+# ============================================================
+# 9. 反幻觉 + 空 speak (2026-08-13 probe 发现)
+# ============================================================
+
+
+@pytest.mark.parametrize("key", sorted(ROLE_KEYS))
+def test_role_skill_bans_fabricated_metadata(key: str) -> None:
+    """边界规则必须禁止编造数据源字段名/表名/时间戳/样本数 (probe 发现
+    LLM 在追问下编造 pe_ttm_percentile / 17:32 / 0.32% 权重等)."""
+    skill = get_skill(key)
+    rules = " ".join(skill.boundary_rules)
+    assert "禁止编造" in rules, f"{key} boundary_rules 缺反幻觉约束"
+    assert "数据缺失" in rules, f"{key} boundary_rules 缺 [数据缺失] 兜底"
+
+
+def test_analysis_skill_requires_consistent_arithmetic() -> None:
+    """Analysis 必须强制综合分演算一致 (probe: 0.9+1.5+2.4=4.8 却写 4.2)."""
+    analysis = get_skill("analysis")
+    rules = " ".join(analysis.boundary_rules)
+    assert "综合分必须逐项列明乘法与求和过程" in rules
+    assert "禁止出现" in rules and "自相矛盾" in rules
+
+
+def test_risk_skill_bans_analyst_stances() -> None:
+    """Risk 只能 neutral/downgrade/veto — 禁止 WATCH/INCLUDE/EXCLUDE 越界."""
+    risk = get_skill("risk")
+    rules = " ".join(risk.boundary_rules)
+    assert "只有 neutral/downgrade/veto 三种立场" in rules
+    assert "WATCH" in rules and "INCLUDE" in rules, "应点名禁止的越界立场词"
+    assert "不得输出 upgrade" in rules
+
+
+def test_event_skill_bans_fabricated_numbers_on_challenge() -> None:
+    """Moderator 追问时不得编造精确数字圆场 (权重%/页码/日期)."""
+    event = get_skill("event")
+    rules = " ".join(event.boundary_rules)
+    assert "未查到" in rules and "数据缺失" in rules
+    assert "编造精确数字圆场" in rules
+    assert "web_search 返回'未找到结果'" in rules

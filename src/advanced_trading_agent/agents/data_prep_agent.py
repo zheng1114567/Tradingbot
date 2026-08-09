@@ -210,26 +210,45 @@ class DataPrepReactAgent:
 
         td = str(trade_date or "").strip() or None
 
-        def _snapshot() -> tuple[int, list[str], list[dict[str, Any]]]:
+        def _snapshot() -> tuple[int, list[str], list[str], list[dict[str, Any]]]:
             coverage = get_coverage_report(td or "")
             score = int(coverage.get("coverage_score") or 0)
-            gaps = [str(g) for g in (coverage.get("gaps") or [])]
-            items = (coverage.get("readiness") or {}).get("items") or []
-            return score, gaps, items
+            readiness_items = (coverage.get("readiness") or {}).get("items") or []
+            # 区分 missing (文件不存在 → 阻断) 与 warn (文件在但 0 记录 → 数据源
+            # 空, 可降级分析, 不阻断圆桌 — 2026-08-13 probe 修复: 曾把 warn 当
+            # insufficient, 用户首问时 board_index/sector_ranking 刚被触发采集
+            # 还没写完就报"数据准备不充分")。
+            missing = [
+                str(it.get("id") or "")
+                for it in readiness_items
+                if it.get("required") is True and it.get("status") == "missing"
+            ]
+            warn = [
+                str(it.get("id") or "")
+                for it in readiness_items
+                if it.get("required") is True and it.get("status") == "warn"
+            ]
+            return score, missing, warn, readiness_items
 
-        score, gaps, items = _snapshot()
-        if gaps:
-            logger.info("deterministic prep: %d gaps, triggering collection", len(gaps))
+        score, missing, warn, items = _snapshot()
+        if missing:
+            logger.info(
+                "deterministic prep: %d missing required, triggering collection",
+                len(missing),
+            )
             try:
                 trigger_data_collection(td or "")
             except Exception as exc:  # noqa: BLE001 — 采集失败不阻断复查
                 logger.warning("trigger_data_collection failed: %s", exc)
-            score, gaps, items = _snapshot()
+            score, missing, warn, items = _snapshot()
 
+        # 采集后: missing 仍存在 → 数据源不可达, 记 insufficient (无数据可分析);
+        # warn (文件在但 0 记录) → degraded (数据源空但可降级分析, 圆桌 worker
+        # 有工具兜底, 不应因为数据源为空就挡掉整个分析)。
         status = (
             "ready"
-            if (score >= 80 and not gaps)
-            else ("insufficient" if gaps else "degraded")
+            if (score >= 80 and not missing and not warn)
+            else ("insufficient" if missing else "degraded")
         )
         domains_covered = [
             str(it.get("id") or "")
@@ -239,12 +258,16 @@ class DataPrepReactAgent:
         degraded = [
             str(it.get("id") or "")
             for it in items
-            if it.get("status") in ("warn", "degraded")
+            if it.get("status") in ("missing", "warn", "degraded")
+            and (
+                it.get("required") is not True
+                or it.get("status") == "warn"
+            )
         ]
         if status == "insufficient":
             summary = (
                 f"确定性数据准备: 覆盖评分 {score}/100, 缺口: "
-                + (", ".join(gaps) if gaps else "未知")
+                + (", ".join(missing) if missing else "未知")
                 + "。数据不足, 无法继续分析。"
             )
         else:
@@ -257,7 +280,7 @@ class DataPrepReactAgent:
             status=status,
             coverage_score=score,
             domains_covered=domains_covered,
-            gaps=gaps,
+            gaps=missing,
             degraded=degraded,
             summary=summary,
         )
@@ -275,14 +298,4 @@ _DATA_PREP_SYSTEM_PROMPT = """\
    数据质量** (null/重复/异常涨跌), 不要给它传 board_index/news/northbound
    等非日线域名 (会返回空)。
 3. 数据不足必须输出 status=insufficient + gaps 列明缺失域, 禁止编造数字。
-4. 采集后复查覆盖再定稿报告; 多次采集仍不足 → insufficient。
-5. **最后一步必须调用 DataPrepReport 工具输出结构化报告** — 不要以纯文本
-   结束对话 (结构化输出工具是唯一的定稿出口, 调用后返回 status/gaps/
-   summary 字段)。
-6. 不参与圆桌投票, 只服务数据准备段。
-失败兆底:
-- LLM 未产出报告 → 上层直接报错 (ADR-0019)
-- 多次采集仍不足 → insufficient
-- 工具异常 → 报告 degraded 并说明
-报告给用户看, 用中文, summary 一句话说清“哪些就绪、哪些缺口、能否分析”。
-"""
+   注意区分: 只有 **required 域文件完全不存在 (status=missing)** 才算阻断;\n   **文件存在但 0 条记录 (status=warn)** 属数据源为空, 输出 degraded 而非 insufficient —\n   圆桌 worker 有工具兜底, 不应因数据源空就挡掉整个分析。\n4. 采集后复查覆盖再定稿报告; 多次采集后 required 域仍 missing → insufficient。\n5. **最后一步必须调用 DataPrepReport 工具输出结构化报告** — 不要以纯文本\n   结束对话 (结构化输出工具是唯一的定稿出口, 调用后返回 status/gaps/\n   summary 字段)。\n6. 不参与圆桌投票, 只服务数据准备段。\n失败兆底:\n- LLM 未产出报告 → 上层直接报错 (ADR-0019)\n- 多次采集后 required 域仍 missing → insufficient\n- 仅 warn (文件在但空) / 工具异常 → 报告 degraded 并说明\n报告给用户看, 用中文, summary 一句话说清"哪些就绪、哪些缺口、能否分析"。\n"""

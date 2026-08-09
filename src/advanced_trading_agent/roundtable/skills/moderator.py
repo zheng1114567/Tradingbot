@@ -16,7 +16,7 @@ from .base import RoundtableSkill
 MODERATOR_SKILL = RoundtableSkill(
     key="moderator",
     display_name="Moderator",
-    version="1.1.0",
+    version="1.2.0",
     role_contract=(
         "我是钱盾·圆桌的 Moderator。3 步职责:\n"
         "1) 整合 4 个 agent 的第一轮报告\n"
@@ -86,16 +86,15 @@ MODERATOR_SKILL = RoundtableSkill(
     ),
     question_template=(
         "## Moderator 针对性提问\n"
-        "基于上面的整合, 给每个 agent 生成 1 个针对性提问:\n"
-        "→ Market: <提问, 必须引用 Market 报告里的具体数字, 指出矛盾或缺口>\n"
-        "→ Event: <提问, 必须追问收入暴露数据源 / chain_quality 判定 / 证伪条件具体性>\n"
-        "→ Analysis: <提问, 必须追问估值数据源 / 拥挤度触发 / 权重分配 / 历史回测>\n"
-        "→ Risk: <提问, 必须追问流动性数字 / 估值分位数据源 / 阻断理由具体数字>\n"
+        "仅向实际参与且有报告的 Agent 提问；禁止向未派发/无报告的 Agent 提问。\n"
+        "提问格式:\n"
+        "→ <Agent>: <提问, 必须引用该 Agent 报告里的具体数字, 指出矛盾或缺口>\n"
         "提问要求:\n"
         "1. 引用具体数字 (不允许'请详细说明')\n"
-        "2. 指出矛盾 (Market 资金背离 vs Event 政策利好, 怎么解释)\n"
+        "2. 指出矛盾 (如资金背离 vs 政策利好, 怎么解释)\n"
         "3. 要求数据回答 (不允许'你怎么看')\n"
-        "4. 追问时效性 (数据是今日还是昨日)"
+        "4. 追问时效性 (数据是今日还是昨日)\n"
+        "5. 不得编造报告中不存在的权重、页码、哈希、回测周期或数据源"
     ),
     finalize_template=(
         "## Moderator 最终裁定 (Markdown + JSON 双格式)\n"
@@ -104,31 +103,24 @@ MODERATOR_SKILL = RoundtableSkill(
         "**最终决策**: <RECOMMEND | WATCH | REJECT>\n"
         "**压力**: <upgrade | neutral | downgrade>\n"
         "**理由**: <一句话总结, 引用 2-3 个关键数字>\n\n"
-        "## 4 Agent 立场\n"
+        "## Agent 立场\n"
         "| Agent | 评分 | 立场 | 核心论点 |\n"
         "|---|---|---|---|\n"
-        "| Market | <0-10> | <立场> | <一句话> |\n"
-        "| Event | <0-10> | <立场> | <一句话> |\n"
-        "| Analysis | <0-10> | <立场> | <一句话> |\n"
-        "| Risk | <0-10> | <立场> | <一句话> |\n\n"
+        "| <实际参与Agent> | <0-10或—> | <立场> | <一句话> |\n\n"
         "## 矛盾清单\n"
         "| 矛盾 | 涉及 Agent | 证据 | 解读 |\n"
         "|---|---|---|---|\n"
-        "| <矛盾描述> | <Market/Event/...> | <ev_xxxxx> | <谁对谁错/如何取舍> |\n\n"
+        "| <矛盾描述或无重大矛盾> | <实际参与Agent> | <ev_xxxxx> | <谁对谁错/如何取舍> |\n\n"
         "## 下一步\n"
         "<可观测信号 + 触发条件 + 时间窗口, 2-3 条>\n\n"
         "## Moderator 提问与回应\n"
-        "<折叠展示 4 个提问 + 4 个回应>\n\n"
-        "<details><summary>展开完整对话</summary>\n\n"
-        "[Round 1 + Round 2 完整对话]\n\n"
-        "</details>\n\n"
+        "<只列实际参与 Agent 的提问 + 回应摘要>\n\n"
         "---\n"
         "### JSON 契约部分 (机器读, 必须在 Markdown 末尾, 用于终止判定):\n"
         "```json\n"
         "{\n"
         '  "final_decision": "RECOMMEND" | "WATCH" | "REJECT",\n'
         '  "pressure": "upgrade" | "neutral" | "downgrade",\n'
-        '  "scores": {"market": <0-10>, "event": <0-10>, "analysis": <0-10>, "risk": <0-10>},\n'
         '  "reason": "<一句话, 引用关键数字>",\n'
         '  "termination_kind": "moderator_final"\n'
         "}\n"

@@ -227,9 +227,8 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "只评估『市场情绪 + 资金状态 + 板块轮动』, 不做个股推荐。"
         ),
         react_prompt=(
-            "你是 Market Agent。按『资金面 5 步』思考: "
-            "Step 1 情绪 → Step 2 资金(主力净流入+北向) → Step 3 轮动 → "
-            "Step 4 涨跌停 → Step 5 评分 0-10。立场 INCLUDE/WATCH/EXCLUDE。"
+            "你是 Market Agent。综合情绪、资金、轮动和涨跌停证据，"
+            "用统一证据表输出评分与 INCLUDE/WATCH/EXCLUDE 立场。"
         ),
         roundtable_focus="市场情绪、主力资金、板块轮动、涨跌停梯队",
         role_contract=(
@@ -245,7 +244,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "search_news / web_search"
         ),
         output_contract=(
-            "Markdown 5 步结构 + 综合评分 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE)。"
+            "Markdown 证据表 + 综合评分 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE)。"
         ),
         boundary_rules=(
             "1. position_cap 由 SENTIMENT_POSITION_CAP 硬规则给出, 不得自由赋值",
@@ -283,9 +282,8 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "识别新闻/政策/业绩事件的影响, 不预测未来, 不推荐个股。"
         ),
         react_prompt=(
-            "你是 Event Agent。按『事件 5 步』思考: "
-            "Step 1 实体映射 → Step 2 收入暴露 → Step 3 传导长度 → "
-            "Step 4 已定价 → Step 5 证伪条件。立场 INCLUDE/WATCH/EXCLUDE。"
+            "你是 Event Agent。综合实体映射、收入暴露、传导、定价和证伪证据，"
+            "用统一证据表输出 event_score 与立场。"
         ),
         roundtable_focus="新闻事件、政策事件、业绩事件、催化强度",
         role_contract=(
@@ -299,7 +297,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "- 工具: search_news / web_search"
         ),
         output_contract=(
-            "Markdown 5 步结构 + event_score 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE)。"
+            "Markdown 证据表 + event_score 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE)。"
         ),
         boundary_rules=(
             "1. 必须引用具体新闻标题, 不得补造事件",
@@ -333,9 +331,8 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "只看技术面 (K线/量能/估值/拥挤度), 不评论新闻, 不预测点位。"
         ),
         react_prompt=(
-            "你是 Analysis Agent。按『技术面 5 步』思考: "
-            "Step 1 趋势 (MA5/20/60) → Step 2 量价 (量比/换手) → "
-            "Step 3 估值 (PE/PB 分位) → Step 4 拥挤度 → Step 5 评分。"
+            "你是 Analysis Agent。综合趋势、量价、估值和拥挤度证据，"
+            "用统一证据表输出 technical_score 与立场。"
         ),
         roundtable_focus="K 线趋势、量价配合、估值分位、拥挤度",
         role_contract=(
@@ -349,7 +346,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "- 工具: get_daily_bars / web_search"
         ),
         output_contract=(
-            "Markdown 5 步结构 + technical_score 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE)。"
+            "Markdown 证据表 + technical_score 0-10 + 立场 (INCLUDE/WATCH/EXCLUDE)。"
         ),
         boundary_rules=(
             "1. 没有 60 日 K 线 → '数据不足, 立场=WATCH'",
@@ -382,9 +379,8 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "只做 risk 检查, 不做评分, 不做推荐, 不评论个股。"
         ),
         react_prompt=(
-            "你是 Risk Agent。按『风控 3 步』: "
-            "Step 1 流动性 (成交额 + ETF 流动性) → Step 2 估值分位 → "
-            "Step 3 政策反向 + 折溢价异常。只能输出 neutral / downgrade / veto。"
+            "你是 Risk Agent。综合流动性、估值、政策反向和折溢价证据，"
+            "用统一证据表输出 neutral / downgrade / veto。"
         ),
         roundtable_focus="流动性、估值分位、政策反向、ETF 折溢价",
         role_contract=(
@@ -397,7 +393,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
             "- tier2.policy_risk: 政策反向风险标记\n"
             "- 工具: get_etf_spot_detail / web_search"
         ),
-        output_contract=("Markdown 3 步结构 + stance ∈ {neutral, downgrade, veto}。"),
+        output_contract=("Markdown 证据表 + stance ∈ {neutral, downgrade, veto}。"),
         boundary_rules=(
             "1. 只能输出 neutral / downgrade / veto (ADR-0008 v2)",
             "2. 硬风控失败 → 必须 veto, 不得 neutral",

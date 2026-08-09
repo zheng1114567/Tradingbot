@@ -5,7 +5,40 @@
 
 ## [Unreleased]
 
+### Fixed
+- **未来日期直接报错 / 节假日回落 (2026-08-13)**：`effective_data_trade_date` 对未来日期抛 `FutureDateError`（不再静默回落），console 用户路径转友好错误 `future_trade_date`；节假日/周末仍回落上一交易日；`resolve_data_trade_date`（health 探针）兼容未来日期回落。
+- **worker 跨轮工具记忆 (2026-08-13)**：Round 1 已调工具拿到的数据存 `tool_memory`，Round 2 追问时从记忆注入 user 消息（"第一轮工具记忆，勿重复调工具"），避免重复调用 + 防止追问压力下编造数字圆场。
+- **主 Agent / System Agent 本轮对话记忆 (2026-08-13)**：多轮追问（同 conversation_id）时，上一轮 Q/A 结论注入 4 个通道——worker Round 1（分析连续性）、Moderator 提问、Moderator 终裁、supervisor 路由；worker Round 2 只需第一轮报告 + 工具记忆（用户明确：worker 一次性记忆即可，主 Agent 需要本轮对话记忆）。
+- **out_of_scope 误拒答保护 (2026-08-13)**：LLM 路由把"分析一下 2026-08-05 的板块轮动情况"误判 out_of_scope → 拒答 0 发言。加 `_is_out_of_scope_protected()` 关键词保护（含板块/轮动/ETF/行情/A股/政策等量化词时强制派 worker），闲聊/编程/天气仍正确拒答。
+- **Risk 角色越界修复 (2026-08-13)**：Risk 边界明确只允许 neutral/downgrade/veto，禁止输出 WATCH/INCLUDE/EXCLUDE（此前追问后出现"修正为 WATCH"越界）。
+- **Event 反幻觉加强 (2026-08-13)**：Moderator 追问时若工具未返回具体数字（权重%/页码/日期），必须写 [数据缺失: 未查到]，禁止编造精确数字圆场（实测 web_search 返回空时 LLM 编造"权重2.17%季报第12页"）。
+- 前端 md 表格渲染重写 (v13, 2026-08-13)：彻底修复多行表格只渲染第一行的 bug（旧实现用 `gm` multiline 正则，`$` 在每行行尾匹配，非贪婪 body 只吃到第一行数据）。改为逐行扫描提取表格（参考 marked 的 block matcher + markdown-table-repair 规范化）：① 表格体遇到空行/标题/列表/引用/代码/hr 自动终止，表格后的正文/标题/JSON 不再被吞；② 表格提取提前到标题/加粗替换之前（否则 `## 标题` 已被替换成 `<h2>` 导致块边界检测失效、标题被吞）；③ 单元格内 **加粗**/删除线由 `_inlineCell` 内联处理；④ fuzzy 表头（无竖线变体）同步改行扫描。新增 3 个回归测试锁定多行/标题/内联/fuzzy/列表后接场景。
+- 修复前端 Markdown 表格对末行无换行及混合表格格式的漏渲染。
+- DataPrep 仅将必需缓存缺口视为阻断，可选新闻/估值/ETF 日线缺失改为降级说明。
+- 前端圆桌无进展超时由 120 秒调整为 600 秒，与后端圆桌预算一致。
+- 消除 Agent“完整分节报告”与“正文不超过 200 字/强制总结表”的冲突，数据不足时仍要求输出已知数据、缺失字段和中性结论。
+- 对齐 Market 的资金代理口径与 worker 输入，避免北向实时停披时把已有板块资金数据误判为全部缺失；同步升级四个圆桌 skill 版本。
+- 圆桌四角色报告改为「结论 + 证据表」结构，禁止再按『动量/估值/拥挤度』等因子逐段机械枚举；Round 2 回应同样改用「追问/回答/数据口径/是否修正」回应表。skill 版本 bump（market 1.9→1.10 / event 1.11→1.12 / analysis 1.10→1.11 / risk 1.11→1.12）。
+- 表格语法强制标准竖线：每行以 | 开头结尾、列间单竖线分隔（禁止空格分隔列）、分隔行完整书写 |---|、表格前后各空一行；前端流式 token 阶段检测到未完成表格时降级纯文本占位，等 agent_speak 完整事件再一次性 md() 渲染。
+- 控制台 md 调试：`?md_debug=1` 时打印 md 原文与渲染诊断，区分「格式问题」(LLM 未按模板输出竖线表格) 与「样式问题」(表格已渲染但 CSS 不对)。
+- **e2e probe 修复 (2026-08-13)**：工具轮次 LLM 只返回 tool_calls 无正文时不再 emit 空 speak（原逻辑每次 LLM 调用都发 speak，出现空发言卡且 _number_rounds 误计轮次）；四个圆桌 skill 加反幻觉边界规则（禁止编造数据源字段名/表名/时间戳/样本数/权重，注入 context 未给出的元数据一律 [数据缺失]），Analysis 强制综合分逐项演算一致。skill 版本 bump（market 1.10→1.11 / event 1.12→1.13 / analysis 1.11→1.12 / risk 1.12→1.13）。
+
 ### Added
+- **feat(ui): v11.2 圆桌报告可读性 + 进度可视化 (2026-08-13)** — 用户反馈批量修复:
+  - **auditor 幽灵卡修复**: Auditor_Agent 的 seat_id 归一为 moderator, 不再出现
+    永不更新的 "SEAT AUDITOR · 等待输入" 卡 (auditor = 终裁官, 兼任 Moderator)
+  - **报告总结卡图标**: 文本字形 ⛯ (渲染似 "OD") → 剪贴板对勾 SVG 图标
+  - **实时进度卡**: 补齐 thinking 子步骤 (意图分析/LLM 推理/数据路由) + 6 阶段
+    chips (准备数据/Market/Event/Analysis/Risk/Moderator) — CSS 早就在但从未渲染
+  - **AI 回答框收窄**: .msg.bot .bubble-wrap 全宽 → 83% (介于 4/5 与 7/8)
+  - **工具调用只显示累计次数**: 不再逐条列出工具明细 (每 agent 一个计数胶囊)
+  - **表格容错渲染** (utils.js): 兼容 LLM 表头无 | / 数据行混合 | 与空格分隔的变体
+  - **报告紧凑排版**: role-card 报告行距收紧 + 合并一句一行的 <br> (market 报告
+    不再"很多分行很丑")
+  - **圆桌 prompt 收紧** (roundtable_engine._OUTPUT_FORMAT_STYLE, 参考
+    TradingAgents 表格 + india-trade-cli 简洁/明确立场): 表格每行必须带 |、
+    正文禁止一句一行、结尾必须给 INCLUDE/WATCH/EXCLUDE 立场; 4 worker +
+    Moderator skill 版本 +0.1
 - **fix(llm): 默认模型统一为通义千问 (2026-08-09)** — 后端默认
   qwen-plus 不变; 前端设置面板改为服务端 active provider (qwen) 优先显示,
   localStorage 残留的旧 provider (deepseek) 不再覆盖默认; 请求 header 的

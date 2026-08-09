@@ -131,8 +131,8 @@ def test_toggle_role_card_click_toggles_expanded():
     assert result['after2'] == 'false', result
 
 
-def test_render_role_cards_empty_agents_falls_back_to_5_roles():
-    """后端 conversation_started 的 agents 可能为空数组 — 兜底渲染 5 张标准卡."""
+def test_render_role_cards_empty_agents_renders_no_cards():
+    """v10: 问题不派 agent 时不兜底补假卡 — 只渲染实际派发的席位."""
     result = _run_node("""
         const { renderRoleCards } = await import('./src/advanced_trading_agent/web/static/timeline.js');
         const html = renderRoleCards([]);
@@ -142,8 +142,8 @@ def test_render_role_cards_empty_agents_falls_back_to_5_roles():
             seats: m ? m.map(s => s.match(/"([^"]+)"/)[1]) : [],
         };
     """)
-    assert result['count'] == 5, result
-    assert result['seats'] == ['market', 'event', 'analysis', 'risk', 'moderator'], result
+    assert result['count'] == 0, result
+    assert result['seats'] == [], result
 
 
 def test_collapse_all_role_cards_after_stream():

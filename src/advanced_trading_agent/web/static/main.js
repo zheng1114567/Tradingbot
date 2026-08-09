@@ -3,7 +3,7 @@
 
 import { connectSSE } from './sse.js';
 import { appendUserMessage, appendAssistantPlaceholder, initComposer, scrollToBottom, injectWelcome, removeWelcome, resetChat, updateAssistantPlaceholderStage, updateAssistantProgressElapsed, attachReflectionHandlers, startPlaceholderTimer, stopPlaceholderTimer, updateThinkingSubStep, updateThinkingDetail, renderAssistantMessage, finishThinkingSteps } from './chat.js';
-import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderModeratorQuestions, parseSummaryToSteps, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech, renderRoleCards, updateRoleCard, setRoleCardState, bindRoleCardClicks, collapseAllRoleCards } from './timeline.js';
+import { renderRoleNode, renderRoundDivider, renderModeratorQuestion, renderModeratorQuestions, parseSummaryToSteps, renderVerdictCard, renderFinalReply, renderToolActivity, renderETFCards, renderDataTable, renderAgentSpeaking, renderAgentSpeech, renderThoughtBlock, appendThoughtText, appendTokenToSeat, getOrCreateSpeechCard, renderFinalSpeech, renderRoleCards, renderRoleCard, updateRoleCard, setRoleCardState, bindRoleCardClicks, collapseAllRoleCards } from './timeline.js';
 import { renderPopover, initPopover } from './popover.js';
 import { renderApiKeySection, initDrawer, bindLlmPane, closeDrawer, openDrawerAndSelectTab } from './drawer.js';
 import { initSidebar, loadConversationList, toggleSidebar } from './sidebar.js';
@@ -14,9 +14,15 @@ import {
   renderAuditPanel, initAudit, bindAuditButton,
   initConfirm, showConfirmInChat,
 } from './roundtable-flow.js';
-import { md, throttle, escapeHtml } from './utils.js';
+import { md, throttle, escapeHtml, tablePending } from './utils.js';
 import { apiFetch } from './api.js';
 import { initShortcuts } from './shortcuts.js';
+
+// 2026-08-13: ?md_debug=1 时, md() 会把原文与渲染结果打印到控制台,
+// 用于区分「格式问题」(LLM 没按模板输出竖线表格) vs「样式问题」(表格已渲染但 CSS 不对)。
+if (new URLSearchParams(window.location.search).has('md_debug')) {
+  window.__MD_DEBUG = true;
+}
 
 const CONV_ENDPOINT = '/api/v1/roundtable/run';
 const SSE_ENDPOINT = '/api/v1/roundtable/stream';
@@ -228,6 +234,7 @@ function newConversation() {
   }
   currentConvId = null;
   streamingSeats = {}; // 2026-08-11: 新会话清空流式状态
+  window.__toolCounts = {}; // v11.2: 新会话重置工具计数
   // 会话编号 badge 重置
   setConversationBadge(null);
   resetChat();
@@ -378,6 +385,7 @@ async function sendMessage(text) {
   currentConvId = placeholderId;
   lastMessage = text;
   gotTerminal = false; // 2026-08-11 (D6): 新一轮, 重置终结标志 — 'failed' 补重试卡判断用
+  window.__toolCounts = {}; // v11.2: 新一轮重置工具计数
   // 2026-08-08: 立即启动客户端计时器,不等 SSE 事件
   // (POST → SSE 建连有 1-3s gap,用户看到空白 spinner)
   startPlaceholderTimer();
@@ -481,8 +489,18 @@ function newSeatState(ev) {
 // 2026-08-11 (D7): agent_token 节流渲染 — 累积 tokenBuf, 每 ~200ms 整体 md() 重渲一次.
 // utils.js 的 throttle 会丢 trailing 调用, 末尾几 token 由 agent_speak / agent_done /
 // flushStreamingSeats 兜底完整渲染, 不会残留裸 markdown.
+// 2026-08-13: 表格未完成时 (tablePending) 降级为纯文本占位 — 半截表格渲染出来很难看,
+// 等 agent_speak 完整事件到达后由 updateRoleCard 一次性 md() 渲染成标准表格。
 const renderTokenThrottled = throttle((summaryEl, buf) => {
-  if (summaryEl) summaryEl.innerHTML = md(buf);
+  if (!summaryEl) return;
+  if (tablePending(buf)) {
+    // 表格尚未写完整: 流式阶段不渲染半截表格, 显示纯文本 + 提示
+    summaryEl.classList.add('streaming-raw');
+    summaryEl.textContent = '⏳ 表格生成中…\n' + buf;
+  } else {
+    summaryEl.classList.remove('streaming-raw');
+    summaryEl.innerHTML = md(buf);
+  }
 }, 200);
 
 /** 冲刷流式 seat 的 tokenBuf 到角色卡 (D6/D7: 流终结/异常时无裸 markdown 残留). */
@@ -508,6 +526,13 @@ function insertHtmlAfterSeat(container, seat_id, html) {
 }
 
 function onSSEEvent(ev) {
+  // v11.2 (用户报 "auditor 有卡无输出"): Auditor_Agent 的 seat_id 归一为
+  // moderator — 后端 agent_speak/token/thought 事件带 seat_id="auditor", 而
+  // agent_evidence 已映射为 role="moderator"; 不归一会在 R1 产生一张永不更新的
+  // "SEAT AUDITOR · 等待输入" 幽灵卡。
+  // v12: Auditor_Agent 后端已映射为 Moderator — 前端过滤 auditor, 避免幽灵卡
+  if (ev && ev.seat_id === 'auditor') ev.seat_id = 'moderator';
+  if (ev && ev.role === 'auditor') ev.role = 'moderator';
   // 2026-08-09 fix: SSE 事件必须追加到 .bubble-wrap (column flex) 内部,
   // 否则 .msg.bot 的 flex-row 布局会让 round-section / verdict-card 跟
   // .bubble-wrap 水平并列, 圆桌"组件重叠" (用户报).
@@ -532,7 +557,22 @@ function onSSEEvent(ev) {
       })();
       break;
     case 'conversation_started':
+      // v12: 过滤 auditor (已映射至 moderator, 避免幽灵卡)
+      if (Array.isArray(ev.agents)) {
+        ev.agents = ev.agents.filter(a => a.role !== 'auditor');
+      }
+      window.__roundAgents = Array.isArray(ev.agents) ? ev.agents : [];
       container.insertAdjacentHTML('beforeend', renderThinkHeader(ev));
+      {
+        const sec = container.querySelector('.think-card');
+        if (sec) {
+          const fold = sec.querySelector('.think-fold');
+          if (fold) fold.addEventListener('click', () => {
+            sec.classList.toggle('is-folded');
+            fold.setAttribute('aria-label', sec.classList.contains('is-folded') ? '展开整卡' : '折叠整卡');
+          });
+        }
+      }
       // 2026-08-08: 绑定角色卡点击 → 展开/折叠
       bindRoleCardClicks(container);
       break;
@@ -568,8 +608,9 @@ function onSSEEvent(ev) {
         const tmp = container.querySelector(`.tl-item.speech[data-seat="${_cssEsc(seat)}"]`);
         if (tmp) tmp.remove();
         if (streamingSeats[seat]) delete streamingSeats[seat];
+        ensureRoleCard(container, seat, ev);
         updateRoleCard(seat, ev);
-        setRoleCardState(seat, 'done');
+        setRoleCardState(seat, 'done', '', Number(ev.round) || window.__currentRound || 1);
       }
       scrollToBottom();
       break;
@@ -577,12 +618,12 @@ function onSSEEvent(ev) {
       // 2026-08-08: 流式发言 — 自动展开该角色卡 + 状态文字 (token 流实时可见)。
       // 全部跑完 (final_reply) 后统一收拢成折叠卡片。
       if (ev.seat_id) {
-        const card = container.querySelector(`.role-card[data-seat="${_cssEsc(ev.seat_id)}"]`);
+        const card = ensureRoleCard(container, ev.seat_id, ev);
         if (card) {
           card.dataset.expanded = 'true';
           card.classList.remove('collapsed');
         }
-        setRoleCardState(ev.seat_id, 'speaking');
+        setRoleCardState(ev.seat_id, 'speaking', '', Number(ev.round) || window.__currentRound || 1);
         if (!streamingSeats[ev.seat_id]) {
           streamingSeats[ev.seat_id] = newSeatState(ev);
         }
@@ -595,11 +636,13 @@ function onSSEEvent(ev) {
       if (!ev.seat_id || !ev.text) break;
       const st = streamingSeats[ev.seat_id];
       if (st && st.receivedFull) break;
-      const card = container.querySelector(`.role-card[data-seat="${_cssEsc(ev.seat_id)}"]`);
+      const card = ensureRoleCard(container, ev.seat_id, ev);
       if (!card || card.dataset.expanded !== 'true') break;  // 折叠态丢弃 (保持既有规则)
+      const round = Number(ev.round) || window.__currentRound || 1;
+      // v10.2: 双轮各一组卡 — token 一律进该卡主 summary
+      const summaryEl = card.querySelector('.role-card-summary');
       const st2 = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
       st2.tokenBuf = (st2.tokenBuf || '') + ev.text;
-      const summaryEl = card.querySelector('.role-card-summary');
       if (summaryEl) renderTokenThrottled(summaryEl, st2.tokenBuf);
       scrollToBottom();
       break;
@@ -630,6 +673,11 @@ function onSSEEvent(ev) {
       if (!ev.seat_id || !speakText) break;
       const st = streamingSeats[ev.seat_id] || (streamingSeats[ev.seat_id] = newSeatState(ev));
       st.receivedFull = true;
+      const spokeCard = ensureRoleCard(container, ev.seat_id, ev);
+      if (spokeCard) {
+        spokeCard.dataset.expanded = 'true';
+        spokeCard.classList.remove('collapsed');
+      }
       updateRoleCard(ev.seat_id, {
         summary: speakText,
         stance: ev.stance,
@@ -638,14 +686,14 @@ function onSSEEvent(ev) {
         ts: ev.ts,
         conf: ev.conf,
       });
-      setRoleCardState(ev.seat_id, 'done');
+      setRoleCardState(ev.seat_id, 'done', '', Number(ev.round) || window.__currentRound || 1);
       scrollToBottom();
       break;
     }
     case 'agent_done':
       // 2026-08-08: 该 seat 流结束 — 标记已完成 + 清理流式状态
       if (ev.seat_id) {
-        setRoleCardState(ev.seat_id, 'done');
+        setRoleCardState(ev.seat_id, 'done', '', Number(ev.round) || window.__currentRound || 1);
         // 2026-08-11 (D7): agent_speak 未到前 stream 就结束了 → tokenBuf 兜底 md 渲染
         const st = streamingSeats[ev.seat_id];
         if (st && st.tokenBuf && !st.receivedFull) {
@@ -676,24 +724,41 @@ function onSSEEvent(ev) {
       }
       scrollToBottom();
       break;
-    case 'tool_activity':
-      // 2026-08-08: 工具调用日志 — 追加到对应角色卡的折叠区（extras 段）
+    case 'tool_activity': {
+      // v11.2 (用户报 "工具调用太多条"): 每个 agent 只显示累计调用次数 —
+      // 不再逐个列工具明细; 同 seat 的计数行原地更新 (删除旧行 + 插入新行)。
       if (ev.agent) {
-        const card = container.querySelector(`.role-card[data-seat="${_cssEsc(ev.agent)}"]`);
+        const seat = ev.agent;
+        const counts = window.__toolCounts || (window.__toolCounts = {});
+        counts[seat] = (counts[seat] || 0) + (Array.isArray(ev.calls) ? ev.calls.length : 1);
+        const card = ensureRoleCard(container, seat, ev);
         if (card) {
           const extras = card.querySelector('.role-card-extras');
-          if (extras) extras.insertAdjacentHTML('beforeend', renderToolActivity(ev));
+          if (extras) {
+            extras.querySelectorAll(`.tool-count-line[data-seat="${_cssEsc(seat)}"]`).forEach(el => el.remove());
+            extras.insertAdjacentHTML('beforeend',
+              `<div class="tool-count-line" data-seat="${_cssEsc(seat)}">⚙ 工具调用 <b>${counts[seat]}</b> 次</div>`);
+          }
         }
       }
       scrollToBottom();
       break;
+    }
     case 'round_divider':
-      // v8.0: 在 Round 2 开始前, 渲染主持人 4 问面板 (累积的 moderator_question)
+      window.__currentRound = ev.round; // v10: 供 agent_token 选择 R1/R2 流式目标段
+      // v10.2: Round 2 在追问面板下方新建一组角色卡 (不用翻回上面看 R2)
       if (ev.round === 2 && Array.isArray(window.__modQuestionsPending) && window.__modQuestionsPending.length > 0) {
         container.insertAdjacentHTML('beforeend', renderModeratorQuestions(window.__modQuestionsPending, ev.meta));
-        window.__modQuestionsPending = null;  // 重置 (每会话一次)
+        window.__modQuestionsPending = null;
       }
       container.insertAdjacentHTML('beforeend', renderRoundDivider(ev.round, ev.meta));
+      if (ev.round === 2) {
+        container.insertAdjacentHTML('beforeend', renderThinkHeader({ agents: window.__roundAgents || [] }, 2));
+        const r2Mount = container.querySelector('.role-cards[data-round="2"]');
+        if (r2Mount) {
+          r2Mount.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+      }
       scrollToBottom();
       break;
     case 'verdict':
@@ -781,24 +846,51 @@ function closeSSE() {
   if (sseHandle) { sseHandle.close(); sseHandle = null; }
 }
 
-function renderThinkHeader(ev) {
-  // 2026-08-08 (D5): 复用 .think-head 头部标题行 (.brain / .status) + 深度思考文本,
-  //   跟 v7 think-card 一致, 让角色卡上方有可视 anchor (避免 5 张卡片突兀浮起).
-  return `<section class="round-section think-card in-view">
+function renderThinkHeader(ev, round = 1) {
+  // v10.2: 双轮各一组卡片 — think-card 只渲染头部 + 空 .role-cards 容器,
+  // 各 agent 卡片在发言时渐进式创建; ROUND 2 由 round_divider 在追问下方新建一组。
+  const agents = Array.isArray(ev.agents) ? ev.agents : [];
+  const n = agents.length;
+  const subtitle = n > 0 ? `圆桌 ${n} 角色` : '多智能体';
+  const isRound2 = round >= 2;
+  const title = isRound2 ? `回应追问 · ${subtitle}` : `深度思考 · ${subtitle}`;
+  const headMeta = isRound2
+    ? (n > 0 ? `各席位回应追问 · 是否修正立场` : '回应 Moderator 追问')
+    : (n > 0 ? `各席位独立研判 · ${n} 角色 · 点击卡片展开详情` : '按问题自动派发席位');
+  return `<section class="round-section think-card in-view" data-round="${round}">
     <header class="round-section-head think-head">
       <div class="label">
         <span class="brain">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a4 4 0 0 1 4 4c0 1.5-.8 2.8-2 3.5V14a2 2 0 0 1-4 0V9.5c-1.2-.7-2-2-2-3.5a4 4 0 0 1 4-4z"/><path d="M12 14v6M8 20h8"/></svg>
         </span>
-        <span>深度思考 · 圆桌 5 角色</span>
-        <span class="status" data-state="is-running">运行中</span>
+        <span>${title}</span>
+        <span class="status" data-state="is-running">${isRound2 ? '追问中' : '运行中'}</span>
       </div>
       <div class="right">
-        <span class="meta"><span class="round-num">ROUND 1</span>独立报告 · <b>5</b> 角色 · Plan then Execute · 点击卡片展开详情</span>
+        <span class="meta"><span class="round-num">ROUND ${round}</span> ${headMeta}</span>
+        <button class="think-fold" type="button" title="折叠 / 展开整卡" aria-label="折叠整卡">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
       </div>
     </header>
-    <div class="roundtable glass role-cards-mount">${renderRoleCards(ev.agents || [])}</div>
+    <div class="roundtable glass role-cards-mount"><div class="role-cards rt-grid" data-round="${round}"></div></div>
   </section>`;
+}
+
+/** v10: 渐进式创建角色卡 — seat 首次出现时插入, 幂等。返回卡片或 null。 */
+function ensureRoleCard(container, seat, ev = {}) {
+  if (!seat) return null;
+  // v10.2: 双轮各一组卡 — 优先当前轮次容器, 兜底最近容器
+  const round = Number(ev.round) || window.__currentRound || 1;
+  let mount = container.querySelector(`.role-cards[data-round="${round}"]`)
+    || container.querySelector('.role-cards');
+  if (!mount) return null;
+  let card = mount.querySelector(`.role-card[data-seat="${_cssEsc(seat)}"]`);
+  if (!card) {
+    mount.insertAdjacentHTML('beforeend', renderRoleCard({ role: seat, stance: ev.stance, round }));
+    card = mount.querySelector(`.role-card[data-seat="${_cssEsc(seat)}"]`);
+  }
+  return card;
 }
 
 function removePlaceholder() {
@@ -933,11 +1025,26 @@ function loadDrawerContent() {
           model: cfg.model || '',
           dataModel: (cfg.defaults && cfg.defaults.data_model) || '',
         });
-        bindLlmPane();
+        // v11.2.1 fix: bindLlmPane 需要 providers 列表 (此前引用未定义的自由变量
+        // `providers` → ReferenceError → catch 吞掉 → "无法加载 LLM 配置")。
+        bindLlmPane(providers);
       }
-    }).catch(() => {
+    }).catch((err) => {
+      // v11.2.1: 静默 catch 掩盖了失败原因 (fetch 200 仍进 catch) — 打出真实错误
+      // + 失败后可点重试 (删除 loaded 标记让下次打开重跑)。
+      console.error('load llm-config failed:', err);
       const llmPane = document.getElementById('llmPane');
-      if (llmPane) llmPane.innerHTML = '<div class="card">无法加载 LLM 配置</div>';
+      if (llmPane) {
+        const detail = (err && err.message) ? `<br><small style="color:var(--ink-3)">${escapeHtml(String(err.message))}</small>` : '';
+        llmPane.innerHTML = `<div class="card">无法加载 LLM 配置${detail}
+          <button class="retry-btn" id="llmCfgRetry" type="button">重试</button></div>`;
+        const btn = document.getElementById('llmCfgRetry');
+        if (btn) btn.addEventListener('click', () => {
+          const el = document.getElementById('drawer');
+          if (el) delete el.dataset.loaded;
+          loadDrawerContent();
+        });
+      }
     });
 
   // Fetch data collection status + scan progress + audit panel
@@ -1004,6 +1111,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // 「＋ 新建对话」按钮 (memory 抽屉 / 顶栏) → 新开对话窗口
   window.addEventListener('ata:new-conversation', () => newConversation());
 
+  // 侧边栏「＋ 新建对话」→ 全局事件 (v10: CSP script-src 'self' 禁内联脚本, 故在此绑定)
+  const newConvBtn = document.getElementById('newConvBtn');
+  if (newConvBtn) {
+    newConvBtn.addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent('ata:new-conversation'));
+    });
+  }
+
   // v8.0 (2026-08-09): ?demo=1 模式 — 跳过真实 SSE, 直接播放 hard-coded 完整
   // 圆桌事件流 (用户提供的真实 "证券板块" 会话数据), 让 v8.0 UI 全套组件
   // (5 角色卡 5 列 + 双轮 + 主持人 4 问 + 报告总结) 无 LLM 也能直接看效果。
@@ -1025,7 +1140,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 200);
   }
 
-  // 2026-08-11: placeholder 总超时兜底 (chat.js startPlaceholderTimer 120s 派发) —
+  // placeholder 无进展超时兜底 (chat.js 600s watchdog) —
   // SSE 连接保持 open 但无任何事件 (后端扫描卡死 / LLM 挂起) 时, final_reply /
   // error / 'ended' / 'failed' 都不会触发 → 卡片永久残留。超时强制走标准清理序列。
   window.addEventListener('ata:placeholder-timeout', () => {
@@ -1039,7 +1154,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const container = document.querySelector(`[data-conversation-id="${currentConvId}"] .bubble-wrap`);
     if (container && lastMessage) {
       container.insertAdjacentHTML('beforeend', `
-        <div class="callout warn retry-callout">⚠ 响应超时 (120s 无进展)，圆桌响应未完成
+        <div class="callout warn retry-callout">⚠ 响应超时 (10 分钟无进展)，圆桌响应未完成
           <button class="retry-btn" type="button" data-action="retry">重试</button>
         </div>`);
       scrollToBottom();

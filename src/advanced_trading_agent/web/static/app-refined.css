@@ -423,7 +423,8 @@ body.has-final-report .thread { padding-bottom: 36px; }
 .avatar.user { background: linear-gradient(135deg, #B5ADA1, #8E8A82); }
 
 .bubble-wrap { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
-.msg.bot > .bubble-wrap { flex: 1; }
+/* v11.2 (用户报"不要全屏框"): AI 回答整列收窄到 ~83% (介于 4/5 与 7/8 之间) */
+.msg.bot > .bubble-wrap { flex: 1; max-width: 83%; }
 .msg.user > .bubble-wrap { align-items: flex-end; flex: 1; }
 
 .msg-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
@@ -468,9 +469,10 @@ body.has-final-report .thread { padding-bottom: 36px; }
 .bubble h3 { font-size: 14px; }
 .bubble h4 { font-size: 13px; }
 .bubble h5, .bubble h6 { font-size: 12.5px; }
-.bubble .md-table { margin: 0.6em 0; font-size: 12px; }
-.bubble .md-table th, .bubble .md-table td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+.bubble .md-table { margin: 0.6em 0; font-size: 12px; width: auto; min-width: 60%; }
+.bubble .md-table th, .bubble .md-table td { border: 1px solid var(--line); padding: 6px 12px; text-align: left; }
 .bubble .md-table th { background: var(--bg-2); font-weight: 600; }
+.bubble .md-table tr:nth-child(even) td { background: var(--bg-1); }
 .bubble .code-block { position: relative; margin: 0.6em 0; }
 .bubble .code-lang {
   position: absolute; top: -8px; right: 10px;
@@ -557,7 +559,15 @@ body.has-final-report .thread { padding-bottom: 36px; }
   box-shadow: var(--shadow-sm);
 }
 .ai-progress-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
-.ai-progress-icon { font-size: 14px; }
+/* v11.2 (用户报"图标换成方形"): 与 .think-head .brain 同规格的方形图标盒,
+   宽度对齐后 label 自动与 "深度思考 · 多智能体" 标题左对齐 */
+.ai-progress-icon {
+  width: 26px; height: 26px; flex: none;
+  display: grid; place-items: center;
+  font-size: 13px;
+  color: var(--brand);
+  background: var(--brand-soft-2); border-radius: 7px;
+}
 .ai-progress-label { flex: 1; color: var(--ink-0); }
 .ai-progress-spinner {
   width: 14px; height: 14px; border-radius: 50%;
@@ -597,6 +607,15 @@ body.has-final-report .thread { padding-bottom: 36px; }
 .verdict-callout div:not(.head), .cross-contradictions li,
 .sb-detail-a, .role-card-summary, .verdict-meta, .mem-reasoning {
   line-height: 1.65;
+}
+/* 2026-08-13: 流式表格未完成时的纯文本占位 — 等宽 + 保留换行 + 弱化, 等 agent_speak 完整渲染 */
+.role-card-summary.streaming-raw, .tl-sum.streaming-raw, .speech-body.streaming-raw {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  opacity: 0.85;
 }
 .tl-sum p, .rc-step-body p, .q-body p, .next-steps div:not(.head) p,
 .verdict-callout div:not(.head) p, .cross-contradictions li p,
@@ -657,7 +676,7 @@ body.has-final-report .thread { padding-bottom: 36px; }
 .tl-sum .md-table, .rc-step-body .md-table, .q-body .md-table,
 .next-steps .md-table, .verdict-callout .md-table,
 .sb-detail-a .md-table, .role-card-summary .md-table {
-  margin: 0.5em 0; font-size: 12px;
+  margin: 0.5em 0; font-size: 12px; width: auto; min-width: 60%;
 }
 .tl-sum .md-table th, .tl-sum .md-table td,
 .rc-step-body .md-table th, .rc-step-body .md-table td,
@@ -666,12 +685,21 @@ body.has-final-report .thread { padding-bottom: 36px; }
 .verdict-callout .md-table th, .verdict-callout .md-table td,
 .sb-detail-a .md-table th, .sb-detail-a .md-table td,
 .role-card-summary .md-table th, .role-card-summary .md-table td {
-  border: 1px solid var(--line); padding: 4px 9px; text-align: left;
+  border: 1px solid var(--line); padding: 5px 12px; text-align: left;
 }
 .tl-sum .md-table th, .rc-step-body .md-table th, .q-body .md-table th,
 .next-steps .md-table th, .verdict-callout .md-table th,
 .sb-detail-a .md-table th, .role-card-summary .md-table th {
   background: var(--bg-2); font-weight: 600;
+}
+.tl-sum .md-table tr:nth-child(even) td,
+.rc-step-body .md-table tr:nth-child(even) td,
+.q-body .md-table tr:nth-child(even) td,
+.next-steps .md-table tr:nth-child(even) td,
+.verdict-callout .md-table tr:nth-child(even) td,
+.sb-detail-a .md-table tr:nth-child(even) td,
+.role-card-summary .md-table tr:nth-child(even) td {
+  background: var(--bg-1);
 }
 .tl-sum .code-block, .rc-step-body .code-block, .q-body .code-block,
 .next-steps .code-block, .verdict-callout .code-block,
@@ -697,7 +725,7 @@ body.has-final-report .thread { padding-bottom: 36px; }
 
 .think-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 14px 20px;
+  padding: 14px 28px;
   border-bottom: 1px solid var(--line-soft);
   flex-wrap: wrap;
 }
@@ -706,7 +734,7 @@ body.has-final-report .thread { padding-bottom: 36px; }
   width: 26px; height: 26px;
   display: grid; place-items: center;
   color: var(--brand);
-  background: var(--brand-soft-2); border-radius: 7px;
+  background: var(--brand-soft-2); border-radius: 4px;
 }
 .think-head .status {
   font-size: 11px; font-weight: 600;
@@ -839,6 +867,12 @@ body.has-final-report .thread { padding-bottom: 36px; }
 .role-card.collapsed .role-card-body { display: none; }
 
 .role-card-summary { font-size: 13px; color: var(--ink-1); }
+/* v11.2 (用户报"market 中间很多分行很丑"): 报告紧凑排版 — 收紧行距,
+   并把 LLM 一句一行产生的 <br> 合并为自然段 */
+.role-card-summary, .rc-step-body, .tl-sum { line-height: 1.5; }
+.role-card-summary p, .rc-step-body p { margin: 0.35em 0; }
+.role-card-summary p + p, .rc-step-body p + p { margin-top: 0.4em; }
+.role-card-summary br, .rc-step-body br { display: none; }
 /* D7: 角色卡内 md 标题降级 */
 .role-card-summary h1, .role-card-summary h2, .role-card-summary h3,
 .role-card-summary h4, .role-card-summary h5, .role-card-summary h6 {
@@ -855,6 +889,20 @@ body.has-final-report .thread { padding-bottom: 36px; }
 .rc-step-body p:last-child { margin-bottom: 0; }
 
 .rc-tools { margin-top: 8px; }
+/* v11.2: 工具调用次数胶囊 (只显示累计次数, 不列工具明细) */
+.tool-count-line {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--ink-2);
+  background: var(--bg-2); border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px 10px 2px 4px;
+  margin-top: 6px;
+}
+.tool-count-line .role-icon {
+  width: 18px; height: 18px; border-radius: 5px; font-size: 0;
+}
+.tool-count-line .role-icon svg { width: 12px; height: 12px; }
+.tool-count-line b { color: var(--brand); }
+.tool-count-line .tl-time { color: var(--ink-3); }
 .rc-round2 {
   margin-top: 8px;
   background: var(--green-soft);
@@ -1958,13 +2006,17 @@ body.mobile-nav-open #mobileNavScrim { opacity: 1; pointer-events: auto; }
 .full-report {
   font-size: 13px; line-height: 1.7; color: var(--ink-1);
   margin-top: 10px;
+  max-width: 85%;
+  margin-left: auto;
+  margin-right: auto;
 }
 .full-report h1 { font-size: 16px; }
 .full-report h2 { font-size: 15px; border-bottom: 1px solid var(--line-soft); padding-bottom: 4px; }
 .full-report h3 { font-size: 14px; }
 .full-report h4 { font-size: 13px; }
 .full-report h5, .full-report h6 { font-size: 12.5px; }
-.full-report p { margin: 0 0 0.8em; }
+.full-report p { margin: 0 0 0.6em; line-height: 1.6; }
+.full-report br { display: none; }
 .full-report ul, .full-report ol { margin: 0 0 0.8em; padding-left: 1.4em; }
 .full-report .md-table { margin: 0.6em 0; font-size: 12px; }
 .full-report .md-table th, .full-report .md-table td {

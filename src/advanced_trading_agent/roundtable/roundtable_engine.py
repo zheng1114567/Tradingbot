@@ -1875,6 +1875,20 @@ class BaseRoundtableEngine(ABC):
                     error_code=f"worker_{key}_error",
                     raw_messages=list(state.get("raw_messages") or []),
                 ) from exc
+            # 2026-08-10 (fix): ADR-0029 工具循环最后一轮 LLM 可能只返回
+            # tool_calls 无正文 (think→tool_calls→执行→再 think), content 被
+            # 最后一次空正文覆盖 → reports[key]="" → Moderator 视为该 worker
+            # 未派发 (缺报告不提问, 圆桌漏一个席位, 且前端轮次推进受扰)。
+            # 保留最后一次非空正文 (raw_msgs 只记录非空 speak)。
+            if not content.strip():
+                for _rec in reversed(raw_msgs):
+                    if (
+                        isinstance(_rec, dict)
+                        and _rec.get("source") == agent_name
+                        and _rec.get("content")
+                    ):
+                        content = str(_rec["content"])
+                        break
             stance, data_status = self._extract_worker_meta(content)
             if stance:
                 logger.info(

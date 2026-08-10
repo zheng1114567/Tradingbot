@@ -535,3 +535,54 @@ def test_out_of_scope_question_returns_reject_reply():
     assert OUT_OF_SCOPE_REPLY in result.summary
     assert result.final_decision == ""
     assert result.etf_recommendations == []
+
+
+def test_node_worker_keeps_last_nonempty_content(monkeypatch):
+    """2026-08-10 (fix): ADR-0029 工具循环最后一轮 LLM 只返回 tool_calls 无
+    正文时, content 被覆盖为空 → reports[key]="" → Moderator 视为该 worker
+    未派发 (缺报告不提问, 圆桌漏一个席位)。修复: 保留最后一次非空正文。"""
+    rt = _MinimalRoundtable()
+    calls = iter(
+        [
+            ("报告: 半导体动量强", "thought", {"n": 1}, "m1"),
+            ("", "thought", {"n": 2}, "m2"),  # 最后一轮只返回 tool_calls 无正文
+        ]
+    )
+
+    def fake_stream(agent_name, system_message, user_message, raw_msgs, **kw):
+        content, thought, usage, model = next(calls)
+        if content.strip():
+            raw_msgs.append(
+                {
+                    "type": "TextMessage",
+                    "source": agent_name,
+                    "content": content,
+                    "ts": "t",
+                    "model": model,
+                    "latency_ms": 0,
+                    "call_id": "",
+                    "token_usage": usage,
+                    "input_turn_ids": [],
+                }
+            )
+        return content, thought, usage, model
+
+    monkeypatch.setattr(rt, "_stream_llm_for_agent", fake_stream)
+    monkeypatch.setattr(rt, "_tools_enabled", lambda: False)
+    result = rt._node_worker("event")({"question": "q", "trade_date": "2026-08-10"})
+    # 修复前: content 被最后一次空正文覆盖 → reports["event"] == ""
+    assert result["reports"]["event"] == "报告: 半导体动量强"
+    assert result["data_status"]["event"] == "ok"
+
+
+def test_node_worker_empty_content_keeps_empty(monkeypatch):
+    """所有轮次都空正文 → reports[key] 保持空 (与修复前一致, 不误报)."""
+    rt = _MinimalRoundtable()
+
+    def fake_stream(agent_name, system_message, user_message, raw_msgs, **kw):
+        return "", "thought", {"n": 1}, "m1"
+
+    monkeypatch.setattr(rt, "_stream_llm_for_agent", fake_stream)
+    monkeypatch.setattr(rt, "_tools_enabled", lambda: False)
+    result = rt._node_worker("risk")({"question": "q", "trade_date": "2026-08-10"})
+    assert result["reports"]["risk"] == ""

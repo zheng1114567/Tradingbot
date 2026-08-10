@@ -77,3 +77,15 @@ preview-*.png
 
 # Node (jsdom 单测环境)
 node_modules/
+
+# 2026-08-14: 本地报告/截图不推 GitHub (用户指定)
+docs/OPC商业计划书-钱盾圆桌.md
+docs/课程完整报告-钱盾圆桌.md
+docs/课程小报告-钱盾圆桌.md
+docs/项目介绍-钱盾圆桌.md
+agent-chat-full.png
+progress-*.md
+进度报告.md
+量化交易方案设计.md
+tmp_e2e/
+tmp-ui-qa/

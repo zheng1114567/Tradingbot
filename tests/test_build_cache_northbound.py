@@ -187,4 +187,4 @@ def test_injection_caveat_proxy(tmp_path, monkeypatch):
         ],
     )
     out = _build_market_tier1_context("2026-08-07")
-    assert "资金活跃度代理数据" in out
+    assert "非北向; 北向实时已监管停披" in out

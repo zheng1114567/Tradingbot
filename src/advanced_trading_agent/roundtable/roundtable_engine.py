@@ -1462,6 +1462,38 @@ class BaseRoundtableEngine(ABC):
             writer(
                 ("evidence_gate", {"agent": agent_name, "violations": _violations})
             )
+        # 2026-08-10 (e2e 修复): 无论结构化/降级路径, 确保 raw_msgs 最后一条
+        # Auditor TextMessage 是**规范终裁 JSON** — _parse_output 的
+        # _extract_auditor_payload 从原始消息提取, free-text 降级时提取偶发失败
+        # (实测 moderator_json_missing: 结构化 JSON 完整生成但 raw_msgs 是散文)。
+        _clean_final = {
+            k: v for k, v in _final_clean.items() if not k.startswith("_")
+        }
+        _final_json_text = json.dumps(_clean_final, ensure_ascii=False)
+        _replaced = False
+        for _rec in reversed(raw_msgs):
+            if (
+                isinstance(_rec, dict)
+                and _rec.get("source") == agent_name
+                and _rec.get("type") == "TextMessage"
+            ):
+                _rec["content"] = _final_json_text
+                _replaced = True
+                break
+        if not _replaced:
+            raw_msgs.append(
+                {
+                    "type": "TextMessage",
+                    "source": agent_name,
+                    "ts": _now_iso(),
+                    "model": model,
+                    "latency_ms": 0,
+                    "content": _final_json_text,
+                    "call_id": "",
+                    "token_usage": usage,
+                    "input_turn_ids": [],
+                }
+            )
         return {"final_decision": _final_clean, "raw_messages": raw_msgs}
 
     def _call_structured_moderator_verdict(

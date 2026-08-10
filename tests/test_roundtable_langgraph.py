@@ -783,6 +783,89 @@ def test_is_fresh_news_rejects_future_publication():
     assert _is_fresh_news({"title": "x", "time": "2026-08-01 10:00"}, "2026-08-07") is False
 
 
+def test_moderator_free_text_prose_with_json_still_parses(monkeypatch):
+    """e2e 发现 (2026-08-10): 结构化降级 free text 为散文+JSON 块时,
+    _parse_output 从 raw_msgs 提取偶发失败 → moderator_json_missing。
+    修复: _node_moderator_finalize 把规范终裁 JSON 写回最后一条 Auditor 消息。
+    """
+    import json as _json
+
+    class _ProseLLM(_MockLLM):
+        def chat(self, messages, response_format=None, **kwargs):
+            if response_format is SupervisorRouteDecision:
+                return SupervisorRouteDecision(
+                    intent="market_hotspot",
+                    workers=["market", "event", "analysis", "risk"],
+                    mode="full_analysis",
+                )
+            if response_format is ModeratorFinalVerdict:
+                raise ValueError("Unterminated string")  # 结构化失败
+            # free text 降级: 散文 + 结尾 JSON 块 (真实 MiniMax 行为)
+            return (
+                "综合各 agent 意见, 半导体资金面强但估值拥挤, 医药事件强但传导弱, "
+                "最终建议观察。\n```json\n"
+                + _json.dumps(
+                    {
+                        "summary": "多空分歧",
+                        "verdict": "半导体拥挤, 医药传导弱, 观察。不构成交易建议。",
+                        "final_decision": "WATCH",
+                        "pressure": "neutral",
+                        "etf_recommendations": [
+                            {"code": "513090.SH", "name": "证券ETF", "reason": "流动性好"}
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n```"
+            )
+
+        def chat_stream(self, messages, max_tokens=4096, tools=None):
+            user = messages[-1]["content"] if messages else ""
+
+            def gen():
+                if "最终裁定" in user:
+                    yield ("text", "# 裁定\n最终决策: WATCH 压力: neutral")
+                    return {
+                        "content": "# 裁定\n最终决策: WATCH 压力: neutral",
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                if "整合以下" in user:
+                    yield ("text", "提问")
+                    return {
+                        "content": "提问",
+                        "thought": "",
+                        "usage": {},
+                        "model": self.model,
+                    }
+                body = (
+                    '{"agent":"test","stance":"support",'
+                    '"data_status":"ok","summary":"mock"}'
+                )
+                yield ("text", "mock 第一轮 " + body)
+                return {
+                    "content": "mock 第一轮 " + body,
+                    "thought": "",
+                    "usage": {},
+                    "model": self.model,
+                }
+
+            return gen()
+
+    rt = _make_rt(_ProseLLM())
+    result = rt.run(
+        question="今天热点板块",
+        trade_date="2026-08-08",
+        top_sectors=[{"sector": "半导体", "score": 8}],
+        gainers=[],
+        etf_pool=[{"code": "513090.SH", "name": "证券ETF", "sector": "证券"}],
+    )
+    assert result.final_decision == "WATCH", result.final_decision
+    assert len(result.etf_recommendations) == 1
+    assert result.etf_recommendations[0].code == "513090.SH"
+
+
 def test_history_injection_carries_trade_date(monkeypatch):
     """审计 F3: 历史注入必须带 trade_date 标签, 防口径混用。
 

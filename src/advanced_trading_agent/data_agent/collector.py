@@ -96,7 +96,11 @@ def _ensure_baostock_session() -> Any:
     Thread-safe: concurrent callers will see ``_BAOSTOCK_LOGGED_IN`` flip to
     True after the first login completes and will reuse the existing session.
     """
-    global _BAOSTOCK_LOGGED_IN, _BAOSTOCK_CLIENT, _BAOSTOCK_SHUTDOWN_REGISTERED, _BAOSTOCK_LOGIN_FAILED
+    global \
+        _BAOSTOCK_LOGGED_IN, \
+        _BAOSTOCK_CLIENT, \
+        _BAOSTOCK_SHUTDOWN_REGISTERED, \
+        _BAOSTOCK_LOGIN_FAILED
     if _BAOSTOCK_LOGGED_IN and _BAOSTOCK_CLIENT is not None:
         return _BAOSTOCK_CLIENT
     # 2026-08-10 (用户反馈 e2e): 本进程内登录已失败 (baostock 服务器无响应) —
@@ -502,7 +506,11 @@ def get_daily_mootdx(
     client = _get_mootdx()
     symbol = _digits(code)
     start = pd.to_datetime(_fmt_iso(start_date, date.today() - timedelta(days=365)))
-    end = pd.to_datetime(_fmt_iso(end_date, date.today()))
+    # 2026-08-14 (web 卡死修复 follow-up): end 解析为当天 00:00, 而 mootdx
+    # 日线时间戳是 15:00 收盘 → ``trade_date <= end`` 把当天全部过滤掉,
+    # get_daily 永远报 "No mootdx daily data in range" → vendor 链退化到
+    # baostock/eastmoney。end 取次日 00:00 闭合区间, 包含当天 15:00 行。
+    end = pd.to_datetime(_fmt_iso(end_date, date.today())) + pd.Timedelta(days=1)
     try:
         df = client.bars(symbol=symbol, frequency=9, offset=400)
         if df is None or df.empty:
@@ -2750,7 +2758,9 @@ def get_etf_premium_discount_local(
                 "data_source": row.get("data_source", "local_cache"),
             }
     raise NoMarketDataError(
-        f"No cached ETF premium/discount row for {code}", symbol=code, vendor="local_cache"
+        f"No cached ETF premium/discount row for {code}",
+        symbol=code,
+        vendor="local_cache",
     )
 
 
@@ -2806,7 +2816,9 @@ def get_capital_flow_eastmoney(
     del kwargs
     code = str(code or "").strip()
     if not code:
-        raise NoMarketDataError("get_capital_flow_eastmoney: code 必填", vendor="eastmoney")
+        raise NoMarketDataError(
+            "get_capital_flow_eastmoney: code 必填", vendor="eastmoney"
+        )
     secid = _eastmoney_secid(code)
     # 近 30 个交易日足够 _summarize_capital 的 tail(5) 窗口; 无需拉全年
     limit = 30
@@ -3097,9 +3109,7 @@ _MONEYFLOW_EASTMONEY_URLS = (
 _MONEYFLOW_EASTMONEY_FIELDS = "f12,f14,f3,f62,f66,f72,f78,f84,f184"
 
 
-def get_moneyflow_eastmoney(
-    top_n: int = 30, **kwargs: Any
-) -> list[dict[str, Any]]:
+def get_moneyflow_eastmoney(top_n: int = 30, **kwargs: Any) -> list[dict[str, Any]]:
     """板块级主力净流入 Top N (东财 push2delay/push2, 免费无 key)."""
     del kwargs
     top_n = max(1, min(int(top_n or 30), 100))
@@ -3162,7 +3172,7 @@ def get_moneyflow_local(
         rows = json.loads(path.read_text("utf-8"))
     except Exception:  # noqa: BLE001
         return []
-    # 2026-08-09: 落盘结构是 dict {"items": [...]} (build_cache 写入), 
+    # 2026-08-09: 落盘结构是 dict {"items": [...]} (build_cache 写入),
     # 旧代码直接 rows[:top_n] 对 dict 切片 → TypeError: unhashable type: 'slice'
     # → get_moneyflow 每次必失败, Market 资金面数据缺失。兼容 list 旧结构。
     if isinstance(rows, dict):
@@ -3182,9 +3192,7 @@ def get_moneyflow_local(
 _VALUATION_EASTMONEY_FIELDS = "f12,f14,f3,f9,f23,f62"
 
 
-def get_valuation_eastmoney(
-    top_n: int = 100, **kwargs: Any
-) -> list[dict[str, Any]]:
+def get_valuation_eastmoney(top_n: int = 100, **kwargs: Any) -> list[dict[str, Any]]:
     """板块估值 (东财 push2delay, 免费不限额): 板块 PE + PB + 主力净流入.
 
     2026-08-09: 覆盖行业板块 (m:90+t:2) + 概念板块 (m:90+t:3, 翻页抓全) —

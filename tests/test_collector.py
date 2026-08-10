@@ -129,6 +129,38 @@ def test_etf_premium_discount_local_miss_raises(monkeypatch):
         collector.get_etf_premium_discount_local(code="512480.SH")
 
 
+def test_get_daily_mootdx_includes_end_date(monkeypatch):
+    """2026-08-14 (web 卡死修复 follow-up): mootdx 日线时间戳是 15:00 收盘,
+    end 取次日 00:00 闭合区间才包含当天 — 否则 ``trade_date <= end`` (end=当天
+    00:00) 把 end_date 当天行全部过滤, vendor 链退化到 baostock/eastmoney."""
+    import pandas as pd
+
+    fake_df = pd.DataFrame(
+        {
+            "datetime": [
+                "2026-08-06 15:00",
+                "2026-08-07 15:00",
+                "2026-08-10 15:00",
+            ],
+            "open": [1.0, 1.0, 1.0],
+            "high": [1.1, 1.1, 1.1],
+            "low": [0.9, 0.9, 0.9],
+            "close": [1.05, 1.06, 1.07],
+            "vol": [100, 100, 100],
+        }
+    )
+    fake_client = type("C", (), {"bars": lambda self, **kw: fake_df})()
+    monkeypatch.setattr(collector, "_get_mootdx", lambda: fake_client)
+
+    rows = collector.get_daily_mootdx(
+        "510300.SH", start_date="2026-08-01", end_date="2026-08-10"
+    )
+    trade_dates = [r["trade_date"] for r in rows]
+    # 修复前: end=当天 00:00 → 2026-08-10 15:00 被过滤 → 断言失败
+    assert "2026-08-10" in trade_dates, f"end_date 当天缺失: {trade_dates}"
+    assert len(rows) == 3
+
+
 def test_moneyflow_local_no_name_error(monkeypatch):
     """回归: get_moneyflow_local 不再因 _today_iso 未定义而 NameError.
 

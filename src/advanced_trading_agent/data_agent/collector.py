@@ -308,6 +308,21 @@ _TDX_SERVERS: list[tuple[str, int]] = [
 _TDX_SERVER_LOCK = threading.Lock()
 _TDX_SERVER_CACHE: tuple[str, int] | None = None
 _TDX_SERVER_CACHE_INVALID = False
+# 2026-08-10 (用户反馈: socket 泄漏/一直在拿数据): thread-local 连接池 —
+# 每线程一个 mootdx client 复用, 用完不关 (池化), 进程退出随 daemon 清理。
+# 解决: 每次工具调用新建 Quotes.factory+connect 造成无限连接泄漏。
+_MOOTDX_TLS = threading.local()
+
+
+def _close_mootdx_clients() -> None:
+    """关闭当前线程的 mootdx client (测试/清理用)."""
+    client = getattr(_MOOTDX_TLS, "client", None)
+    if client is not None:
+        try:
+            client.close()
+        except Exception:  # noqa: BLE001
+            pass
+        _MOOTDX_TLS.client = None
 
 
 def _reachable_tdx_server() -> tuple[str, int] | None:
@@ -334,21 +349,25 @@ def _reachable_tdx_server() -> tuple[str, int] | None:
 def _get_mootdx():
     try:
         from mootdx.quotes import Quotes
-
-        client = Quotes.factory(market="std")
-        # 2026-08-10: mootdx 默认服务器探测慢/失败 — 显式连可达的通达信服务器
-        # (不封 IP, 支持全市场历史日线)。连失败不阻断 (factory 默认仍可用)。
-        reached = _reachable_tdx_server()
-        if reached:
-            try:
-                client.client.connect(ip=reached[0], port=reached[1], time_out=5.0)
-            except Exception:  # noqa: BLE001 - 显式连接失败走 mootdx 默认
-                pass
-        return client
     except ImportError as exc:
         raise VendorNotConfiguredError(
             "mootdx not installed (pip install mootdx)", vendor="mootdx"
         ) from exc
+    # 2026-08-10 (socket 泄漏修复): thread-local 池化 — 每线程复用同一 client,
+    # 不重复新建连接 (通达信服务器连接数有限, 每次 factory+connect 会泄漏)。
+    client = getattr(_MOOTDX_TLS, "client", None)
+    if client is not None:
+        return client
+    client = Quotes.factory(market="std")
+    # 显式连可达的通达信服务器 (不封 IP, 支持全市场历史日线)。
+    reached = _reachable_tdx_server()
+    if reached:
+        try:
+            client.client.connect(ip=reached[0], port=reached[1], time_out=5.0)
+        except Exception:  # noqa: BLE001 - 显式连接失败走 mootdx 默认
+            pass
+    _MOOTDX_TLS.client = client
+    return client
 
 
 def _get_akshare():
@@ -2906,6 +2925,9 @@ def get_capital_flow_local(
         # 2026-08-10 (e2e 日志): 缺 code 字段 → schema drift "('code',) Field
         # required" → local_cache vendor 被跳过 → Market 拿不到资金流。
         r["code"] = code
+        # 2026-08-10: trade_date 是 Timestamp → schema 要求 string
+        # ("('trade_date',) Input should be a valid string")。
+        r["trade_date"] = str(r.get("trade_date") or "")[:10]
         r["confirmation"] = (
             "资金确认" if r.get("net_inflow_main", 0) > 0 else "资金背离"
         )

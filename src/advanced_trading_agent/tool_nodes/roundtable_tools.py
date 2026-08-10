@@ -573,16 +573,10 @@ def get_index_daily(code: str = "000300", days: int = 5, trade_date: str = "") -
 
     返回: {"ok", "code", "records": [{trade_date, close, pctChg}], "summary"}
     """
-    from ..data_agent.collector import _reachable_tdx_server
+    from ..data_agent.collector import _get_mootdx
 
-    srv = _reachable_tdx_server()
-    if srv is None:
-        return {"ok": False, "code": code, "records": [], "error": "无通达信服务器"}
     try:
-        from mootdx.quotes import Quotes
-
-        client = Quotes.factory(market="std")
-        client.client.connect(ip=srv[0], port=srv[1], time_out=5.0)
+        client = _get_mootdx()  # 2026-08-10: thread-local 池化, 不新建连接
         df = client.index_bars(
             symbol=str(code), frequency=9, offset=max(10, min(int(days or 5), 60) + 10)
         )

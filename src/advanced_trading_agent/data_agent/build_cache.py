@@ -1227,10 +1227,9 @@ def _cache_full_market_daily(
             except Exception:
                 pass
         try:
-            from mootdx.quotes import Quotes
+            from ..data_agent.collector import _get_mootdx
 
-            client = Quotes.factory(market="std")
-            client.client.connect(ip=srv[0], port=srv[1], time_out=5.0)
+            client = _get_mootdx()  # thread-local 池化: 每线程一个连接复用
             df = client.bars(symbol=code, frequency=9, offset=days_back + 15)
             if df is None or df.empty:
                 return 0

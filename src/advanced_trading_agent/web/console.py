@@ -1685,9 +1685,21 @@ def _persist_conversation_history(
     intent: dict[str, Any],
     conversation_id: str | None,
 ) -> None:
-    """Persist the final user-visible Q&A once a verdict is available."""
+    """Persist the final user-visible Q&A once a verdict is available.
+
+    2026-08-14 (用户反馈): *answer* 传完整报告会让历史/追问加载时重新显示
+    "很丑且不完整"的长文。这里统一收成总结卡风格的一句话摘要 (Moderator
+    理由/决策), 完整报告只在当轮 SSE 流里展示, 不落库。
+    """
     q = (question or "").strip()
-    a = (answer or "").strip()
+    # 摘要化 (2026-08-14): 完整报告 → 短摘要。优先 Moderator 理由/决策,
+    # 兜底纯文本截断 — 历史/追问加载只显示结论, 不重放完整报告。
+    reason = _extract_verdict_reasoning(answer)
+    if reason and len(reason) > 3:
+        a = reason[:200]
+    else:
+        a = " ".join(_clean_agent_text(answer).split())[:200]
+    a = (a or "").strip()
     if not q or not a:
         return
 
@@ -4384,13 +4396,13 @@ def _extract_verdict_reasoning(text: str) -> str:
     1. `**理由**: ...` 行 (Moderator 一句话理由)
     2. `**最终决策**: ...` 行 (决策 + 压力)
     3. `板块圆桌裁定: ...` 标题行
-    4. 纯文本截断兜底 (≤120 字符)
+    4. 纯文本截断兜底 (≤200 字符)
 
-    完整报告仍通过 final_reply.full_report 透传 (前端折叠展示), 这里只留短理由。
+    完整报告只当轮展示, 历史落库用本函数摘要 (2026-08-14)。
     """
     if not text:
         return ""
-    for pat in (r"\*\*理由\*\*\s*[:：]\s*(.+) ", r"\*\*最终决策\*\*\s*[:：]\s*([^\n]+)"):
+    for pat in (r"\*\*理由\*\*\s*[:：]\s*([^\n]+)", r"\*\*最终决策\*\*\s*[:：]\s*([^\n]+)"):
         m = re.search(pat, text)
         if m:
             reason = m.group(1).strip().rstrip("。")
@@ -4399,7 +4411,7 @@ def _extract_verdict_reasoning(text: str) -> str:
     m = re.search(r"板块圆桌裁定\s*[:：]\s*([^\n]+)", text)
     if m:
         return m.group(1).strip()[:200]
-    return " ".join(text.split())[:120]
+    return " ".join(text.split())[:200]
 
 
 def _build_verdict_metrics(

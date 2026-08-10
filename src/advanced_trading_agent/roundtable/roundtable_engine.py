@@ -165,23 +165,82 @@ def _strip_unevidenced_claims(
 
     证据 = 本轮工具真实返回 + 注入 worker 的确定性 context 视图 (由
     ``_collect_evidence_sources`` 提供)。任何声明/孤儿数字在证据串里出现过 →
-    放行；否则把该声明所在句子 (到句号/换行) 替换为占位并记 violation。
+    放行；否则按所在位置分两种处理，记 violation:
+
+    * **Markdown 表格行内** (header / sep / body): cell-level 替换 (c →
+      ``【证据缺失:c】``), 保留 ``|`` 结构与换行 — 防止表格行被吃成占位符后
+      与下一行粘连, 触发前端 ``<table>`` 5 列错位 + 表格外冒孤立占位符.
+    * **表格外**: 句级剥离, 把所在句子 (到下一个 ``。`` 或 ``\n``) 整体替换为
+      ``【该声明无工具证据，已移除】。`` (沿用 ADR-0018 / 审计 P0-2 文案).
+
+    长串优先匹配, 避免子串吃掉长串 (如 ``2.17%`` 先于 ``17%`` 命中).
     """
     if not text:
         return text, []
     evidence = evidence_sources or ""
     violations: list[str] = []
-    for c in _evidence_claims_in_text(text) + _orphan_numbers_in_text(text):
+
+    claims = sorted(
+        _evidence_claims_in_text(text) + _orphan_numbers_in_text(text),
+        key=lambda s: -len(s),
+    )
+    if not claims:
+        return text, violations
+
+    # 1) 把表格块提到临时槽位, 保护 | 结构与换行不被句子级 stripper 吞掉.
+    _TBL_PLACEHOLDER = "\u0000TBL{}\u0000"
+    table_blocks: list[str] = []
+
+    def _stash_table(match: re.Match[str]) -> str:
+        block = match.group(0)
+        leading_nl = block.startswith("\n")
+        trailing_nl = block.endswith("\n")
+        block = block.strip("\n")
+        table_blocks.append(block)
+        ph = _TBL_PLACEHOLDER.format(len(table_blocks) - 1)
+        return ("\n" if leading_nl else "") + ph + ("\n" if trailing_nl else "")
+
+    masked = re.sub(
+        # header 行 (含 | 且非分隔行) + sep 行 (|---|--- 或 -:| :- 变体) + body 行 (0+)
+        r"^[^\n]*\|[^\n]*\n"
+        r"\s*\|?[\s\-:|]+\|?\s*\n"
+        r"(?:[^\n]*\|[^\n]*\n)*",
+        _stash_table,
+        text,
+        flags=re.M,
+    )
+
+    # 2) 对表格外部分应用旧句级 stripper (不变的行为).
+    for c in claims:
         if c.lower() in evidence.lower():
             continue
-        # 剥离: 该声明所在句子替换为占位 (到句号/换行)
-        text = re.sub(
-            rf"[^。\n]*{re.escape(c)}[^。\n]*[。\n]?",
+        masked = re.sub(
+            rf"([^。\n]*{re.escape(c)}[^。\n]*)[。\n]?",
             "【该声明无工具证据，已移除】。",
-            text,
+            masked,
         )
         violations.append(f"removed_unevidenced_claim:{c}")
-    return text, violations
+
+    # 3) 对每个表格块做 cell-level 替换 (保留 | 和换行, 表格结构不变).
+    cleaned_tables: list[str] = []
+    for tbl in table_blocks:
+        for c in claims:
+            if c.lower() in evidence.lower():
+                continue
+            # 仅在 cell 内替换: 行首尾 | 之间的内容, 保持 | 不动.
+            tbl = re.sub(
+                rf"\|([^\n]*?){re.escape(c)}([^\n]*?)\|",
+                lambda m: f"|{m.group(1)}【证据缺失:{c}】{m.group(2)}|",
+                tbl,
+            )
+            violations.append(f"removed_unevidenced_claim:{c}")
+        cleaned_tables.append(tbl)
+
+    # 4) 把表格块还原.
+    for i, tbl in enumerate(cleaned_tables):
+        masked = masked.replace(_TBL_PLACEHOLDER.format(i), tbl)
+
+    return masked, violations
 
 
 def _strip_think_blocks(text: str) -> str:

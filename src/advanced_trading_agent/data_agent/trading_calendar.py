@@ -209,12 +209,20 @@ def effective_data_trade_date(
     - 显式历史日期: 原样返回。
     """
     d = _parse_date(value)
+    now = now or datetime.now()
+    today = now.date()
+    # 2026-08-10 (未来数据污染修复): 未来校验必须**最先**执行 — 此前放在
+    # ``not is_session`` 分支之后, 未来日期若是节假日 (如 2099-01-01 被判定
+    # 非交易日) 会走回落分支跳过检查 → build_cache --date 2099 不抛错。
+    if d > today:
+        raise FutureDateError(
+            f"requested trade_date {d.isoformat()} is in the future; "
+            f"today is {today.isoformat()}"
+        )
     st = session_state(d)
     if not st["is_session"]:
         # 非交易日: previous_session 已是严格之前的交易日
         return st["previous_session"]
-    now = now or datetime.now()
-    today = now.date()
     if d > today:
         # 未来会话日: 数据不可能已发布 → 报错 (不再回落)
         raise FutureDateError(

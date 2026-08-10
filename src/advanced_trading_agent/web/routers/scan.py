@@ -33,7 +33,9 @@ async def api_scan_stream(
     scanner = MarketScanner(
         top_sectors=top_sectors,
         top_n=top_n,
-        cache_only=True,
+        # 用户主动打开扫描流时，不应被 stale/missing cache 卡死；
+        # 让 vendor_router 先读 local_cache，miss 后实时抓取并回填。
+        cache_only=False,
         auto_refresh_cache=False,
     )
 

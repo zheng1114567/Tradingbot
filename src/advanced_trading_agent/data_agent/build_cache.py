@@ -165,6 +165,14 @@ def build(
     prune_days: int | None = None,
 ) -> Path:
     """Build complete local cache. Returns path to cache directory."""
+    # 2026-08-10 (未来数据污染): 拒绝未来交易日 — 此前用 resolve_market_trade_date
+    # 不校验未来, build_cache --date 2026-09-01 会生成未来缓存 (并发评估会话曾
+    # 构建 86 个 8/13/9/1 未来工件 → 圆桌可能读到"标着未来日期实为旧数据"的
+    # 错位数据)。effective_data_trade_date 对未来抛 FutureDateError。
+    if trade_date:
+        from .trading_calendar import effective_data_trade_date
+
+        effective_data_trade_date(trade_date)
     # 2026-08-08: 交易日归一 — 非交易日 (周末/节假日) 调 build 时, 供应商返回
     # 的是最近交易日数据, 若按传入日期写文件名会生成"日期错位"的重复文件
     # (实测 sector_ranking_2026-08-02.json 与 07-31 hash 相同 → 轮动历史污染)。

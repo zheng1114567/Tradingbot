@@ -4,6 +4,7 @@ import pytest
 
 import advanced_trading_agent.data_agent.trading_calendar as tc
 from advanced_trading_agent.data_agent.request import DataAgentRequest
+from advanced_trading_agent.data_agent.trading_calendar import FutureDateError
 
 
 def test_data_agent_request_rolls_weekend_trade_date_to_previous_weekday(
@@ -68,12 +69,15 @@ def test_effective_data_trade_date_pre_publish_falls_back(
     assert tc.effective_data_trade_date("2026-07-09", now=now_pre) == "2026-07-08"
     # 交易日盘后请求当日 → 当日
     assert tc.effective_data_trade_date("2026-07-09", now=now_post) == "2026-07-09"
-    # 周末 → 上一交易日
-    assert tc.effective_data_trade_date("2026-07-11", now=now_post) == "2026-07-10"
+    # 2026-08-10 (未来污染修复): 未来非交易日 (7/11 > now 7/09) 也拒绝 —
+    # 旧行为回落 7/10 = 日期错位 (以为看 7/11 实为 7/10 数据)。
+    with pytest.raises(FutureDateError):
+        tc.effective_data_trade_date("2026-07-11", now=now_post)
     # 过去已发布会话日 → 原样
     assert tc.effective_data_trade_date("2026-07-06", now=now_post) == "2026-07-06"
-    # 未来会话日 → 上一交易日
-    assert tc.effective_data_trade_date("2026-07-13", now=now_post) == "2026-07-10"
+    # 未来会话日 (7/13 > now 7/09) → 同样拒绝 (旧行为回落 7/10 = 日期错位)
+    with pytest.raises(FutureDateError):
+        tc.effective_data_trade_date("2026-07-13", now=now_post)
 
 
 def test_resolve_data_trade_date_walks_back_to_real_data(

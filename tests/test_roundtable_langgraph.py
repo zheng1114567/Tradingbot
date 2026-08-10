@@ -461,11 +461,63 @@ def test_evidence_gate_keeps_tool_grounded_numbers():
     assert not violations
 
 
+def test_evidence_gate_preserves_markdown_table_structure():
+    """审计 P0-2 + 表格渲染: 表格行内的孤儿数字 → cell-level 替换, 不破坏 | 结构.
+
+    回归: 之前 _strip_unevidenced_claims 把整行替换为占位符 + 吃掉 \n,
+    导致下一行拼到占位符后面, 形成 5 列对 4 列, 前端表格错位 + 表格外冒出
+    孤立占位符文本 ("llm输出表格有问题导致渲染错误" 现象).
+    """
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _strip_unevidenced_claims,
+    )
+
+    md_text = (
+        "| Agent | 评分 | 立场 | 核心论点 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Market | 5.0 | EXCLUDE | 板块情绪偏弱 +0.43% 价格 |\n"
+        "| Event | 8/10 | WATCH | 事件锚点坚实 ev_news_002 |\n"
+        "| Analysis | 5/10 | WATCH | 所有候选 ETF 动量因子全缺 |\n"
+        "| Risk | — | neutral | 512200.SH成交8,365万 ≥500万元，但<1亿属borderline |\n"
+    )
+    clean, violations = _strip_unevidenced_claims(
+        md_text, evidence_sources="ev_news_002 8/10 5/10"
+    )
+    # 1) 表格行数保持 6 行 (header + sep + 4 data)
+    lines = [line for line in clean.split("\n") if line.strip()]
+    assert len(lines) == 6, f"表格行数应保持 6, 实际 {len(lines)}: {lines}"
+    # 2) 每行都以 | 开头和结尾 (表格完整性)
+    for ln in lines:
+        assert ln.lstrip().startswith("|") and ln.rstrip().endswith("|"), (
+            f"表格行被破坏: {ln!r}"
+        )
+    # 3) 孤儿数字被 cell-level 占位符替换 (在表格内, 不是整行替换)
+    assert "【证据缺失:0.43%】" in clean
+    assert "【证据缺失:1亿】" in clean
+    # 4) 工具 evidence 里的数字 (ev_news_002 / 8/10 / 5/10) 仍保留
+    assert "ev_news_002" in clean and "8/10" in clean and "5/10" in clean
+    # 5) 没有把整行替换成孤立占位符 (会破坏表格)
+    assert clean.count("【该声明无工具证据，已移除】") == 0
+    # 6) violations 记录每次剥离
+    assert any("0.43%" in v for v in violations)
+    assert any("1亿" in v for v in violations)
+
+
+def test_evidence_gate_outside_table_keeps_old_sentence_strip():
+    """表格外的孤儿数字 → 维持旧句级剥离 (向后兼容)."""
+    from advanced_trading_agent.roundtable.roundtable_engine import (
+        _strip_unevidenced_claims,
+    )
+
+    text = "依据报告 PDF 第 12 页，sha256=abc123 的权重为 2.17%，历史回测胜率 68%。"
+    clean, violations = _strip_unevidenced_claims(text, evidence_sources="")
+    assert "PDF" not in clean and "sha256" not in clean
+    assert "2.17%" not in clean and "68%" not in clean
+    assert violations
+
+
 def test_evidence_gate_records_violations_in_result():
     """终裁含无证据声明 → violations 进 result.evidence_gate_violations。"""
-    from advanced_trading_agent.roundtable.roundtable_engine import (
-        RoundtableRunError,
-    )
 
     class _GatedLLM(_MockLLM):
         def chat_stream(self, messages, max_tokens=4096, tools=None):

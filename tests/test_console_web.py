@@ -872,11 +872,11 @@ def test_market_hotspot_query_stays_market_wide(monkeypatch, mock_data_prep_agen
     assert risk_event["role"] == "risk"
     assert cache_ensures.count("2026-07-15") >= 1  # 冷检测 + 准备段各 resolve 一次
     assert FakeScanner.calls
-    assert FakeScanner.calls[0]["cache_only"] is True
+    assert FakeScanner.calls[0]["cache_only"] is False
     assert FakeScanner.calls[0]["auto_refresh_cache"] is False
     assert (
         FakeScanner.calls[0]["live_news_fallback"] is False
-    )  # 历史日期关闭 live fallback
+    )  # 历史日期关闭 live news；行情/资金流仍允许 vendor fallback
     assert FakeScanner.scan_calls
     # scan_and_collect 只被调用一次 (不再因不存在的参数触发 TypeError 重试),
     # live_news 对历史日期关闭 (不尝试刷新外部 API)。

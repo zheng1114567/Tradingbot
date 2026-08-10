@@ -446,21 +446,37 @@ def get_sector_rank(trade_date: str = "", top_n: int = 10) -> dict[str, Any]:
     """读本地板块排名缓存 (评分/涨跌幅/强度), 毫秒级只读.
 
     数据源: local_cache/sector_ranking_<trade_date>.json (build_cache 生成,
-    交易日归一). 无当日缓存 → 回退最近交易日文件 (point-in-time, 不泄漏未来).
+    交易日归一). 无当日缓存 → 向前找最近有缓存文件的交易日 (2026-08-10 用户
+    反馈: 周末/节假日/未构建日没有数据, 就用前几天的; point-in-time 不泄漏
+    未来), 返回时带 ``fallback_from`` 标注实际数据日期。
     """
     from ..data_agent.local_cache import LocalCache
     from ..data_agent.trading_calendar import resolve_market_trade_date
+    from datetime import date as _date, timedelta as _td
 
     td = resolve_market_trade_date(trade_date or _today_iso())
     cache_dir = LocalCache().cache_dir
     path = cache_dir / f"sector_ranking_{td}.json"
+    fallback_from = ""
     if not path.exists():
-        return {
-            "ok": False,
-            "trade_date": td,
-            "records": [],
-            "error": f"无 {td} 板块排名缓存",
-        }
+        # 向前找最近有缓存文件的日期 (最多 10 个自然日)
+        d = _date.fromisoformat(td)
+        found = None
+        for _ in range(10):
+            d -= _td(days=1)
+            cand = cache_dir / f"sector_ranking_{d.isoformat()}.json"
+            if cand.exists():
+                found = (d.isoformat(), cand)
+                break
+        if found is None:
+            return {
+                "ok": False,
+                "trade_date": td,
+                "records": [],
+                "error": f"无 {td} 板块排名缓存",
+            }
+        fallback_from, path = found[0], found[1]
+        td = fallback_from
     try:
         rows = json.loads(path.read_text("utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
@@ -480,7 +496,14 @@ def get_sector_rank(trade_date: str = "", top_n: int = 10) -> dict[str, Any]:
                 "rank": r.get("rank"),
             }
         )
-    return {"ok": True, "trade_date": td, "count": len(out), "records": out}
+    return {
+        "ok": True,
+        "trade_date": td,
+        "count": len(out),
+        "records": out,
+        # 2026-08-10 (用户反馈): 实际数据日期 (fallback 时 ≠ 请求日)
+        "fallback_from": fallback_from or td,
+    }
 
 
 def get_etf_spot_detail(
@@ -518,6 +541,15 @@ def get_etf_spot_detail(
             "code": code_key,
             "error": f"{code_key} 不在 ETF spot 缓存 (数据不足)",
         }
+    # 2026-08-10 (口径统一): 与注入 `_build_etf_pool_context` 一致 — 顶层
+    # premium_discount 为 None 时回退 raw.基金折价率 (历史缓存常见: 顶层
+    # 字段缺失但 raw 有值)。此前工具无 fallback → 同一缓存注入显示折溢、
+    # 工具返回 null → LLM 判定"数据源不一致"。
+    premium = hit.get("premium_discount")
+    if premium is None and isinstance(hit.get("raw"), dict):
+        raw_premium = hit["raw"].get("基金折价率")
+        if raw_premium is not None:
+            premium = raw_premium
     return {
         "ok": True,
         "code": code_key,
@@ -525,8 +557,10 @@ def get_etf_spot_detail(
         "latest_price": hit.get("latest_price"),
         "change_pct": hit.get("change_pct"),
         "amount": hit.get("amount"),
-        "premium_discount": hit.get("premium_discount"),
+        "premium_discount": premium,
         "volume": hit.get("volume"),
+        # 数据日期标注: 让 LLM 知道读的是哪个交易日的快照 (口径可追溯)
+        "date": td,
     }
 
 
@@ -793,24 +827,33 @@ def get_sector_rotation(
 
     cache_dir = LocalCache().cache_dir
 
-    # 加载近 N 日板块排名 (容错: 缺失日跳过)
+    # 加载近 N 日板块排名 (容错: 缺失日跳过).
+    # 2026-08-10 (用户反馈): 纯日历回溯 (range(lookback)) 会把周末/未构建日
+    # 全算进窗口 → 缓存稀疏时凑不够 2 日就报"数据不足"。改为跳过缺失日、
+    # 放宽到 lookback*4 个自然日窗口, 凑够 lookback 个有效日 (没有周末数据
+    # 就用前几天的交易日数据)。
     daily: list[tuple[str, list[str]]] = []
     missing_dates: list[str] = []
     base = _date.fromisoformat(td)
-    for offset in range(lookback):
-        day = (base - _td(days=offset)).isoformat()
-        path = cache_dir / f"sector_ranking_{day}.json"
+    day = base
+    max_window = lookback * 4
+    while len(daily) < lookback and (base - day).days <= max_window:
+        day_iso = day.isoformat()
+        path = cache_dir / f"sector_ranking_{day_iso}.json"
         if not path.exists():
-            missing_dates.append(day)
+            missing_dates.append(day_iso)
+            day -= _td(days=1)
             continue
         try:
             rows = json.loads(path.read_text("utf-8"))
         except (json.JSONDecodeError, OSError) as exc:
-            missing_dates.append(day)
-            logger.debug("sector_ranking parse failed for %s: %s", day, exc)
+            missing_dates.append(day_iso)
+            logger.debug("sector_ranking parse failed for %s: %s", day_iso, exc)
+            day -= _td(days=1)
             continue
         if not isinstance(rows, list):
-            missing_dates.append(day)
+            missing_dates.append(day_iso)
+            day -= _td(days=1)
             continue
         top_sectors = [
             str(r.get("sector_name") or r.get("name") or "").strip()
@@ -818,7 +861,8 @@ def get_sector_rotation(
             if isinstance(r, dict) and (r.get("sector_name") or r.get("name"))
         ]
         if top_sectors:
-            daily.append((day, top_sectors))
+            daily.append((day_iso, top_sectors))
+        day -= _td(days=1)
 
     if len(daily) < 2:
         return {

@@ -1474,7 +1474,11 @@ def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
     scanner = MarketScanner(
         top_sectors=5,
         top_n=10,
-        cache_only=True,
+        # Web 主链路不能只读缓存：缓存 miss 时应走 vendor_router 的
+        # local_cache → 在线供应商降级链；DataAgent 离线/确定性路径仍可显式
+        # 使用 cache_only=True。冷缓存首轮仍由 _is_scan_cache_cold 快速返回
+        # data_not_ready + 后台 build，避免整条 SSE 被实时抓取长时间卡住。
+        cache_only=False,
         auto_refresh_cache=False,
         live_news_fallback=allow_live_news,
     )

@@ -16,7 +16,7 @@ from .base import RoundtableSkill
 MODERATOR_SKILL = RoundtableSkill(
     key="moderator",
     display_name="Moderator",
-    version="1.2.0",
+    version="2.0.0",
     role_contract=(
         "我是钱盾·圆桌的 Moderator。3 步职责:\n"
         "1) 整合 4 个 agent 的第一轮报告\n"
@@ -53,10 +53,9 @@ MODERATOR_SKILL = RoundtableSkill(
         "IF Round 1 全部缺失 → 输出 'Moderator 无法整合: 4 个 agent 均无输出', "
         "pressure=neutral (触发 NEUTRAL)",
         "IF Round 2 部分缺失 → 在 Markdown 明说, 但 JSON 仍必须输出, 基于 Round 1 推断",
-        "IF JSON 格式错误 → 触发 fallback (GraphFlow 未收敛), "
-        "termination_kind=error / moderator_final_json_missing",
-        "IF Moderator 超时 → 终止, termination_kind=max_turns, "
-        "使用已收到的 Round 1 数据出 best-effort 裁定",
+        "IF JSON 格式错误/缺字段/校验失败 → 抛 RoundtableRunError(error_code='moderator_json_missing'), "
+        "由 SSE error 显式暴露; 禁止散文提取、候选池兜底或伪造推荐",
+        "IF Moderator 超时 → 抛 RoundtableRunError(error_code='timeout'), 不产出终裁",
     ),
     reject_phrases=(
         "我感觉",

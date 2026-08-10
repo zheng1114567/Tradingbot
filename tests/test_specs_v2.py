@@ -105,6 +105,17 @@ def test_llm_agent_react_prompt_not_empty(agent_key: str) -> None:
     )
 
 
+def test_moderator_spec_fail_fast_no_fallback() -> None:
+    """Moderator spec 必须对齐 ADR-0019: invalid JSON fail-fast, 不造候选。"""
+    skill = get_agent_skill("moderator")
+    assert skill.version == "2.0.0"
+    contract = "\n".join(skill.failure_modes + skill.boundary_rules)
+    assert "RoundtableRunError" in contract
+    assert "moderator_json_missing" in contract
+    banned = ("fallback=true", "兜底全部 ETF", "best-effort")
+    assert not any(term in contract for term in banned)
+
+
 # ============================================================
 # 3. Backward compatibility (v1 callers still work)
 # ============================================================

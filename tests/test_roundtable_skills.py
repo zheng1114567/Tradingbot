@@ -558,6 +558,17 @@ def test_moderator_finalize_has_conflict_table_and_next_steps() -> None:
     assert pos_table < pos_conflict < pos_next, "立场表/矛盾清单/下一步顺序错误"
 
 
+def test_moderator_failure_modes_are_fail_fast() -> None:
+    """Moderator skill failure contract must forbid prose/candidate fallback."""
+    modes = "\n".join(MODERATOR_SKILL.failure_modes)
+    assert MODERATOR_SKILL.version == "2.0.0"
+    assert "RoundtableRunError" in modes
+    assert "moderator_json_missing" in modes
+    assert "fallback" not in modes.lower()
+    assert "best-effort" not in modes
+    assert "兜底全部 ETF" not in modes
+
+
 # ============================================================
 # 9. 反幻觉 + 空 speak (2026-08-13 probe 发现)
 # ============================================================

@@ -2269,7 +2269,7 @@ def run_roundtable(
 
 
 # ═══════════════════════════════════════════════════════════════
-#  Market-hotspot AutoGen 4-agent roundtable
+#  Market-hotspot LangGraph supervisor roundtable
 # ═══════════════════════════════════════════════════════════════
 
 
@@ -2602,11 +2602,11 @@ def _run_market_hotspot_roundtable(
     gainers: list[dict[str, Any]] | None = None,
     etf_pool: list[dict[str, Any]] | None = None,
 ) -> Generator[dict, None, None]:
-    """Real AutoGen 4-agent roundtable for market hotspot + ETF recommendations.
+    """LangGraph supervisor roundtable for market hotspot + ETF recommendations.
 
     Replaces the old string-template market-hotspot path. Yields SSE events:
     ``data_start`` (already emitted by caller), ``agent_speak`` / ``agent_done``
-    per AutoGen turn, ``etf_recommendation`` (single event with the ETF list
+    per roundtable turn, ``etf_recommendation`` (single event with the ETF list
     + disclaimer), and finally ``verdict``.
 
     2026-08-08: 单 ETF / 板块分析接入圆桌 — 传 ``etf_override`` 时跳过
@@ -2633,7 +2633,7 @@ def _run_market_hotspot_roundtable(
 
     yield {
         "type": "market_hotspot_start",
-        "msg": "启动真 AutoGen 4 圆桌: 市场/分析/审计/风控",
+        "msg": "启动 LangGraph supervisor 圆桌: 市场/事件/分析/风控/审计",
     }
 
     # ── A. Collect data context (top sectors / gainers / etf pool / risk lists) ──
@@ -2683,7 +2683,7 @@ def _run_market_hotspot_roundtable(
         "etf_pool_size": len(etf_pool),
     }
 
-    # ── B. Run real AutoGen 4-agent roundtable (streaming) ──
+    # ── B. Run LangGraph supervisor roundtable (streaming) ──
     # Drive the async stream in a sub-event-loop inside a thread so we can
     # forward "speaking" / "speak" / "done_speaking" markers to SSE in real
     # time. The previous blocking call waited for the full run to finish
@@ -2887,7 +2887,7 @@ def _run_market_hotspot_roundtable(
 
     if _exc_holder[0] is not None:
         safe_message = safe_error_message(_exc_holder[0])
-        logger.error("market-hotspot AutoGen roundtable crashed: %s", safe_message)
+        logger.error("market-hotspot LangGraph roundtable crashed: %s", safe_message)
         # ADR-0019 (2026-08-06): 失败直接报错, 不再返回 fallback result。
         # 兜底推荐已删除 — 用户看到的是明确错误, 而非圆桌从未作出的推荐。
         yield {
@@ -2921,7 +2921,7 @@ def _run_market_hotspot_roundtable(
         or _error_code == "moderator_json_missing"
     ):
         logger.error(
-            "market-hotspot AutoGen round table invalid/failed: status=%s error=%s",
+            "market-hotspot LangGraph roundtable invalid/failed: status=%s error=%s",
             _status,
             _error_code or getattr(result, "error", ""),
         )

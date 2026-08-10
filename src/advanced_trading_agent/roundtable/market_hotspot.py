@@ -1,15 +1,16 @@
-"""AutoGen-backed multi-agent roundtable for market hotspot + ETF recommendation.
+"""LangGraph supervisor roundtable for market hotspot + ETF recommendation.
 
-This is a real AutoGen 5-agent + Auditor GroupChat (NOT a string-template fake):
+This is the active 5-role roundtable path (4 workers + Auditor/Moderator),
+not a string-template fake and not the removed AutoGen runtime:
 
-* :class:`MarketHotspotAutogenRoundtable` 继承 :class:`BaseAutoGenRoundtable`,
-  构造 5 个 specialist + Auditor (没有独立 Moderator, 由 Auditor 承担
-  综合 + 收口的职责)。2026-07-31 起新增 Event_Agent 显式吃新闻/事件上下文。
+* :class:`MarketHotspotRoundtable` 继承 :class:`BaseRoundtableEngine`, 由
+  ``roundtable_engine`` 的 StateGraph 编排 supervisor、四个 worker、Moderator
+  提问与终裁。
 * 数据上下文: top sectors 列表 + 涨幅榜 + ETF 候选 (每板块 1-2 只) + 新闻
   (板块新闻 + 个股新闻, 从 local_cache/news/{date} 读)。
-* 真实 ``GraphFlow`` 双轮跑 (ADR-0018 PR-2b: Plan-then-Execute, 用户决策
-  删 RoundRobin 单轮, GraphFlow 是唯一决策路径)。
-* Auditor 在最后一轮必须输出结构化 JSON 块 (final_decision/pressure +
+* Plan-then-Execute 双轮: Round 1 四 worker 报告 → collect_round1/
+  force_neutral 数据不足门禁 → Moderator 提问 → Round 2 回应 → 结构化终裁。
+* Auditor 在最后一轮必须输出结构化 JSON (final_decision/pressure +
   etf_recommendations 数组, 每项含 code/name/reason); 解析失败直接报错,
   不用候选池伪造推荐。
 * 输出 SSE 友好的 ``MarketHotspotRoundtableResult``, 包含
@@ -244,7 +245,7 @@ class ETFRecommendation:
 
 @dataclass
 class MarketHotspotRoundtableResult(BaseRoundtableResult):
-    """Market-hotspot AutoGen result envelope.
+    """Market-hotspot LangGraph result envelope.
 
     Adds the ETF recommendation list to the standard base envelope. Web
     console reads ``etf_recommendations`` and emits a single SSE
@@ -1662,7 +1663,7 @@ def _build_limit_up_by_sector(trade_date: str) -> str:
 
 
 class MarketHotspotRoundtable(BaseRoundtableEngine):
-    """Real AutoGen 4-agent roundtable for market hotspot + ETF picks.
+    """LangGraph supervisor roundtable for market hotspot + ETF picks.
 
     Agents:
       * Market_Agent   — 市场情绪/资金面/板块强度
@@ -2453,8 +2454,8 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
 
         The Auditor doubles as a Moderator and emits the structured ETF JSON
         instead of a stance; we drop it from agent_outputs to keep the
-        ``RoundtableAgentOutput`` Literal happy. Non-agent sources (e.g.
-        AutoGen's initial user task) are also dropped.
+        ``RoundtableAgentOutput`` Literal happy. Non-agent sources (for example
+        legacy serialized user task records) are also dropped.
         """
         outputs: list[RoundtableAgentOutput] = []
         seen: set[str] = set()
@@ -2495,8 +2496,8 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
           * the speaker label is mapped through ``_SPEAKER_REMAP`` so it passes
             the ``RoundtableDialogueTurn`` Literal validator (which only knows
             the 5 original names)
-          * any source that isn't one of the 5 specialists is dropped (e.g.
-            AutoGen's initial "user" task message)
+          * any source that isn't one of the 5 specialists is dropped (for example
+            legacy serialized user task records)
         """
         records: list[RoundtableDialogueTurn] = []
         if not raw_messages:

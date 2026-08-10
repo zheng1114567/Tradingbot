@@ -125,7 +125,11 @@ def sync_full_market_daily(
     数据落 ``local_cache/daily/{code}.parquet``, 供成分股聚合算历史板块排名。
     调用会阻塞数分钟 (并行拉取); 返回统计。
     """
-    from ..data_agent.build_cache import _cache_full_market_daily, _full_market_codes
+    from ..data_agent.build_cache import (
+        _cache_full_market_daily,
+        _cache_full_market_etf_daily,
+        _full_market_codes,
+    )
     from ..data_agent.local_cache import LocalCache
 
     td = trade_date or _today_iso()
@@ -135,14 +139,23 @@ def sync_full_market_daily(
         ok = _cache_full_market_daily(
             cache_dir, td, workers=max(4, min(int(workers or 16), 32)), days_back=days_back
         )
+        # 2026-08-10: ETF 日线也全量补 (腾讯 fqkline, 不封 IP) — 512010 等候选
+        # ETF 此前缺日线 (build 只 top 300), DataAgent 全量补齐。
+        etf_ok = _cache_full_market_etf_daily(
+            cache_dir,
+            td,
+            workers=max(4, min(int(workers or 16), 32)),
+            days_back=270,
+        )
         return {
             "status": "ok",
             "trade_date": td,
             "synced": ok,
+            "etf_synced": etf_ok,
             "total_market": total,
             "note": (
-                "mootdx 通达信并行拉取 (不封 IP); 增量跳过已有 parquet; "
-                "数据供成分股聚合/历史板块排名使用"
+                "mootdx 通达信并行拉 A 股日线 + 腾讯 fqkline 拉 ETF 日线 "
+                "(均不封 IP); 增量跳过已有; 供成分股聚合/候选 ETF 分析使用"
             ),
         }
     except Exception as exc:  # noqa: BLE001 - 防御

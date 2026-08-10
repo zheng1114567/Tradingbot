@@ -1,12 +1,13 @@
 """Base dataclass for roundtable agent skills.
 
-ADR-0018: AutoGen 圆桌 agent 升级为 Plan-then-Execute + Moderator 介入.
+ADR-0018 / ADR-0023: 圆桌当前由 LangGraph supervisor 编排为
+Plan-then-Execute 双轮 + Moderator 介入。
 每个圆桌角色 (Market/Event/Analysis/Risk/Moderator) 有独立 skill 文件,
 集中存放在 roundtable/skills/ 子包.
 
 与 agents.specs.AgentSkillSpec 的区别:
 - AgentSkillSpec 服务 ReAct agent (langchain create_agent 单轮 tool-calling)
-- RoundtableSkill 服务 AutoGen GroupChat (多轮辩论 + Plan-then-Execute)
+- RoundtableSkill 服务 LangGraph supervisor 圆桌 (双轮报告/追问/终裁)
 - RoundtableSkill 多了 thinking_template / report_template / respond_template /
   moderator_question_style 字段 (角色特定思考 + 双轮模板)
 

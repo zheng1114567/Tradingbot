@@ -418,7 +418,7 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
     "moderator": AgentSkillSpec(
         key="moderator",
         display_name="Auditor Agent",
-        version="1.0.0",
+        version="2.0.0",
         description="圆桌终裁官 (Auditor 兼 Moderator): 整合 5 角色证据 + 输出结构化裁定 JSON",
         fallback_system_prompt=(
             "你是 Auditor Agent, 钱盾·圆桌的终裁官。"
@@ -455,7 +455,8 @@ AGENT_SKILLS: dict[str, AgentSkillSpec] = {
         ),
         failure_modes=(
             "IF 4 角色报告不完整 → 触发 NEUTRAL (不强行终裁)",
-            "IF 终裁 JSON 解析失败 → 兜底全部 ETF 候选, 标 fallback=true",
+            "IF 终裁 JSON 解析/校验失败 → 抛 RoundtableRunError(error_code='moderator_json_missing')，由 SSE error 显式暴露",
+            "禁止从散文提取裁定、禁止用候选池补造推荐、禁止设置回退标记",
         ),
         reject_phrases=(
             "我建议买入",

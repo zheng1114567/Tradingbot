@@ -359,7 +359,7 @@ export function finishThinkingSteps() {
 }
 
 /** 渲染标准 AI 消息 (替代 final_reply 内部 HTML,保持风格统一) */
-export function renderAssistantMessage({ text = '', name = '钱盾·圆桌', sub = '5 角色 · AutoGen', ts = null } = {}) {
+export function renderAssistantMessage({ text = '', name = '钱盾·圆桌', sub = '5 角色 · LangGraph', ts = null } = {}) {
   const urls = _extractUrls(text);
   const textHtml = _enhanceEtfList(md(text));
   const linksHtml = _renderLinkPreviews(urls);

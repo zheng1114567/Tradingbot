@@ -256,44 +256,6 @@ def _strip_think_blocks(text: str) -> str:
     return re.sub(r"</?think(?:ing)?>", "", text)
 
 
-def _extract_decision_from_report_text(content: str) -> dict[str, Any] | None:
-    """从 Moderator 长报告文本确定性提取终裁 (结构化 JSON 失败时的保守兜底).
-
-    2026-08-10 (e2e): MiniMax-M3 结构化终裁偶发截断 (Unterminated string),
-    自由文本也未必带 JSON — 报告文本若明确写了「最终决策: WATCH」+ 压力,
-    提取 + **强制空推荐** (不造推荐, 保持 ADR-0019 精神), 避免整轮失败。
-    找不到明确决策关键词 → 返回 None (调用方保持硬失败)。
-    """
-    text = _strip_think_blocks(content)
-    if not text:
-        return None
-    m = re.search(
-        r"(?:最终决策|final_decision)[^\n：:]*[：:]\s*(RECOMMEND|WATCH|REJECT)",
-        text,
-        re.I,
-    )
-    if not m:
-        return None
-    decision = m.group(1).upper()
-    pm = re.search(
-        r"(?:压力|pressure)[^\n：:]*[：:]\s*(upgrade|neutral|downgrade)",
-        text,
-        re.I,
-    )
-    pressure = pm.group(1).lower() if pm else "neutral"
-    return {
-        "summary": "结构化终裁失败，已从报告文本确定性提取（降级）",
-        "verdict": (
-            f"结构化终裁 JSON 生成失败，已降级为报告文本提取："
-            f"最终决策 {decision} / 压力 {pressure}。不构成交易建议。"
-        ),
-        "final_decision": decision,
-        "pressure": pressure,
-        "etf_recommendations": [],
-        "_degraded": True,
-    }
-
-
 def _strip_highrisk_claims_only(text: str, *, evidence_sources: str) -> tuple[str, list[str]]:
     """只剥离高危声明 (PDF/页码/sha256/hash/回测胜率), 不动孤儿数字.
 
@@ -1540,7 +1502,7 @@ class BaseRoundtableEngine(ABC):
 
         用 Pydantic schema 约束 Moderator 终裁 JSON (summary/verdict/
         final_decision/pressure/etf_recommendations 全字段必填), 从源头消灭
-        格式漂移; 失败时降级为自由文本提取 (原解析兜底链仍然可用)。
+        格式漂移; 无有效 JSON 时按 ADR-0019 fail-fast。
         """
         from langgraph.config import get_stream_writer
 
@@ -1672,11 +1634,6 @@ class BaseRoundtableEngine(ABC):
         if not isinstance(recs, list):
             missing.append("etf_recommendations(list)")
         if missing:
-            # 2026-08-10 (e2e): 结构化终裁失败 → 报告文本确定性提取 (保守兜底,
-            # 强制空推荐, 不造推荐 — ADR-0019 精神); 提取不到才硬失败。
-            fallback = _extract_decision_from_report_text(content)
-            if fallback is not None:
-                return fallback
             raise RoundtableRunError(
                 "Auditor final JSON missing or invalid; missing/invalid fields: "
                 + ", ".join(missing),

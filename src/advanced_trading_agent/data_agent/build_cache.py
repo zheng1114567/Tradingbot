@@ -259,6 +259,12 @@ def build(
     # spot + ETF 日线, 慢且限流。预拉后 local_cache 命中秒读。
     try:
         _cache_etf_data(cache_dir, td, days_back=days_back)
+        # 2026-08-10 (e2e 8.10): 候选 ETF 日线补齐 — build 同步拉成交额 Top 300
+        # (覆盖常用候选), 全量 1571 由 DataAgent sync 工具后台补 (腾讯 ~1s/只)。
+        try:
+            _cache_full_market_etf_daily(cache_dir, td, days_back=days_back, limit=300)
+        except Exception as exc:  # noqa: BLE001 - best-effort
+            logger.warning("full-market ETF daily failed (best-effort): %s", exc)
     except Exception as exc:  # pragma: no cover - network dependent
         logger.warning("etf_data failed (best-effort): %s", exc)
 
@@ -667,6 +673,112 @@ def cache_risk_snapshot(
         len(payload["delisting"]),
     )
     return path
+
+
+def _cache_full_market_etf_daily(
+    cache_dir: Path,
+    trade_date: str,
+    *,
+    workers: int = 16,
+    days_back: int = 270,
+    limit: int | None = None,
+) -> int:
+    """全市场 ETF 日线 (腾讯 fqkline, 不封 IP) — 候选 ETF 不再缺日线.
+
+    2026-08-10 (e2e 8.10): 512010.SH 等候选 ETF 日线缺失 (旧逻辑只 precache
+    top 30), Analysis 报"日线缺失/动量无法验证"。腾讯 web.ifzq.gtimg.cn 实测
+    可用且不封 IP; 1571 只 × 并行 ≈ 1 分钟。增量跳过已有。
+    """
+
+    import pandas as pd
+
+    spot_path = cache_dir / "etf" / f"etf_spot_{trade_date}.json"
+    if not spot_path.exists():
+        return 0
+    try:
+        spot = json.loads(spot_path.read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        return 0
+    codes = [
+        str(r.get("code") or "").strip()
+        for r in spot
+        if isinstance(r, dict) and r.get("code")
+    ]
+    if limit:
+        # 2026-08-10: 按成交额降序取前 limit (build 同步拉 top 300, 覆盖常用候选)
+        _amount = lambda r: float(r.get("amount") or 0)  # noqa: E731
+        try:
+            codes = [
+                str(r.get("code") or "").strip()
+                for r in sorted(
+                    (r for r in spot if isinstance(r, dict) and r.get("code")),
+                    key=_amount,
+                    reverse=True,
+                )[:limit]
+            ]
+        except Exception:
+            codes = codes[:limit]
+    if not codes:
+        return 0
+    daily_dir = cache_dir / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        start = (date.fromisoformat(trade_date) - timedelta(days=days_back)).isoformat()
+    except (TypeError, ValueError):
+        start = ""
+    from .collector import get_etf_daily_tencent
+
+    def fetch_one(code: str) -> int:
+        out_path = daily_dir / f"{code}.parquet"
+        if out_path.exists():
+            try:
+                ex = pd.read_parquet(out_path, columns=["date"])
+                if str(ex["date"].astype(str).str[:10].max()) >= trade_date:
+                    return 0
+            except Exception:
+                pass
+        try:
+            rows = get_etf_daily_tencent(code, start_date=start, end_date=trade_date)
+            if not rows:
+                return 0
+            df = pd.DataFrame(rows)
+            date_col = "datetime" if "datetime" in df.columns else (
+                "trade_date" if "trade_date" in df.columns else "date"
+            )
+            if date_col not in df.columns:
+                return 0
+            df["date"] = pd.to_datetime(df[date_col], errors="coerce").dt.strftime("%Y-%m-%d")
+            close = pd.to_numeric(df.get("close"), errors="coerce")
+            out = pd.DataFrame(
+                {
+                    "code": code,
+                    "date": df["date"],
+                    "open": pd.to_numeric(df.get("open"), errors="coerce"),
+                    "high": pd.to_numeric(df.get("high"), errors="coerce"),
+                    "low": pd.to_numeric(df.get("low"), errors="coerce"),
+                    "close": close,
+                    "volume": pd.to_numeric(df.get("volume"), errors="coerce"),
+                    "amount": pd.to_numeric(df.get("amount"), errors="coerce"),
+                    "pctChg": round(close.pct_change() * 100, 2),
+                    "data_source": "tencent_fqkline",
+                }
+            )
+            out = out.dropna(subset=["date", "close"])
+            out.to_parquet(out_path, index=False)
+            return len(out)
+        except Exception as exc:  # noqa: BLE001 - 单只失败不阻断
+            logger.debug("etf daily full-market failed for %s: %s", code, type(exc).__name__)
+            return 0
+
+    ok = 0
+    total = 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for n in ex.map(fetch_one, codes):
+            if n:
+                ok += 1
+                total += n
+    logger.info("Full-market ETF daily: %d/%d, %d rows (workers=%d)", ok, len(codes), total, workers)
+    return ok
 
 
 def _cache_etf_data(cache_dir: Path, trade_date: str, days_back: int = 270) -> None:

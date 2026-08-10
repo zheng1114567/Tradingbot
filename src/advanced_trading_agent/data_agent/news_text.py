@@ -86,10 +86,15 @@ def enrich_news_full_text(
     *,
     fetch_fn: FetchFn | None = None,
     source: str = "data_agent",
+    max_workers: int = 8,
 ) -> list[dict[str, Any]]:
-    enriched: list[dict[str, Any]] = []
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    enriched: list[dict[str, Any] | None] = [None] * len(records)
     fetch = fetch_fn or fetch_news_full_text
-    for record in records:
+    fetch_tasks: list[tuple[int, dict[str, Any], str, Any, Any]] = []
+
+    for i, record in enumerate(records):
         item = dict(record)
         title = (
             _first_present(item, ["title", "标题", "新闻标题", "article_title", "name"])
@@ -112,7 +117,7 @@ def enrich_news_full_text(
             item["evidence_text"] = item.get("evidence_text") or select_evidence_text(
                 "", summary, title
             )
-            enriched.append(item)
+            enriched[i] = item
             continue
 
         item["full_text_attempted"] = True
@@ -129,7 +134,7 @@ def enrich_news_full_text(
             item["evidence_text"] = select_evidence_text(
                 item["full_text"], summary, title
             )
-            enriched.append(item)
+            enriched[i] = item
             continue
 
         if not url:
@@ -137,14 +142,38 @@ def enrich_news_full_text(
             item["content_status"] = item.get("content_status") or "summary_only"
             item["content_error"] = item.get("content_error") or "missing_url"
             item["evidence_text"] = select_evidence_text("", summary, title)
-            enriched.append(item)
+            enriched[i] = item
             continue
 
-        try:
-            full_text = fetch(str(url))
-        except Exception as exc:
-            full_text = ""
-            item["content_error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+        fetch_tasks.append((i, item, str(url), title, summary))
+
+    # 并发抓取全文: 网络等待重叠, 每条独立无共享状态。异常按原逻辑转
+    # ``content_error`` (失败不缓存, 下次引用重试), 不做跨条传播。
+    results: dict[int, tuple[str, str | None]] = {}
+    if fetch_tasks:
+
+        def _fetch_one(
+            task: tuple[int, dict[str, Any], str, Any, Any],
+        ) -> tuple[int, str, str | None]:
+            idx, _item, url, _title, _summary = task
+            try:
+                return idx, fetch(url), None
+            except Exception as exc:  # noqa: BLE001
+                return idx, "", f"{type(exc).__name__}: {str(exc)[:200]}"
+
+        workers = max(1, min(max_workers, len(fetch_tasks)))
+        with ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="news-fulltext"
+        ) as pool:
+            futures = [pool.submit(_fetch_one, t) for t in fetch_tasks]
+            for fut in as_completed(futures):
+                idx, full_text, err = fut.result()
+                results[idx] = (full_text, err)
+
+    for idx, item, url, title, summary in fetch_tasks:
+        full_text, err = results.get(idx, ("", None))
+        if err:
+            item["content_error"] = err
 
         if full_text:
             cleaned_text, cleaning_trace = clean_article_text(full_text)
@@ -167,8 +196,9 @@ def enrich_news_full_text(
         item["evidence_text"] = select_evidence_text(
             item.get("full_text"), summary, title
         )
-        enriched.append(item)
-    return enriched
+        enriched[idx] = item
+
+    return [r for r in enriched if isinstance(r, dict)]
 
 
 def is_noise_news_record(record: dict[str, Any]) -> bool:

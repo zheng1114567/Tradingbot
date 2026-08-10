@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### Changed
+- **数据源提速 (2026-08-14)** — ① `enrich_news_full_text` 新闻全文抓取改并发
+  (ThreadPool, 每条独立, 输出保序; 实测 6 条 0.1s 抓取 600ms→~110ms); ②
+  `_scan_hot_sectors` 板块成分股抓取 sector 级并发 (受 vendor_throttle 进程级
+  限流保护, 只重叠网络等待); ③ `collect_ticker_data` daily + capital_flow 并行
+  (news 保持串行, 因已有 lru_cache + 内部并发, 避免过度冲击免费新闻源);
+  ④ 扫描 worker 默认 4→8 (env `ATA_SCAN_COLLECT_WORKERS`); ⑤ 新闻 live 路由
+  `_retry_max=0` 快速失败 (新闻源重试不会成功, 曾实测拖到 17s+)。
+
 ### Added
 - **数据源收敛 (2026-08-10, 东财 DPI 屏蔽全替代)** — ① mootdx 通达信 TCP 通道激活
   (可达服务器探测 + thread-local 连接池防 socket 泄漏): A 股全市场日线 (8 线程 43ms/只,

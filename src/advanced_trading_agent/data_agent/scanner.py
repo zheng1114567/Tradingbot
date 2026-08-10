@@ -239,9 +239,10 @@ class MarketScanner:
         self._auto_refresh_cache = self.data_mode == "background_build"
         self._live_news_fallback = live_news_fallback
         # 批次 2: ticker 级并发抓取 worker 数 (受 vendor_throttle 全局限流保护,
-        # 并发只重叠网络等待, 不绕过供应商 min_interval)。默认 4, env 可调。
+        # 并发只重叠网络等待, 不绕过供应商 min_interval)。默认 8, env 可调。
+        # 2026-08-14: 4 → 8 (数据源提速; 限流是进程级全局, 并发安全)。
         self._collect_workers = collect_workers or int(
-            os.environ.get("ATA_SCAN_COLLECT_WORKERS", "4")
+            os.environ.get("ATA_SCAN_COLLECT_WORKERS", "8")
         )
         self._route_fn = route_fn or (
             route_to_local_cache_only if self._cache_only else route_to_vendor
@@ -364,26 +365,63 @@ class MarketScanner:
         hot_sectors = sector_list[: self.top_sectors]
         ctx["hot_sectors"] = hot_sectors
 
+        # 2026-08-14 (数据源提速): sector 级并发抓取 constituents。各 sector
+        # 互相独立, vendor 调用均经 call_with_vendor_guard / throttle_vendor,
+        # 限流是进程级全局状态 (last_call_at 推进), 并发只重叠网络等待, 不
+        # 破坏供应商 min_interval 保护。route_trace 是共享 list, append 在 GIL
+        # 下原子。scorer 更新留在主线程串行做, 避免 dict 写入竞态。
+        sector_meta: list[tuple[str, float, float]] = []
         for sector in hot_sectors:
             sector_name = sector.get("sector_name", "")
-            strength = float(sector.get("strength_score", 0) or 0)
-            change_pct = float(sector.get("change_pct", 0) or 0)
-
             if not sector_name:
                 continue
+            strength = float(sector.get("strength_score", 0) or 0)
+            change_pct = float(sector.get("change_pct", 0) or 0)
+            sector_meta.append((sector_name, strength, change_pct))
 
-            try:
-                constituents = self._route_traced(
-                    "get_sector_constituents",
-                    route_trace,
-                    "discovery",
-                    sector_name=sector_name,
-                    trade_date=td,
-                )
-            except Exception:
-                continue
+        constituents_by_sector: dict[str, list[dict[str, Any]]] = {}
+        if len(sector_meta) <= 1:
+            for sector_name, _strength, _change in sector_meta:
+                try:
+                    constituents = self._route_traced(
+                        "get_sector_constituents",
+                        route_trace,
+                        "discovery",
+                        sector_name=sector_name,
+                        trade_date=td,
+                    )
+                except Exception:
+                    constituents = None
+                if isinstance(constituents, list):
+                    constituents_by_sector[sector_name] = constituents
+        else:
+            workers = max(1, min(len(sector_meta), self._collect_workers))
+            with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="scan-sector"
+            ) as pool:
+                futures = {
+                    pool.submit(
+                        self._route_traced,
+                        "get_sector_constituents",
+                        route_trace,
+                        "discovery",
+                        sector_name=sector_name,
+                        trade_date=td,
+                    ): sector_name
+                    for sector_name, _strength, _change in sector_meta
+                }
+                for fut in as_completed(futures):
+                    sector_name = futures[fut]
+                    try:
+                        constituents = fut.result()
+                    except Exception:
+                        constituents = None
+                    if isinstance(constituents, list):
+                        constituents_by_sector[sector_name] = constituents
 
-            if not isinstance(constituents, list):
+        for sector_name, strength, change_pct in sector_meta:
+            constituents = constituents_by_sector.get(sector_name)
+            if not constituents:
                 continue
 
             for stock in constituents:
@@ -1230,18 +1268,25 @@ class MarketScanner:
         if route_trace is not None:
             trace = route_trace
 
-        daily = self._safe_fetch(
-            "get_daily",
-            trace,
-            stage="ticker",
-            code=ticker,
-            start_date=start_date,
-            end_date=trade_date,
-            allow_online_repair=not self._cache_only,
-        )
-        capital_flow = []
-        if include_capital_flow:
-            capital_flow = self._safe_fetch(
+        # 2026-08-14 (数据源提速): daily 与 capital_flow 相互独立, 并发抓取
+        # 重叠网络等待 (最多 2 线程, 避免过度并发冲击免费源; vendor 调用仍经
+        # call_with_vendor_guard 进程级限流保护)。news 保持串行 — 它已有
+        # lru_cache 去重 + enrich 内部并发, 且 cache 命中时纯本地读。
+        def _fetch_daily() -> list[dict[str, Any]]:
+            return self._safe_fetch(
+                "get_daily",
+                trace,
+                stage="ticker",
+                code=ticker,
+                start_date=start_date,
+                end_date=trade_date,
+                allow_online_repair=not self._cache_only,
+            )
+
+        def _fetch_capital_flow() -> list[dict[str, Any]]:
+            if not include_capital_flow:
+                return []
+            return self._safe_fetch(
                 "get_capital_flow",
                 trace,
                 stage="ticker",
@@ -1250,6 +1295,18 @@ class MarketScanner:
                 end_date=trade_date,
                 allow_online_repair=not self._cache_only,
             )
+
+        if include_capital_flow:
+            with ThreadPoolExecutor(
+                max_workers=2, thread_name_prefix="scan-ticker-data"
+            ) as pool:
+                fut_daily = pool.submit(_fetch_daily)
+                fut_cap = pool.submit(_fetch_capital_flow)
+                daily = fut_daily.result()
+                capital_flow = fut_cap.result()
+        else:
+            daily = _fetch_daily()
+            capital_flow = []
         from .local_cache import get_cached_news
 
         news = []
@@ -1288,6 +1345,9 @@ class MarketScanner:
                         sector=sector_keyword,
                         keyword=news_keyword,
                         trade_date=trade_date,
+                        # 2026-08-14 (数据源提速): 新闻源失败重试不会成功,
+                        # 只拖慢 worker (曾实测拖到 17s+) → 同 vendor 不重试。
+                        _retry_max=0,
                     )
                 except Exception:
                     news = []

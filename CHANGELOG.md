@@ -17,6 +17,17 @@
   JSON 契约块（修复总结卡下方重复渲染）。skill 版本 market 1.13 / analysis 1.14 /
   event 1.16 / risk 1.16 / moderator 2.1。详见
   `docs/research/2026-08-10-roundtable-report-quality-and-ui-dedup.md`。
+- **mootdx get_daily 修复 (2026-08-14)** — `get_daily_mootdx` 的 ``end``
+  解析为当天 00:00, 而 mootdx 日线时间戳是 15:00 收盘 → ``trade_date <= end``
+  把当天全部过滤, get_daily 永远报 "No mootdx daily data in range" → vendor
+  链退化到 baostock/eastmoney, build_cache 无法录入当日数据。end 改为次日
+  00:00 闭合区间。实测 `route_to_vendor("get_daily", 000001.SH, 2026-08-10~08-10)`
+  恢复返回当天 1 行 (mootdx 命中)。
+- **sector_ranking 空覆盖保护 (2026-08-14)** — `_cache_sector_ranking`
+  efinance 抖动/限流拉空时无条件覆盖写空数组, 毁掉好的缓存 (build 日志
+  "Sector ranking: 0 sectors ranked" 连锁反应: board_index 空 → probe_codes
+  空 → rankings 0)。与 board_index 同款保护: 空结果保留旧缓存。实测恢复
+  271 sectors (养殖业 +4.58% 领先)。
 - **web 卡死修复 (2026-08-14, health 端点冻结事件循环)** — 根因:
   `api_data_health` (async) 内同步执行 `build_local_cache_readiness`, 其中
   `_daily_manifest_check` 遍历 daily 目录 6397 个 parquet 全量 `read_parquet`

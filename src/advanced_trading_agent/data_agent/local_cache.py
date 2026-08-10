@@ -204,22 +204,31 @@ class LocalCache:
     def _fetch_daily_primary(
         self, ticker: str, start_date: str, end_date: str
     ) -> pd.DataFrame:
-        """在线修复主源: 优先东财 kline HTTP, 失败降级 baostock。
+        """在线修复主源: 优先 mootdx (通达信, 不封 IP), 失败降级 baostock.
 
-        Args:
-            ticker: A 股 ticker, 如 ``000001.SZ``。
-            start_date: 含起始日 (``YYYY-MM-DD``)。
-            end_date: 含结束日 (``YYYY-MM-DD``)。
-
-        Returns:
-            日线 OHLCV DataFrame, 来自东财 (优先) 或 baostock (降级)。
-            东财不可用时记 warning 并降级, 不向调用方抛错。
+        2026-08-10 (用户反馈: 仍先撞东财 DPI 屏蔽刷屏): 原实现硬编码
+        eastmoney 优先 — 本机 push2his 被 DPI 屏蔽, 每 ticker 撞 8s timeout。
+        改走 vendor 链 (local_cache → mootdx → baostock → eastmoney),
+        mootdx 通达信实测 43ms/只。东财只作最后兜底。
         """
+        from .vendor_router import route_to_vendor
+
         try:
-            return self._fetch_daily_eastmoney(ticker, start_date, end_date)
+            rows = route_to_vendor(
+                "get_daily",
+                code=ticker,
+                start_date=start_date,
+                end_date=end_date,
+                # 2026-08-10 (递归修复): False 阻止 local_cache vendor 再触发
+                # 在线修复 (_fetch_daily_primary → route → local_cache miss →
+                # _fetch_daily_primary → 无限递归 maximum recursion depth)。
+                allow_online_repair=False,
+            )
+            if rows:
+                return _coerce_numeric_columns(pd.DataFrame(rows))
         except Exception as exc:
             logger.warning(
-                "Eastmoney daily fetch failed for %s, falling back to baostock: %s",
+                "daily primary failed for %s: %s",
                 ticker,
                 exc,
             )

@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 ANALYSIS_SKILL = RoundtableSkill(
     key="analysis",
     display_name="Analysis Agent",
-    version="1.12.0",
+    version="1.13.0",
     role_contract=(
         "我是钱盾·圆桌的量化因子分析师, 唯一职责是『多因子打分 + 拥挤度判定 + "
         "择时过滤』。不做新闻分析、不做政策解读、不做行业前景判断。"
@@ -116,6 +116,9 @@ ANALYSIS_SKILL = RoundtableSkill(
         "## 触发条件\n"
         "- 升级: [动量/宽度/拥挤度需要达到的具体阈值]\n"
         "- 降级: [动量失效/拥挤恶化/估值过热的具体阈值]\n\n"
+        "## 推荐 ETF (仿 TradingAgents, 必须给出)\n"
+        "**推荐**: [代码 名称 — 一句话理由, 含动量/估值/拥挤证据] — 基于上方"
+        "证据表的结论, 禁止『无推荐』; 若候选全被否决写明原因。\n\n"
         "不要按因子逐段机械枚举；不要把必采清单逐条改写成小标题。\n"
         "表格语法: 每行以 | 开头和结尾，列之间用单个 | 分隔，禁止空格分隔列；"
         "分隔行完整书写 |---| 每个单元格；表格前后各空一行。\n"

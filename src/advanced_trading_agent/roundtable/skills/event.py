@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 EVENT_SKILL = RoundtableSkill(
     key="event",
     display_name="Event Agent",
-    version="1.14.0",
+    version="1.15.0",
     role_contract=(
         "我是钱盾·圆桌的事件分析师, 唯一职责是按反伪链条规则评估事件的交易价值。"
         "只关心『实体映射 / 收入暴露 / 传导长度 / 已定价 / 证据等级』5 个维度,"
@@ -124,6 +124,9 @@ EVENT_SKILL = RoundtableSkill(
         "## 证伪与触发条件\n"
         "- 证伪: [2-3 个具体可观测信号]\n"
         "- 升级/降级: [pricing_status 或 chain_quality 改变的条件]\n\n"
+        "## 事件驱动结论 (仿 TradingAgents, 必须给出)\n"
+        "**事件驱动板块**: [板块名 — 事件 + 催化强度/定价状态] — 禁止『无结论』; "
+        "事件证据不足时写明『无新闻支撑』但给板块优先级推断。\n\n"
         "不要按因子逐段机械枚举；不要把必采清单逐条改写成小标题。\n"
         "表格语法: 每行以 | 开头和结尾，列之间用单个 | 分隔，禁止空格分隔列；"
         "分隔行完整书写 |---| 每个单元格；表格前后各空一行。\n"

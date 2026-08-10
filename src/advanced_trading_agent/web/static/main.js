@@ -14,7 +14,7 @@ import {
   renderAuditPanel, initAudit, bindAuditButton,
   initConfirm, showConfirmInChat,
 } from './roundtable-flow.js';
-import { md, throttle, escapeHtml, tablePending } from './utils.js';
+import { md, throttle, escapeHtml, tablePending, formatTime } from './utils.js';
 import { apiFetch } from './api.js';
 import { initShortcuts } from './shortcuts.js';
 
@@ -784,6 +784,28 @@ function onSSEEvent(ev) {
         conf: ev.conf,
       });
       setRoleCardState(ev.seat_id, 'done', '', Number(ev.round) || window.__currentRound || 1);
+      // 2026-08-10 (用户选择 B): agent 完整发言 (含 Markdown 表格) 也进对话流 —
+      // 不依赖角色卡展开即可看到报告表格。按 seat+round 去重 (SSE 重连防重复)。
+      {
+        const arRound = Number(ev.round) || window.__currentRound || 1;
+        const arSel = `[data-agent-report][data-seat="${CSS.escape(ev.seat_id)}"][data-round="${arRound}"]`;
+        if (!document.querySelector(arSel) && speakText.trim()) {
+          const chatScroll = document.getElementById('chatScroll');
+          if (chatScroll) {
+            chatScroll.insertAdjacentHTML('beforeend', `
+              <div class="msg bot agent-report" data-agent-report data-seat="${CSS.escape(ev.seat_id)}" data-round="${arRound}">
+                <div class="bubble-wrap bot">
+                  <div class="msg-head">
+                    <span class="msg-name">${escapeHtml(ev.agent || ev.seat_id)}</span>
+                    <span class="msg-time">${formatTime(new Date())}</span>
+                  </div>
+                  <div class="bubble">${md(speakText)}</div>
+                </div>
+              </div>`);
+            scrollToBottom();
+          }
+        }
+      }
       scrollToBottom();
       break;
     }

@@ -2142,16 +2142,27 @@ def _cache_sector_valuation_tencent(cache_dir: Path, trade_date: str) -> None:
             "sample_count": len(pes),
             "source": "tencent_qt",
         }
-    # 行业间 PE 分位 (0-100)
+    # 行业间 PE/PB 分位 (0-1, 对齐 _build_valuation_note 的 :.0% 渲染)
     ranked = sorted(pe_medians.values())
+    pb_ranked = sorted(e["pb_median"] for e in out.values())
     for industry, entry in out.items():
         pe_med = entry["pe_ttm_median"]
         below = sum(1 for v in ranked if v < pe_med)
-        entry["pe_percentile"] = round(below / len(ranked) * 100, 1) if ranked else None
+        entry["pe_percentile"] = round(below / len(ranked), 4) if ranked else None
+        pb_med = entry["pb_median"]
+        below_pb = sum(1 for v in pb_ranked if v < pb_med)
+        entry["pb_percentile"] = round(below_pb / len(pb_ranked), 4) if pb_ranked else None
     if out:
+        # 2026-08-10 (对齐): get_cached_sector_valuation 期望**平铺**格式
+        # {industry: rec, _meta: {...}} — 此前写成嵌套 industries 读不到
+        # (又是"能写读不到"类 bug)。
+        out_flat = {
+            **out,
+            "_meta": {"trade_date": trade_date, "data_source": "tencent_qt"},
+        }
         atomic_write_text(
             path,
-            json.dumps({"trade_date": trade_date, "source": "tencent_qt", "industries": out}, ensure_ascii=False, indent=2),
+            json.dumps(out_flat, ensure_ascii=False, indent=2),
         )
         logger.info("Sector valuation (tencent): %d industries for %s", len(out), trade_date)
 

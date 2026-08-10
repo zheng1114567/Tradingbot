@@ -670,9 +670,15 @@ def _build_valuation_note(trade_date: str, sectors: list[str]) -> str:
         pct_s = (
             f", 行业间PE分位 {float(pct):.0%}" if isinstance(pct, (int, float)) else ""
         )
+        pb_pct = rec.get("pb_percentile")
+        pb_s = (
+            f", PB分位 {float(pb_pct):.0%}"
+            if isinstance(pb_pct, (int, float))
+            else ""
+        )
         n = rec.get("sample_count")
         n_s = f"(样本 {n} 只)" if isinstance(n, (int, float)) else ""
-        lines.append(f"- {name}: {', '.join(parts)} {n_s}{pct_s}")
+        lines.append(f"- {name}: {', '.join(parts)} {n_s}{pct_s}{pb_s}")
     if not found:
         lines.append(
             f"({_MISSING_TIER1_MARK} — 无 {trade_date} 板块估值缓存; "
@@ -683,7 +689,8 @@ def _build_valuation_note(trade_date: str, sectors: list[str]) -> str:
             "\n".join(lines) + "\n\n## tier2.valuation_percentile\n"
             "(同 tier2.valuation — 无缓存, 不满足 downgrade/veto 条件)"
         )
-    lines.append(f"(数据源: tushare daily_basic, {trade_date})")
+    src = str(rec.get("data_source") or "") if isinstance(rec, dict) else ""
+    lines.append(f"(数据源: {src or '本地估值缓存'}, {trade_date})")
     return (
         "\n".join(lines) + "\n\n## tier2.valuation_percentile\n"
         "(行业间横截面分位, 见上方各板块 pe_percentile)"
@@ -978,6 +985,96 @@ def _pick_risk_veto_alternatives(
         if len(out) >= limit:
             break
     return out
+
+
+def _build_sub_sector_context(
+    trade_date: str,
+    focus_sector: str | None = None,
+    top_sectors: list[dict[str, Any]] | None = None,
+) -> str:
+    """注入子板块个股涨跌分布 (2026-08-10, 用户反馈).
+
+    用 industry_map (个股→行业) + 全市场 daily (当日 pctChg) 聚合: 对 focus
+    板块 / Top 板块相关的子行业, 给出成分股涨跌中位数 + 上涨只数。解决
+    Analysis 之前报"无 CRO/中药/器械等子板块个股涨跌幅中位数"。
+    """
+    import glob as _glob
+    import statistics as _stat
+
+    import pandas as pd
+
+    lines: list[str] = ["## tier1.sub_sector (子板块个股涨跌分布)"]
+    if not trade_date:
+        lines.append("(" + _MISSING_TIER1_MARK + ")")
+        return "\n".join(lines)
+    targets: list[str] = []
+    if focus_sector:
+        targets.append(str(focus_sector))
+    for s in (top_sectors or [])[:3]:
+        n = str(s.get("sector") or s.get("name") or "").strip()
+        if n:
+            targets.append(n)
+    targets = list(dict.fromkeys(t for t in targets if t))
+    if not targets:
+        lines.append("(无焦点板块, 跳过子板块聚合)")
+        return "\n".join(lines)
+    try:
+        from ..data_agent.local_cache import LocalCache as _LC
+
+        industry_map = json.loads((_LC().cache_dir / "industry_map.json").read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        industry_map = {}
+    day_pct: dict[str, float] = {}
+    try:
+        from ..data_agent.local_cache import LocalCache as _LC2
+
+        _daily_glob = str(_LC2().cache_dir / "daily" / "*.parquet")
+    except Exception:
+        _daily_glob = ""
+    for f in _glob.glob(_daily_glob):
+        try:
+            d = pd.read_parquet(f, columns=["code", "date", "pctChg"])
+        except Exception:
+            continue
+        d = d[d["date"].astype(str).str[:10] == trade_date]
+        if d.empty:
+            continue
+        for c, v in zip(d["code"].astype(str), d["pctChg"]):
+            code6 = c.split(".")[0]
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if fv == fv:  # 去 nan
+                day_pct[code6] = fv
+    if not day_pct:
+        lines.append("(" + _MISSING_TIER1_MARK + ")")
+        return "\n".join(lines)
+    sub_stats: list[tuple[str, float]] = []
+    for ind, ts_code in (industry_map or {}).items():
+        if not any(t in str(ind) for t in targets if t):
+            continue
+        code6 = str(ts_code).split(".")[0]
+        if code6 in day_pct:
+            sub_stats.append((str(ind), day_pct[code6]))
+    if not sub_stats:
+        lines.append("(焦点板块无匹配子行业成分股日线)")
+        return "\n".join(lines)
+    by_ind: dict[str, list[float]] = {}
+    for ind, pct in sub_stats:
+        by_ind.setdefault(ind, []).append(pct)
+    for ind, vals in sorted(by_ind.items()):
+        if len(vals) < 2:
+            continue
+        med = round(_stat.median(vals), 2)
+        up = sum(1 for v in vals if v > 0)
+        lines.append(
+            f"- {ind}: 成分股涨跌中位数 {med:+.2f}% (样本 {len(vals)} 只, "
+            f"上涨 {up} 只)"
+        )
+    if len(lines) == 1:
+        lines.append("(无 ≥2 只样本的子行业)")
+    return "\n".join(lines)
 
 
 def _build_etf_kline_context(
@@ -1841,6 +1938,10 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             # 2026-08-08 根因修复: 板块估值注入 (tushare daily_basic 真数据)
             + "\n\n"
             + _build_valuation_note(trade_date, valuation_sectors)
+            # 2026-08-10 (用户反馈): 子板块个股涨跌分布 — Analysis 之前报
+            # "无 CRO/中药/器械 子板块个股涨跌幅中位数"
+            + "\n\n"
+            + _build_sub_sector_context(trade_date, focus_sector, top_sectors[:4])
         )
         risk_view = (
             common_head

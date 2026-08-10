@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.14.0",
+    version="1.15.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -115,6 +115,9 @@ RISK_SKILL = RoundtableSkill(
         "## 风控触发条件\n"
         "- 升级为 neutral: [阻断项解除的具体阈值]\n"
         "- 降级/否决: [成交额、折溢价、估值分位或政策风险阈值]\n\n"
+        "## 风控结论 (仿 TradingAgents, 必须给出)\n"
+        "**结论**: [通过 / 有条件通过(条件) / 否决(原因)] — 逐 ETF 一句话, "
+        "禁止『无结论』。\n\n"
         "不要按因子逐段机械枚举；不要把必采清单逐条改写成小标题。\n"
         "表格语法: 每行以 | 开头和结尾，列之间用单个 | 分隔，禁止空格分隔列；"
         "分隔行完整书写 |---| 每个单元格；表格前后各空一行。\n"

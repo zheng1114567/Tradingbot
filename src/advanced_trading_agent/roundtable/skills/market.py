@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 MARKET_SKILL = RoundtableSkill(
     key="market",
     display_name="Market Agent",
-    version="1.11.0",
+    version="1.12.0",
     role_contract=(
         "我是钱盾·圆桌的市场温度分析师。只评估『市场情绪 + 资金状态 + 板块轮动』,"
         "不做个股推荐、不做仓位计算、不做风控。"
@@ -108,6 +108,9 @@ MARKET_SKILL = RoundtableSkill(
         "## 触发条件\n"
         "- 升级: [宽度/资金/情绪需要达到的具体阈值]\n"
         "- 降级: [资金转弱/梯队断裂/数据失效的具体阈值]\n\n"
+        "## 推荐 (仿 TradingAgents, 必须给出)\n"
+        "**推荐板块**: [1-3 个板块名 + 一句话理由] — 基于上方证据表的结论, "
+        "禁止『无推荐』; 若全部不推荐写明原因。\n\n"
         "不要按因子逐段机械枚举；不要把必采清单逐条改写成小标题。\n"
         "表格语法: 每行以 | 开头和结尾，列之间用单个 | 分隔，禁止空格分隔列；"
         "分隔行完整书写 |---| 每个单元格；表格前后各空一行。\n"

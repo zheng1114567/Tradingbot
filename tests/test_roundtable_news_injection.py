@@ -473,3 +473,22 @@ def test_sector_valuation_concept_to_industry_alias():
     assert _match_sector_valuation(data, "农业综合")["pe_percentile"] == 0.41
     # 未知概念 → None (不瞎猜)
     assert _match_sector_valuation(data, "飞行汽车") is None
+
+
+def test_infer_focus_sector_strips_noise_and_date():
+    """2026-08-10 (tier 缓存噪音 key): _infer_focus_sector 不得把用户疑问/祈使
+    词 (值得放进观察池的/哪些/热点) 或日期残片 (10的) 当成板块名 — 否则 tier
+    缓存 key 出现 ['值得放进观察池的'] 垃圾。"""
+    from advanced_trading_agent.roundtable.market_hotspot import _infer_focus_sector
+
+    assert _infer_focus_sector("哪些板块值得放进观察池的养殖业和医疗服务") is None
+    assert _infer_focus_sector("哪个板块值得关注") is None
+    assert _infer_focus_sector("哪些热点板块值得放进观察池") is None
+    # 日期尾巴剥离: "2026-08-10的养殖业板块" → 贪婪匹配截断 → "10的养殖业"
+    assert _infer_focus_sector("分析一下2026-08-10的养殖业板块") == "养殖业"
+    assert _infer_focus_sector("2026-08-05的半导体板块怎么样") == "半导体"
+    assert _infer_focus_sector("2026-08-07的黄金股ETF") == "黄金股"
+    # 正常板块名不受影响
+    assert _infer_focus_sector("帮我看看证券板块") == "证券"
+    assert _infer_focus_sector("512880 证券ETF 怎么样") == "证券"
+    assert _infer_focus_sector("分析一下医疗服务板块") == "医疗服务"

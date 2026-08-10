@@ -548,6 +548,20 @@ _SKIP_FOCUS_WORDS = (
     "看",
     "谈谈",
     "评价",
+    # 2026-08-10 (tier 缓存噪音 key): 用户问题里的疑问/祈使词被 _SECTOR_QUERY_RE
+    # 提取成板块名 → tier 缓存 key 出现 ['值得放进观察池的'] / ['哪个'] 等垃圾。
+    "值得放进观察池的",
+    "值得",
+    "放进",
+    "观察池",
+    "哪些",
+    "哪个",
+    "热点",
+    "热门",
+    "推荐",
+    "优选",
+    "可以",
+    "适合",
 )
 
 
@@ -575,6 +589,11 @@ def _infer_focus_sector(question: str) -> str | None:
     name = m.group(1).strip()
     for skip in _SKIP_FOCUS_WORDS:
         name = name.replace(skip, "")
+    # 2026-08-10 (tier 缓存噪音 key): 贪婪匹配会吃进日期尾巴 (「10的养殖业」
+    # = 完整日期被 {2,8} 截断后的残片) 与连接词「的」— 剥离日期尾巴 + 尾部「的」,
+    # 避免 focus 变成垃圾 key (不误伤数字开头板块名如 512880 无「的」)。
+    name = re.sub(r"^\d{1,2}[-_]?\d{0,2}的", "", name)
+    name = name.rstrip("的")
     name = name.strip()
     if not name or name in _SKIP_FOCUS_WORDS:
         return None

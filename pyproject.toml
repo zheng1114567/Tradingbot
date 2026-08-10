@@ -46,6 +46,9 @@ data = [
     "baostock>=0.8.9",
     "tushare>=1.4.0",
     "efinance>=0.4.0",
+    # 2026-08-10 (a-stock-data 调研落地): 通达信 TCP 通道 — 不封 IP、支持全市场
+    # 历史日线, 东财 push2his 被 DPI 屏蔽时的"全日线"主源 (get_daily_mootdx)。
+    "mootdx>=0.11.0",
 ]
 # LLM 供应商
 anthropic = ["anthropic>=0.84.0", "langchain-anthropic>=1.0.0"]

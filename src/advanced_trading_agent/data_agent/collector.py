@@ -294,11 +294,57 @@ def _get_baostock():
         ) from exc
 
 
+# 2026-08-10 (a-stock-data 调研落地): 通达信 TCP 候选服务器 — mootdx 默认
+# 列表常连不上/探测慢; 实测 115.238.90.165 可达 (0.3s/请求, 不封 IP,
+# 支持全市场历史日线 — "全日线数据"正解)。探测结果进程内缓存。
+_TDX_SERVERS: list[tuple[str, int]] = [
+    ("115.238.90.165", 7709),
+    ("119.147.212.81", 7709),
+    ("114.80.63.12", 7709),
+    ("218.108.98.244", 7709),
+    ("124.160.88.183", 7709),
+    ("60.28.23.80", 7709),
+]
+_TDX_SERVER_LOCK = threading.Lock()
+_TDX_SERVER_CACHE: tuple[str, int] | None = None
+_TDX_SERVER_CACHE_INVALID = False
+
+
+def _reachable_tdx_server() -> tuple[str, int] | None:
+    """探测可达的通达信服务器 (带进程内缓存, 避免每次 3s×N 探测)."""
+    global _TDX_SERVER_CACHE, _TDX_SERVER_CACHE_INVALID
+    with _TDX_SERVER_LOCK:
+        if _TDX_SERVER_CACHE is not None and not _TDX_SERVER_CACHE_INVALID:
+            return _TDX_SERVER_CACHE
+    import socket as _sock
+
+    for ip, port in _TDX_SERVERS:
+        try:
+            s = _sock.create_connection((ip, port), timeout=3)
+            s.close()
+            with _TDX_SERVER_LOCK:
+                _TDX_SERVER_CACHE = (ip, port)
+                _TDX_SERVER_CACHE_INVALID = False
+            return (ip, port)
+        except OSError:
+            continue
+    return None
+
+
 def _get_mootdx():
     try:
         from mootdx.quotes import Quotes
 
-        return Quotes.factory(market="std")
+        client = Quotes.factory(market="std")
+        # 2026-08-10: mootdx 默认服务器探测慢/失败 — 显式连可达的通达信服务器
+        # (不封 IP, 支持全市场历史日线)。连失败不阻断 (factory 默认仍可用)。
+        reached = _reachable_tdx_server()
+        if reached:
+            try:
+                client.client.connect(ip=reached[0], port=reached[1], time_out=5.0)
+            except Exception:  # noqa: BLE001 - 显式连接失败走 mootdx 默认
+                pass
+        return client
     except ImportError as exc:
         raise VendorNotConfiguredError(
             "mootdx not installed (pip install mootdx)", vendor="mootdx"

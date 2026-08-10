@@ -558,6 +558,12 @@ def get_etf_spot_detail(
         "change_pct": hit.get("change_pct"),
         "amount": hit.get("amount"),
         "premium_discount": premium,
+        # 2026-08-10 (e2e 8.10): 委比 (raw.委比, 买卖盘压力) — Analysis/Risk 曾报
+        "order_ratio": (
+            (hit.get("raw") or {}).get("委比")
+            if isinstance(hit.get("raw"), dict)
+            else None
+        ),
         "volume": hit.get("volume"),
         # 数据日期标注: 让 LLM 知道读的是哪个交易日的快照 (口径可追溯)
         "date": td,

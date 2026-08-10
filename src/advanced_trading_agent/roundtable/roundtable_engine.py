@@ -392,8 +392,8 @@ def _is_moderator_final_json(messages: list[Any]) -> bool:
       `"etf_recommendations"` 字段的合法 JSON
     - 使用 balanced-brace 解析 (支持嵌套对象, 如 etf_recommendations 数组)
 
-    同时接受 AutoGen 消息对象 (``msg.source``) 和序列化 dict
-    (``msg["source"]``), 供 GraphFlow 边条件与主路径收敛判定共用.
+    同时接受旧消息对象 (``msg.source``) 和序列化 dict
+    (``msg["source"]``), 供 LangGraph 边条件与主路径收敛判定共用.
 
     返回: bool. True 表示 Moderator 已经出了最终裁定, 可以终止.
     """
@@ -455,7 +455,7 @@ def _is_moderator_final_json(messages: list[Any]) -> bool:
 
 
 class RoundtableRunError(RuntimeError):
-    """GraphFlow 圆桌失败 (ADR-0019): 直接报错, 不再返回 fallback result."""
+    """LangGraph 圆桌失败 (ADR-0019): 直接报错, 不再返回 fallback result."""
 
     def __init__(
         self,
@@ -471,7 +471,7 @@ class RoundtableRunError(RuntimeError):
 
 
 class RoundtableStatus(str, Enum):
-    """Run-level status of an AutoGen roundtable.
+    """Run-level status of a LangGraph roundtable.
 
     Persisted in :class:`BaseRoundtableResult.status` and exposed in the
     ``to_summary_dict()`` payload so the front-end and audit trail can
@@ -499,7 +499,7 @@ AGENT_SPEAKERS = {
     "Auditor_Agent": "Auditor",
 }
 
-# Known business speakers that may appear in serialized AutoGen events.  Most
+# Known business speakers that may appear in serialized legacy events.  Most
 # production roundtables use names from ``AGENT_SPEAKERS``; market-hotspot uses
 # ``Auditor_Agent`` as its final synthesis seat.  Tests may use stub rosters
 # with generic names, so forwarding cannot rely only on the local roster names.
@@ -513,7 +513,7 @@ TEAM_SIZE = 5
 
 @dataclass
 class BaseRoundtableResult:
-    """Generic result envelope for every AutoGen-driven path.
+    """Generic result envelope for every LangGraph roundtable path.
 
     Subclasses may extend with path-specific decision fields, but the audit
     fields (provider, agent_outputs, dialogue_records, raw_messages,
@@ -624,16 +624,16 @@ def _speaker_label(source: str) -> str:
 
 # ADR-0018/ADR-0019: 结构化终止边界常量 — Moderator 最终裁定 JSON 的关键字段。
 # ``etf_recommendations`` is part of the market-hotspot SSE contract; accepting
-# only final_decision/pressure lets GraphFlow stop on an incomplete final and
-# then fail later in the parser.
+# only final_decision/pressure would allow an incomplete final JSON to pass the
+# structured boundary and then fail later in the parser.
 _MODERATOR_FINAL_FIELDS = ("final_decision", "pressure", "etf_recommendations")
 
 
 class BaseRoundtableEngine(ABC):
-    """Reusable AutoGen 4-agent + Moderator roundtable base."""
+    """Reusable LangGraph 4-worker + Moderator roundtable base."""
 
     # 默认 TEAM_SIZE = 5 (4 专才 + 1 Moderator).
-    # 子类可覆盖 (如 MarketHotspotAutogenRoundtable).
+    # 子类可覆盖 (如 MarketHotspotRoundtable).
     TEAM_SIZE = TEAM_SIZE
 
     def __init__(
@@ -855,7 +855,7 @@ class BaseRoundtableEngine(ABC):
 
     @abstractmethod
     def _parse_output(self, raw_messages: list[dict[str, Any]], **kwargs: Any) -> Any:
-        """Convert raw AutoGen messages into the subclass-specific result."""
+        """Convert raw roundtable messages into the subclass-specific result."""
 
     # ------------------------------------------------------------------
     # Sync / async entrypoints
@@ -1689,7 +1689,7 @@ class BaseRoundtableEngine(ABC):
         """
         try:
             result = self._parse_output(raw_messages, **kwargs)
-            # ADR-0018 PR-2b: 结构化终止标记 — GraphFlow 收敛 = moderator_final.
+            # ADR-0018/0023: 结构化终止标记 — LangGraph 收敛 = moderator_final.
             if hasattr(result, "termination_kind") and not result.termination_kind:
                 result.termination_kind = (
                     "moderator_final"

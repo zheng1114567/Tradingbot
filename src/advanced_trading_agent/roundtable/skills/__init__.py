@@ -38,7 +38,7 @@ _AGNOSTIC_KEYS = {
     "analysis": "analysis",
     "risk": "risk",
     "moderator": "moderator",
-    # 别名 (AutoGen speaker name, lowercase after normalize)
+    # 别名 (legacy speaker name, lowercase after normalize)
     "market_agent": "market",
     "event_agent": "event",
     "analysis_agent": "analysis",
@@ -48,7 +48,7 @@ _AGNOSTIC_KEYS = {
 
 
 def get_skill(agent_key: str) -> RoundtableSkill:
-    """按 agent key 取 skill. 接受 display name 或 AutoGen speaker name.
+    """按 agent key 取 skill. 接受 display name 或 legacy speaker name.
 
     Args:
         agent_key: "market" / "Market_Agent" / "Event_Agent" 等

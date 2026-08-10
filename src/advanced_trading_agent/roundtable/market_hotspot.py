@@ -795,8 +795,15 @@ def _build_etf_pool_context(
         premium_str = (
             f" 折溢 {premium:+.2f}%" if isinstance(premium, (int, float)) else " 折溢 -"
         )
+        # 2026-08-10 (e2e 8.10): 委比注入 (买卖盘压力) — spot.raw.委比
+        ratio = spot.get("order_ratio")
+        if ratio is None and isinstance(spot.get("raw"), dict):
+            ratio = spot["raw"].get("委比")
+        ratio_str = (
+            f" 委比 {float(ratio):+.1f}%" if isinstance(ratio, (int, float)) else ""
+        )
         lines.append(
-            f"  [ev_etf_{idx:03d}] {idx}. {code} {name}{sector_part}{score_part}{amount_str}{premium_str}"
+            f"  [ev_etf_{idx:03d}] {idx}. {code} {name}{sector_part}{score_part}{amount_str}{premium_str}{ratio_str}"
         )
     return "\n".join(lines)
 

@@ -1482,6 +1482,21 @@ def _build_market_factors_context(trade_date: str) -> str:
     if nb:
         top_names = [str(r.get("name") or r.get("code") or "-") for r in nb[:5]]
         lines.append("- 资金面 Top5: " + " / ".join(top_names))
+    # 2026-08-10 (e2e 观测): 沪深300 基准 + 板块内个股涨跌分布 — Analysis 反复报
+    # "沪深300 基准对比缺失/子板块个股涨跌幅中位数缺失"。
+    try:
+        from ..tool_nodes.roundtable_tools import get_index_daily
+
+        idx = get_index_daily("000300", days=3, trade_date=trade_date)
+        if idx.get("ok") and idx.get("records"):
+            latest = idx["records"][-1]
+            lines.append(
+                f"- 沪深300 基准: {latest.get('trade_date')} 收盘 "
+                f"{latest.get('close')} 涨跌 {latest.get('pctChg')}% "
+                "(超额对比/相对强度基准, 来源 mootdx 指数)"
+            )
+    except Exception:  # noqa: BLE001 - 基准拉取失败不影响注入
+        pass
     if len(lines) == 1:
         lines.append(f"({_MISSING_TIER1_MARK})")
     return "\n".join(lines)

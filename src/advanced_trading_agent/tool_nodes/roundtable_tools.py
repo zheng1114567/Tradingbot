@@ -564,6 +564,67 @@ def get_etf_spot_detail(
     }
 
 
+def get_index_daily(code: str = "000300", days: int = 5, trade_date: str = "") -> dict[str, Any]:
+    """指数日线 (沪深300 等, mootdx 通达信 TCP, 不封 IP) — 超额对比基准.
+
+    2026-08-10 (e2e 观测): Analysis/Event 反复报"沪深300 基准对比缺失" —
+    tier1 未注入指数基准, 无法算相对强度/超额。指数走通达信 index 接口。
+    ``trade_date`` 给定 (分析日) 时只返回 ≤ 该日的指数 (防未来数据泄漏)。
+
+    返回: {"ok", "code", "records": [{trade_date, close, pctChg}], "summary"}
+    """
+    from ..data_agent.collector import _reachable_tdx_server
+
+    srv = _reachable_tdx_server()
+    if srv is None:
+        return {"ok": False, "code": code, "records": [], "error": "无通达信服务器"}
+    try:
+        from mootdx.quotes import Quotes
+
+        client = Quotes.factory(market="std")
+        client.client.connect(ip=srv[0], port=srv[1], time_out=5.0)
+        df = client.index_bars(
+            symbol=str(code), frequency=9, offset=max(10, min(int(days or 5), 60) + 10)
+        )
+    except Exception as exc:  # noqa: BLE001 - 指数拉取失败返回空
+        return {"ok": False, "code": code, "records": [], "error": str(exc)[:80]}
+    if df is None or df.empty:
+        return {"ok": False, "code": code, "records": [], "error": "无指数数据"}
+    import pandas as pd
+
+    df = df.copy()
+    df["trade_date"] = pd.to_datetime(
+        df["datetime"] if "datetime" in df.columns else df["date"], errors="coerce"
+    )
+    # 2026-08-10: 分析日过滤 — 历史日分析不得注入未来指数 (口径混用/未来泄漏)
+    if trade_date:
+        try:
+            _cutoff = pd.Timestamp(trade_date)
+            df = df[df["trade_date"] <= _cutoff]
+        except (TypeError, ValueError):
+            pass
+    if df.empty:
+        return {"ok": False, "code": code, "records": [], "error": "无 ≤trade_date 指数数据"}
+    close = pd.to_numeric(df["close"], errors="coerce")
+    df["pctChg"] = round(close.pct_change() * 100, 2)
+    records = [
+        {
+            "trade_date": str(r["trade_date"])[:10],
+            "close": float(r["close"]),
+            "pctChg": None if pd.isna(r["pctChg"]) else float(r["pctChg"]),
+        }
+        for _, r in df.tail(6).iterrows()
+    ]
+    latest = records[-1] if records else {}
+    return {
+        "ok": True,
+        "code": str(code),
+        "records": records,
+        "summary": f"{code} {latest.get('trade_date')} 收盘 {latest.get('close')} "
+        f"涨跌 {latest.get('pctChg')}%",
+    }
+
+
 def get_daily_bars(
     code: str = "",
     days: int = 60,

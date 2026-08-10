@@ -101,6 +101,9 @@ def run_react_agent(
             )
             return None, trace
         trace.extend(extract_react_tool_calls(result.get("messages", [])))
+        # 2026-08-10 (e2e 观测): LLM 语义理解/推理发言也进 trace — 用户要看
+        # agent 的思考过程, 判断是否"说数据缺"、决策依据。
+        trace.extend(extract_react_llm_reasoning(result.get("messages", [])))
         structured = result.get("structured_response")
         if structured is not None:
             return structured, trace
@@ -143,6 +146,27 @@ def extract_react_tool_calls(messages: list[Any]) -> list[dict[str, Any]]:
                 }
             )
     return trace
+
+
+def extract_react_llm_reasoning(messages: list[Any]) -> list[dict[str, Any]]:
+    """Extract LLM 语义理解/推理发言 from ReAct agent messages (2026-08-10 e2e 观测).
+
+    AI 消息 (非工具调用、有正文) → ``{"llm_reasoning": content}``。工具调用轮
+    的 AI 消息 (tool_calls 非空) 也记录正文 (LLM 决定调什么工具前的思考)。
+    """
+    out: list[dict[str, Any]] = []
+    for msg in messages:
+        if getattr(msg, "type", None) != "ai":
+            continue
+        content = str(getattr(msg, "content", "") or "").strip()
+        calls = getattr(msg, "tool_calls", None) or []
+        if not content and not calls:
+            continue
+        entry: dict[str, Any] = {"llm_reasoning": content[:800]}
+        if calls:
+            entry["decided_tools"] = [c.get("name", "") for c in calls]
+        out.append(entry)
+    return out
 
 
 def build_agent_update(

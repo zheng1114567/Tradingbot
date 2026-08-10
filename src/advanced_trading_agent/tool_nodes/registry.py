@@ -23,6 +23,7 @@ from .roundtable_tools import (
     get_capital_flow,
     get_daily_bars,
     get_etf_spot_detail,
+    get_index_daily,
     get_moneyflow,
     get_sector_rank,
     get_sector_rotation,
@@ -46,6 +47,7 @@ _TOOLS_BY_NAME: dict[str, Any] = {
     "get_moneyflow": get_moneyflow,  # 板块级主力净流入 (2026-08-12, 背离筛选)
     "get_etf_spot_detail": get_etf_spot_detail,
     "get_daily_bars": get_daily_bars,
+    "get_index_daily": get_index_daily,  # 沪深300 等指数基准 (2026-08-10)
 }
 
 
@@ -68,7 +70,7 @@ AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
         "web_search",
     ),
     "event": ("search_news", "web_search"),
-    "analysis": ("get_daily_bars", "web_search"),
+    "analysis": ("get_daily_bars", "get_index_daily", "web_search"),
     "risk": ("get_etf_spot_detail", "web_search"),
     "moderator": (),  # Auditor/Moderator 整合用, 不调工具
 }

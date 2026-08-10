@@ -341,6 +341,26 @@ def _record_route_attempt(
 # ============================================================
 
 
+def _filter_impl_kwargs(fn: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """只传 vendor 实现签名接受的 kwargs.
+
+    2026-08-10 (e2e 日志): route_to_vendor 把 ``allow_online_repair`` 等调用方
+    参数透传给所有 vendor — akshare/baostock/tushare 不接收 → TypeError →
+    eastmoney 冷却时整条 get_daily 链全失败 ("got an unexpected keyword
+    argument 'allow_online_repair'")。
+    """
+    import inspect
+
+    try:
+        sig = inspect.signature(fn)
+        names = set(sig.parameters)
+    except (TypeError, ValueError):
+        return dict(kwargs)
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+        return dict(kwargs)  # **kwargs 接受一切
+    return {k: v for k, v in kwargs.items() if k in names}
+
+
 def route_to_vendor(method: str, *args, **kwargs) -> Any:
     """路由到供应商并按降级链执行
 
@@ -390,7 +410,9 @@ def route_to_vendor(method: str, *args, **kwargs) -> Any:
             attempt_count = attempt_idx + 1
             try:
                 start = time.perf_counter()
-                result = call_with_vendor_guard(vendor, lambda: impl(*args, **kwargs))
+                result = call_with_vendor_guard(
+                    vendor, lambda: impl(*args, **_filter_impl_kwargs(impl, kwargs))
+                )
                 elapsed_ms += (time.perf_counter() - start) * 1000
                 # 数据访问契约: 校验+归一化 (必填字段缺失/字段漂移 → schema_fail,
                 # 视为该供应商失败, fall through 下一家)。

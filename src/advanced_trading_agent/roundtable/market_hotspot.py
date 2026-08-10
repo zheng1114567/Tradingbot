@@ -663,6 +663,7 @@ def _build_valuation_note(trade_date: str, sectors: list[str]) -> str:
     lines: list[str] = ["## tier2.valuation"]
     found = False
     seen: set[str] = set()
+    last_rec: dict[str, Any] | None = None
     for name in sectors:
         name = (name or "").strip()
         if not name or name in seen:
@@ -672,6 +673,8 @@ def _build_valuation_note(trade_date: str, sectors: list[str]) -> str:
         if not rec:
             continue
         found = True
+        last_rec = rec  # 2026-08-10 (fix): 循环变量 rec 在不匹配轮被赋空,
+        # 循环后 src 读 data_source 会兜底成"本地估值缓存" — 保存最后匹配项。
         parts: list[str] = []
         if isinstance(rec.get("pe_ttm_median"), (int, float)):
             parts.append(f"PE(TTM)中位数 {rec['pe_ttm_median']:.1f}")
@@ -698,7 +701,7 @@ def _build_valuation_note(trade_date: str, sectors: list[str]) -> str:
             "\n".join(lines) + "\n\n## tier2.valuation_percentile\n"
             "(同 tier2.valuation — 无缓存, 不满足 downgrade/veto 条件)"
         )
-    src = str(rec.get("data_source") or "") if isinstance(rec, dict) else ""
+    src = str(last_rec.get("data_source") or "") if isinstance(last_rec, dict) else ""
     lines.append(f"(数据源: {src or '本地估值缓存'}, {trade_date})")
     return (
         "\n".join(lines) + "\n\n## tier2.valuation_percentile\n"
@@ -1714,8 +1717,9 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             "【终裁长报告 (硬约束)】\n"
             "输出**完整论述** (300-500 字, 贵精不贵长):\n"
             "  - 只引用实际参与且有报告的 Agent 核心数字；禁止补写未派发/无报告 Agent 的评分或立场\n"
-            "  - **必须引用 ev 证据 ID** (如 [ev_news_sector_xxx]/[ev_sector_xxx]), "
-            "不引用数字和证据 = 论述无效\n"
+            "  - **必须引用 ev 证据 ID**: 只引用本轮 context 实际列出的"
+            "[ev_xxx] ID (如 [ev_sector_001]/[ev_news_sector_007]); 没有对应"
+            "证据 ID 时写『未提供』, 禁止使用 xxx 占位符或自创 ev ID = 论述无效\n"
             "  - **证据门禁 (硬约束)**: 没有工具返回/注入数据支撑的 PDF 页码、"
             "sha256/hash、历史回测胜率、精确权重等声明一律不写；拿不到就写 "
             "[数据缺失: 未查到]；系统会确定性移除无证据的精确声明\n"

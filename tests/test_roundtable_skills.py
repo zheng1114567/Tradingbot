@@ -578,7 +578,7 @@ def test_moderator_finalize_has_conflict_table_and_next_steps() -> None:
 def test_moderator_failure_modes_are_fail_fast() -> None:
     """Moderator skill failure contract must forbid prose/candidate fallback."""
     modes = "\n".join(MODERATOR_SKILL.failure_modes)
-    assert MODERATOR_SKILL.version == "2.2.0"
+    assert MODERATOR_SKILL.version == "2.3.0"
     assert "RoundtableRunError" in modes
     assert "moderator_json_missing" in modes
     assert "fallback" not in modes.lower()

@@ -16,7 +16,7 @@ from .base import RoundtableSkill
 MODERATOR_SKILL = RoundtableSkill(
     key="moderator",
     display_name="Moderator",
-    version="2.2.0",
+    version="2.3.0",
     role_contract=(
         "我是钱盾·圆桌的 Moderator。3 步职责:\n"
         "1) 整合 4 个 agent 的第一轮报告\n"
@@ -96,7 +96,9 @@ MODERATOR_SKILL = RoundtableSkill(
         "5. 不得编造报告中不存在的权重、页码、哈希、回测周期或数据源\n"
         "6. 追问阈值时只问数字 (如 'veto 阈值是多少' / 'downgrade 是哪个阈值触发'), "
         "不得诱导或认可 agent 引用不存在的条款编号 (如 'ADR-0027 第9条'); "
-        "agent 若引用条款编号, 要求其改写为阈值数字"
+        "agent 若引用条款编号, 要求其改写为阈值数字\n"
+        "7. 引用证据 ID 必须是该 Agent 报告或注入 context 实际列出的 [ev_xxx]; "
+        "没有对应 ID 时写『未提供』并让 Agent 提供, 禁止使用 xxx 占位符或自创 ID"
     ),
     finalize_template=(
         "## Moderator 最终裁定 (Markdown + JSON 双格式)\n"

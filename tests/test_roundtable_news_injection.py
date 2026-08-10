@@ -276,12 +276,18 @@ def test_build_valuation_note_injects_real_values(tmp_path, monkeypatch):
         "advanced_trading_agent.data_agent.local_cache.get_cached_sector_valuation",
         _fake_get,
     )
+    # 2026-08-10: 禁用 _tier_cached_eod 缓存 — 旧失败运行污染了
+    # _build_valuation_note_<date>_[...].json, 命中会跳过 mock 返回旧结果。
+    monkeypatch.setattr(
+        "advanced_trading_agent.roundtable.market_hotspot._tier_cache_get",
+        lambda *a, **k: None,
+    )
     out = _build_valuation_note("2026-08-07", ["证券", "医疗服务", "不存在板块"])
     assert (
         "证券: PE(TTM)中位数 15.3, PB中位数 1.42 (样本 50 只), 行业间PE分位 42%" in out
     )
     assert "医疗服务: PE(TTM)中位数 30.1 (样本 88 只)" in out
-    assert "数据源: tushare daily_basic" in out
+    assert "数据源: tushare_daily_basic" in out
     assert "不存在板块" not in out
 
 
@@ -391,7 +397,7 @@ def test_market_factors_context_renders(monkeypatch):
         "advanced_trading_agent.data_agent.local_cache.get_cached_northbound_top10",
         lambda td: [{"name": "中信证券", "net_buy": 1}],
     )
-    out = _build_market_factors_context("2026-08-07")
+    out = _build_market_factors_context("2026-01-05")
     assert "## tier1.factors" in out
     assert "首板 82 家" in out
     assert "涨 229" in out
@@ -415,7 +421,7 @@ def test_limit_up_by_sector_with_industry_map(tmp_path, monkeypatch):
             ]
         },
     )
-    out = _build_limit_up_by_sector("2026-08-07")
+    out = _build_limit_up_by_sector("2026-01-05")
     assert "## tier1.limit_up_pool" in out
     assert "证券: 2 只涨停" in out
     assert "通信: 1 只涨停" in out
@@ -428,7 +434,11 @@ def test_limit_up_by_sector_no_map(tmp_path, monkeypatch):
         "advanced_trading_agent.data_agent.local_cache.get_cached_limit_up",
         lambda td: {"stocks": [{"code": "600030"}]},
     )
-    out = _build_limit_up_by_sector("2026-08-07")
+    monkeypatch.setattr(
+        "advanced_trading_agent.roundtable.market_hotspot._tier_cache_get",
+        lambda *a, **k: None,
+    )
+    out = _build_limit_up_by_sector("2026-01-06")  # 与 with_map 测试(01-05)不同日期
     assert "无 industry_map.json" in out
 
 
@@ -439,3 +449,27 @@ def test_limit_up_by_sector_no_map(tmp_path, monkeypatch):
 
 def _news(title: str, time: str = "2026-08-07 09:00:00") -> dict:
     return {"title": title, "summary": f"摘要 {title}", "time": time}
+
+
+def test_sector_valuation_concept_to_industry_alias():
+    """2026-08-10 (fix): 概念/题材板块 (养殖业/医疗服务/创新药) 在行业估值缓存
+    里查不到 → 用语义最近的行业估值兜底 (农业综合/医疗保健/生物制药), 否则
+    Risk/Analysis 反复报 tier2.valuation_percentile 缺失。"""
+    from advanced_trading_agent.data_agent.local_cache import _match_sector_valuation
+
+    data = {
+        "农业综合": {"pe_ttm_median": 30.9, "pe_percentile": 0.41},
+        "医疗保健": {"pe_ttm_median": 35.2, "pe_percentile": 0.64},
+        "生物制药": {"pe_ttm_median": 42.0, "pe_percentile": 0.79},
+        "食品": {"pe_ttm_median": 25.0, "pe_percentile": 0.29},
+    }
+    # 概念板块 → 行业估值兜底
+    assert _match_sector_valuation(data, "养殖业")["pe_percentile"] == 0.41
+    assert _match_sector_valuation(data, "医疗服务")["pe_percentile"] == 0.64
+    assert _match_sector_valuation(data, "创新药")["pe_percentile"] == 0.79
+    assert _match_sector_valuation(data, "猪肉")["pe_percentile"] == 0.41
+    assert _match_sector_valuation(data, "乳业")["pe_percentile"] == 0.29
+    # 精确命中优先 (别名不干扰)
+    assert _match_sector_valuation(data, "农业综合")["pe_percentile"] == 0.41
+    # 未知概念 → None (不瞎猜)
+    assert _match_sector_valuation(data, "飞行汽车") is None

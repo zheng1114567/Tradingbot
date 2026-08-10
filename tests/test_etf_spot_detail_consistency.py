@@ -39,7 +39,7 @@ def test_get_etf_holdings_parses_fundf10(monkeypatch):
             pass
 
     monkeypatch.setattr(
-        "advanced_trading_agent.tool_nodes.roundtable_tools.requests.get",
+        "requests.get",
         lambda *a, **k: _FakeResp(),
     )
     r = get_etf_holdings("512010.SH", top_n=10)

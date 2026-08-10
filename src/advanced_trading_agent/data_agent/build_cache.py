@@ -2199,7 +2199,18 @@ def _cache_sector_valuation_tencent(cache_dir: Path, trade_date: str) -> None:
 
     path = cache_dir / f"sector_valuation_{trade_date}.json"
     if path.exists():
-        return
+        # 2026-08-10 (e2e 8.10): 已有文件但所有行业 sample_count=0 (东财凌晨
+        # 拉空的垃圾版, 样本 0 分位无统计基础) → 用腾讯真实样本版覆盖。
+        try:
+            existing = json.loads(path.read_text("utf-8"))
+            _has_sample = any(
+                isinstance(r, dict) and r.get("sample_count")
+                for r in existing.values()
+            )
+            if _has_sample:
+                return
+        except Exception:  # noqa: BLE001 - 文件损坏重写
+            pass
     codes = _full_market_codes(cache_dir)
     if not codes:
         return

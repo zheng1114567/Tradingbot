@@ -240,8 +240,27 @@ class DataPrepReactAgent:
                 if isinstance(it, dict) and it.get("status") in ("missing", "err")
             ]
 
+        def _missing_required(items):
+            # 2026-08-10 (web 8.10 卡住): 只把 **required** 域缺失当阻断 —
+            # 可选域 (sector_cache 等) 缺失不应触发冷路径 (LLM+sync),
+            # 否则数据全也每次走冷路径, 且 sync 后卡住无后续日志。
+            return [
+                it
+                for it in items
+                if isinstance(it, dict)
+                and it.get("required")
+                and it.get("status") in ("missing", "err")
+            ]
+
         def _ready_report(items, note: str):
             ok_items = [it for it in items if isinstance(it, dict) and it.get("status") == "ok"]
+            optional_missing = [
+                it
+                for it in items
+                if isinstance(it, dict)
+                and not it.get("required")
+                and it.get("status") in ("missing", "err")
+            ]
             return (
                 DataPrepReport(
                     status="ready",
@@ -250,14 +269,25 @@ class DataPrepReactAgent:
                         str(it.get("label") or it.get("id") or "") for it in ok_items
                     ],
                     gaps=[],
-                    degraded=[],
-                    summary=note,
+                    degraded=[
+                        str(it.get("id") or "") for it in optional_missing
+                    ],
+                    summary=(
+                        note
+                        + (
+                            "; 可选域缺失(不阻塞): "
+                            + ", ".join(str(it.get("id") or "") for it in optional_missing[:3])
+                            if optional_missing
+                            else ""
+                        )
+                    ),
                 ),
                 [{"auto_replenish": True, "trade_date": trade_date}],
             )
 
         items = snap.get("items") or []
-        if not _missing(items):
+        if not _missing_required(items):
+            # 必需域全就绪 → 快速 ready (可选缺失标注 degraded, 不阻断)
             return _ready_report(items, "数据已就绪 (确定性快检), 可直接分析")
         # 缺失 → 确定性自主补 (refresh/build), 不依赖 LLM 决定
         try:
@@ -270,11 +300,11 @@ class DataPrepReactAgent:
             items2 = snap2.get("items") or []
         except Exception:
             return None
-        if not _missing(items2):
+        if not _missing_required(items2):
             return _ready_report(
                 items2, "数据缺失已自动补齐 (trigger_data_collection), 可直接分析"
             )
-        # 补后仍缺 → 让 LLM 判断是否需要 sync_full_market_daily 等
+        # 补后仍缺必需 → 让 LLM 判断是否需要 sync_full_market_daily 等
         return None
 
     # ── DataPrepReport 缓存 (2026-08-10, tier 缓存) ─────────────────────

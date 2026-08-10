@@ -17,6 +17,16 @@
   JSON 契约块（修复总结卡下方重复渲染）。skill 版本 market 1.13 / analysis 1.14 /
   event 1.16 / risk 1.16 / moderator 2.1。详见
   `docs/research/2026-08-10-roundtable-report-quality-and-ui-dedup.md`。
+- **东财 API 域名切换 push2→push2delay (2026-08-14)** — 根因: 本机网络对
+  `push2.eastmoney.com` / `push2his.eastmoney.com` 全部 `RemoteDisconnected`
+  (DPI 屏蔽), 而 akshare 用 `push2ex`/`push2delay` 正常访问 → 不是东财封
+  IP, 是项目写死了被断的域名。切换: ① `_eastmoney_diff` (delisting /
+  suspended / st_status / limit_up) 走 `_EASTMONEY_MAIN_URLS` (push2delay
+  优先, push2 备用); ② get_sector / get_capital_flow 同切换; ③ get_daily /
+  get_etf_daily 改 `_EASTMONEY_KLINE_URLS` (注: push2delay **无 kline 端点**,  返回空 — 日线仍由 mootdx TCP 主源/腾讯兜底, 预期行为); ④ 新增
+  `_em_request_json` 多 host 顺序重试; 清理死代码 `_EM_HEADERS`/
+  `_EASTMONEY_API`。实测: get_delisting 4 只、get_sector 养殖业 +4.58%、
+  get_capital_flow 5 行全部恢复真实数据 (此前 NO_DATA / 空)。
 - **mootdx get_daily 修复 (2026-08-14)** — `get_daily_mootdx` 的 ``end``
   解析为当天 00:00, 而 mootdx 日线时间戳是 15:00 收盘 → ``trade_date <= end``
   把当天全部过滤, get_daily 永远报 "No mootdx daily data in range" → vendor

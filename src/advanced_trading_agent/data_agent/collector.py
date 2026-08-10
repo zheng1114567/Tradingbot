@@ -667,26 +667,25 @@ def get_daily_eastmoney(
     start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
     end = _fmt_yyyymmdd(end_date, date.today())
     try:
-        response = call_with_vendor_guard(
-            "eastmoney",
-            lambda: requests.get(
-                "https://push2his.eastmoney.com/api/qt/stock/kline/get",
-                params={
-                    "secid": _eastmoney_secid(code),
-                    "fields1": "f1,f2,f3,f4,f5,f6",
-                    "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-                    "ut": "7eea3edcaed734bea9cbfc24409ed989",
-                    "klt": 101,
-                    "fqt": 1,
-                    "beg": start,
-                    "end": end,
-                },
-                headers=_http_headers(),
-                timeout=8,
-            ),
+        # 2026-08-14: push2his 被 DPI 屏蔽 → push2delay 优先 (实测 kline 200)
+        payload = _em_request_json(
+            _EASTMONEY_KLINE_URLS,
+            {
+                "secid": _eastmoney_secid(code),
+                "fields1": "f1,f2,f3,f4,f5,f6",
+                "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+                "ut": "7eea3edcaed734bea9cbfc24409ed989",
+                "klt": 101,
+                "fqt": 1,
+                "beg": start,
+                "end": end,
+            },
+            timeout=8,
         )
-        response.raise_for_status()
-        payload = response.json()
+        if payload is None:
+            raise ConnectionError(
+                "eastmoney kline hosts unreachable (push2delay+push2his)"
+            )
     except Exception as exc:
         raise NoMarketDataError(
             f"Eastmoney daily failed for {code}: {exc}",
@@ -1362,9 +1361,10 @@ def get_sector_eastmoney(top_n: int = 10, **kwargs: Any) -> list[dict[str, Any]]
     for sector_type, fs in specs:
         try:
             _vendor_jitter()
-            response = requests.get(
-                "https://push2.eastmoney.com/api/qt/clist/get",
-                params={
+            # 2026-08-14: push2 被 DPI 屏蔽 → push2delay 优先 (实测 clist 200)
+            payload = _em_request_json(
+                _EASTMONEY_MAIN_URLS,
+                {
                     "pn": 1,
                     "pz": max(top_n, 20),
                     "po": 1,
@@ -1376,11 +1376,12 @@ def get_sector_eastmoney(top_n: int = 10, **kwargs: Any) -> list[dict[str, Any]]
                     "fields": "f12,f14,f3,f62,f128,f136,f152",
                     "ut": "bd1d9ddb04089700cf9c27f6f7426281",
                 },
-                headers=_http_headers(),
                 timeout=8,
             )
-            response.raise_for_status()
-            payload = response.json()
+            if payload is None:
+                raise ConnectionError(
+                    "eastmoney sector hosts unreachable (push2delay+push2)"
+                )
             rows = (payload.get("data") or {}).get("diff") or []
             for row in rows:
                 change_pct = _float_or_none(row.get("f3")) or 0.0
@@ -1524,13 +1525,38 @@ def get_sector_constituents_akshare(
     )
 
 
-_EASTMONEY_API = "http://push2.eastmoney.com/api/qt/clist/get"
-_EM_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-    ),
-}
+# 2026-08-14 (东财 DPI 屏蔽修复): push2/push2his 被本地网络 RemoteDisconnected,
+# push2delay 实测 clist/fflow 返回真实数据 (sector/delisting/limit_up/资金流
+# 全恢复)。注意: push2delay **无 kline 端点** (返回空 klines) — get_daily 的
+# eastmoney 路径在此网络不可用, 由 mootdx TCP 主源/腾讯兜底, 属预期。
+_EASTMONEY_MAIN_URLS = (
+    "https://push2delay.eastmoney.com/api/qt/clist/get",
+    "https://push2.eastmoney.com/api/qt/clist/get",
+)
+_EASTMONEY_KLINE_URLS = (
+    "https://push2delay.eastmoney.com/api/qt/stock/kline/get",
+    "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+)
+
+
+def _em_request_json(urls, params, *, timeout: float = 12) -> dict[str, Any] | None:
+    """Ordered host list → first 200 JSON. Returns None when all fail."""
+    import requests as _requests
+
+    last_exc: Exception | None = None
+    for url in urls:
+        try:
+            response = _requests.get(
+                url, params=params, headers=_http_headers(), timeout=timeout
+            )
+            response.raise_for_status()
+            return response.json()
+        except Exception as exc:  # noqa: BLE001 - 逐个 host 重试
+            last_exc = exc
+            continue
+    if last_exc is not None:
+        logger.debug("eastmoney hosts all failed: %s", last_exc)
+    return None
 
 
 def _eastmoney_diff(
@@ -1542,28 +1568,24 @@ def _eastmoney_diff(
 ) -> list[dict[str, Any]]:
     """Fetch diff rows from eastmoney push2 HTTP API."""
     try:
-        response = call_with_vendor_guard(
-            "eastmoney",
-            lambda: requests.get(
-                _EASTMONEY_API,
-                params={
-                    "pn": 1,
-                    "pz": pz,
-                    "po": po,
-                    "np": 1,
-                    "fltt": 2,
-                    "invt": 2,
-                    "fid": fid,
-                    "fs": fs,
-                    "fields": fields,
-                    "ut": "bd1d9ddb04089700cf9c27f6f7426281",
-                },
-                headers=_EM_HEADERS,
-                timeout=8,
-            ),
+        payload = _em_request_json(
+            _EASTMONEY_MAIN_URLS,
+            {
+                "pn": 1,
+                "pz": pz,
+                "po": po,
+                "np": 1,
+                "fltt": 2,
+                "invt": 2,
+                "fid": fid,
+                "fs": fs,
+                "fields": fields,
+                "ut": "bd1d9ddb04089700cf9c27f6f7426281",
+            },
+            timeout=8,
         )
-        response.raise_for_status()
-        payload = response.json()
+        if payload is None:
+            raise ConnectionError("eastmoney diff hosts unreachable (push2delay+push2)")
         return (payload.get("data") or {}).get("diff") or []
     except Exception as exc:
         raise NoMarketDataError(
@@ -2526,26 +2548,25 @@ def get_etf_daily_eastmoney(
     start = _fmt_yyyymmdd(start_date, date.today() - timedelta(days=365))
     end = _fmt_yyyymmdd(end_date, date.today())
     try:
-        response = call_with_vendor_guard(
-            "eastmoney",
-            lambda: requests.get(
-                "http://push2his.eastmoney.com/api/qt/stock/kline/get",
-                params={
-                    "secid": _eastmoney_secid(code),
-                    "fields1": "f1,f2,f3,f4,f5,f6",
-                    "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
-                    "ut": "7eea3edcaed734bea9cbfc24409ed989",
-                    "klt": 101,
-                    "fqt": 1,
-                    "beg": start,
-                    "end": end,
-                },
-                headers=_http_headers(),
-                timeout=8,
-            ),
+        # 2026-08-14: push2his http 明文被 DPI 屏蔽 → push2delay https 优先
+        payload = _em_request_json(
+            _EASTMONEY_KLINE_URLS,
+            {
+                "secid": _eastmoney_secid(code),
+                "fields1": "f1,f2,f3,f4,f5,f6",
+                "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+                "ut": "7eea3edcaed734bea9cbfc24409ed989",
+                "klt": 101,
+                "fqt": 1,
+                "beg": start,
+                "end": end,
+            },
+            timeout=8,
         )
-        response.raise_for_status()
-        payload = response.json()
+        if payload is None:
+            raise ConnectionError(
+                "eastmoney ETF kline hosts unreachable (push2delay+push2his)"
+            )
     except Exception as exc:
         raise NoMarketDataError(
             f"Eastmoney ETF daily failed for {code}: {exc}",
@@ -2784,10 +2805,10 @@ def get_etf_premium_discount_akshare(
 
 
 _CAPITAL_FLOW_FFLOW_FIELDS = "f51,f52,f53,f54,f55,f56"
-# 个股资金流专用 host (push2 实测可用; push2delay 部分时段延迟)
+# 个股资金流专用 host (2026-08-14: push2 被 DPI 屏蔽 → push2delay 优先, 实测可用)
 _CAPITAL_FLOW_FFLOW_URLS = (
-    "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get",
     "https://push2delay.eastmoney.com/api/qt/stock/fflow/kline/get",
+    "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get",
 )
 
 

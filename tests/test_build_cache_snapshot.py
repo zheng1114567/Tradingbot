@@ -146,3 +146,56 @@ def test_cache_via_eastmoney_writes_parquet(tmp_path, monkeypatch):
     )
     assert cached == 2
     assert fetched == ["600000.SH", "000001.SZ"]
+
+
+def test_sector_ranking_empty_keeps_existing_cache(tmp_path, monkeypatch):
+    """2026-08-14 (build 日志 "Sector ranking: 0 sectors ranked"): efinance
+    拉空/限流时, 空结果不得覆盖写掉好的 sector_ranking.json — 保留旧缓存
+    (与 _cache_board_index 同款自我保护)。"""
+    import json
+    import sys
+
+    import pandas as pd
+
+    from advanced_trading_agent.data_agent import build_cache as bc
+
+    old_json = [
+        {"sector_name": "证券", "change_pct": 1.2, "rank": 1},
+        {"sector_name": "半导体", "change_pct": 0.8, "rank": 2},
+    ]
+    # 预写旧缓存 (有内容)
+    path = tmp_path / "sector_ranking_2026-08-10.json"
+    path.write_text(json.dumps(old_json, ensure_ascii=False), encoding="utf-8")
+
+    # fake efinance: 返回空 DataFrame (vendor 拉空场景)
+    fake_ef = type("ef", (), {})()
+    fake_ef.stock = type("stock", (), {"get_belong_board": lambda code: pd.DataFrame()})()
+    monkeypatch.setitem(sys.modules, "efinance", fake_ef)
+    # 空结果 attempt=0 会 jitter sleep, mock 掉加速
+    monkeypatch.setattr(bc, "_vendor_jitter", lambda *a, **k: None)
+
+    result = bc._cache_sector_ranking(
+        tmp_path, {"证券": [{"code": "600000.SH"}]}, "2026-08-10"
+    )
+    # 返回旧缓存内容, 文件未被空数组覆盖
+    assert result == old_json
+    assert json.loads(path.read_text(encoding="utf-8")) == old_json
+
+
+def test_sector_ranking_empty_without_cache_returns_empty(tmp_path, monkeypatch):
+    """无旧缓存 + 拉空 → 返回空列表 (不写文件, 不抛错)."""
+    import sys
+
+    import pandas as pd
+
+    from advanced_trading_agent.data_agent import build_cache as bc
+
+    fake_ef = type("ef", (), {})()
+    fake_ef.stock = type("stock", (), {"get_belong_board": lambda code: pd.DataFrame()})()
+    monkeypatch.setitem(sys.modules, "efinance", fake_ef)
+    monkeypatch.setattr(bc, "_vendor_jitter", lambda *a, **k: None)
+
+    result = bc._cache_sector_ranking(
+        tmp_path, {"证券": [{"code": "600000.SH"}]}, "2026-08-10"
+    )
+    assert result == []

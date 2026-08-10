@@ -1154,6 +1154,19 @@ def _cache_sector_ranking(
     for i, r in enumerate(rankings):
         r["rank"] = i + 1
 
+    # 2026-08-14 (build 日志 "Sector ranking: 0 sectors ranked"): 与
+    # board_index 同款自我保护 — efinance 抖动/限流拉空时, 无条件覆盖写会把
+    # 好的 sector_ranking.json 毁成空数组, 后续读取全部 0。空结果保留旧缓存。
+    if not rankings and path.exists():
+        logger.warning(
+            "sector ranking fetch empty (vendor unreachable); keeping existing %s",
+            path.name,
+        )
+        try:
+            return json.loads(path.read_text("utf-8"))
+        except Exception:  # noqa: BLE001 - 旧文件损坏
+            return []
+
     atomic_write_text(path, json.dumps(rankings, ensure_ascii=False, indent=2))
     return rankings
 

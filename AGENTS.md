@@ -5,7 +5,7 @@
 
 ## 0. 项目一句话
 
-A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + FastAPI，多智能体（11 Agent + 圆桌 5 角色）盘后生成观察池，三层硬风控不可覆盖，单租户、不接实盘、研究辅助性质。
+A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + FastAPI，多智能体（生产 Agent + 圆桌 5 角色）盘后生成观察池，三层硬风控不可覆盖，单租户、不接实盘、研究辅助性质。
 
 ## 1. 必读
 
@@ -28,7 +28,7 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
              │
 数据层     DataAgent (6 阶段：input→raw→cleaned→analysis→payload→final)
              │
-决策层     AutoGen Roundtable (GraphFlow 5 角色) + graph/sector_etf_workflow.py
+决策层     LangGraph supervisor 圆桌 (5 角色) + roundtable/roundtable_engine.py
              │
 风控层     hard_risk.py (代码层) + soft_risk.py (LLM 软风控)
              │
@@ -60,12 +60,12 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 - 不得补造外部数据，缺失必须说"数据不足"
 - Risk Manager 只能输出 neutral / downgrade / veto
 - ADR-0011 / ADR-0008 v2 规则 18-20：任一 Round 1 evidence Agent 报 `stance=neutral` 且 `data_status=insufficient` → 最终裁定强制 NEUTRAL；NEUTRAL 不参与 consensus，不进入 memory signal_attribution
-- **ADR-0018（2026-08-06 生效）**：AutoGen 圆桌 = GraphFlow 双轮 Plan-then-Execute（Market→Event→Analysis→Risk 报告 → Moderator 提问 → 第二轮回应 → 裁定 JSON），**已删除 RoundRobin 单轮圆桌**；Moderator 终裁必须含 `final_decision` (RECOMMEND/WATCH/REJECT) + `pressure` (upgrade/neutral/downgrade)，供 `_is_moderator_final_json` 结构化终止；GraphFlow 失败/未收敛 → 带 `error_code` 的 fallback result（不抛异常，不降级单轮）
+- **ADR-0018 / ADR-0023（当前生效）**：LangGraph supervisor 圆桌 = Plan-then-Execute 双轮（Market→Event→Analysis→Risk 报告 → collect_round1/force_neutral 数据不足门禁 → Moderator 提问 → 第二轮回应 → 结构化裁定 JSON）；旧单轮路径已物理删除；Moderator 终裁必须含 `final_decision` (RECOMMEND/WATCH/REJECT) + `pressure` (upgrade/neutral/downgrade)；终裁 JSON 缺失/非法 → `RoundtableRunError(error_code="moderator_json_missing")`，由 SSE error 显式暴露。
 
 ### 3.5 工具白名单
 - 每个 Agent 的工具在 `tool_nodes/registry.py` 注册
 - 调用未注册工具 = 拒答
-- `pre_roundtable_evidence` 是 Round 1 后、Round 2 前的确定性 tool_node，用于合并 data_status / degraded dimensions 并触发 NEUTRAL 优先路径
+- `collect_round1` 是圆桌 StateGraph 的确定性汇总节点（不是工具），用于合并 `data_status` 并设置 `force_neutral`，触发 NEUTRAL 优先路径
 
 ### 3.6 配置分层
 - 核心配置：`config.py` 读 env
@@ -196,10 +196,11 @@ A 股板块 ETF 智能分析系统。基于 LangGraph 1.x + LangChain 1.x + Fast
 
 - 本规约版本：**v1.4**
 - 创建日期：2026-07-31
-- 最近更新：**2026-08-08**
+- 最近更新：**2026-08-10**
+  - §3.4 / §3.5 修订：当前圆桌口径统一为 LangGraph supervisor + collect_round1/force_neutral；终裁 JSON 缺失/非法走 moderator_json_missing fail-fast（v1.5）
   - §12 修订：**5 角色**（补 verifier）+ 触发词 + handoff 契约（v1.4）
   - §12.1 引用 ADR-0011 NEUTRAL 触发规则（v1.2）
-  - §3.5 加 pre_roundtable_evidence 工具白名单说明（v1.2）
+  - §3.5 加 collect_round1 / force_neutral 决策门禁说明（v1.2）
 - 下次评审：Phase 1 完成后
 
 ---

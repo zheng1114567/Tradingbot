@@ -2,7 +2,7 @@
 
 <div align="center">
 
-**多智能体量化交易分析系统 — 多因子板块轮动 + AutoGen 圆桌决策 + LangGraph 工作流**
+**多智能体量化交易分析系统 — 多因子板块轮动 + LangGraph supervisor 圆桌决策**
 
 ![version](https://img.shields.io/badge/version-0.2.0-2a7de1)
 ![status](https://img.shields.io/badge/status-研究辅助%20·%20内测中-orange)
@@ -31,7 +31,7 @@
 ```text
 板块排名 / 新闻事件 / 热点成分股 / ETF 流动性
         ↓
-  SectorETFSelector  →  AutoGen 圆桌（GraphFlow 双轮）  →  观察池报告
+  SectorETFSelector  →  LangGraph supervisor 圆桌（双轮）  →  观察池报告
         ↓
   LangGraph Workflow
    ├─ System Agent 裁定（硬风控不可覆盖）
@@ -46,7 +46,7 @@
 | 模块 | 说明 |
 |------|------|
 | **板块轮动** | 多因子评分排序，自动映射可交易 ETF |
-| **AutoGen 圆桌** | GraphFlow 双轮 Plan-then-Execute：Market/Event/Analysis/Risk 四角色第一轮报告 → Moderator 针对性提问 → 第二轮回应 → 终裁 JSON（ADR-0018） |
+| **LangGraph supervisor 圆桌** | Plan-then-Execute 双轮：Market/Event/Analysis/Risk 四角色第一轮报告 → collect_round1/force_neutral 数据不足门禁 → Moderator 针对性提问 → 第二轮回应 → 结构化终裁 JSON（缺失时报 moderator_json_missing） |
 | **LangGraph 工作流** | 系统 Agent 裁定 + 硬风控节点（ADR-0017 起不再用 ReAct 4 角色） |
 | **三层硬风控** | ST/停牌/退市 → 流动性/涨跌停 → 冲击成本/仓位，代码执行不可覆盖 |
 | **回测引擎** | A 股专属约束 (T+1、涨跌停、停牌、成本模型) |
@@ -155,73 +155,53 @@ src/advanced_trading_agent/
 ├── main.py                    入口薄壳（re-export 业务函数，供 web/console 与测试用）
 ├── config.py                  全局配置 (env 覆盖)
 ├── pipeline.py                数据采集 + 工作流编排
-├── core/                      核心层（point-in-time / cache / data-quality / 业务函数）
-│   ├── cli_helpers.py         业务函数（analyze/scan/sector_etf/ask/review/data/portfolio/strategy）
+├── core/                      核心层（PIT / 审计 / 原子写 / 供应商抽象）
 │   ├── _common.py             共享 helper（setup_logging / compact_exception / get_llm）
 │   ├── atomic_write.py        原子写
-│   ├── cache_manager.py       缓存管理
-│   ├── data_quality.py        数据质量检查
-│   ├── point_in_time.py       时点正确性
 │   ├── audit.py               审计
-│   └── vendor.py              供应商路由
-├── graph/                     LangGraph 工作流
-│   ├── workflow.py            核心工作流图
-│   ├── sector_etf_workflow.py 板块ETF流水线
-│   ├── state.py               AgentState 定义
-│   ├── conditional.py         条件路由逻辑
-│   └── risk_nodes.py          硬风控节点
-├── agents/                    LLM Agent
-│   ├── schemas.py             结构化输出 Schema
+│   ├── point_in_time.py       时点正确性
+│   └── vendor.py              供应商路由抽象
+├── agents/                    LLM 与复盘 Agent
 │   ├── specs.py               AgentSkillSpec 注册表（v2 6 段）
-│   ├── system_agent.py        组长 + 裁定
 │   ├── contract.py            ReAct 构造（langchain）
-│   ├── memory_agent.py        经验库复盘
-│   ├── report_agent.py        报告生成
-│   ├── approval_agent.py      审批记录
-│   ├── etf_execution.py       ETF 执行建议
-│   └── auto_review.py         自动复盘
-├── roundtable/                AutoGen 圆桌（ADR-0018 GraphFlow 双轮）
-│   ├── base_autogen_roundtable.py  基类 + _build_graph_flow 双轮拓扑 + 结构化终止
+│   ├── data_prep_agent.py     数据准备 Agent
+│   ├── memory_agent.py        JSONL 记忆库
+│   ├── memory_summarizer.py   对话记忆压缩
+│   ├── outcome_resolver.py    延迟 outcome 结算
+│   ├── reflection_audit.py    用户触发的分析挑刺
+│   └── reflection_writer.py   outcome 后反思写入
+├── roundtable/                LangGraph supervisor 圆桌（双轮 + 结构化终裁）
+│   ├── roundtable_engine.py    StateGraph 拓扑 + collect_round1/force_neutral + 工具白名单执行
 │   ├── skills/                5 个角色 skill（market/event/analysis/risk/moderator）
-│   ├── market_hotspot_autogen.py   市场热点 + ETF 推荐圆桌
-│   ├── etf_watchlist_autogen.py    板块观察池圆桌
-│   ├── etf_watchlist_runner.py     观察池 runner
-│   ├── contradiction_detector.py   矛盾检测
-│   ├── vote_aggregator.py          加权投票
-│   ├── schemas.py             Debate 相关 Pydantic schema
-│   └── sector_qa.py               板块问答（deterministic）
+│   ├── market_hotspot.py      市场热点 + ETF 推荐圆桌
+│   └── schemas.py             Supervisor / Moderator Pydantic schema
 ├── risk/
 │   ├── hard_risk.py           硬风控 (代码执行，单一事实源)
 │   └── soft_risk.py           软风控 (规则+LLM)
 ├── backtest/
 │   ├── engine.py              回测引擎 (A股约束)
-│   ├── portfolio.py           组合回测
-│   ├── review.py              复盘引擎
-│   ├── scheduler.py           定时复盘
-│   └── sector_backtest.py     板块回测
+│   └── metrics.py             回测指标
 ├── data_agent/                数据采集/处理
 │   ├── data_agent.py          DataAgent 主入口（6 阶段流水线）
 │   ├── scanner.py             扫描器
 │   ├── collector.py           供应商适配器
-│   ├── cleaner.py             数据清洗
-│   ├── factors.py             因子计算
-│   ├── sector_etf.py          板块ETF评分
-│   ├── etf_watchlist.py       观察池规则
+│   ├── contracts.py           canonical Pydantic 数据契约
+│   ├── envelope.py            DataEnvelope 单一事实源
 │   ├── local_cache.py         本地缓存 (JSON/Parquet/SQLite)
 │   ├── vendor_router.py       供应商回退链
 │   └── ...                    契约/清洗/日历/新闻过滤/信号等
 ├── llm/
 │   ├── client.py              LLM 客户端（重试+熔断+多 provider）
-│   └── provider_registry.py   供应商注册
+│   ├── provider_registry.py   供应商注册
+│   └── response_cache.py      LLM 响应缓存
 ├── web/
 │   ├── console.py             FastAPI 唯一对外入口（SSE 流式）
 │   ├── security.py            鉴权 + 限流
-│   ├── metrics.py             Prometheus 指标
-│   └── static/                前端 SPA（base.html + console.js + app.css）
-├── account/                   纸面账户 / 执行匹配
-├── execution/                 matcher（涨跌停/停牌/冲击成本）
-├── simulator/                 counterfactual 模拟器
-└── tool_nodes/                工具节点（registry.py 白名单）
+│   ├── event_contracts.py     SSE / verdict / metadata 契约
+│   ├── routers/               数据与系统路由
+│   └── static/                前端 SPA（base.html + JS/CSS 模块）
+├── tool_nodes/                工具节点（registry.py 白名单）
+└── graph/                     兼容占位包（当前生产圆桌在 roundtable/）
 ```
 
 ---

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "advanced_trading_agent"
 version = "0.2.0"
-description = "板块ETF观察池分析系统 — 多因子板块轮动 + AutoGen 圆桌决策"
+description = "板块ETF观察池分析系统 — 多因子板块轮动 + LangGraph supervisor 圆桌决策"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [

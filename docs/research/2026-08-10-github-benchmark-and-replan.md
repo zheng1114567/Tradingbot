@@ -15,6 +15,8 @@
 3. **Agent 契约闭环**：生产 prompt 在 `roundtable/skills/*.py`，规范在 `agents/specs.py`，两套版本号不一致；文档称 11/17 Agent，而实际注册表为 8 个 key。规范、运行时和文档尚未形成单一事实源。
 4. **报告可读性闭环**：后端已有结构化 verdict + 完整 Markdown，前端自研渲染器安全但功能有限；证据 ID、结论、反对意见、失效条件、数据新鲜度还没有形成稳定的“研究报告信息架构”。
 
+**2026-08-10 本轮修正**：对标结论保持不变——主架构方向正确，不回迁 AutoGen、不增加 Agent；已落地修复的是契约漂移：当前文档与用户可见标签统一为 LangGraph supervisor，`collect_round1/force_neutral` 成为显式 NEUTRAL 门禁描述，Moderator 终裁 JSON 缺失/非法统一 fail-fast 为 `RoundtableRunError(error_code="moderator_json_missing")`，不再从散文提取 WATCH 或用候选池补造推荐。
+
 **总体判断**：架构方向 8/10；数据工程 6/10；Agent 工程 7/10；Memory 4/10；报告可读性 6/10；可审计性 6/10。当前最值得投入的是数据语义/PIT、Memory outcome 闭环和契约统一，而不是继续增加 Agent。
 
 ---

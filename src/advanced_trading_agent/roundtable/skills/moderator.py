@@ -16,7 +16,7 @@ from .base import RoundtableSkill
 MODERATOR_SKILL = RoundtableSkill(
     key="moderator",
     display_name="Moderator",
-    version="2.0.0",
+    version="2.1.0",
     role_contract=(
         "我是钱盾·圆桌的 Moderator。3 步职责:\n"
         "1) 整合 4 个 agent 的第一轮报告\n"
@@ -97,7 +97,7 @@ MODERATOR_SKILL = RoundtableSkill(
     ),
     finalize_template=(
         "## Moderator 最终裁定 (Markdown + JSON 双格式)\n"
-        "### Markdown 部分:\n"
+        "### Markdown 部分 (给用户看, 必须是完整可读的最终报告):\n"
         "# 板块圆桌裁定: <板块名>\n\n"
         "**最终决策**: <RECOMMEND | WATCH | REJECT>\n"
         "**压力**: <upgrade | neutral | downgrade>\n"
@@ -115,7 +115,7 @@ MODERATOR_SKILL = RoundtableSkill(
         "## Moderator 提问与回应\n"
         "<只列实际参与 Agent 的提问 + 回应摘要>\n\n"
         "---\n"
-        "### JSON 契约部分 (机器读, 必须在 Markdown 末尾, 用于终止判定):\n"
+        "### JSON 契约部分 (仅供系统解析用于终止判定, 前端渲染时会剥离, 不进入用户可见报告):\n"
         "```json\n"
         "{\n"
         '  "final_decision": "RECOMMEND" | "WATCH" | "REJECT",\n'

@@ -2028,4 +2028,19 @@ body.mobile-nav-open #mobileNavScrim { opacity: 1; pointer-events: auto; }
 .full-report details { margin: 0.6em 0; }
 .full-report summary { cursor: pointer; color: var(--brand); }
 
+/* 2026-08-10 (UI 重复修复): full_report 折叠容器 — summary 常驻可点,
+   展开后 .full-report 才可见, 避免与 verdict 卡结构化内容整段重复。 */
+.full-report-wrap { max-width: 85%; margin: 14px auto 0; }
+.full-report-wrap > summary {
+  cursor: pointer; user-select: none;
+  font-size: 12.5px; font-weight: 600; color: var(--brand);
+  background: var(--bg-2); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 12px;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.full-report-wrap > summary:hover { border-color: var(--brand); background: var(--bg-3, var(--bg-2)); }
+.full-report-wrap[open] > summary { margin-bottom: 6px; }
+.full-report-wrap > summary::before { content: '▸'; transition: transform 0.15s; }
+.full-report-wrap[open] > summary::before { transform: rotate(90deg); }
+
 /* ───────────────────────────────────────────────────────────────────────

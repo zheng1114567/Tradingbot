@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.15.0",
+    version="1.16.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -28,7 +28,7 @@ RISK_SKILL = RoundtableSkill(
     ),
     output_contract=(
         "默认输出为表格版 Markdown；需要解释时可在表格后追加长报告段落。\n"
-        "结构固定为: 第一行结论 + 证据表 + 数据口径问题(如有) + 风控触发条件。\n"
+        "结构固定为: 第一行结论 + 证据表 + 风控触发条件 + 风控结论(原因) + 数据不足(如有, 放最后)。\n"
         "证据表列固定: | 判断项 | 结论 | 关键证据 | 解读 | 对立场影响 |。\n"
         "不要按因子逐段机械枚举，不要使用『流动性/估值分位/政策反向/最终stance』作为正文小标题。\n"
         "最终 stance 只能是 neutral / downgrade / veto，并给出数字化阻断理由; 排版细节见「输出排版要求」。\n"
@@ -38,7 +38,7 @@ RISK_SKILL = RoundtableSkill(
         "- 板块成交额 (亿) + ETF 流动性 (充足/borderline/不足)\n"
         "- PE/PB 分位 + 数据源 + 时效\n"
         "- 政策反向风险 + 风险等级 (如有)\n"
-        "- 最终 stance (neutral/downgrade/veto) + 阻断理由 (数字)"
+        "- 最终 stance (neutral/downgrade/veto) + 阻断理由 (数字, 统一单位并换算正确)"
     ),
     boundary_rules=(
         "1. 流动性 < 5亿 → stance=downgrade",
@@ -51,6 +51,12 @@ RISK_SKILL = RoundtableSkill(
         "8. **Risk 只有 neutral/downgrade/veto 三种立场** — 无论 Moderator 怎么追问, "
         "都不得输出 WATCH / INCLUDE / EXCLUDE / RECOMMEND 等分析师立场词; "
         "被追问后只能保持或修正为 neutral/downgrade/veto 之一",
+        "9. **硬风控阈值 (以代码为准, 禁止自创/改写)**: 日成交额 < 1000万元 → veto; "
+        "板块/ETF 流动性 < 5亿元 → downgrade; 阈值数字只能取自本 prompt 或注入 context, "
+        "不得写 '500万' 等自创阈值",
+        "10. **数字自检**: 每个 'X < Y' / 'X ≥ Y' 判断必须算术自洽 — 先统一单位再比较, "
+        "0.25亿 = 2500万 = 2500万元, 禁止写出 '0.25亿 < 500万元' 这类单位未换算的矛盾式; "
+        "金额一律标注 亿/万 单位",
     ),
     failure_modes=(
         "IF tier2.liquidity 缺失 → 在流动性部分明说并继续输出估值/政策风险与补采项，stance=neutral",
@@ -110,14 +116,14 @@ RISK_SKILL = RoundtableSkill(
         "| 估值风险 | <低/中/高/缺失> | <PE/PB分位、数据源、时效> | <是否触发过热或数据不足降权> | <neutral/downgrade/veto> |\n"
         "| 政策反向 | <无/low/medium/high> | <监管、合规、退市预警证据> | <是否构成硬阻断> | <neutral/downgrade/veto> |\n"
         "| 风控结论 | <neutral/downgrade/veto> | <触发阈值或证据不足项> | <最终风险处理> | <对最终立场的约束> |\n\n"
-        "## 数据口径问题\n"
-        "[仅在流动性、折溢价、估值或政策数据缺失/冲突时写 1-2 句；无问题写『无重大口径冲突』]\n\n"
         "## 风控触发条件\n"
         "- 升级为 neutral: [阻断项解除的具体阈值]\n"
         "- 降级/否决: [成交额、折溢价、估值分位或政策风险阈值]\n\n"
-        "## 风控结论 (仿 TradingAgents, 必须给出)\n"
+        "## 风控结论（结论，必须给出）\n"
         "**结论**: [通过 / 有条件通过(条件) / 否决(原因)] — 逐 ETF 一句话, "
         "禁止『无结论』。\n\n"
+        "## 数据不足\n"
+        "[仅在影响结论的流动性/折溢价/估值/政策数据缺失或冲突时写 1-2 句; 无问题时不写本段]\n\n"
         "不要按因子逐段机械枚举；不要把必采清单逐条改写成小标题。\n"
         "表格语法: 每行以 | 开头和结尾，列之间用单个 | 分隔，禁止空格分隔列；"
         "分隔行完整书写 |---| 每个单元格；表格前后各空一行。\n"

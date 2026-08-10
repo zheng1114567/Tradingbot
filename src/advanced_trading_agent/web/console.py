@@ -4329,7 +4329,10 @@ def _frontend_verdict_card(
         "confidence": confidence,
         "votes": votes,
         "sources": sources,
-        "reasoning": text,
+        # 2026-08-10 (UI 重复修复): reasoning 从「完整 verdict 文本」改为提取
+        # Moderator 一句理由 — 完整报告仍在 final_reply.full_report 里 (前端折叠
+        # 为「查看完整报告」details), 不再在推理 callout 里整段重复渲染。
+        "reasoning": _extract_verdict_reasoning(text),
         # v8.0 报告总结模板 (2026-08-09): 给前端 timeline.js renderVerdictCard
         # 提供 5 metric 盒 + 矛盾 + 下一步建议。缺失字段时前端显示 "—",
         # 旧 SSE 流不传这些 key 也安全 (前端检测 .metrics 存在性)。
@@ -4369,6 +4372,34 @@ def _frontend_verdict_card(
 # ---------------------------------------------------------------------------
 # v8.0 报告总结模板 (2026-08-09) — 5 metric / 矛盾 / 下一步 三个辅助函数
 # ---------------------------------------------------------------------------
+
+
+def _extract_verdict_reasoning(text: str) -> str:
+    """从完整 verdict 文本提取 Moderator 一句话理由 (verdict 卡「Moderator 推理」callout).
+
+    完整 verdict 文本结构 (market_hotspot._build_verdict_text):
+    "# 市场热点 + ETF 推荐 / ## 推荐 ETF / ## Auditor 总结 / <Moderator markdown> / disclaimer"
+
+    提取优先级 (2026-08-10 UI 重复修复):
+    1. `**理由**: ...` 行 (Moderator 一句话理由)
+    2. `**最终决策**: ...` 行 (决策 + 压力)
+    3. `板块圆桌裁定: ...` 标题行
+    4. 纯文本截断兜底 (≤120 字符)
+
+    完整报告仍通过 final_reply.full_report 透传 (前端折叠展示), 这里只留短理由。
+    """
+    if not text:
+        return ""
+    for pat in (r"\*\*理由\*\*\s*[:：]\s*(.+) ", r"\*\*最终决策\*\*\s*[:：]\s*([^\n]+)"):
+        m = re.search(pat, text)
+        if m:
+            reason = m.group(1).strip().rstrip("。")
+            if len(reason) > 3:
+                return reason[:200]
+    m = re.search(r"板块圆桌裁定\s*[:：]\s*([^\n]+)", text)
+    if m:
+        return m.group(1).strip()[:200]
+    return " ".join(text.split())[:120]
 
 
 def _build_verdict_metrics(

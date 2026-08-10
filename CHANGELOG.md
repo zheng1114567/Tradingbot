@@ -6,6 +6,17 @@
 ## [Unreleased]
 
 ### Changed
+- **圆桌报告结构 + UI 重复修复 (2026-08-10, 用户反馈)** — ① 4 角色报告统一为
+  「结论先行 → 证据表(分析) → 触发条件 → 推荐原因 → 数据不足(最后)」，去掉
+  「(仿 TradingAgents)」字样；② Risk 注入硬风控阈值原文（日成交额 < 1000万 →
+  veto）+ 数字自检（修复「0.25亿 < 500万元」式单位矛盾）；③ Analysis/Event 禁止
+  引用 prompt 中不存在的规则编号（修复编造「ADR-0022 第6条/兜底+1规则」）；④
+  Event 无事件支撑时输出「无事件驱动板块」不再硬圈与 Market 相同板块；⑤ 数据口径
+  段仅在缺失/冲突时写，无问题不占位；⑥ UI：verdict 卡 reasoning 改为一句理由
+  （`_extract_verdict_reasoning`），完整报告折叠为「查看完整报告」details 并剥离
+  JSON 契约块（修复总结卡下方重复渲染）。skill 版本 market 1.13 / analysis 1.14 /
+  event 1.16 / risk 1.16 / moderator 2.1。详见
+  `docs/research/2026-08-10-roundtable-report-quality-and-ui-dedup.md`。
 - **web 卡死修复 (2026-08-14, health 端点冻结事件循环)** — 根因:
   `api_data_health` (async) 内同步执行 `build_local_cache_readiness`, 其中
   `_daily_manifest_check` 遍历 daily 目录 6397 个 parquet 全量 `read_parquet`

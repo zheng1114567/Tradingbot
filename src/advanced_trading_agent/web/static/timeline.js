@@ -715,16 +715,23 @@ export function renderFinalReply(ev = {}) {
   }
 
   // 委托给 v8 报告总结卡渲染 — 跟 renderVerdictCard 同模板, 视觉完全一致。
-  // 2026-08-09 (输出格式规范化): ev.full_report 存在时, 在摘要卡下方追加完整
-  // Markdown 长报告 (Moderator 原始输出, 含 4 Agent 立场表/矛盾清单/下一步)。
   const cardHtml = renderVerdictCard(v8);
-  // 2026-08-09: auditor 总结区块 — auditor 已映射至 moderator, 不单独渲染
+  // 2026-08-10 (UI 重复修复): full_report 折叠为 <details>「查看完整报告」,
+  // 默认收起 — verdict 卡的结构化字段 (决策/投票/矛盾/下一步) 已覆盖核心内容,
+  // 完整 Moderator markdown 保留在折叠区供审计/追溯, 不再整段重复渲染。
   const fullReportRaw = (ev && ev.full_report) || '';
-  // 剥离可能的 "Auditor 总结" 标题 (后端残留)
-  const fullReport = fullReportRaw.replace(/^#{1,6}\s*Auditor\s*总结\s*\n*/m, '');
-  if (!fullReport.trim()) return cardHtml;
+  // 剥离可能的 "Auditor 总结" 标题 (后端残留) + Moderator 终裁 JSON 契约块
+  // (机读通道, 不进入人类可读报告)。
+  const fullReport = fullReportRaw
+    .replace(/^#{1,6}\s*Auditor\s*总结\s*\n*/m, '')
+    .replace(/```json[\s\S]*?```/gi, '')
+    .trim();
+  if (!fullReport) return cardHtml;
   return `${cardHtml}
-<article class="full-report">${md(fullReport)}</article>`;
+<details class="full-report-wrap">
+  <summary>查看完整报告（4 Agent 立场表 · 矛盾清单 · Moderator 提问与回应）</summary>
+  <article class="full-report">${md(fullReport)}</article>
+</details>`;
 }
 
 // ════════════════════════════════════════════════════════════════════

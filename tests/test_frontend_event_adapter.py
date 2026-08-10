@@ -10,9 +10,55 @@ from __future__ import annotations
 
 from advanced_trading_agent.web.console import (
     _adapt_frontend_events,
+    _extract_verdict_reasoning,
     _frontend_agent_evidence,
     _frontend_verdict_card,
 )
+
+
+# --- _extract_verdict_reasoning: 2026-08-10 UI 重复修复 ---
+
+
+def test_extract_verdict_reasoning_priority():
+    """reasoning 字段只提取 Moderator 一句理由, 不把完整报告塞进推理 callout.
+
+    优先级: **理由** 行 > **最终决策** 行 > 板块圆桌裁定 标题 > 截断兜底。
+    """
+    full = (
+        "# 市场热点 + ETF 推荐\n\n"
+        "## 推荐 ETF\n- (本次未达成有效推荐)\n\n"
+        "## Auditor 总结\n"
+        "# 板块圆桌裁定: 医疗服务 & 养殖业 ETF 观察池准入\n"
+        "**最终决策**: WATCH **压力**: neutral\n"
+        "**理由**: 医疗ETF动量强劲但事件链 indirect 且估值缺失\n"
+        "## Agent 立场\n| Agent | 评分 | 立场 |\n"
+    )
+    assert "医疗ETF动量强劲但事件链 indirect" in _extract_verdict_reasoning(full)
+    # 优先理由行, 不含完整报告主体 (Agent 立场表不在摘要里)
+    assert "Agent 立场" not in _extract_verdict_reasoning(full)
+
+
+def test_extract_verdict_reasoning_fallbacks():
+    """无 **理由** 行时依次回落到决策行 / 裁定标题 / 截断。"""
+    # 只有最终决策行
+    assert _extract_verdict_reasoning("**最终决策**: REJECT **压力**: downgrade") == (
+        "REJECT **压力**: downgrade"
+    )
+    # 只有裁定标题
+    assert "医疗" in _extract_verdict_reasoning("# 板块圆桌裁定: 医疗服务观察池准入")
+    # 纯文本兜底 (≤120 字符)
+    short = _extract_verdict_reasoning("证券板块动量弱, 估值数据缺失, 修正后综合分 2.68。")
+    assert short.startswith("证券板块动量弱")
+    assert len(short) <= 120
+    # 空输入
+    assert _extract_verdict_reasoning("") == ""
+
+
+def test_extract_verdict_reasoning_no_think_leak():
+    """净化后的文本不包含 <think> 推理块 (去推理 + 摘要双重防护)."""
+    out = _extract_verdict_reasoning("<think>内部推理</think>**理由**: 流动性不足, veto")
+    assert "<think>" not in out
+    assert "流动性不足" in out
 
 
 # --- _frontend_verdict_card: 真实 Moderator 终裁优先 ---

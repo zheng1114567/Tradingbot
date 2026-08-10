@@ -25,7 +25,7 @@ def test_get_etf_holdings_parses_fundf10(monkeypatch):
     import requests as _req
 
     fake_html = (
-        "<h4>截至：<font class='px12'>2026-06-30</font></h4>"
+        "<h4>截止至：<font class='px12'>2026-06-30</font></h4>"
         "<table><tbody>"
         "<tr><td>1</td><td><a href='//quote.eastmoney.com/unify/r/1.603259'>603259</a></td>"
         "<td class='tol'><a href='x'>药明康德</a></td><td class='tor'>29.20%</td></tr>"

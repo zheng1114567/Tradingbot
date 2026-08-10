@@ -217,51 +217,65 @@ class DataPrepReactAgent:
     def _try_fast_ready(
         self, trade_date: str | None
     ) -> tuple[DataPrepReport, list[dict[str, Any]]] | None:
-        """2026-08-10 (提速): 必需域全就绪 → 确定性 ready 报告 (不调 LLM).
+        """2026-08-10 (提速 + 用户反馈: dataagent 自主补数据): 确定性就绪/补数据.
 
-        数据完备时 LLM ReAct 多轮确认纯属浪费; 仅当必需域缺失时返回 None,
-        走 LLM 自主判断采集。确定性快检 (check_cache_readiness) 毫秒级。
+        - 全就绪 → 快速 ready (不调 LLM)。
+        - 有缺失 → **确定性调 trigger_data_collection (refresh/build) 补**, 复查;
+          补完 → ready; 仍缺 → 返回 None 走 LLM 判断 (可能 sync_full_market_daily)。
+          不再依赖 LLM 决定"补不补" — 用户批评"每次手动补, dataagent 拿不到"。
         """
         if not trade_date:
             return None
         try:
-            from ..tool_nodes.data_prep_tools import check_cache_readiness
+            from ..tool_nodes.data_prep_tools import check_cache_readiness, trigger_data_collection
 
             snap = check_cache_readiness(trade_date) or {}
         except Exception:  # noqa: BLE001 - 快检失败走 LLM
             return None
+
+        def _missing(items):
+            return [
+                it
+                for it in items
+                if isinstance(it, dict) and it.get("status") in ("missing", "err")
+            ]
+
+        def _ready_report(items, note: str):
+            ok_items = [it for it in items if isinstance(it, dict) and it.get("status") == "ok"]
+            return (
+                DataPrepReport(
+                    status="ready",
+                    coverage_score=min(100, int(snap.get("score") or 90)),
+                    domains_covered=[
+                        str(it.get("label") or it.get("id") or "") for it in ok_items
+                    ],
+                    gaps=[],
+                    degraded=[],
+                    summary=note,
+                ),
+                [{"auto_replenish": True, "trade_date": trade_date}],
+            )
+
         items = snap.get("items") or []
-        # 2026-08-10 (用户反馈): 快速路径只看 required 会漏可选域 (新闻/估值/ETF)
-        # — 用户问题可能正需要这些域。修正: **任何域缺失/异常 (含可选) 都不走
-        # 快速路径**, 保留 LLM 按用户问题自主判断采集的能力; 只有完全就绪才快速。
-        missing_any = [
-            it
-            for it in items
-            if isinstance(it, dict) and it.get("status") in ("missing", "err")
-        ]
-        if missing_any:
-            return None  # 有域缺失 → 走 LLM 判断要采什么
-        ok_items = [
-            it
-            for it in items
-            if isinstance(it, dict) and it.get("status") == "ok"
-        ]
-        report = DataPrepReport(
-            status="ready",
-            coverage_score=min(100, int(snap.get("score") or 90)),
-            domains_covered=[
-                str(it.get("label") or it.get("id") or "") for it in ok_items
-            ],
-            gaps=[],
-            degraded=[],
-            summary=(
-                f"数据已就绪 (确定性快检): {len(ok_items)}/{len(items)} 域 OK, "
-                "无需额外采集, 可直接进入圆桌分析。"
-            ),
-        )
-        return report, [
-            {"fast_path": True, "trade_date": trade_date, "ok_domains": len(ok_items)}
-        ]
+        if not _missing(items):
+            return _ready_report(items, "数据已就绪 (确定性快检), 可直接分析")
+        # 缺失 → 确定性自主补 (refresh/build), 不依赖 LLM 决定
+        try:
+            trigger_data_collection(trade_date=trade_date)
+        except Exception as exc:  # noqa: BLE001 - 补数据失败走 LLM
+            logger.warning("auto replenish failed: %s", exc)
+            return None
+        try:
+            snap2 = check_cache_readiness(trade_date) or {}
+            items2 = snap2.get("items") or []
+        except Exception:
+            return None
+        if not _missing(items2):
+            return _ready_report(
+                items2, "数据缺失已自动补齐 (trigger_data_collection), 可直接分析"
+            )
+        # 补后仍缺 → 让 LLM 判断是否需要 sync_full_market_daily 等
+        return None
 
     # ── DataPrepReport 缓存 (2026-08-10, tier 缓存) ─────────────────────
     @staticmethod

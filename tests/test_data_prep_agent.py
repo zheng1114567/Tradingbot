@@ -82,6 +82,7 @@ def test_prepare_deterministic_fallback_when_llm_unavailable(monkeypatch):
     agent = DataPrepReactAgent()
     # build() 返回 None (LLM 不可用) → prepare 应走确定性兜底而非抛错
     monkeypatch.setattr(agent, "build", lambda: None)
+    monkeypatch.setattr(agent, "_try_fast_ready", lambda td: None)  # 2026-08-10: 禁快速路径
     monkeypatch.setattr(agent, "_load_cached_report", lambda td: None)
     report, trace = agent.prepare("今日市场热点", trade_date="2026-08-08")
     assert report is not None
@@ -118,6 +119,7 @@ def test_prepare_deterministic_fallback_reports_insufficient_gaps(monkeypatch):
 
     agent = DataPrepReactAgent()
     monkeypatch.setattr(agent, "build", lambda: None)
+    monkeypatch.setattr(agent, "_try_fast_ready", lambda td: None)  # 2026-08-10: 禁快速路径
     # 2026-08-10: DataPrepReport 缓存隔离 — 测试必须走 deterministic (真实缓存可能命中)
     monkeypatch.setattr(agent, "_load_cached_report", lambda td: None)
     report, _trace = agent.prepare("今日市场热点", trade_date="2026-08-08")

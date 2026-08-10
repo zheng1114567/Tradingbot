@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.16.0",
+    version="1.17.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -53,7 +53,9 @@ RISK_SKILL = RoundtableSkill(
         "被追问后只能保持或修正为 neutral/downgrade/veto 之一",
         "9. **硬风控阈值 (以代码为准, 禁止自创/改写)**: 日成交额 < 1000万元 → veto; "
         "板块/ETF 流动性 < 5亿元 → downgrade; 阈值数字只能取自本 prompt 或注入 context, "
-        "不得写 '500万' 等自创阈值",
+        "不得写 '500万' 等自创阈值; **描述硬边界时直接用阈值数字, 不附加条款编号** — "
+        "本 prompt 不存在 'ADR-0027 第X条' / 'ADR-0022 第X条' 的条款表述 (ADR 编号只用于 "
+        "工作范式/tool_workflow 标题, 不用于硬边界条款)",
         "10. **数字自检**: 每个 'X < Y' / 'X ≥ Y' 判断必须算术自洽 — 先统一单位再比较, "
         "0.25亿 = 2500万 = 2500万元, 禁止写出 '0.25亿 < 500万元' 这类单位未换算的矛盾式; "
         "金额一律标注 亿/万 单位",
@@ -108,7 +110,10 @@ RISK_SKILL = RoundtableSkill(
     ),
     report_template=(
         "## Risk Agent 报告\n\n"
-        "**stance: neutral / downgrade / veto** — [≤40字一句话风险结论]\n\n"
+        "## 结论\n"
+        "**结论: neutral / downgrade / veto · 阻断项: <阈值或证据不足>** — [≤40字一句话, 引用关键数字]\n"
+        "第一段必须就是结论, 禁止以『数据不足』『风控触发条件』『以下是分析』等开头; 结论段不提数据缺失。\n\n"
+        "## 分析\n"
         "| 判断项 | 结论 | 关键证据 | 解读 | 对立场影响 |\n"
         "|---|---|---|---|---|\n"
         "| 交易流动性 | <充足/borderline/不足/未核实> | <板块成交额、ETF成交额、换手率> | <是否满足交易承载力> | <neutral/downgrade/veto> |\n"
@@ -116,12 +121,12 @@ RISK_SKILL = RoundtableSkill(
         "| 估值风险 | <低/中/高/缺失> | <PE/PB分位、数据源、时效> | <是否触发过热或数据不足降权> | <neutral/downgrade/veto> |\n"
         "| 政策反向 | <无/low/medium/high> | <监管、合规、退市预警证据> | <是否构成硬阻断> | <neutral/downgrade/veto> |\n"
         "| 风控结论 | <neutral/downgrade/veto> | <触发阈值或证据不足项> | <最终风险处理> | <对最终立场的约束> |\n\n"
-        "## 风控触发条件\n"
-        "- 升级为 neutral: [阻断项解除的具体阈值]\n"
-        "- 降级/否决: [成交额、折溢价、估值分位或政策风险阈值]\n\n"
         "## 风控结论（结论，必须给出）\n"
         "**结论**: [通过 / 有条件通过(条件) / 否决(原因)] — 逐 ETF 一句话, "
         "禁止『无结论』。\n\n"
+        "## 风控触发条件\n"
+        "- 升级为 neutral: [阻断项解除的具体阈值]\n"
+        "- 降级/否决: [成交额、折溢价、估值分位或政策风险阈值]\n\n"
         "## 数据不足\n"
         "[仅在影响结论的流动性/折溢价/估值/政策数据缺失或冲突时写 1-2 句; 无问题时不写本段]\n\n"
         "不要按因子逐段机械枚举；不要把必采清单逐条改写成小标题。\n"

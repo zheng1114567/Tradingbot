@@ -17,6 +17,15 @@
   JSON 契约块（修复总结卡下方重复渲染）。skill 版本 market 1.13 / analysis 1.14 /
   event 1.16 / risk 1.16 / moderator 2.1。详见
   `docs/research/2026-08-10-roundtable-report-quality-and-ui-dedup.md`。
+- **圆桌报告结论段显式化 (2026-08-10, 二轮用户反馈)** — 复测发现 4 agent 全部跳过
+  第一行结论、直接从小节开始，且出现两类新幻觉。修复：① 报告结构改为显式小节
+  「`## 结论`(第一段必是结论, 禁数据不足开头) → `## 分析`(证据表) → `## 推荐` →
+  `## 触发条件` → `## 数据不足`(最后)」，`_OUTPUT_FORMAT_STYLE` 固定小节顺序；②
+  Risk/Moderator 禁止引用「ADR-0027 第X条」式臆造条款编号（阈值只用数字描述）；③
+  Analysis 拥挤度分级禁自创区间（如 [80,120)）；④ verdict 卡 contradictions 正则
+  fallback 收紧（过滤立场词/连接词开头、纯数字配对，消灭「WATCH 与 首板82家 数据
+  矛盾」垃圾文本）。skill 版本 market 1.14 / analysis 1.15 / event 1.17 / risk
+  1.17 / moderator 2.2。
 - **东财 API 域名切换 push2→push2delay (2026-08-14)** — 根因: 本机网络对
   `push2.eastmoney.com` / `push2his.eastmoney.com` 全部 `RemoteDisconnected`
   (DPI 屏蔽), 而 akshare 用 `push2ex`/`push2delay` 正常访问 → 不是东财封

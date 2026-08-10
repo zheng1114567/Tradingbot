@@ -270,31 +270,35 @@ def test_output_contract_no_tool_json_block_teaching(key: str) -> None:
 
 TOOL_WORKFLOW_EXPECTATIONS = {
     "market": {
+        # 2026-08-10: 结论段显式化 (## 结论 打头) + 小节顺序固定 +0.1
         # 2026-08-10: 数据口径段无冲突时省略 +0.1
         # 2026-08-13: 数据代理口径 + 完整报告契约对齐 +0.1
         # 2026-08-10: 报告强制推荐板块 (仿 TradingAgents) +0.1
-        "version": "1.13.0",
+        "version": "1.14.0",
         "tools": ("get_capital_flow", "get_sector_rotation", "get_sector_rank"),
     },
     "event": {
+        # 2026-08-10: 结论段显式化 + 小节顺序固定 +0.1
         # 2026-08-10: 无事件支撑不得硬圈板块 + 禁止自创规则引用 +0.1
         # 2026-08-13: 反幻觉 (Moderator 追问不得编造数字圆场) +0.1
         # 2026-08-10: 报告强制事件驱动结论 (仿 TradingAgents) +0.1
-        "version": "1.16.0",
+        "version": "1.17.0",
         "tools": ("search_news", "web_search"),
     },
     "analysis": {
+        # 2026-08-10: 结论段显式化 + 拥挤度禁自创区间 +0.1
         # 2026-08-10: 禁止自创规则引用 + 数字自检 +0.1
         # 2026-08-13: 数据不足仍完整输出 +0.1
         # 2026-08-10: 报告强制推荐 ETF (仿 TradingAgents) +0.1
-        "version": "1.14.0",
+        "version": "1.15.0",
         "tools": ("get_daily_bars", "web_search"),
     },
     "risk": {
+        # 2026-08-10: 结论段显式化 + 硬边界禁附条款编号 +0.1
         # 2026-08-10: 硬风控阈值原文 + 数字自检 (禁自创阈值) +0.1
         # 2026-08-13: 只允许 neutral/downgrade/veto (禁止 WATCH 越界) +0.1
         # 2026-08-10: 报告强制风控结论 (仿 TradingAgents) +0.1
-        "version": "1.16.0",
+        "version": "1.17.0",
         "tools": ("get_etf_spot_detail", "web_search"),
     },
 }
@@ -487,10 +491,13 @@ def test_worker_prompts_request_table_first_for_both_rounds() -> None:
 
 
 def test_roundtable_output_style_enforces_table_first_report() -> None:
-    """全局排版规则必须要求表格优先, 而不是一句一行的小节枚举。"""
+    """全局排版规则必须要求结论先行 + 表格优先, 而不是一句一行的小节枚举。"""
     from advanced_trading_agent.roundtable.roundtable_engine import _OUTPUT_FORMAT_STYLE
 
-    assert "默认输出为表格版" in _OUTPUT_FORMAT_STYLE
+    # 2026-08-10: 结论段显式化 — 第一段必须是 ## 结论, 禁止数据不足/触发条件开头
+    assert "第一段必须是结论" in _OUTPUT_FORMAT_STYLE
+    assert "## 结论" in _OUTPUT_FORMAT_STYLE
+    assert "小节顺序固定" in _OUTPUT_FORMAT_STYLE
     assert "证据表" in _OUTPUT_FORMAT_STYLE
     assert "不要按因子逐段机械枚举" in _OUTPUT_FORMAT_STYLE
 
@@ -567,7 +574,7 @@ def test_moderator_finalize_has_conflict_table_and_next_steps() -> None:
 def test_moderator_failure_modes_are_fail_fast() -> None:
     """Moderator skill failure contract must forbid prose/candidate fallback."""
     modes = "\n".join(MODERATOR_SKILL.failure_modes)
-    assert MODERATOR_SKILL.version == "2.1.0"
+    assert MODERATOR_SKILL.version == "2.2.0"
     assert "RoundtableRunError" in modes
     assert "moderator_json_missing" in modes
     assert "fallback" not in modes.lower()

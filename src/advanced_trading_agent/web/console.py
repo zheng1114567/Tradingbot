@@ -4590,6 +4590,28 @@ def _fallback_extract_contradictions(metadata: dict[str, Any]) -> list[str]:
 
     # 抓 "X vs Y" 模式 (贪婪匹配, 每行最多一条)
     out: list[str] = []
+    # 2026-08-10 (verdict 卡垃圾矛盾): 过滤立场词/连接词开头、纯数字/过短的配对
+    _STANCE_WORDS = {
+        "watch", "include", "exclude", "neutral", "reject", "recommend",
+        "support", "caution", "block", "downgrade", "veto", "upgrade",
+        "watch/", "数据不足", "但", "而", "且", "并", "即", "或", "与",
+    }
+    _LINK_WORDS = ("但", "而", "且", "并", "即", "因此", "所以")
+
+    def _junk_pair(a: str, b: str) -> bool:
+        """过滤低信息矛盾对: a 是立场词/连接词开头, 或 b 不含中文/过短."""
+        al = a.lower().strip()
+        bl = b.strip()
+        if len(bl) < 3:
+            return True
+        if any(al.startswith(w) for w in _LINK_WORDS):
+            return True
+        if al.split(" ")[0].rstrip("：:,.。") in _STANCE_WORDS:
+            return True
+        if not any("\u4e00" <= ch <= "\u9fa5" for ch in bl):
+            return True
+        return False
+
     # 1) 数字 / 评分 vs 数字 / 评分 (e.g. "1.3 vs 4.8", "EXCLUDE vs WATCH")
     pat_vs = re.compile(
         r"([A-Za-z\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5·]{1,30})[^。\n]{0,30}?\bvs\b\s+([A-Za-z0-9\u4e00-\u9fa5+\-%.]+)",
@@ -4602,6 +4624,8 @@ def _fallback_extract_contradictions(metadata: dict[str, Any]) -> list[str]:
         if len(a) < 2 or len(b) < 1:
             continue
         if a in ("这里", "那里", "就是"):
+            continue
+        if _junk_pair(a, b):
             continue
         sentence = f"**{a}** vs **{b}** 立场冲突"
         if sentence not in out:
@@ -4616,6 +4640,8 @@ def _fallback_extract_contradictions(metadata: dict[str, Any]) -> list[str]:
         for m in pat_conflict.finditer(text):
             a = m.group(1).strip()
             b = m.group(2).strip()
+            if _junk_pair(a, b):
+                continue
             sentence = f"**{a}** 与 **{b}** 数据矛盾"
             if sentence not in out:
                 out.append(sentence)

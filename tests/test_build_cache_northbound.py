@@ -133,6 +133,11 @@ def test_injection_caveat_dragon_tiger(tmp_path, monkeypatch):
         _build_market_tier1_context,
     )
 
+    # 2026-08-10: tier 缓存命中会绕过 mock — 测试禁用缓存隔离
+    monkeypatch.setattr(
+        "advanced_trading_agent.roundtable.market_hotspot._tier_cache_get",
+        lambda *a, **k: None,
+    )
     monkeypatch.setattr(
         "advanced_trading_agent.data_agent.local_cache.get_cached_limit_up",
         lambda td: {},

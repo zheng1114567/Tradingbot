@@ -125,6 +125,10 @@ def normalize_record(raw: dict[str, Any], ticker: str) -> dict[str, Any] | None:
 class DailyStore:
     """SQLite 日线存储。缓存目录 ``local_cache/daily.db``, 表 ``daily_bars``。"""
 
+    # 2026-08-10 (用户反馈): 进程内全量迁移完成标记 — parquet 文件数不变时
+    # 跳过重复全量迁移 (防止每次批量读触发 5799 文件扫描阻塞)。
+    _migrated_parquet_count: int = -1
+
     def __init__(self, cache_dir: str | Path | None = None) -> None:
         self.cache_dir = Path(
             cache_dir or (Path(config.get("results_dir")) / "local_cache")
@@ -337,22 +341,28 @@ class DailyStore:
         if df is None or df.empty:
             return False
         inserted = self.upsert(ticker, df.to_dict("records"))
-        logger.info("daily migrated parquet→sqlite: %s (%d rows)", ticker, inserted)
+        # 2026-08-10 (用户反馈: 迁移日志刷屏): 单只迁移细节降 debug,
+        # 批量完成汇总仍 INFO。
+        logger.debug("daily migrated parquet→sqlite: %s (%d rows)", ticker, inserted)
         return inserted > 0
 
     def ensure_all_migrated(self) -> int:
         """把 ``daily/*.parquet`` 中 SQLite 缺失的 ticker 一次性全量迁入。
 
         批量读方 (breadth/short_term_signals/northbound proxy) 在 SQLite 主读
-        前调用, 保证看到完整 universe。首次后 existing 全命中, 循环退化为
-        set 查找, 开销可忽略。
+        前调用, 保证看到完整 universe。2026-08-10 (用户反馈: "回答完了还在
+        接收数据/迁移刷屏"): parquet 文件数不变时跳过全量迁移 (进程内标记),
+        避免每次读触发 5799 文件扫描 + 逐只迁移阻塞。新增 parquet 会重扫。
         """
         daily_dir = self.cache_dir / "daily"
         if not daily_dir.exists():
             return 0
+        files = sorted(daily_dir.glob("*.parquet"))
+        if len(files) == DailyStore._migrated_parquet_count:
+            return 0
         existing = set(self.tickers())
         migrated = 0
-        for path in sorted(daily_dir.glob("*.parquet")):
+        for path in files:
             ticker = path.stem.replace("_", ".")
             if not ticker or ticker in existing:
                 continue
@@ -361,6 +371,7 @@ class DailyStore:
                     migrated += 1
             except Exception as exc:  # pragma: no cover
                 logger.warning("migrate %s failed: %s", ticker, exc)
+        DailyStore._migrated_parquet_count = len(files)
         if migrated:
             logger.info("daily bulk migration: %d tickers → sqlite", migrated)
         return migrated

@@ -1270,7 +1270,10 @@ def get_news_cls(
         response.raise_for_status()
         payload = response.json()
     except Exception as exc:
-        logger.warning("cls news failed for %s: %s", query, exc)
+        # 2026-08-10 (e2e 日志): 旧 nodeapi/telegraphList 已下线返回 404 — 财联社
+        # 是东财 7×24 的备用源, 降级不刷屏 (warning → debug), 东财新闻仍可用。
+        # 后续可换官方 v1/roll/get_roll_list + 本地签名 (a-stock-data 方案)。
+        logger.debug("cls news failed for %s: %s", query, exc)
         raise NoMarketDataError(str(exc), symbol=code or query, vendor="cls") from exc
 
     rows = (
@@ -2900,6 +2903,9 @@ def get_capital_flow_local(
 
     records = df.tail(5).to_dict("records")
     for r in records:
+        # 2026-08-10 (e2e 日志): 缺 code 字段 → schema drift "('code',) Field
+        # required" → local_cache vendor 被跳过 → Market 拿不到资金流。
+        r["code"] = code
         r["confirmation"] = (
             "资金确认" if r.get("net_inflow_main", 0) > 0 else "资金背离"
         )

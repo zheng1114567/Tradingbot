@@ -587,10 +587,23 @@ export function renderVerdictCard({
       </div>`
     : '';
 
-  // ── 来源 + 压力 ──
-  const sourcesHtml = (Array.isArray(sources) ? sources : [])
-    .map(s => `<span class="src ${s.up ? 'up' : (s.down ? 'down' : '')}">${escapeHtml(s.text || s)}</span>`)
-    .join('');
+  // ── 标的区块 (2026-08-10 用户反馈: 卡片要醒目显示观察/推荐/否决的 ETF) ──
+  // sources (ETF 代码+名称) 从 pressure-row 小标签提升为独立区块, 标题随决策变化。
+  const targetLabel = {
+    recommend: '推荐标的',
+    watch: '观察标的',
+    reject: '否决标的',
+    neutral: '关注标的',
+  }[decisionKey] || '标的';
+  const targetItems = Array.isArray(sources) ? sources : [];
+  const targetsHtml = targetItems.length > 0
+    ? `<div class="verdict-targets">
+        <div class="head">${targetLabel}</div>
+        <div class="target-list">
+          ${targetItems.map(s => `<span class="target-chip ${s.up ? 'up' : (s.down ? 'down' : '')}">${escapeHtml(s.text || s)}</span>`).join('')}
+        </div>
+      </div>`
+    : '';
 
   // ── 推理 (callout) ──
   const reasoningHtml = reasoning
@@ -634,6 +647,7 @@ export function renderVerdictCard({
         <span class="badge-large ${escapeHtml(decisionKey)}">${escapeHtml(decision)}</span>
       </header>
       <div class="verdict-headline ${escapeHtml(decisionKey)}">${escapeHtml(headline)}<span class="punct">.</span></div>
+      ${targetsHtml}
       ${totalVotes > 0 ? `
         <div class="vote-tally">
           <span class="label">投票</span>
@@ -646,7 +660,6 @@ export function renderVerdictCard({
       <div class="pressure-row">
         <span class="arrow-up ${arrowClass}">${arrow}</span>
         <strong>${escapeHtml(pressure || 'neutral')}</strong>
-        <span class="src-list">${sourcesHtml}</span>
       </div>
       ${metaHtml}
       <div class="verdict-disclaimer">${escapeHtml(disclaimerText)}</div>

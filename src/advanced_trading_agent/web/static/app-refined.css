@@ -1167,6 +1167,31 @@ body.has-final-report .thread { padding-bottom: 36px; }
 .verdict-headline.reject { color: var(--red); }
 .verdict-headline.neutral { color: var(--ink-1); }
 
+/* 2026-08-10 (用户反馈): verdict 卡醒目展示观察/推荐/否决标的 (ETF 代码+名称),
+   替代原来 pressure-row 里不起眼的小标签。 */
+.verdict-targets {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-2);
+}
+.verdict-targets .head {
+  font-size: 12px; font-weight: 700; letter-spacing: .06em;
+  color: var(--ink-2); margin-bottom: 7px;
+}
+.target-list { display: flex; flex-wrap: wrap; gap: 7px; }
+.target-chip {
+  display: inline-flex; align-items: center;
+  font-size: 13px; font-weight: 700;
+  padding: 5px 10px; border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-1); color: var(--ink-0);
+  font-family: var(--font-mono);
+}
+.target-chip.up { border-color: rgba(34,197,94,.45); color: var(--green); }
+.target-chip.down { border-color: rgba(239,68,68,.45); color: var(--red); }
+
 .vote-tally { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .vote-tally .label { font-size: 11px; font-weight: 700; color: var(--ink-2); letter-spacing: 0.05em; }
 .vote-bars {

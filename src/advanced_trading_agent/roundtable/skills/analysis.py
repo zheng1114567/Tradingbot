@@ -13,7 +13,7 @@ from .base import RoundtableSkill
 ANALYSIS_SKILL = RoundtableSkill(
     key="analysis",
     display_name="Analysis Agent",
-    version="1.16.0",
+    version="1.17.0",
     role_contract=(
         "我是钱盾·圆桌的量化因子分析师, 唯一职责是『多因子打分 + 拥挤度判定 + "
         "择时过滤』。不做新闻分析、不做政策解读、不做行业前景判断。"
@@ -55,6 +55,9 @@ ANALYSIS_SKILL = RoundtableSkill(
         "10. **数字自检**: 所有比较与计算统一单位 (亿/万) 且算术自洽; 金额、百分比换算错误 = 硬伤",
         "11. **拥挤度分级禁自创区间**: 拥挤度 low/medium/high/extreme 的阈值区间必须来自注入 context; "
         "context 未提供分级定义时写『拥挤度: 依据注入数据判断』, 禁止自创如 '[80,120)' 之类的区间",
+        "12. **估值缺失时权重不变**: 估值项记 0 但动量/拥挤权重保持模板固定值 "
+        "(综合分 = 动量×0.3 + 拥挤×0.4), 禁止自行上调动量权重 (如 0.6) 或自创权重分配; "
+        "权重只允许模板给出的 0.3/0.3/0.4 一种",
     ),
     failure_modes=(
         "IF tier1.factors 与 tier2 动量 均缺失 → 仍按 report_template 输出完整报告，列出估值/拥挤度等可用项与补采项；data_quality=poor, 综合分=5, 立场=WATCH",

@@ -92,6 +92,23 @@ def test_render_verdict_card():
         reasoning: '资金面+技术面双重支持',
     });
     if (!html.includes('RECOMMEND') || !html.includes('0.78')) process.exit(1);
+    // 2026-08-10: 标的区块 (推荐标的 + target-chip) 必须醒目渲染
+    if (!html.includes('推荐标的')) process.exit(1);
+    if (!html.includes('target-chip')) process.exit(1);
+    if (!html.includes('资金 +2')) process.exit(1);
+    console.log('ok');
+    """
+    assert _run("timeline.js", js).stdout.strip() == "ok"
+
+
+def test_render_verdict_card_watch_targets():
+    js = """
+    // WATCH 决策 → 标题为「观察标的」; 无 sources 时不渲染区块
+    const html = m.renderVerdictCard({ decision: 'WATCH', pressure: 'neutral', sources: [{ text: '512170.SH 医疗ETF华宝', up: true }] });
+    if (!html.includes('观察标的')) process.exit(1);
+    if (!html.includes('512170.SH')) process.exit(1);
+    const empty = m.renderVerdictCard({ decision: 'WATCH', pressure: 'neutral', sources: [] });
+    if (empty.includes('verdict-targets')) process.exit(1);
     console.log('ok');
     """
     assert _run("timeline.js", js).stdout.strip() == "ok"

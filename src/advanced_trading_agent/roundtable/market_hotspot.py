@@ -72,8 +72,18 @@ def _tier_cache_dir() -> Path | None:
     return _TIER_CACHE_DIR if str(_TIER_CACHE_DIR) else None
 
 
+# 2026-08-10: tier 缓存版本戳 — 注入逻辑 (概念→行业估值映射等) 变更时 bump,
+# 旧缓存自动失效 (见 _tier_key docstring)。
+_TIER_CACHE_VERSION = "v2"
+
+
 def _tier_key(name: str, *args: Any, **kwargs: Any) -> str:
-    """稳定缓存键: 函数名 + 位置参数 + 关键字参数 (list/dict 用 md5 摘要)."""
+    """稳定缓存键: 函数名 + 位置参数 + 关键字参数 (list/dict 用 md5 摘要).
+
+    2026-08-10: 前缀带 _TIER_CACHE_VERSION — 注入逻辑 (如概念→行业估值映射)
+    变更时 bump 版本, 旧缓存 (映射生效前的降级文案) 自动失效, 否则 worker
+    命中旧缓存拿不到新数据 (Analysis 估值缺失 / Risk 有估值 的不一致)。
+    """
     import hashlib
 
     parts = [name]
@@ -88,7 +98,7 @@ def _tier_key(name: str, *args: Any, **kwargs: Any) -> str:
             parts.append(f"{k}={h}")
         else:
             parts.append(f"{k}={str(v).replace('/', '_')[:60]}")
-    return "_".join(p for p in parts if p)
+    return f"{_TIER_CACHE_VERSION}_" + "_".join(p for p in parts if p)
 
 
 def _tier_cache_get(key: str, trade_date: str) -> str | None:

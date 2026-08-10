@@ -288,12 +288,13 @@ TOOL_WORKFLOW_EXPECTATIONS = {
         "tools": ("search_news", "web_search"),
     },
     "analysis": {
+        # 2026-08-10: 估值缺失权重不变 (禁自创上调动量) +0.1
         # 2026-08-10: 结论段措辞修正 (数据不足触发结论必须说明) +0.1
         # 2026-08-10: 结论段显式化 + 拥挤度禁自创区间 +0.1
         # 2026-08-10: 禁止自创规则引用 + 数字自检 +0.1
         # 2026-08-13: 数据不足仍完整输出 +0.1
         # 2026-08-10: 报告强制推荐 ETF (仿 TradingAgents) +0.1
-        "version": "1.16.0",
+        "version": "1.17.0",
         "tools": ("get_daily_bars", "web_search"),
     },
     "risk": {

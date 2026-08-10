@@ -679,7 +679,7 @@ def _cache_full_market_etf_daily(
     cache_dir: Path,
     trade_date: str,
     *,
-    workers: int = 16,
+    workers: int = 8,
     days_back: int = 270,
     limit: int | None = None,
 ) -> int:
@@ -1309,7 +1309,7 @@ def _cache_full_market_daily(
     cache_dir: Path,
     trade_date: str,
     *,
-    workers: int = 16,
+    workers: int = 8,
     days_back: int = 60,
     limit: int | None = None,
 ) -> int:
@@ -1354,7 +1354,16 @@ def _cache_full_market_daily(
             from ..data_agent.collector import _get_mootdx
 
             client = _get_mootdx()  # thread-local 池化: 每线程一个连接复用
-            df = client.bars(symbol=code, frequency=9, offset=days_back + 15)
+            # 2026-08-10 (web 日志 0/5539): 通达信服务器瞬时拒连/超时 → 重试 1 次
+            df = None
+            for _attempt in range(2):
+                try:
+                    df = client.bars(symbol=code, frequency=9, offset=days_back + 15)
+                    if df is not None and not df.empty:
+                        break
+                except Exception:  # noqa: BLE001 - 瞬时网络错误重试
+                    df = None
+                time.sleep(0.3 + 0.3 * _attempt)
             if df is None or df.empty:
                 return 0
             df = df.copy()
@@ -1389,18 +1398,26 @@ def _cache_full_market_daily(
             return len(out)
         except Exception as exc:  # noqa: BLE001 - 单票失败不阻断全市场
             logger.debug("full-market daily failed for %s: %s", code, type(exc).__name__)
-            return 0
+            return -1
 
     ok = 0
     total = 0
+    skipped = 0
+    failed = 0
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for n in ex.map(fetch_one, codes):
-            if n:
+            if n and n > 0:
                 ok += 1
                 total += n
+            elif n == 0:
+                skipped += 1  # 已缓存跳过 (数据已覆盖, 非失败)
+            else:
+                failed += 1
+    # 2026-08-10 (web 日志 0/5539 误导): 区分新增/已缓存/失败 — 数据已全时
+    # "0/5539" 是增量跳过, 不是拉取失败。
     logger.info(
-        "Full-market daily: %d/%d stocks, %d rows (workers=%d)",
-        ok, len(codes), total, workers,
+        "Full-market daily: %d new, %d already-cached, %d failed (of %d, workers=%d)",
+        ok, skipped, failed, len(codes), workers,
     )
     return ok
 

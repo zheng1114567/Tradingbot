@@ -116,7 +116,7 @@ def trigger_data_collection(
 
 
 def sync_full_market_daily(
-    trade_date: str = "", workers: int = 16, days_back: int = 30, **_kwargs: Any
+    trade_date: str = "", workers: int = 8, days_back: int = 30, **_kwargs: Any
 ) -> dict[str, Any]:
     """拉全市场 A 股日线 (mootdx 通达信 TCP 并行, 不封 IP, 增量跳过已有).
 

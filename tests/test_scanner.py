@@ -9,6 +9,8 @@ from advanced_trading_agent.data_agent.scanner import (
     ScanBundle,
     ScanDataPackage,
     ScanResult,
+    route_to_local_cache_only,
+    route_to_vendor,
 )
 
 
@@ -187,6 +189,42 @@ class TestMarketScanner:
 
         assert calls == [("get_sector", "local_cache")]
         assert result[0]["source"] == "local_cache"
+
+    def test_data_mode_offline_strict_uses_local_cache_only(self):
+        scanner = MarketScanner(data_mode="offline_strict")
+
+        assert scanner.data_mode == "offline_strict"
+        assert scanner._cache_only is True
+        assert scanner._auto_refresh_cache is False
+        assert scanner._route_fn is route_to_local_cache_only
+
+    def test_data_mode_live_fallback_uses_vendor_router(self):
+        scanner = MarketScanner(data_mode="live_fallback")
+
+        assert scanner.data_mode == "live_fallback"
+        assert scanner._cache_only is False
+        assert scanner._auto_refresh_cache is False
+        assert scanner._route_fn is route_to_vendor
+
+    def test_data_mode_background_build_uses_local_cache_with_refresh(self):
+        scanner = MarketScanner(data_mode="background_build")
+
+        assert scanner.data_mode == "background_build"
+        assert scanner._cache_only is True
+        assert scanner._auto_refresh_cache is True
+        assert scanner._route_fn is route_to_local_cache_only
+
+    def test_legacy_cache_flags_infer_data_mode(self):
+        assert MarketScanner(cache_only=False).data_mode == "live_fallback"
+        assert MarketScanner(auto_refresh_cache=True).data_mode == "background_build"
+
+    def test_data_mode_rejects_conflicting_legacy_flags(self):
+        try:
+            MarketScanner(data_mode="live_fallback", cache_only=True)
+        except ValueError as exc:
+            assert "cache_only" in str(exc)
+        else:  # pragma: no cover - assertion clarity
+            raise AssertionError("conflicting cache_only flag must be rejected")
 
     def test_select_candidates_enforces_sector_cap(self):
         scanner = MarketScanner(top_n=10, base_candidates=10, per_sector_cap=2)

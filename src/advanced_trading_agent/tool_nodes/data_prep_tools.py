@@ -115,6 +115,41 @@ def trigger_data_collection(
         return {"status": "failed", "trade_date": td, "detail": str(exc)}
 
 
+def sync_full_market_daily(
+    trade_date: str = "", workers: int = 16, days_back: int = 30, **_kwargs: Any
+) -> dict[str, Any]:
+    """拉全市场 A 股日线 (mootdx 通达信 TCP 并行, 不封 IP, 增量跳过已有).
+
+    2026-08-10 (a-stock-data 调研落地): 东财 push2his 被 DPI 屏蔽、baostock 挂、
+    akshare 新浪 1.6s/只 — mootdx 通达信 8 线程实测 43ms/只, 全市场 5000 只 ≈ 3 分钟。
+    数据落 ``local_cache/daily/{code}.parquet``, 供成分股聚合算历史板块排名。
+    调用会阻塞数分钟 (并行拉取); 返回统计。
+    """
+    from ..data_agent.build_cache import _cache_full_market_daily, _full_market_codes
+    from ..data_agent.local_cache import LocalCache
+
+    td = trade_date or _today_iso()
+    try:
+        cache_dir = LocalCache().cache_dir
+        total = len(_full_market_codes(cache_dir))
+        ok = _cache_full_market_daily(
+            cache_dir, td, workers=max(4, min(int(workers or 16), 32)), days_back=days_back
+        )
+        return {
+            "status": "ok",
+            "trade_date": td,
+            "synced": ok,
+            "total_market": total,
+            "note": (
+                "mootdx 通达信并行拉取 (不封 IP); 增量跳过已有 parquet; "
+                "数据供成分股聚合/历史板块排名使用"
+            ),
+        }
+    except Exception as exc:  # noqa: BLE001 - 防御
+        logger.warning("sync_full_market_daily failed: %s", exc)
+        return {"status": "failed", "trade_date": td, "detail": str(exc)}
+
+
 def get_coverage_report(trade_date: str = "") -> dict[str, Any]:
     """汇总覆盖/缺口 (readiness + health), 供 LLM 写报告用. 只读."""
     readiness = check_cache_readiness(trade_date)

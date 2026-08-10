@@ -219,9 +219,10 @@ class MarketScanner:
         base_candidates: int | None = None,
         per_sector_cap: int | None = None,
         *,
+        data_mode: str | None = None,
         route_fn: Callable[..., Any] | None = None,
-        cache_only: bool = True,
-        auto_refresh_cache: bool = False,
+        cache_only: bool | None = None,
+        auto_refresh_cache: bool | None = None,
         live_news_fallback: bool = False,
         collect_workers: int | None = None,
     ):
@@ -229,8 +230,13 @@ class MarketScanner:
         self.top_n = top_n
         self.base_candidates = min(base_candidates or 12, top_n)
         self.per_sector_cap = per_sector_cap or max(2, math.ceil(top_n / 3))
-        self._cache_only = cache_only
-        self._auto_refresh_cache = auto_refresh_cache
+        self.data_mode = self._resolve_data_mode(
+            data_mode=data_mode,
+            cache_only=cache_only,
+            auto_refresh_cache=auto_refresh_cache,
+        )
+        self._cache_only = self.data_mode != "live_fallback"
+        self._auto_refresh_cache = self.data_mode == "background_build"
         self._live_news_fallback = live_news_fallback
         # 批次 2: ticker 级并发抓取 worker 数 (受 vendor_throttle 全局限流保护,
         # 并发只重叠网络等待, 不绕过供应商 min_interval)。默认 4, env 可调。
@@ -238,9 +244,55 @@ class MarketScanner:
             os.environ.get("ATA_SCAN_COLLECT_WORKERS", "4")
         )
         self._route_fn = route_fn or (
-            route_to_local_cache_only if cache_only else route_to_vendor
+            route_to_local_cache_only if self._cache_only else route_to_vendor
         )
         self._last_scan_context: dict[str, Any] = {}
+
+    @staticmethod
+    def _resolve_data_mode(
+        *,
+        data_mode: str | None,
+        cache_only: bool | None,
+        auto_refresh_cache: bool | None,
+    ) -> str:
+        """Resolve scanner data policy from explicit mode or legacy flags.
+
+        Modes:
+        - ``offline_strict``: local cache only, no refresh, no online repair.
+        - ``live_fallback``: local cache first, then vendor router online fallback.
+        - ``background_build``: local cache only after a startup/background cache build.
+        """
+        valid = {"offline_strict", "live_fallback", "background_build"}
+        if data_mode is not None:
+            if data_mode not in valid:
+                raise ValueError(f"unknown data_mode: {data_mode}")
+            expected_cache_only = data_mode != "live_fallback"
+            expected_auto_refresh = data_mode == "background_build"
+            if cache_only is not None and cache_only is not expected_cache_only:
+                raise ValueError(
+                    "cache_only conflicts with data_mode "
+                    f"{data_mode!r}; omit cache_only or use {expected_cache_only}"
+                )
+            if (
+                auto_refresh_cache is not None
+                and auto_refresh_cache is not expected_auto_refresh
+            ):
+                raise ValueError(
+                    "auto_refresh_cache conflicts with data_mode "
+                    f"{data_mode!r}; omit auto_refresh_cache or use "
+                    f"{expected_auto_refresh}"
+                )
+            return data_mode
+
+        legacy_cache_only = True if cache_only is None else cache_only
+        legacy_auto_refresh = (
+            False if auto_refresh_cache is None else auto_refresh_cache
+        )
+        if not legacy_cache_only:
+            return "live_fallback"
+        if legacy_auto_refresh:
+            return "background_build"
+        return "offline_strict"
 
     def scan(
         self,

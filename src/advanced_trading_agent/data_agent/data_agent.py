@@ -555,10 +555,10 @@ class DataAgent:
         不变量 (AGENTS.md §3.2)。现改为 local_cache-only 路由 → cache_only。
         """
         if self._route_fn is route_to_vendor:
-            return MarketScanner(auto_refresh_cache=True)
+            return MarketScanner(data_mode="background_build")
         if self._route_fn is route_to_local_cache_only:
-            return MarketScanner(route_fn=self._route_fn, cache_only=True)
-        return MarketScanner(route_fn=self._route_fn, cache_only=False)
+            return MarketScanner(route_fn=self._route_fn, data_mode="offline_strict")
+        return MarketScanner(route_fn=self._route_fn, data_mode="live_fallback")
 
     def _collect_raw(
         self,

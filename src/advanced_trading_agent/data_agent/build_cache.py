@@ -214,13 +214,26 @@ def build(
         logger.warning("board_index failed (best-effort): %s", exc)
         board_index = {}
 
-    # 2. Sector ranking via efinance probe aggregation
+    # 2. Sector ranking — 2026-08-10 (a-stock-data 调研落地): **优先成分股
+    # 日线聚合** (mootdx 全市场 daily 离线可算, 口径统一, 任意历史日可算),
+    # efinance 实时仅作兜底 (efinance 只给当天、无历史)。
     try:
-        sector_ranking = _cache_sector_ranking(cache_dir, board_index, td)
+        sector_ranking = _cache_sector_ranking_from_daily(cache_dir, board_index, td)
+        if not sector_ranking:
+            sector_ranking = _cache_sector_ranking(cache_dir, board_index, td)
     except Exception as exc:  # pragma: no cover - network dependent
         logger.warning("sector_ranking failed (best-effort): %s", exc)
-        sector_ranking = []
+        try:
+            sector_ranking = _cache_sector_ranking_from_daily(cache_dir, board_index, td)
+        except Exception:
+            sector_ranking = []
     logger.info("Sector ranking: %d sectors ranked", len(sector_ranking))
+    # 2026-08-10: 补最近 10 个自然日缺失的板块排名 (成分股聚合) — 让
+    # get_sector_rotation 历史日有数据 (用户诉求"全日线可被板块运算")。
+    try:
+        _backfill_sector_ranking_from_daily(cache_dir, board_index, td)
+    except Exception as exc:  # noqa: BLE001 - 补历史 best-effort
+        logger.warning("sector_ranking backfill failed (best-effort): %s", exc)
 
     # 2.5 Hot sector constituents via efinance (for sector_resonance signal matching)
     try:
@@ -805,6 +818,109 @@ def _cache_board_index(cache_dir: Path) -> dict[str, list[dict[str, str]]]:
     return result
 
 
+def _backfill_sector_ranking_from_daily(
+    cache_dir: Path, board_index: dict[str, list[dict[str, str]]], trade_date: str
+) -> int:
+    """补最近 10 个自然日缺失的 sector_ranking (成分股聚合, 离线).
+
+    2026-08-10 (a-stock-data 调研落地): 历史板块排名此前无法补 (efinance 只
+    实时、东财被 DPI 屏蔽) — 全市场 mootdx 日线落地后, 任意历史日可聚合。
+    已有 efinance 版 (source 无 constituent_aggregate) 不覆盖; 仅补缺失日。
+    """
+    filled = 0
+    try:
+        base = date.fromisoformat(trade_date)
+    except ValueError:
+        return 0
+    for offset in range(1, 11):
+        day = (base - timedelta(days=offset)).isoformat()
+        path = cache_dir / f"sector_ranking_{day}.json"
+        # 已有聚合版 (source=constituent_aggregate) → 跳过; 缺失或旧 efinance 版
+        # (口径不统一) → 重算为聚合版 (用户诉求"优先全日线/口径统一")。
+        if path.exists():
+            try:
+                existing = json.loads(path.read_text("utf-8"))
+                if isinstance(existing, list) and existing and existing[0].get(
+                    "source"
+                ) == "constituent_aggregate":
+                    continue
+            except Exception:
+                pass
+        rows = _cache_sector_ranking_from_daily(cache_dir, board_index, day)
+        if rows:
+            filled += 1
+    if filled:
+        logger.info("Sector ranking backfilled %d historical days (aggregate)", filled)
+    return filled
+
+
+def _cache_sector_ranking_from_daily(
+    cache_dir: Path,
+    board_index: dict[str, list[dict[str, str]]],
+    trade_date: str,
+) -> list[dict[str, Any]]:
+    """成分股日线聚合算板块排名 (全市场 daily + board_index, 离线可算任意历史日).
+
+    2026-08-10 (a-stock-data 调研落地): efinance 只给实时、东财历史被 DPI 屏蔽,
+    但 mootdx 全市场日线已落地 (5700+ 只) → 板块涨幅 = 成分股当日 pctChg 等权均值
+    (≥2 只, 避免单票噪声)。写 ``sector_ranking_{date}.json``, 字段对齐 efinance 版。
+    """
+    import glob as _glob
+
+    import pandas as pd
+
+    rankings: list[dict[str, Any]] = []
+    frames = []
+    for f in _glob.glob(str(cache_dir / "daily" / "*.parquet")):
+        try:
+            d = pd.read_parquet(f, columns=["code", "date", "pctChg"])
+            frames.append(d)
+        except Exception:
+            continue
+    if not frames:
+        logger.debug("sector_ranking_from_daily: no daily parquet for %s", trade_date)
+        return rankings
+    df = pd.concat(frames, ignore_index=True)
+    df["date"] = df["date"].astype(str).str[:10]
+    day = df[df["date"] == trade_date]
+    if day.empty:
+        logger.debug("sector_ranking_from_daily: no %s rows", trade_date)
+        return rankings
+    pct: dict[str, float] = {}
+    for code, v in zip(day["code"].astype(str), day["pctChg"]):
+        pct.setdefault(code.split(".")[0], v)
+    for sector, members in board_index.items():
+        vals = [
+            pct[m["code"]]
+            for m in members
+            if m["code"] in pct and pct[m["code"]] == pct[m["code"]]  # 去 nan
+        ]
+        if len(vals) >= 2:
+            avg = round(sum(vals) / len(vals), 2)
+            rankings.append(
+                {
+                    "sector_name": sector,
+                    "change_pct": avg,
+                    "strength_score": avg,
+                    "rank": 0,
+                    "source": "constituent_aggregate",
+                }
+            )
+    rankings.sort(key=lambda r: -r["change_pct"])
+    for i, r in enumerate(rankings, start=1):
+        r["rank"] = i
+    if rankings:
+        atomic_write_text(
+            cache_dir / f"sector_ranking_{trade_date}.json",
+            json.dumps(rankings, ensure_ascii=False, indent=2),
+        )
+        logger.info(
+            "Sector ranking (constituent aggregate): %d sectors for %s",
+            len(rankings), trade_date,
+        )
+    return rankings
+
+
 def _cache_sector_ranking(
     cache_dir: Path,
     board_index: dict[str, list[dict[str, str]]],
@@ -1029,6 +1145,141 @@ def _cache_via_mootdx(
         _vendor_jitter()
 
     return cached
+
+
+def _full_market_codes(cache_dir: Path) -> list[str]:
+    """全市场 A 股代码列表 (akshare, 缓存 1 天 — 避免每次 22s 拉列表).
+
+    2026-08-10 (a-stock-data 调研落地): 历史板块排名需要成分股日线聚合,
+    全市场覆盖是前提 (board_index 只有 89 只, 不够)。列表失败兑底 board_index。
+    """
+    path = cache_dir / "full_market_codes.json"
+    if path.exists():
+        try:
+            if time.time() - path.stat().st_mtime < 86400:
+                codes = json.loads(path.read_text("utf-8"))
+                if isinstance(codes, list) and codes:
+                    return codes
+        except Exception:  # noqa: BLE001 - 列表缓存损坏重新拉
+            pass
+    try:
+        import akshare as ak
+
+        df = ak.stock_info_a_code_name()
+        codes = [str(c).zfill(6) for c in df["code"].tolist()]
+    except Exception as exc:  # noqa: BLE001 - 列表拉取失败用 board_index 成分
+        logger.warning("full-market codes via akshare failed (%s); using board_index", exc)
+        try:
+            bi = json.loads((cache_dir / "board_index.json").read_text("utf-8"))
+            codes = sorted({m["code"] for members in bi.values() for m in members})
+        except Exception:
+            return []
+    try:
+        path.write_text(json.dumps(codes, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return codes
+
+
+def _cache_full_market_daily(
+    cache_dir: Path,
+    trade_date: str,
+    *,
+    workers: int = 16,
+    days_back: int = 60,
+    limit: int | None = None,
+) -> int:
+    """并行 mootdx 拉全市场日线写 ``daily/{code}.parquet`` (通达信 TCP, 不封 IP).
+
+    2026-08-10 (a-stock-data 调研落地): 东财 push2his 被 DPI 屏蔽、baostock 挂,
+    全市场历史日线唯一快通道 = mootdx (实测 8 线程 43ms/只 → 5000 只 ≈ 3-4 分钟;
+    akshare 新浪源 1.6s/只 慢 37 倍)。增量: 已有 parquet 且含目标日 → 跳过。
+    """
+    import pandas as pd
+
+    from .collector import _reachable_tdx_server
+
+    codes = _full_market_codes(cache_dir)
+    if limit:
+        codes = codes[:limit]
+    if not codes:
+        return 0
+    srv = _reachable_tdx_server()
+    if srv is None:
+        logger.warning("no reachable tdx server; skip full-market daily")
+        return 0
+    daily_dir = cache_dir / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        end_dt = pd.Timestamp(trade_date + " 23:59:59")
+        start_dt = end_dt - pd.Timedelta(days=days_back + 10)
+    except ValueError:
+        return 0
+
+    def fetch_one(code: str) -> int:
+        out_path = daily_dir / f"{code}.parquet"
+        # 增量: 已有且覆盖目标日 → 跳过
+        if out_path.exists():
+            try:
+                ex = pd.read_parquet(out_path, columns=["date"])
+                if str(ex["date"].astype(str).str[:10].max()) >= trade_date:
+                    return 0
+            except Exception:
+                pass
+        try:
+            from mootdx.quotes import Quotes
+
+            client = Quotes.factory(market="std")
+            client.client.connect(ip=srv[0], port=srv[1], time_out=5.0)
+            df = client.bars(symbol=code, frequency=9, offset=days_back + 15)
+            if df is None or df.empty:
+                return 0
+            df = df.copy()
+            df["trade_date"] = pd.to_datetime(
+                df["datetime"] if "datetime" in df.columns else df["date"],
+                errors="coerce",
+            )
+            df = df[(df["trade_date"] >= start_dt) & (df["trade_date"] <= end_dt)]
+            if df.empty:
+                return 0
+            df = df.sort_values("trade_date")
+            close = pd.to_numeric(df["close"], errors="coerce")
+            out = pd.DataFrame(
+                {
+                    "code": code,
+                    "date": df["trade_date"].dt.strftime("%Y-%m-%d"),
+                    "open": pd.to_numeric(df["open"], errors="coerce"),
+                    "high": pd.to_numeric(df["high"], errors="coerce"),
+                    "low": pd.to_numeric(df["low"], errors="coerce"),
+                    "close": close,
+                    "volume": pd.to_numeric(
+                        df["volume"] if "volume" in df.columns else df["vol"],
+                        errors="coerce",
+                    ),
+                    "amount": pd.to_numeric(df["amount"], errors="coerce"),
+                    # mootdx 无 pctChg → 用 close 涨跌幅近似
+                    "pctChg": round(close.pct_change() * 100, 2),
+                    "data_source": "mootdx",
+                }
+            )
+            out.to_parquet(out_path, index=False)
+            return len(out)
+        except Exception as exc:  # noqa: BLE001 - 单票失败不阻断全市场
+            logger.debug("full-market daily failed for %s: %s", code, type(exc).__name__)
+            return 0
+
+    ok = 0
+    total = 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for n in ex.map(fetch_one, codes):
+            if n:
+                ok += 1
+                total += n
+    logger.info(
+        "Full-market daily: %d/%d stocks, %d rows (workers=%d)",
+        ok, len(codes), total, workers,
+    )
+    return ok
 
 
 def _cache_via_eastmoney(

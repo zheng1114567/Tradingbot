@@ -1476,9 +1476,9 @@ def _scan_market_hotspots(trade_date: str) -> tuple[Any, dict[str, Any]]:
         top_n=10,
         # Web 主链路不能只读缓存：缓存 miss 时应走 vendor_router 的
         # local_cache → 在线供应商降级链；DataAgent 离线/确定性路径仍可显式
-        # 使用 cache_only=True。冷缓存首轮仍由 _is_scan_cache_cold 快速返回
-        # data_not_ready + 后台 build，避免整条 SSE 被实时抓取长时间卡住。
-        cache_only=False,
+        # 使用 data_mode="offline_strict"。冷缓存会在 run_roundtable 中启动
+        # 后台构建；本扫描本身仍走 live_fallback 实时兜底。
+        data_mode="live_fallback",
         auto_refresh_cache=False,
         live_news_fallback=allow_live_news,
     )
@@ -2119,17 +2119,10 @@ def run_roundtable(
             # ── 准备段: 数据准备 + LLM 报告 + 等待确认 ──
             # 审计 P1-2 (2026-08-10): 冷缓存 → 后台构建 + 快速返回, 不阻塞 SSE
             # (build cache / CLS 404 / vendor cooling / baostock 登录全在后台)。
+            # 默认路径：冷缓存时后台构建照常启动，但前台继续走
+            # live_fallback 实时补抓兜底，不再返回 data_not_ready 卡住用户。
             if _is_scan_cache_cold(td):
                 _ensure_bg_cache_build(td)
-                yield {
-                    "type": "data_not_ready",
-                    "trade_date": td,
-                    "message": (
-                        "该交易日数据缓存未就绪，正在后台构建（约 1-3 分钟），"
-                        "构建完成后将自动继续…"
-                    ),
-                }
-                return
             # Phase 0.7 (F2 hot-path latency fix): stream build_cache progress
             # events while the cold-start scan cache is being built. Without
             # this the SSE stream is silent for 3-6 min on a fresh deploy

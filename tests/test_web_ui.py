@@ -19,6 +19,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import advanced_trading_agent.web.console as console_module
+
 # ============================================================
 # Fixtures
 # ============================================================
@@ -27,7 +29,6 @@ WEB_DIR = (
     Path(__file__).resolve().parent.parent / "src" / "advanced_trading_agent" / "web"
 )
 TEMPLATES_DIR = WEB_DIR / "templates"
-import advanced_trading_agent.web.console as console_module
 STATIC_DIR = WEB_DIR / "static"
 SCANNER_PATH = (
     Path(__file__).resolve().parent.parent
@@ -50,15 +51,37 @@ def client() -> TestClient:
 # ============================================================
 
 
-def test_v1_scan_stream_endpoint_exists(client: TestClient) -> None:
+class _FakeApiScanner:
+    calls: list[dict] = []
+
+    def __init__(self, **kwargs):
+        self.__class__.calls.append(kwargs)
+
+    def scan_streaming(self, trade_date=None, top_n=None):
+        yield {"event": "start", "trade_date": trade_date, "top_n": top_n}
+        yield {"event": "end", "trade_date": trade_date, "results": 0, "collected": 0}
+
+
+def _patch_api_scanner(monkeypatch: pytest.MonkeyPatch) -> None:
+    _FakeApiScanner.calls.clear()
+    monkeypatch.setattr(
+        "advanced_trading_agent.data_agent.scanner.MarketScanner",
+        _FakeApiScanner,
+    )
+
+
+def test_v1_scan_stream_endpoint_exists(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_api_scanner(monkeypatch)
     r = client.get("/api/v1/scan/stream")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
+    assert _FakeApiScanner.calls[0]["data_mode"] == "live_fallback"
 
 
-def test_v1_scan_stream_sse_format(client: TestClient) -> None:
+def test_v1_scan_stream_sse_format(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The body is a valid SSE byte stream: each line starts with ``data: `` and
     the chunk ends with a double newline."""
+    _patch_api_scanner(monkeypatch)
     with client.stream("GET", "/api/v1/scan/stream") as r:
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")
@@ -75,8 +98,9 @@ def test_v1_scan_stream_sse_format(client: TestClient) -> None:
         assert first.get("event") in {"start", "error", "stream_close"}, first
 
 
-def test_v1_scan_stream_emits_lifecycle_events(client: TestClient) -> None:
+def test_v1_scan_stream_emits_lifecycle_events(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The stream yields at least a ``start`` and an ``end`` event."""
+    _patch_api_scanner(monkeypatch)
     events: list[dict] = []
     with client.stream("GET", "/api/v1/scan/stream") as r:
         assert r.status_code == 200
@@ -96,8 +120,9 @@ def test_v1_scan_stream_emits_lifecycle_events(client: TestClient) -> None:
     assert "stream_close" in kinds, f"missing `stream_close` sentinel, got: {kinds}"
 
 
-def test_v1_scan_stream_respects_top_n(client: TestClient) -> None:
+def test_v1_scan_stream_respects_top_n(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """top_n query param is accepted (validation 1..200)."""
+    _patch_api_scanner(monkeypatch)
     r = client.get("/api/v1/scan/stream?top_n=5")
     assert r.status_code == 200
 
@@ -311,6 +336,13 @@ def test_app_css_hides_complex_panels_on_mobile() -> None:
     assert "speaker-grid" in css
 
 
+def test_app_css_has_data_not_ready_card_style() -> None:
+    css = _read_app_css()
+    assert ".data-not-ready-card" in css
+    assert ".data-not-ready-hint" in css
+    assert ".force-live-btn" not in css
+
+
 # ============================================================
 # 6. main.js — theme toggle, SSE client (replaces console.js tests)
 # ============================================================
@@ -338,6 +370,13 @@ def test_main_js_has_sse_client() -> None:
     sse_js = (STATIC_DIR / "sse.js").read_text(encoding="utf-8")
     assert "EventSource" in sse_js
     assert "connectSSE" in sse_js
+
+
+def test_main_js_does_not_send_force_live_from_frontend() -> None:
+    js = _read_main_js()
+    assert "force_live" not in js
+    assert "force-live" not in js
+    assert "重试实时源" not in js
 
 
 # Legacy console.js tests — skipped because console.js was removed in v6.6.

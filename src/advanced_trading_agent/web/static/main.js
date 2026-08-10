@@ -428,10 +428,12 @@ function handleDataNotReady(ev) {
   const container = document.getElementById('chatScroll');
   if (container) {
     container.insertAdjacentHTML('beforeend', `
-      <div class="bubble data-not-ready-card">
+      <div class="bubble data-not-ready-card" data-trade-date="${escapeHtml(ev.trade_date || '')}">
         <div class="data-not-ready-title">⏳ 数据正在后台准备</div>
         <div class="data-not-ready-sub">${escapeHtml(ev.message || '缓存构建中…')}</div>
-        <div class="data-not-ready-hint">构建完成后将自动继续，无需操作。</div>
+        <div class="data-not-ready-actions">
+          <span class="data-not-ready-hint">系统会自动轮询缓存状态；默认请求已优先尝试实时源兜底。</span>
+        </div>
       </div>`);
     scrollToBottom();
   }

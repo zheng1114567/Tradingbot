@@ -35,8 +35,7 @@ async def api_scan_stream(
         top_n=top_n,
         # 用户主动打开扫描流时，不应被 stale/missing cache 卡死；
         # 让 vendor_router 先读 local_cache，miss 后实时抓取并回填。
-        cache_only=False,
-        auto_refresh_cache=False,
+        data_mode="live_fallback",
     )
 
     # 用 asyncio 超时包装同步 generator, 防止 baostock 死连接导致

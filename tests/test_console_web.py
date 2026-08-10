@@ -271,8 +271,8 @@ def test_extract_tickers_plural_preserves_order():
     ]
 
 
-def test_cold_cache_returns_data_not_ready(monkeypatch):
-    """审计 P1-2: 冷缓存 → data_not_ready 快速返回, 不阻塞扫描/圆桌。"""
+def test_cold_cache_defaults_to_live_fallback(monkeypatch):
+    """默认路径: 冷缓存也要启动后台构建并继续实时补抓。"""
     scan_calls: list[str] = []
     bg_calls: list[str] = []
     monkeypatch.setattr(
@@ -288,16 +288,20 @@ def test_cold_cache_returns_data_not_ready(monkeypatch):
         lambda *a, **k: None,
     )
     monkeypatch.setattr(
+        "advanced_trading_agent.web.console._stream_build_cache_progress",
+        lambda td: iter(()),
+    )
+    monkeypatch.setattr(
         "advanced_trading_agent.web.console._scan_market_hotspots",
         lambda td: scan_calls.append(td) or (None, {}),
     )
 
     evs = list(console.run_roundtable("今天热点板块", trade_date="2026-08-07"))
 
-    assert bg_calls == ["2026-08-07"], "应启动后台构建"
-    assert not scan_calls, "冷缓存不应阻塞扫描"
-    assert any(e["type"] == "data_not_ready" for e in evs)
-    assert not any(e["type"] == "verdict" for e in evs)
+    assert bg_calls == ["2026-08-07"], "冷缓存仍应后台构建"
+    assert scan_calls == ["2026-08-07"], "默认应继续走实时补抓兜底"
+    assert not any(e["type"] == "data_not_ready" for e in evs)
+
 
 
 def test_data_status_endpoint(monkeypatch):
@@ -872,8 +876,7 @@ def test_market_hotspot_query_stays_market_wide(monkeypatch, mock_data_prep_agen
     assert risk_event["role"] == "risk"
     assert cache_ensures.count("2026-07-15") >= 1  # 冷检测 + 准备段各 resolve 一次
     assert FakeScanner.calls
-    assert FakeScanner.calls[0]["cache_only"] is False
-    assert FakeScanner.calls[0]["auto_refresh_cache"] is False
+    assert FakeScanner.calls[0]["data_mode"] == "live_fallback"
     assert (
         FakeScanner.calls[0]["live_news_fallback"] is False
     )  # 历史日期关闭 live news；行情/资金流仍允许 vendor fallback
@@ -1732,6 +1735,7 @@ def test_roundtable_run_accepts_then_streams(monkeypatch):
         ]
     finally:
         console._RATE_LIMITER.reset()
+
 
 
 def test_live_roundtable_endpoint_rejects_oversized_question(monkeypatch):

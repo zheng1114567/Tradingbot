@@ -16,6 +16,7 @@ from .data_prep_tools import (
     check_cache_readiness,
     check_data_health,
     get_coverage_report,
+    sync_full_market_daily,
     trigger_data_collection,
 )
 from .roundtable_tools import (
@@ -35,6 +36,7 @@ _TOOLS_BY_NAME: dict[str, Any] = {
     "check_data_health": check_data_health,
     "trigger_data_collection": trigger_data_collection,
     "get_coverage_report": get_coverage_report,
+    "sync_full_market_daily": sync_full_market_daily,  # mootdx 全市场日线 (2026-08-10)
     # 圆桌角色工具 (ADR-0022, 免费源)
     "search_news": search_news,
     "web_search": web_search,  # 通用 web 搜索 (cn.bing.com, 不限 A 股域)
@@ -53,6 +55,7 @@ AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
         "check_data_health",
         "trigger_data_collection",
         "get_coverage_report",
+        "sync_full_market_daily",  # 2026-08-10: DataAgent 自主拉全市场日线 (mootdx)
     ),
     # 圆桌角色 (market_hotspot_autogen._build_agents 绑 FunctionTool)
     # Market Agent: 板块轮动 + 资金流 + 板块排名 (5 步思考模板的 Step 1-3 全覆盖)

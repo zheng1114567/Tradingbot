@@ -10,16 +10,20 @@ from advanced_trading_agent.tool_nodes.registry import (
 
 
 def test_data_prep_tool_whitelist_registered():
-    """data_prep agent 注册了 4 个确定性工具, 且白名单可查询."""
+    """data_prep agent 注册了确定性工具, 且白名单可查询.
+
+    2026-08-10: + sync_full_market_daily (mootdx 全市场日线, DataAgent 自主拉取)。
+    """
     names = get_allowed_tool_names("data_prep")
     assert set(names) == {
         "check_cache_readiness",
         "check_data_health",
         "trigger_data_collection",
         "get_coverage_report",
+        "sync_full_market_daily",
     }
     tools = get_agent_tools("data_prep")
-    assert len(tools) == 4
+    assert len(tools) == 5
 
 
 def test_data_prep_whitelist_excludes_vendor_tools():

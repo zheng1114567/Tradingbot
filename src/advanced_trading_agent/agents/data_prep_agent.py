@@ -153,6 +153,10 @@ class DataPrepReactAgent:
             "你根据用户问题 + 语义理解, **自行判断需要准备哪些数据域** "
             "(可先 check_cache_readiness / get_coverage_report 看现状)。"
             "不足则触发采集 (trigger_data_collection), 再复查覆盖, "
+            # 2026-08-10 (a-stock-data 调研落地): DataAgent 自主拉全市场日线
+            "若需要全市场历史日线 (板块排名/成分股聚合、daily 覆盖稀疏), "
+            "调用 sync_full_market_daily (mootdx 通达信并行, 增量跳过已有, "
+            "首次约 3 分钟), 再复查覆盖; "
             "最后输出 DataPrepReport。数据不足时 status 必须为 insufficient, "
             "gaps 列明缺失域, 不得编造数据。"
         )

@@ -17,7 +17,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any
 
 from ..core.atomic_write import atomic_write_jsonl
 from .memory_agent import MemoryStore

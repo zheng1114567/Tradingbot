@@ -50,6 +50,7 @@ def test_prepare_runs_agent_and_returns_report(monkeypatch):
         "advanced_trading_agent.agents.data_prep_agent.run_react_agent",
         lambda *a, **k: (fake_report, [{"tool": "check_cache_readiness", "args": {}}]),
     )
+    monkeypatch.setattr(agent, "_load_cached_report", lambda td: None)
     report, trace = agent.prepare("今天行情怎么样", trade_date="2026-08-06")
     assert report is fake_report
     assert trace[0]["tool"] == "check_cache_readiness"
@@ -81,6 +82,7 @@ def test_prepare_deterministic_fallback_when_llm_unavailable(monkeypatch):
     agent = DataPrepReactAgent()
     # build() 返回 None (LLM 不可用) → prepare 应走确定性兜底而非抛错
     monkeypatch.setattr(agent, "build", lambda: None)
+    monkeypatch.setattr(agent, "_load_cached_report", lambda td: None)
     report, trace = agent.prepare("今日市场热点", trade_date="2026-08-08")
     assert report is not None
     assert report.status == "ready"
@@ -116,6 +118,8 @@ def test_prepare_deterministic_fallback_reports_insufficient_gaps(monkeypatch):
 
     agent = DataPrepReactAgent()
     monkeypatch.setattr(agent, "build", lambda: None)
+    # 2026-08-10: DataPrepReport 缓存隔离 — 测试必须走 deterministic (真实缓存可能命中)
+    monkeypatch.setattr(agent, "_load_cached_report", lambda td: None)
     report, _trace = agent.prepare("今日市场热点", trade_date="2026-08-08")
     assert report is not None
     assert report.status == "insufficient"

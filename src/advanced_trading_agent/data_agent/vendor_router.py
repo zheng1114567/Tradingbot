@@ -644,7 +644,6 @@ def _wrap_route_with_meta(result, trace, *, last_no_data, first_error, attempted
     )
     # 实际尝试的 vendor（按出现顺序去重）
     tried = list(dict.fromkeys(a["vendor"] for a in chain_trace if a.get("vendor")))
-    successful_chain = [v for v in tried if UPSTREAM_FAMILY.get(v)] or tried
     # independent upstream count: 全部成功 vendor 中唯一 upstream_family 数
     # （包含未尝试的 vendor 默认不计入; 这里只看 tried + successful）
     upstream_families = {_provider_family(v) for v in tried} - {"unknown"}

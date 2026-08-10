@@ -23,6 +23,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..data_agent.etf_watchlist import (
@@ -50,6 +51,95 @@ PROXY_GUARD_BLOCK = (
     "结论仍需有其他独立证据支撑; 不得把 proxy 数据等同于真实资金/流向数据。"
     "默认屏蔽 method: get_northbound_top10（除非上游真实北向恢复）。"
 )
+# ── tier 缓存层 (2026-08-10, a-stock-data 调研落地) ──────────────────
+# DataAgent 算完的注入数据 (tier1/tier2 context 渲染结果) 落缓存, 下次直接
+# 拿, 不重复读缓存文件+格式化。缓存键含函数名 + 关键参数 (trade_date 等),
+# 仅 eod 确定性数据 (板块排名/涨停/资金/估值 — 当日不变) 受益; 新闻类
+# (event tier2) 不缓存 (实时)。命中要求 trade_date 一致。
+_TIER_CACHE_DIR: Path | None = None
+
+
+def _tier_cache_dir() -> Path | None:
+    global _TIER_CACHE_DIR
+    if _TIER_CACHE_DIR is None:
+        try:
+            from ..data_agent.local_cache import LocalCache
+
+            _TIER_CACHE_DIR = LocalCache().cache_dir / "tier"
+        except Exception:  # noqa: BLE001 - 缓存不可用返回 None
+            _TIER_CACHE_DIR = Path("")
+    return _TIER_CACHE_DIR if str(_TIER_CACHE_DIR) else None
+
+
+def _tier_key(name: str, *args: Any, **kwargs: Any) -> str:
+    """稳定缓存键: 函数名 + 位置参数 + 关键字参数 (list/dict 用 md5 摘要)."""
+    import hashlib
+
+    parts = [name]
+    for a in args:
+        parts.append(str(a).replace("/", "_")[:60])
+    for k in sorted(kwargs):
+        v = kwargs[k]
+        if isinstance(v, (list, dict)):
+            h = hashlib.md5(
+                json.dumps(v, ensure_ascii=False, default=str).encode()
+            ).hexdigest()[:8]
+            parts.append(f"{k}={h}")
+        else:
+            parts.append(f"{k}={str(v).replace('/', '_')[:60]}")
+    return "_".join(p for p in parts if p)
+
+
+def _tier_cache_get(key: str, trade_date: str) -> str | None:
+    d = _tier_cache_dir()
+    if not d:
+        return None
+    path = d / f"{key}.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text("utf-8"))
+        if data.get("trade_date") == trade_date:
+            return data.get("text")
+    except Exception:  # noqa: BLE001 - 缓存损坏当未命中
+        pass
+    return None
+
+
+def _tier_cache_set(key: str, trade_date: str, text: str) -> None:
+    d = _tier_cache_dir()
+    if not d:
+        return
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{key}.json").write_text(
+            json.dumps({"trade_date": trade_date, "text": text}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def _tier_cached_eod(fn):
+    """eod 确定性数据缓存装饰器: 首参 trade_date, 命中直接返回缓存文本."""
+    from functools import wraps
+
+    @wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> str:
+        td = kwargs.get("trade_date") or (args[0] if args else "")
+        if not td:
+            return fn(*args, **kwargs)
+        key = _tier_key(fn.__name__, *args, **kwargs)
+        cached = _tier_cache_get(key, td)
+        if cached is not None:
+            return cached
+        text = fn(*args, **kwargs)
+        if text:
+            _tier_cache_set(key, td, text)
+        return text
+
+    return wrapper
+
 DEFAULT_BLOCK_PROXY_METHODS: frozenset[str] = frozenset({"get_northbound_top10"})
 
 
@@ -546,6 +636,7 @@ def _build_event_tier2_context(trade_date: str, focus_sector: str | None = None)
     )
 
 
+@_tier_cached_eod
 def _build_valuation_note(trade_date: str, sectors: list[str]) -> str:
     """注入板块估值上下文 (tier2.valuation, 2026-08-08 起接 tushare 真数据)。
 
@@ -947,6 +1038,7 @@ def _build_etf_kline_context(
 _MISSING_TIER1_MARK = "数据缺失 — 真实缺失, 可调工具核实或按兜底规则处理"
 
 
+
 def _fmt_money(value: Any) -> str:
     """Format a raw money amount with an explicit unit label (no fabrication)."""
     if not isinstance(value, (int, float)) or value != value:  # NaN guard
@@ -987,6 +1079,7 @@ def _format_nl2dsl_filters(nl2dsl: dict[str, Any] | None) -> str:
     return "\n".join(lines)
 
 
+@_tier_cached_eod
 def _build_market_tier1_context(
     trade_date: str, focus_sector: str | None = None
 ) -> str:
@@ -1282,6 +1375,7 @@ def _build_analysis_tier2_context(
 # ---------------------------------------------------------------------------
 
 
+@_tier_cached_eod
 def _build_sector_rotation_context(
     top_sectors: list[dict[str, Any]], trade_date: str, focus_sector: str | None = None
 ) -> str:
@@ -1334,6 +1428,7 @@ def _build_sector_rotation_context(
     return "\n".join(lines)
 
 
+@_tier_cached_eod
 def _build_market_factors_context(trade_date: str) -> str:
     """注入 tier1.factors (2026-08-08 补齐, analysis skill 声明的板块因子).
 
@@ -1392,6 +1487,7 @@ def _build_market_factors_context(trade_date: str) -> str:
     return "\n".join(lines)
 
 
+@_tier_cached_eod
 def _build_limit_up_by_sector(trade_date: str) -> str:
     """注入 tier1.limit_up_pool 板块视图 (2026-08-08 补齐).
 

@@ -10,7 +10,9 @@ DataPrepReport (准备就绪报告). 绝不直接调 vendor 层; 数据不足必
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -117,12 +119,19 @@ class DataPrepReactAgent:
         只是参考输入, 不是硬约束; 它通过 check_cache_readiness / get_coverage_report
         看现状, 自主决定采什么。
 
+        2026-08-10 (tier 缓存): DataPrepReport 落缓存 — 同一交易日重复提问
+        直接读缓存 (不重跑 LLM + 工具), 数据当日盘后稳定。命中返回空 trace。
+
         LLM 失败 (含 thinking 模型不支持 tool_choice 的兼容问题, 如
         deepseek-reasoner / qwen3 思考模式) → **确定性兜底**: 不调 LLM,
         直接跑白名单确定性工具链 (coverage → 采集 → 复查) 产出真实报告。
         报告基于工具真实返回, 不是伪造/静默降级 (ADR-0019 语义保留:
         圆桌/终裁仍直接报错; 这里只是数据准备段的确定性执行)。
         """
+        # 2026-08-10: DataPrepReport 缓存命中 → 直接返回 (不重跑 LLM+工具)
+        _cached = self._load_cached_report(trade_date)
+        if _cached is not None:
+            return _cached, []
         agent = self.build()
         domain_note = (
             f"语义解析建议关注的数据域 (参考): {', '.join(sorted(domains))}"
@@ -195,7 +204,59 @@ class DataPrepReactAgent:
         if report is None:
             logger.info("DataPrep: deterministic fallback (LLM 不可用或全失败)")
             report = self._deterministic_prepare(trade_date, domains)
+        self._save_report(report, trade_date)
         return report, trace
+
+    # ── DataPrepReport 缓存 (2026-08-10, tier 缓存) ─────────────────────
+    @staticmethod
+    def _report_cache_path(trade_date: str | None) -> Path | None:
+        if not trade_date:
+            return None
+        try:
+            from ..data_agent.local_cache import LocalCache
+
+            return LocalCache().cache_dir / "tier" / f"dataprep_{trade_date}.json"
+        except Exception:  # noqa: BLE001 - 缓存不可用
+            return None
+
+    def _load_cached_report(
+        self, trade_date: str | None
+    ) -> DataPrepReport | None:
+        """命中返回缓存的 DataPrepReport (同日且 2h 内, 防盘后数据过期)."""
+        path = self._report_cache_path(trade_date)
+        if path is None or not path.exists():
+            return None
+        try:
+            import time as _t
+
+            if _t.time() - path.stat().st_mtime > 7200:  # 2h TTL
+                return None
+            data = json.loads(path.read_text("utf-8"))
+            if data.get("trade_date") != trade_date:
+                return None
+            return DataPrepReport(**data.get("report", {}))
+        except Exception:  # noqa: BLE001 - 缓存损坏当未命中
+            return None
+
+    def _save_report(
+        self, report: DataPrepReport | None, trade_date: str | None
+    ) -> None:
+        if report is None:
+            return
+        path = self._report_cache_path(trade_date)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {"trade_date": trade_date, "report": report.model_dump()},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
 
     def _deterministic_prepare(
         self,

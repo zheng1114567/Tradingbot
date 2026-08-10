@@ -132,6 +132,13 @@ class DataPrepReactAgent:
         _cached = self._load_cached_report(trade_date)
         if _cached is not None:
             return _cached, []
+        # 2026-08-10 (提速): 必需域已就绪 → 确定性快检出报告, 不调 LLM.
+        # 数据完备时 LLM ReAct 的 4 轮确认是纯浪费 (实测 DataPrep 78s → 秒级);
+        # 数据不足时仍走 LLM 自主判断采集。
+        _fast = self._try_fast_ready(trade_date)
+        if _fast is not None:
+            self._save_report(_fast[0], trade_date)
+            return _fast
         agent = self.build()
         domain_note = (
             f"语义解析建议关注的数据域 (参考): {', '.join(sorted(domains))}"
@@ -206,6 +213,55 @@ class DataPrepReactAgent:
             report = self._deterministic_prepare(trade_date, domains)
         self._save_report(report, trade_date)
         return report, trace
+
+    def _try_fast_ready(
+        self, trade_date: str | None
+    ) -> tuple[DataPrepReport, list[dict[str, Any]]] | None:
+        """2026-08-10 (提速): 必需域全就绪 → 确定性 ready 报告 (不调 LLM).
+
+        数据完备时 LLM ReAct 多轮确认纯属浪费; 仅当必需域缺失时返回 None,
+        走 LLM 自主判断采集。确定性快检 (check_cache_readiness) 毫秒级。
+        """
+        if not trade_date:
+            return None
+        try:
+            from ..tool_nodes.data_prep_tools import check_cache_readiness
+
+            snap = check_cache_readiness(trade_date) or {}
+        except Exception:  # noqa: BLE001 - 快检失败走 LLM
+            return None
+        items = snap.get("items") or []
+        # 2026-08-10 (用户反馈): 快速路径只看 required 会漏可选域 (新闻/估值/ETF)
+        # — 用户问题可能正需要这些域。修正: **任何域缺失/异常 (含可选) 都不走
+        # 快速路径**, 保留 LLM 按用户问题自主判断采集的能力; 只有完全就绪才快速。
+        missing_any = [
+            it
+            for it in items
+            if isinstance(it, dict) and it.get("status") in ("missing", "err")
+        ]
+        if missing_any:
+            return None  # 有域缺失 → 走 LLM 判断要采什么
+        ok_items = [
+            it
+            for it in items
+            if isinstance(it, dict) and it.get("status") == "ok"
+        ]
+        report = DataPrepReport(
+            status="ready",
+            coverage_score=min(100, int(snap.get("score") or 90)),
+            domains_covered=[
+                str(it.get("label") or it.get("id") or "") for it in ok_items
+            ],
+            gaps=[],
+            degraded=[],
+            summary=(
+                f"数据已就绪 (确定性快检): {len(ok_items)}/{len(items)} 域 OK, "
+                "无需额外采集, 可直接进入圆桌分析。"
+            ),
+        )
+        return report, [
+            {"fast_path": True, "trade_date": trade_date, "ok_domains": len(ok_items)}
+        ]
 
     # ── DataPrepReport 缓存 (2026-08-10, tier 缓存) ─────────────────────
     @staticmethod

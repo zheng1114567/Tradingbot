@@ -294,12 +294,37 @@ def _extract_decision_from_report_text(content: str) -> dict[str, Any] | None:
     }
 
 
+def _strip_highrisk_claims_only(text: str, *, evidence_sources: str) -> tuple[str, list[str]]:
+    """只剥离高危声明 (PDF/页码/sha256/hash/回测胜率), 不动孤儿数字.
+
+    2026-08-10 (e2e 发现): 推荐理由的数字常是 pool 注入的改述 (如"29.99亿"
+    vs 注入"299,900万"), 孤儿数字检查会误判 → 整句剥离成占位符, 推荐理由
+    变空。理由层只拦明确的高危声明 (PDF 页码/hash 等伪造高危项)。
+    """
+    if not text:
+        return text, []
+    evidence = evidence_sources or ""
+    violations: list[str] = []
+    for c in _evidence_claims_in_text(text):
+        if c.lower() in evidence.lower():
+            continue
+        text = re.sub(
+            rf"[^。\n]*{re.escape(c)}[^。\n]*[。\n]?",
+            "【该声明无工具证据，已移除】。",
+            text,
+        )
+        violations.append(f"removed_unevidenced_claim:{c}")
+    return text, violations
+
+
 def _strip_unevidenced_claims_from_dict(
     payload: dict[str, Any] | None, *, evidence_sources: str
 ) -> tuple[dict[str, Any], list[str]]:
     """对终裁 JSON dict 的字符串字段 (verdict/summary/推荐 reason) 应用门禁。
 
     直接操作解析后的字段, 不碰 JSON 结构 — 避免破坏结构化通道。
+    2026-08-10 (e2e): 推荐 reason 只做高危声明层 (见 _strip_highrisk_claims_only),
+    避免改述数字被孤儿数字检查误伤成空理由。
     """
     if not isinstance(payload, dict):
         return payload or {}, []
@@ -316,7 +341,7 @@ def _strip_unevidenced_claims_from_dict(
     if isinstance(_recs, list):
         for _rec in _recs:
             if isinstance(_rec, dict) and _rec.get("reason"):
-                _clean, _v = _strip_unevidenced_claims(
+                _clean, _v = _strip_highrisk_claims_only(
                     str(_rec["reason"]), evidence_sources=evidence_sources
                 )
                 if _v:

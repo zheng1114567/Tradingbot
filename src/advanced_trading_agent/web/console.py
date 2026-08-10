@@ -4788,16 +4788,44 @@ def _adapt_frontend_events(events):
     _round_seen: list[str] = []
 
     def _note_speaker(agent: str) -> bool:
-        """按完整发言者推进轮次; 返回是否进入新轮 (需要发 round_divider)。"""
+        """按完整发言者推进轮次; 返回是否进入新轮 (需要发 round_divider)。
+
+        2026-08-10 (fix): 原实现硬编码 _ROUND_TEAM_SIZE=5, 依赖 Round 1 恰好
+        5 个不同发言者 (4 worker + Auditor) 才推进轮次; 任一 worker 缺发言
+        (事件丢失/空文本/未派发) 时 _round_seen 到不了 5, Round 2 永不推进
+        → Round 2 回应覆盖 Round 1 卡 (UI "第一轮没了")。
+
+        改为拓扑信号推进: 圆桌拓扑固定 (R1 = worker 独立报告 → Auditor 整合
+        提问; R2 = worker 回应 → Auditor 终裁), 因此 Auditor 整合发言后,
+        下一次 worker 发言即进入 Round 2。count 逻辑保留作无 auditor 标记时
+        的兜底。
+        """
         nonlocal _round_n, _round_seen
         agent = str(agent or "").strip()
-        if not agent or agent in _round_seen and len(_round_seen) < _ROUND_TEAM_SIZE:
-            return False  # 本轮内重复发言 (工具回注等), 不推进
-        if agent in _round_seen and len(_round_seen) >= _ROUND_TEAM_SIZE:
-            _round_n += 1
-            _round_seen = [agent]
-            return True
-        _round_seen.append(agent)
+        if not agent:
+            return False
+        is_mod = ("moderator" in agent.lower()) or ("auditor" in agent.lower())
+        if _round_n == 1:
+            if is_mod:
+                if "auditor" not in _round_seen:
+                    _round_seen.append("auditor")
+                return False  # 整合/提问不推进 (R2 由下一次 worker 发言触发)
+            # 拓扑信号: Auditor 整合后, 下一次 worker 发言进入 R2
+            if "auditor" in _round_seen:
+                _round_n = 2
+                _round_seen = [agent]
+                return True
+            # 兜底 (无 auditor 标记时): 4 个不同 worker 全发言 + 重复发言 → 推进
+            if agent in _round_seen and len(_round_seen) >= _ROUND_TEAM_SIZE - 1:
+                _round_n = 2
+                _round_seen = [agent]
+                return True
+            if agent not in _round_seen:
+                _round_seen.append(agent)
+            return False
+        # round >= 2: 只累积去重, 不再推进 (终裁后流结束)
+        if agent not in _round_seen:
+            _round_seen.append(agent)
         return False
 
     def _kickstart() -> list[dict[str, Any]]:

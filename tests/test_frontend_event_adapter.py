@@ -371,6 +371,41 @@ def test_adapt_rounds_advance_after_full_team_speaks():
     assert [d["round"] for d in dividers] == [1, 2]  # 两个 divider
 
 
+def test_adapt_rounds_advance_when_worker_missing():
+    """2026-08-10 (fix): Round 1 任一 worker 缺发言 (如 Event 未派发) 时,
+    Round 2 仍必须推进 — 原实现硬编码 5 个不同发言者才推进, 缺一个就
+    永远卡在 round 1, Round 2 回应覆盖 Round 1 卡 (UI "第一轮没了")。"""
+    # Round 1: 只有 3 个 worker + Auditor (Event 缺发言)
+    agents = ["Risk Agent", "Analysis Agent", "Market Agent", "Auditor Agent"]
+    events = [
+        {
+            "type": "agent_speak",
+            "agent": a,
+            "role": a,
+            "text": f"发言 {a}",
+            "ts": f"t{i}",
+        }
+        for i, a in enumerate(agents)
+    ]
+    # Round 2: Risk 回应 (被 Moderator 追问)
+    events.append(
+        {
+            "type": "agent_speak",
+            "agent": "Risk Agent",
+            "role": "Risk Agent",
+            "text": "二轮回应",
+            "ts": "t9",
+        }
+    )
+    out = list(_adapt_frontend_events(events))
+    evs = [e for e in out if e["type"] == "agent_evidence"]
+    assert len(evs) == 5
+    assert all(e["round"] == 1 for e in evs[:4])
+    assert evs[4]["round"] == 2, f"Round 2 未推进: {[e['round'] for e in evs]}"
+    dividers = [e for e in out if e["type"] == "round_divider"]
+    assert [d["round"] for d in dividers] == [1, 2]
+
+
 def test_adapt_token_stream_attaches_round():
     events = [
         {"type": "agent_token", "agent": "Market Agent", "text": "市"},

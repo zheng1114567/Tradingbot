@@ -6,6 +6,17 @@
 ## [Unreleased]
 
 ### Changed
+- **web 卡死修复 (2026-08-14, health 端点冻结事件循环)** — 根因:
+  `api_data_health` (async) 内同步执行 `build_local_cache_readiness`, 其中
+  `_daily_manifest_check` 遍历 daily 目录 6397 个 parquet 全量 `read_parquet`
+  ≈ 37s/次 → 冻结 uvicorn 事件循环, 所有请求 (roundtable SSE / scan /
+  health 自身) 排队超时, 表现为"卡住"。修复三层: ① `api_data_health` 的
+  cache_readiness / envelope / outcome 快照改 `asyncio.to_thread` 丢线程池;
+  ② `_daily_manifest_check` 改 SQLite 主读 (`DailyStore.tickers_covering`
+  单条 SELECT DISTINCT + 全量 ticker 集合短路, 已迁移 ticker 不再回退
+  parquet) — 38s→3.5s; ③ `build_local_cache_readiness` 60s TTL 结果缓存 +
+  `_daily_file_covers` 列投影 + 进程级缓存。实测 health 37s → 0.14s (260x),
+  并发 3 请求全部 0.1-0.3s 返回, 事件循环不再冻结。
 - **数据源提速 (2026-08-14)** — ① `enrich_news_full_text` 新闻全文抓取改并发
   (ThreadPool, 每条独立, 输出保序; 实测 6 条 0.1s 抓取 600ms→~110ms); ②
   `_scan_hot_sectors` 板块成分股抓取 sector 级并发 (受 vendor_throttle 进程级

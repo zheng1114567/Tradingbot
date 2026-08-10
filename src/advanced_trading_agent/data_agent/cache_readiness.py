@@ -8,12 +8,18 @@ starting a vendor/LLM-backed analysis run.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..config import config
 from .trading_calendar import resolve_market_trade_date
+
+# 2026-08-14 (web 卡死修复): readiness 快照 TTL 缓存 (key=(td, cache_dir,...)).
+# 前端 health 高频轮询 + 全目录 parquet 扫描 35s/次, 60s 缓存消灭重复扫描。
+_READINESS_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_READINESS_TTL_S = 60.0
 
 
 @dataclass(frozen=True)
@@ -45,9 +51,21 @@ def build_local_cache_readiness(
     require_news: bool = False,
     min_daily_files: int = 80,
 ) -> dict[str, Any]:
-    """Return a local-only readiness snapshot for market-wide hotspot scans."""
+    """Return a local-only readiness snapshot for market-wide hotspot scans.
+
+    2026-08-14 (web 卡死修复): 结果 TTL 缓存 — 本函数会遍历 daily 目录
+    6397 个 parquet (首次 ~35s), 前端 health 轮询高频触发时曾反复冻结事件
+    循环。60s 内同 (td, cache_dir) 直接返回缓存快照; 过期重算。调用方
+    (api_data_health) 已丢线程池, 配合此缓存首次之后的调用几乎零成本。
+    """
+    _now = time.monotonic()
     td = resolve_market_trade_date(trade_date)
     cache_dir = Path(output_dir or config.get("results_dir")) / "local_cache"
+    _ckey = (td, str(cache_dir), require_news, min_daily_files)
+    _cached = _READINESS_CACHE.get(_ckey)
+    if _cached is not None and _now - _cached[0] < _READINESS_TTL_S:
+        return _cached[1]
+
     checks = [
         _file_check(
             "board_index", "板块成分索引", cache_dir / "board_index.json", required=True
@@ -143,7 +161,7 @@ def build_local_cache_readiness(
     score = int(
         round((ok_required + warn_required * 0.5) / max(len(required), 1) * 100)
     )
-    return {
+    result = {
         "trade_date": td,
         "cache_dir": str(cache_dir),
         "status": status,
@@ -154,6 +172,8 @@ def build_local_cache_readiness(
         "items": [item.to_dict() for item in checks],
         "remediation": _remediation(td, checks),
     }
+    _READINESS_CACHE[_ckey] = (_now, result)
+    return result
 
 
 def _file_check(id_: str, label: str, path: Path, *, required: bool) -> CacheCheck:
@@ -226,12 +246,32 @@ def _daily_manifest_check(
             detail="daily 目录不存在",
         )
     try:
+        # 2026-08-14 (web 卡死修复): SQLite 主读 — DailyStore.covers 是单行
+        # SQL 查询 (~0.1ms/ticker), 替代逐个 pd.read_parquet 全量展开
+        # (5799 文件 ≈ 37s → 冻结事件循环)。SQLite 缺该 ticker 时回退
+        # parquet + _daily_file_covers 进程级缓存。
+        from .daily_store import DailyStore
+
+        store = DailyStore(cache_dir)
+        store.ensure_all_migrated()  # parquet → sqlite 惰性迁移 (进程内标记跳过)
+        # 批量: 单条 SELECT DISTINCT 拿到覆盖目标日的全部 ticker (秒级)
+        covering = store.tickers_covering(trade_date)
+        # SQLite 全量 ticker 集合 — 已迁移的 ticker 以 SQLite 为权威, 无需回退
+        # parquet (5ms/文件 × 5800 个未覆盖 ticker ≈ 29s 的坑, 2026-08-14 修复)
+        sqlite_tickers = set(store.tickers())
         covered = 0
         total = 0
         for path in daily_dir.glob("*.parquet"):
             total += 1
-            if _daily_file_covers(path, trade_date):
+            ticker = path.stem.replace("_", ".")
+            if not ticker:
+                continue
+            if ticker in covering:
                 covered += 1
+            elif ticker not in sqlite_tickers:
+                # SQLite 未迁此 ticker → parquet 是唯一来源, 读 parquet 判断
+                if _daily_file_covers(path, trade_date):
+                    covered += 1
     except OSError:
         return CacheCheck(
             "daily_manifest",

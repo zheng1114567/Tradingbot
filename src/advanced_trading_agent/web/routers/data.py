@@ -146,14 +146,17 @@ async def api_data_health(trade_date: str | None = Query(None)):
     # ADR-0030/0031: envelope summary (proxy / legacy / last_ingested_at)
     try:
         from ...data_agent.envelope_summary import compute_envelope_summary
-        payload["envelope_summary"] = compute_envelope_summary()
+
+        # 2026-08-14 (web 卡死修复): 全目录扫描丢线程池, 不阻塞事件循环
+        payload["envelope_summary"] = await asyncio.to_thread(compute_envelope_summary)
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("envelope_summary scan failed: %s", exc)
         payload["envelope_summary"] = {"error": safe_error_message(exc)}
     # ADR-0038: outcome summary (pending / resolved / reflections counts)
     try:
         from ...data_agent.outcome_summary import compute_outcome_summary
-        payload["outcome_summary"] = compute_outcome_summary()
+
+        payload["outcome_summary"] = await asyncio.to_thread(compute_outcome_summary)
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("outcome_summary scan failed: %s", exc)
         payload["outcome_summary"] = {"error": safe_error_message(exc)}
@@ -181,12 +184,15 @@ async def api_data_health(trade_date: str | None = Query(None)):
         payload["probe_error"] = safe_error_message(probe_error)
 
     try:
-        _apply_cache_readiness(
-            payload,
-            _build_cache_readiness_snapshot(
-                str(payload.get("trade_date") or trade_date or "")
-            ),
+        # 2026-08-14 (web 卡死修复): cache readiness 遍历 5799 个 parquet
+        # 曾同步阻塞 async endpoint 37s → 冻结 uvicorn 事件循环, 所有请求
+        # (roundtable SSE / scan) 排队超时。丢线程池 + _daily_file_covers
+        # 列投影/缓存后, 不再阻塞其他并发请求。
+        _readiness = await asyncio.to_thread(
+            _build_cache_readiness_snapshot,
+            str(payload.get("trade_date") or trade_date or ""),
         )
+        _apply_cache_readiness(payload, _readiness)
     except Exception as exc:  # pragma: no cover - defensive; probes already ran
         logger.warning("cache readiness snapshot failed: %s", exc)
         payload["cache_readiness"] = {

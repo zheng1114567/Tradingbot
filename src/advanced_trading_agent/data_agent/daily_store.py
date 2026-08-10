@@ -323,6 +323,24 @@ class DailyStore:
         """该 ticker 是否有覆盖指定交易日的行。"""
         return self.has(ticker, trade_date)
 
+    def tickers_covering(self, trade_date: str) -> set[str]:
+        """一次查询返回覆盖指定交易日的全部 ticker 集合 (批量场景用).
+
+        2026-08-14 (web 卡死修复): cache readiness 曾对每个 ticker 单独
+        ``has()`` (6ms × 6361 ≈ 38s) — 改为单条 ``SELECT DISTINCT`` 秒级
+        返回, 与 ``_daily_manifest_check`` / ``_daily_cache_covers_trade_date``
+        批量统计配套。
+        """
+        conn = self._read_connection()
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT ticker FROM daily_bars WHERE trade_date=?",
+                (_to_date_str(trade_date),),
+            ).fetchall()
+            return {row[0] for row in rows}
+        finally:
+            conn.close()
+
     # ------------------------------------------------------------------
     # 惰性迁移 (parquet → SQLite)
     # ------------------------------------------------------------------

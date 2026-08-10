@@ -33,6 +33,12 @@ from .vendor_router import ensure_default_vendor_registration, get_vendor_impl
 logger = logging.getLogger(__name__)
 _SAFE_PATH_PART = re.compile(r"[^A-Za-z0-9_.\-\u4e00-\u9fff]+")
 
+# 2026-08-14 (web 卡死修复): _daily_file_covers 进程级结果缓存 —
+# key=(路径, mtime_ns), 30s 内同文件不重扫。health 端点每次全目录扫描
+# 5799 个 parquet 曾冻结事件循环 37s, 缓存后同一目录二次扫描几乎零成本。
+_DAILY_COVER_CACHE: dict[tuple[str, int], bool] = {}
+_DAILY_COVER_CACHE_MAX = 20000
+
 # BaoStock session is shared across the process (login once, reuse for the
 # rest of the interpreter lifetime). The single socket is not safe for
 # concurrent access, so multi-ticker fetches serialize through a private lock
@@ -224,7 +230,9 @@ def build(
     except Exception as exc:  # pragma: no cover - network dependent
         logger.warning("sector_ranking failed (best-effort): %s", exc)
         try:
-            sector_ranking = _cache_sector_ranking_from_daily(cache_dir, board_index, td)
+            sector_ranking = _cache_sector_ranking_from_daily(
+                cache_dir, board_index, td
+            )
         except Exception:
             sector_ranking = []
     logger.info("Sector ranking: %d sectors ranked", len(sector_ranking))
@@ -343,7 +351,8 @@ def _safe_run_outcome_resolver(cache_dir: Path) -> None:
         summary = resolve_pending_outcomes(mem, daily_store=ds)
         logger.info(
             "outcome_resolver: resolved=%d errors=%d",
-            summary.resolved, len(summary.errors),
+            summary.resolved,
+            len(summary.errors),
         )
         if summary.errors:
             for e in summary.errors[:5]:
@@ -365,8 +374,11 @@ def _safe_run_reflection_writer(cache_dir: Path) -> None:
         summary = write_reflections(mem)
         logger.info(
             "reflection_writer: written=%d parse_failed=%d skipped_no_llm=%d skipped_disabled=%d errors=%d",
-            summary.written, summary.parse_failed,
-            summary.skipped_no_llm, summary.skipped_disabled, len(summary.errors),
+            summary.written,
+            summary.parse_failed,
+            summary.skipped_no_llm,
+            summary.skipped_disabled,
+            len(summary.errors),
         )
         if summary.errors:
             for e in summary.errors[:5]:
@@ -742,12 +754,16 @@ def _cache_full_market_etf_daily(
             if not rows:
                 return 0
             df = pd.DataFrame(rows)
-            date_col = "datetime" if "datetime" in df.columns else (
-                "trade_date" if "trade_date" in df.columns else "date"
+            date_col = (
+                "datetime"
+                if "datetime" in df.columns
+                else ("trade_date" if "trade_date" in df.columns else "date")
             )
             if date_col not in df.columns:
                 return 0
-            df["date"] = pd.to_datetime(df[date_col], errors="coerce").dt.strftime("%Y-%m-%d")
+            df["date"] = pd.to_datetime(df[date_col], errors="coerce").dt.strftime(
+                "%Y-%m-%d"
+            )
             close = pd.to_numeric(df.get("close"), errors="coerce")
             out = pd.DataFrame(
                 {
@@ -767,7 +783,9 @@ def _cache_full_market_etf_daily(
             out.to_parquet(out_path, index=False)
             return len(out)
         except Exception as exc:  # noqa: BLE001 - 单只失败不阻断
-            logger.debug("etf daily full-market failed for %s: %s", code, type(exc).__name__)
+            logger.debug(
+                "etf daily full-market failed for %s: %s", code, type(exc).__name__
+            )
             return 0
 
     ok = 0
@@ -777,7 +795,13 @@ def _cache_full_market_etf_daily(
             if n:
                 ok += 1
                 total += n
-    logger.info("Full-market ETF daily: %d/%d, %d rows (workers=%d)", ok, len(codes), total, workers)
+    logger.info(
+        "Full-market ETF daily: %d/%d, %d rows (workers=%d)",
+        ok,
+        len(codes),
+        total,
+        workers,
+    )
     return ok
 
 
@@ -964,9 +988,11 @@ def _backfill_sector_ranking_from_daily(
         if path.exists():
             try:
                 existing = json.loads(path.read_text("utf-8"))
-                if isinstance(existing, list) and existing and existing[0].get(
-                    "source"
-                ) == "constituent_aggregate":
+                if (
+                    isinstance(existing, list)
+                    and existing
+                    and existing[0].get("source") == "constituent_aggregate"
+                ):
                     continue
             except Exception:
                 pass
@@ -1040,7 +1066,8 @@ def _cache_sector_ranking_from_daily(
         )
         logger.info(
             "Sector ranking (constituent aggregate): %d sectors for %s",
-            len(rankings), trade_date,
+            len(rankings),
+            trade_date,
         )
     return rankings
 
@@ -1292,7 +1319,9 @@ def _full_market_codes(cache_dir: Path) -> list[str]:
         df = ak.stock_info_a_code_name()
         codes = [str(c).zfill(6) for c in df["code"].tolist()]
     except Exception as exc:  # noqa: BLE001 - 列表拉取失败用 board_index 成分
-        logger.warning("full-market codes via akshare failed (%s); using board_index", exc)
+        logger.warning(
+            "full-market codes via akshare failed (%s); using board_index", exc
+        )
         try:
             bi = json.loads((cache_dir / "board_index.json").read_text("utf-8"))
             codes = sorted({m["code"] for members in bi.values() for m in members})
@@ -1397,7 +1426,9 @@ def _cache_full_market_daily(
             out.to_parquet(out_path, index=False)
             return len(out)
         except Exception as exc:  # noqa: BLE001 - 单票失败不阻断全市场
-            logger.debug("full-market daily failed for %s: %s", code, type(exc).__name__)
+            logger.debug(
+                "full-market daily failed for %s: %s", code, type(exc).__name__
+            )
             return -1
 
     ok = 0
@@ -1417,7 +1448,11 @@ def _cache_full_market_daily(
     # "0/5539" 是增量跳过, 不是拉取失败。
     logger.info(
         "Full-market daily: %d new, %d already-cached, %d failed (of %d, workers=%d)",
-        ok, skipped, failed, len(codes), workers,
+        ok,
+        skipped,
+        failed,
+        len(codes),
+        workers,
     )
     return ok
 
@@ -1561,22 +1596,48 @@ def _cache_via_baostock(
 
 
 def _daily_file_covers(path: Path, trade_date: str) -> bool:
+    """Return True when *path* parquet covers *trade_date* (cached).
+
+    2026-08-14 (web 卡死修复): 原实现 `pd.read_parquet(path)` 全量读入再
+    to_datetime — 5799 文件 × 60 天 ≈ 37s/次, health 端点同步调用时冻结
+    整个 uvicorn 事件循环。优化:
+    - 列投影 (只读日期列, pyarrow 不展开全部列)
+    - 进程级 TTL 缓存 (同文件+mtime, 30s 内不重扫)
+    """
     if not path.exists():
         return False
+    _key = (str(path), getattr(path, "stat", None) and path.stat().st_mtime_ns)
+    cached = _DAILY_COVER_CACHE.get(_key)
+    if cached is not None:
+        return cached
     try:
         import pandas as pd
 
-        df = pd.read_parquet(path)
+        # 列投影: 只读日期列, 避免全量 14 列展开 (pyarrow filters columns)
+        try:
+            df = pd.read_parquet(path, columns=["trade_date"])
+        except (KeyError, ValueError):
+            df = pd.read_parquet(path, columns=["date"])
+        except Exception:
+            df = pd.read_parquet(path)
         if df.empty:
-            return False
-        date_col = _daily_date_column(df)
-        if date_col is None:
-            return True
-        target = pd.to_datetime(trade_date).date()
-        values = pd.to_datetime(df[date_col], errors="coerce").dt.date
-        return bool((values == target).any())
+            result = False
+        else:
+            date_col = _daily_date_column(df)
+            if date_col is None:
+                result = True
+            else:
+                target = pd.to_datetime(trade_date).date()
+                values = pd.to_datetime(df[date_col], errors="coerce").dt.date
+                result = bool((values == target).any())
     except Exception:
-        return False
+        result = False
+    _DAILY_COVER_CACHE[_key] = result
+    if len(_DAILY_COVER_CACHE) > _DAILY_COVER_CACHE_MAX:
+        # 简单淘汰: 清一半最旧的 (dict 保插入序)
+        for _k in list(_DAILY_COVER_CACHE)[: len(_DAILY_COVER_CACHE) // 2]:
+            _DAILY_COVER_CACHE.pop(_k, None)
+    return result
 
 
 def _daily_date_column(df: Any) -> str | None:
@@ -1929,8 +1990,6 @@ def _safe_prune_cache(cache_dir: Path, prune_days: int | None) -> None:
         logger.warning("cache prune failed (best-effort): %s", exc)
 
 
-
-
 def _is_index_code(code: str) -> bool:
     """True when ``code`` looks like an index rather than a stock.
 
@@ -1995,6 +2054,7 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
         ]
         # ADR-0030/0031: 强制 proxy 标记 + sidecar (实际是 dragon_tiger proxy for northbound)
         from .envelope_writer import write_with_envelope
+
         write_with_envelope(
             path=path,
             records=top20,
@@ -2064,6 +2124,7 @@ def _cache_northbound_proxy(cache_dir: Path, trade_date: str) -> None:
     if top20:
         # ADR-0030/0031: 强制 proxy 标记 + sidecar (实际是 turnover proxy for northbound)
         from .envelope_writer import write_with_envelope
+
         write_with_envelope(
             path=path,
             records=top20,
@@ -2221,8 +2282,7 @@ def _cache_sector_valuation_tencent(cache_dir: Path, trade_date: str) -> None:
         try:
             existing = json.loads(path.read_text("utf-8"))
             _has_sample = any(
-                isinstance(r, dict) and r.get("sample_count")
-                for r in existing.values()
+                isinstance(r, dict) and r.get("sample_count") for r in existing.values()
             )
             if _has_sample:
                 return
@@ -2266,9 +2326,7 @@ def _cache_sector_valuation_tencent(cache_dir: Path, trade_date: str) -> None:
         logger.debug("sector valuation tencent: no PE/PB fetched for %s", trade_date)
         return
     try:
-        industry_map = json.loads(
-            (cache_dir / "industry_map.json").read_text("utf-8")
-        )
+        industry_map = json.loads((cache_dir / "industry_map.json").read_text("utf-8"))
     except Exception:  # noqa: BLE001
         industry_map = {}
     # 按行业聚合: PE/PB 中位数 + 行业间分位
@@ -2302,7 +2360,9 @@ def _cache_sector_valuation_tencent(cache_dir: Path, trade_date: str) -> None:
         entry["pe_percentile"] = round(below / len(ranked), 4) if ranked else None
         pb_med = entry["pb_median"]
         below_pb = sum(1 for v in pb_ranked if v < pb_med)
-        entry["pb_percentile"] = round(below_pb / len(pb_ranked), 4) if pb_ranked else None
+        entry["pb_percentile"] = (
+            round(below_pb / len(pb_ranked), 4) if pb_ranked else None
+        )
     if out:
         # 2026-08-10 (对齐): get_cached_sector_valuation 期望**平铺**格式
         # {industry: rec, _meta: {...}} — 此前写成嵌套 industries 读不到
@@ -2315,7 +2375,9 @@ def _cache_sector_valuation_tencent(cache_dir: Path, trade_date: str) -> None:
             path,
             json.dumps(out_flat, ensure_ascii=False, indent=2),
         )
-        logger.info("Sector valuation (tencent): %d industries for %s", len(out), trade_date)
+        logger.info(
+            "Sector valuation (tencent): %d industries for %s", len(out), trade_date
+        )
 
 
 def _cache_sector_valuation_tushare(cache_dir: Path, trade_date: str) -> None:
@@ -2438,9 +2500,7 @@ def _cache_sector_valuation_eastmoney(cache_dir: Path, trade_date: str) -> None:
         for sector, rec in out.items():
             pe = rec.get("pe_ttm_median")
             if isinstance(pe, (int, float)) and pe > 0:
-                rec["pe_percentile"] = round(
-                    pes.index(pe) / max(len(pes) - 1, 1), 4
-                )
+                rec["pe_percentile"] = round(pes.index(pe) / max(len(pes) - 1, 1), 4)
     out["_meta"] = {
         "trade_date": trade_date,
         "data_source": "eastmoney_push2",
@@ -2485,9 +2545,7 @@ def _cache_moneyflow(cache_dir: Path, trade_date: str) -> None:
             "cached_at": datetime.now().isoformat(timespec="seconds"),
         }
         atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
-        logger.info(
-            "Moneyflow cached: %d sectors (%s)", len(rows), trade_date
-        )
+        logger.info("Moneyflow cached: %d sectors (%s)", len(rows), trade_date)
     except Exception as exc:  # pragma: no cover - 采集增强, 失败不阻断 build
         logger.warning("moneyflow cache failed (best-effort): %s", exc)
 

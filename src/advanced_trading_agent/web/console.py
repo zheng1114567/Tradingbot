@@ -4740,9 +4740,10 @@ def _frontend_final_reply(
     )
     return {
         "type": "final_reply",
-        # 2026-08-09 (输出格式规范化): 完整 Markdown 报告原样透传 (保留 # 标题),
-        # 前端渲染成 .full-report 长报告; summary 仍用于摘要条。
-        "full_report": text,
+        # 2026-08-14 (用户反馈): 完整报告已在前面的对话流里逐角色展示,
+        # 不再透传 full_report (前端也已移除「查看完整报告」折叠区)。
+        # 保留旧字段名兼容, 值置空避免冗余传输。
+        "full_report": "",
         # 旧字段 (向后兼容)
         "summary": summary,
         "recommendations": recommendations,

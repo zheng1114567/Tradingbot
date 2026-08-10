@@ -715,23 +715,10 @@ export function renderFinalReply(ev = {}) {
   }
 
   // 委托给 v8 报告总结卡渲染 — 跟 renderVerdictCard 同模板, 视觉完全一致。
-  const cardHtml = renderVerdictCard(v8);
-  // 2026-08-10 (UI 重复修复): full_report 折叠为 <details>「查看完整报告」,
-  // 默认收起 — verdict 卡的结构化字段 (决策/投票/矛盾/下一步) 已覆盖核心内容,
-  // 完整 Moderator markdown 保留在折叠区供审计/追溯, 不再整段重复渲染。
-  const fullReportRaw = (ev && ev.full_report) || '';
-  // 剥离可能的 "Auditor 总结" 标题 (后端残留) + Moderator 终裁 JSON 契约块
-  // (机读通道, 不进入人类可读报告)。
-  const fullReport = fullReportRaw
-    .replace(/^#{1,6}\s*Auditor\s*总结\s*\n*/m, '')
-    .replace(/```json[\s\S]*?```/gi, '')
-    .trim();
-  if (!fullReport) return cardHtml;
-  return `${cardHtml}
-<details class="full-report-wrap">
-  <summary>查看完整报告（4 Agent 立场表 · 矛盾清单 · Moderator 提问与回应）</summary>
-  <article class="full-report">${md(fullReport)}</article>
-</details>`;
+  // 2026-08-14 (用户反馈): 完整报告 (4 Agent 立场表等) 已在前面的对话流里
+  // 逐角色完整展示, final_reply 再折叠一份「查看完整报告」是重复 → 移除
+  // 折叠区, 只留 verdict 总结卡。后端也不再透传 full_report (见 console.py)。
+  return renderVerdictCard(v8);
 }
 
 // ════════════════════════════════════════════════════════════════════

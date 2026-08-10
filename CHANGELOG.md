@@ -26,6 +26,11 @@
   fallback 收紧（过滤立场词/连接词开头、纯数字配对，消灭「WATCH 与 首板82家 数据
   矛盾」垃圾文本）。skill 版本 market 1.14 / analysis 1.15 / event 1.17 / risk
   1.17 / moderator 2.2。
+- **UI: 移除「查看完整报告」折叠区 (2026-08-14, 用户反馈)** — 完整报告
+  (4 Agent 立场表等) 已在前面对话流逐角色完整展示, final_reply 再折叠一份
+  是重复。前端 timeline.js renderFinalReply 删掉 .full-report-wrap details,
+  只渲染 verdict 总结卡; 后端 console.py 不再透传 full_report (置空兼容)。
+  测试: test_render_final_reply_full_report 更新为断言不渲染折叠容器。
 - **东财 API 域名切换 push2→push2delay (2026-08-14)** — 根因: 本机网络对
   `push2.eastmoney.com` / `push2his.eastmoney.com` 全部 `RemoteDisconnected`
   (DPI 屏蔽), 而 akshare 用 `push2ex`/`push2delay` 正常访问 → 不是东财封

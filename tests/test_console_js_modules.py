@@ -196,27 +196,22 @@ def test_render_final_reply_legacy_fallback_to_v8():
 
 
 def test_render_final_reply_full_report():
-    """2026-08-10 (UI 重复修复): final_reply 带 full_report 时, 折叠为
-    .full-report-wrap details (默认收起), 内部 .full-report 保留完整 Markdown;
-    Moderator 终裁 JSON 契约块被剥离, 不进入人类可读报告。无 full_report
-    时不渲染容器。"""
+    """2026-08-14 (用户反馈): 完整报告已在前面对话流逐角色展示, final_reply
+    不再渲染「查看完整报告」折叠区 (full_report 透传已移除) — 只留 verdict
+    总结卡。带不带 full_report 都不渲染 .full-report-wrap。"""
     js = """
-    // 带 full_report: 摘要卡 + 折叠的完整报告
+    // 带 full_report (旧字段, 兼容): 不渲染折叠容器
     const html = m.renderFinalReply({
         decision: 'WATCH', pressure: 'neutral',
         reasoning: '摘要',
-        full_report: '# 板块圆桌裁定: 证券\\n\\n**最终决策**: WATCH\\n\\n## 4 Agent 立场\\n| Agent | 评分 | 立场 |\\n\\n---\\n```json\\n{\"final_decision\":\"WATCH\"}\\n```\\n',
+        full_report: '# 板块圆桌裁定: 证券',
     });
-    if (!html.includes('class="full-report-wrap"')) process.exit(1);
-    if (!html.includes('class="full-report"')) process.exit(1);
-    if (!html.includes('板块圆桌裁定')) process.exit(1);
-    if (!html.includes('4 Agent 立场')) process.exit(1);
-    // JSON 契约块被剥离
-    if (html.includes('final_decision')) process.exit(1);
-    if (html.includes('```json')) process.exit(1);
+    if (html.includes('class="full-report-wrap"')) process.exit(1);
+    if (html.includes('class="full-report"')) process.exit(1);
+    if (html.includes('查看完整报告')) process.exit(1);
     // 摘要卡仍在
     if (!html.includes('报告总结')) process.exit(1);
-    // 无 full_report: 不渲染容器
+    // 无 full_report: 同样只渲染摘要卡
     const html2 = m.renderFinalReply({ decision: 'WATCH', pressure: 'neutral', reasoning: '摘要' });
     if (html2.includes('class="full-report-wrap"')) process.exit(1);
     if (html2.includes('class="full-report"')) process.exit(1);

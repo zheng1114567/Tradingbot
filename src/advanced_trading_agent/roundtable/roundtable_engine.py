@@ -1868,6 +1868,27 @@ class BaseRoundtableEngine(ABC):
                         }
                     )
                     tool_calls = []
+                # 2026-08-10 (fix): ADR-0029 工具循环 range(3) 可能被工具调用
+                # 耗尽 (Event 强制前置 search_news/web_search 工具需求最大) —
+                # 最后一轮 LLM 只返回 tool_calls 无正文, 或正文为空 → 最终报告
+                # 从未发出: 前端 Event 卡停在中间态 ("表格生成中…" / "没发言完"),
+                # reports[key] 缺失 → Moderator 视为未派发。
+                # 追加「强制总结轮」: 不带 tools, 强制输出最终完整报告。
+                if not content.strip() or tool_calls:
+                    _final_user = (
+                        (tool_results_text or user_message)
+                        + "\n\n【工具核实已完成。现在请输出最终完整报告: 按 report_template "
+                        "输出 ## 结论 + 分析证据表 + 推荐/结论 + 触发条件 + 数据不足, "
+                        "不要再调用任何工具, 不要输出 JSON 块以外的内容。】"
+                    )
+                    content, _t, _u, _m = self._stream_llm_for_agent(
+                        agent_name,
+                        system_message,
+                        _final_user,
+                        raw_msgs,
+                        max_tokens=self._worker_max_tokens(key),
+                    )
+                    tool_calls = []
 
             except Exception as exc:
                 raise RoundtableRunError(

@@ -1222,3 +1222,29 @@ def test_moderator_prompts_only_reference_active_workers():
     # R2 worker 不需要原始历史 (有第一轮报告 + 工具记忆就够)
     _, r2 = rt._round2_prompt("analysis", state)
     assert "本轮之前的对话摘要" not in r2
+
+
+def test_active_worker_keys_prefers_reports_over_route_decision():
+    """2026-08-10 (fix): _active_worker_keys 以 reports 实际产出为准 —
+    LLM 路由决策 (route_decision.workers) 漏派/漏记录 Event 时, 只要 Event
+    有报告就必须参与 Moderator 整合与提问 (否则'Event: 未派发报告'漏席位)。"""
+    from advanced_trading_agent.roundtable.market_hotspot import _active_worker_keys
+
+    # route_decision.workers 缺 event (LLM 路由漏派), 但 Event 有报告
+    state = {
+        "reports": {
+            "market": "m报告",
+            "event": "e报告",
+            "analysis": "a报告",
+            "risk": "r报告",
+        },
+        "route_decision": {"workers": ["market", "analysis", "risk"]},
+    }
+    assert set(_active_worker_keys(state)) == {"market", "event", "analysis", "risk"}
+
+    # 无任何报告 → 回退 route_decision
+    state2 = {"reports": {}, "route_decision": {"workers": ["market", "risk"]}}
+    assert _active_worker_keys(state2) == ["market", "risk"]
+
+    # 完全空 → 全 4
+    assert _active_worker_keys({"reports": {}}) == ["market", "event", "analysis", "risk"]

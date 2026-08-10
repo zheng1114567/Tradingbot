@@ -586,3 +586,47 @@ def test_node_worker_empty_content_keeps_empty(monkeypatch):
     monkeypatch.setattr(rt, "_tools_enabled", lambda: False)
     result = rt._node_worker("risk")({"question": "q", "trade_date": "2026-08-10"})
     assert result["reports"]["risk"] == ""
+
+
+def test_node_worker_forced_final_round_after_tool_loop_exhausted(monkeypatch):
+    """2026-08-10 (fix): 工具循环 range(3) 被 tool_calls 耗尽 (每轮都只调工具
+    无正文) → 追加无工具的「强制总结轮」, 保证最终完整报告发出 (否则前端
+    Event 卡停在'表格生成中…', reports 缺失 → Moderator 视为未派发)。"""
+    rt = _MinimalRoundtable()
+    calls = {"n": 0}
+
+    def fake_stream(agent_name, system_message, user_message, raw_msgs, **kw):
+        calls["n"] += 1
+        tool_calls_out = kw.get("tool_calls_out")
+        has_tools = kw.get("tools") is not None
+        if calls["n"] <= 3 and has_tools:
+            # 工具轮: 只返回 tool_calls, 无正文
+            tool_calls_out.append({"name": "web_search", "arguments": "{}"})
+            return "", "thought", {"n": calls["n"]}, "m1"
+        # 强制总结轮 (tools=None): 输出最终完整报告
+        assert not has_tools, "强制总结轮必须不带 tools"
+        content = "## 结论\n**结论: WATCH · 4/10** — 事件未获实证支撑。\n\n## 分析\n| 判断项 | 结论 |"
+        if content.strip():
+            raw_msgs.append(
+                {
+                    "type": "TextMessage",
+                    "source": agent_name,
+                    "content": content,
+                    "ts": "t",
+                    "model": "m1",
+                    "latency_ms": 0,
+                    "call_id": "",
+                    "token_usage": {},
+                    "input_turn_ids": [],
+                }
+            )
+        return content, "thought", {"n": calls["n"]}, "m1"
+
+    monkeypatch.setattr(rt, "_stream_llm_for_agent", fake_stream)
+    # _execute_native_tool_calls 需 mock — 工具轮不会真的执行
+    monkeypatch.setattr(rt, "_execute_native_tool_calls", lambda *a, **k: ["ok"])
+    monkeypatch.setattr(rt, "_tools_enabled", lambda: True)
+    result = rt._node_worker("event")({"question": "q", "trade_date": "2026-08-10"})
+    assert result["reports"]["event"].startswith("## 结论")
+    assert "WATCH" in result["reports"]["event"]
+    assert calls["n"] == 4, f"应触发 3 工具轮 + 1 强制总结轮, 实际 {calls['n']}"

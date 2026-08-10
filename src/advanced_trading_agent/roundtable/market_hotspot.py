@@ -196,16 +196,24 @@ _WORKER_DISPLAY_NAMES: dict[str, str] = {
 
 
 def _active_worker_keys(state: RoundtableState) -> list[str]:
-    """Return the actually routed workers, preserving route order when present."""
+    """Return the actually routed workers, preserving route order when present.
+
+    2026-08-10 (fix): 优先以 **reports 实际产出** 为准 — LLM 路由决策
+    (route_decision.workers) 可能漏派/漏记录某 worker (如 Event), 但 worker
+    被派发且产出报告时就必须参与 Moderator 整合与提问。route_decision 只在
+    完全无报告时作参考/兜底。
+    """
+    reports = state.get("reports") or {}
+    with_report = [k for k in _WORKER_DISPLAY_NAMES if reports.get(k)]
+    if with_report:
+        return with_report
     decision = state.get("route_decision") or {}
     raw = decision.get("workers") if isinstance(decision, dict) else None
     if isinstance(raw, list):
         active = [str(k) for k in raw if str(k) in _WORKER_DISPLAY_NAMES]
         if active:
             return active
-    reports = state.get("reports") or {}
-    # 审计 P1-2 (2026-08-10): 不再无条件回退全 4 — 只返回实际有报告的 worker
-    return [k for k in _WORKER_DISPLAY_NAMES if reports.get(k)]
+    return list(_WORKER_DISPLAY_NAMES)
 
 
 def _active_worker_label(state: RoundtableState) -> str:

@@ -6,6 +6,30 @@
 ## [Unreleased]
 
 ### Added
+- **数据源收敛 (2026-08-10, 东财 DPI 屏蔽全替代)** — ① mootdx 通达信 TCP 通道激活
+  (可达服务器探测 + thread-local 连接池防 socket 泄漏): A 股全市场日线 (8 线程 43ms/只,
+  5000 只 ≈ 3 分钟) + 沪深300 指数基准; ② 腾讯批量 PE/PB 估值 (qt.gtimg.cn 不封 IP,
+  107 行业含 PE/PB 分位 + 样本数, 替代 tushare 无权限/东财屏蔽); ③ 天天基金 ETF 前十大
+  持仓 (fundf10 域可用, 支持港股 5 位代码, 512010=药明 29.2%); ④ 腾讯 fqkline ETF 日线
+  (512010 等候选 ETF 不再缺日线); ⑤ baostock 估值恢复 (peTTM/pbMRQ, login socket 超时保护)。
+- **DataAgent 缺失时确定性自主补数据** — `_try_fast_ready` 三态: 全就绪→快速 ready;
+  有缺失→确定性调 trigger_data_collection (refresh/build) 补齐再复查; 仍缺→走 LLM 判断
+  (可 sync_full_market_daily 全市场 A 股 + ETF)。不再依赖 LLM 决定"补不补"。
+- **缓存保护 (防"能拿却拿不到")** — ① `route_to_vendor` 参数过滤 (`allow_online_repair`
+  不再透传给不接收的 vendor, 东财冷却时 get_daily 全链失败根因); ② DailyStore 迁移完成
+  标记 (5799 文件防重复扫描 + 日志降 debug, "回答完还在接收数据"修复); ③ board_index 空结果
+  不覆盖旧缓存 (efinance 拉空保住 485 板块映射); ④ 估值样本 0 时腾讯真实样本版覆盖;
+  ⑤ `get_capital_flow` 补 code/trade_date 字段修 schema drift。
+- **圆桌报告质量收敛** — ① skill 强制推荐段 (仿 TradingAgents): Market→推荐板块 /
+  Analysis→推荐ETF / Event→事件驱动板块 / Risk→风控结论, 禁止"无推荐"(版本 +0.1);
+  ② R2 精简 prompt (只答针对自己的提问, 不重复完整报告, 提速 27-40%); ③ R1 强制
+  证据表 + 推荐段 (防 Analysis 缺表格); ④ 证据门禁误伤修复 (推荐理由只剥高危声明,
+  "29.99亿"vs"299,900万"不再误剥); ⑤ 基于已有数据规则 (缺失只在影响结论时一句话带过,
+  禁止逐字段罗列缺失清单); ⑥ 委比注入 (order_ratio, 买卖盘压力)。
+- **前端 agent 完整发言进对话流** — agent_speak 含 Markdown 表格渲染到对话气泡
+  (不依赖角色卡展开, seat+round 去重防 SSE 重连重复)。
+- **沪深300 基准注入** — tier1.factors 含基准 (mootdx 指数, 分析日过滤防未来泄漏),
+  Analysis 不再报"基准对比缺失"; 子板块个股涨跌分布 (industry_map + daily 聚合)。
 - **Sprint 0 · DataEnvelope + PIT + Proxy 禁伪装 + Outcome Resolver (2026-08-10)** —
   对应 ADR-0030/0031/0035 与 Sprint 计划
   `docs/superpowers/plans/2026-08-10-p0-data-and-memory.md`：
@@ -30,6 +54,10 @@
     `docs/ADR/0030-data-envelope-pit.md`、`docs/ADR/0031-no-proxy-impersonation.md`。
 
 ### Fixed
+- **GitHub 对标后的决策契约漂移修复 (2026-08-10)**：主线继续保持 LangGraph supervisor 圆桌；当前文档/用户可见标签从旧 AutoGen/GraphFlow 口径统一为 `collect_round1/force_neutral` + Moderator 结构化终裁；非法/缺失终裁 JSON 现在统一 `moderator_json_missing` fail-fast，不再从散文提取 WATCH 或用候选池补造推荐；硬风控逻辑未改。
+- **冷缓存默认实时兜底 (2026-08-10)**：市场热点遇冷缓存时默认启动后台构建并继续走 `live_fallback` 实时补抓；前端不再暴露额外按钮，也不传 `force_live`。
+- **数据源模式显式化 (2026-08-10)**：`MarketScanner` 新增 `data_mode=offline_strict|live_fallback|background_build`，旧 `cache_only/auto_refresh_cache` 仍兼容但冲突时报错；web 入口显式使用 `live_fallback`，DataAgent 使用 `background_build/offline_strict`，避免布尔开关再把实时兜底改丢。
+- **数据源实时兜底 (2026-08-10)**：web 市场热点主链路和 `/api/v1/scan/stream` 不再把 `MarketScanner` 写死为 `cache_only=True`；冷缓存后台构建照常启动，前台继续走 `vendor_router` 的 local_cache → 在线供应商降级链，避免“缓存拿不到就不实时抓”。
 - **未来日期直接报错 / 节假日回落 (2026-08-13)**：`effective_data_trade_date` 对未来日期抛 `FutureDateError`（不再静默回落），console 用户路径转友好错误 `future_trade_date`；节假日/周末仍回落上一交易日；`resolve_data_trade_date`（health 探针）兼容未来日期回落。
 - **worker 跨轮工具记忆 (2026-08-13)**：Round 1 已调工具拿到的数据存 `tool_memory`，Round 2 追问时从记忆注入 user 消息（"第一轮工具记忆，勿重复调工具"），避免重复调用 + 防止追问压力下编造数字圆场。
 - **主 Agent / System Agent 本轮对话记忆 (2026-08-13)**：多轮追问（同 conversation_id）时，上一轮 Q/A 结论注入 4 个通道——worker Round 1（分析连续性）、Moderator 提问、Moderator 终裁、supervisor 路由；worker Round 2 只需第一轮报告 + 工具记忆（用户明确：worker 一次性记忆即可，主 Agent 需要本轮对话记忆）。

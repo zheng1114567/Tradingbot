@@ -89,6 +89,20 @@ A 股板块 ETF 智能分析系统。LangGraph 1.x + LangChain 1.x + FastAPI，�
 
 ## 6. 当前状态（最近 3 次重要改动）
 
+### 2026-08-10 · 数据源收敛 + DataAgent 自主补数 (东财 DPI 屏蔽全替代)
+- **数据源全替代**: mootdx 通达信 TCP (A 股全市场日线 43ms/只 + 沪深300 指数),
+  腾讯 PE/PB 估值 (107 行业分位+样本) + ETF 日线 (fqkline) + 委比, 天天基金 ETF 前十大
+  持仓 (fundf10 域可用, 港股 5 位代码), baostock 估值恢复 (login 超时保护)
+- **DataAgent 缺失时确定性自主补**: `_try_fast_ready` 三态 (就绪→快速 / 缺失→
+  trigger_data_collection 自动补齐→复查 / 仍缺→LLM 判断), 不再依赖 LLM 决定"补不补"
+- **缓存保护 (防"能拿却拿不到")**: `route_to_vendor` 参数过滤 (allow_online_repair),
+  DailyStore 迁移防重, board_index 空不覆盖, 估值样本 0 覆盖, capital_flow schema 修复,
+  mootdx thread-local 连接池防 socket 泄漏
+- **圆桌质量**: skill 强制推荐段 (仿 TradingAgents) + R2 精简提速 + R1 强制表格 +
+  证据门禁误伤修复 + 基于已有数据规则 + 委比注入
+- **前端**: agent 完整发言 (含表格) 进对话流
+- 验证: 8.10 e2e 缺失 18→1, 估值样本 0→27, 耗时 489→268s
+
 ### 2026-08-08 · LangGraph 圆桌迁移 (ADR-0023/0025) + 流式/思考/心跳
 - **AutoGen 全量移除**：`roundtable/base_autogen_roundtable.py` + `market_hotspot_autogen.py`
   物理删除；`pyproject.toml` autogen extra / `requirements.lock` / venv 包全部清掉；

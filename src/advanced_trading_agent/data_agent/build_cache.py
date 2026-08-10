@@ -811,6 +811,18 @@ def _cache_board_index(cache_dir: Path) -> dict[str, list[dict[str, str]]]:
 
     # Convert to regular dict for JSON
     result = {k: v for k, v in board_index.items()}
+    # 2026-08-10 (build 日志): efinance 拉不到 (东财 DPI/限流) 时 result 空 —
+    # 覆盖写会**毁掉已有 485 板块映射** → 板块排名/成分聚合全断。
+    # 空结果不覆盖, 保留旧缓存并返回旧内容 (best-effort 构建的自我保护)。
+    if not result and path.exists():
+        logger.warning(
+            "board_index fetch empty (vendor unreachable); keeping existing %s",
+            path.name,
+        )
+        try:
+            return json.loads(path.read_text("utf-8"))
+        except Exception:  # noqa: BLE001 - 旧文件损坏
+            return {}
     atomic_write_text(path, json.dumps(result, ensure_ascii=False, indent=2))
     logger.info(
         "Board index saved: %d boards from %d stocks queried", len(result), done

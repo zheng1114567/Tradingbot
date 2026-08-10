@@ -141,6 +141,7 @@ def _tier_cached_eod(fn):
 
     return wrapper
 
+
 DEFAULT_BLOCK_PROXY_METHODS: frozenset[str] = frozenset({"get_northbound_top10"})
 
 
@@ -182,8 +183,7 @@ def _format_history_block(conversation_history: list[Any]) -> str:
     return (
         "\n\n## 本轮之前的对话摘要 (供连续性参考, 不是本轮新数据)\n"
         "注意: 这些是历史日期的问答，其中出现的数字/结论以标注的日期为准；"
-        "不得把历史日期的数据口径当作本轮交易日的数据。\n"
-        + "\n".join(lines[-6:])
+        "不得把历史日期的数据口径当作本轮交易日的数据。\n" + "\n".join(lines[-6:])
     )
 
 
@@ -505,7 +505,9 @@ def _load_news_context(
     try:
         from datetime import datetime as _dt2
 
-        _is_historical = _dt2.strptime(trade_date, "%Y-%m-%d").date() < _dt2.now().date()
+        _is_historical = (
+            _dt2.strptime(trade_date, "%Y-%m-%d").date() < _dt2.now().date()
+        )
     except (TypeError, ValueError):
         _is_historical = False
     if _is_historical:
@@ -673,9 +675,7 @@ def _build_valuation_note(trade_date: str, sectors: list[str]) -> str:
         )
         pb_pct = rec.get("pb_percentile")
         pb_s = (
-            f", PB分位 {float(pb_pct):.0%}"
-            if isinstance(pb_pct, (int, float))
-            else ""
+            f", PB分位 {float(pb_pct):.0%}" if isinstance(pb_pct, (int, float)) else ""
         )
         n = rec.get("sample_count")
         n_s = f"(样本 {n} 只)" if isinstance(n, (int, float)) else ""
@@ -1029,7 +1029,9 @@ def _build_sub_sector_context(
     try:
         from ..data_agent.local_cache import LocalCache as _LC
 
-        industry_map = json.loads((_LC().cache_dir / "industry_map.json").read_text("utf-8"))
+        industry_map = json.loads(
+            (_LC().cache_dir / "industry_map.json").read_text("utf-8")
+        )
     except Exception:  # noqa: BLE001
         industry_map = {}
     day_pct: dict[str, float] = {}
@@ -1077,8 +1079,7 @@ def _build_sub_sector_context(
         med = round(_stat.median(vals), 2)
         up = sum(1 for v in vals if v > 0)
         lines.append(
-            f"- {ind}: 成分股涨跌中位数 {med:+.2f}% (样本 {len(vals)} 只, "
-            f"上涨 {up} 只)"
+            f"- {ind}: 成分股涨跌中位数 {med:+.2f}% (样本 {len(vals)} 只, 上涨 {up} 只)"
         )
     if len(lines) == 1:
         lines.append("(无 ≥2 只样本的子行业)")
@@ -1141,7 +1142,6 @@ def _build_etf_kline_context(
 # 缺失标记 (worker 可调白名单工具核实), 绝不编造数字。
 
 _MISSING_TIER1_MARK = "数据缺失 — 真实缺失, 可调工具核实或按兜底规则处理"
-
 
 
 def _fmt_money(value: Any) -> str:
@@ -2096,9 +2096,7 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
                 calls = ", ".join(
                     str(c.get("name") or "") for c in (tm.get("calls") or [])
                 )
-                results = "\n".join(
-                    str(r) for r in (tm.get("results") or [])
-                )[:2000]
+                results = "\n".join(str(r) for r in (tm.get("results") or []))[:2000]
                 parts.append(f"[{i}] 工具调用: {calls}\n返回:\n{results}")
             mem_block = (
                 "\n\n## 你的第一轮工具记忆 (已查到的数据, 直接引用, 勿重复调工具)\n"
@@ -2362,9 +2360,7 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
         verdict_text = self._build_verdict_text(etf_recs, raw_messages)
         # 审计 P0-2 (2026-08-10): 证据门禁 violations 透传到 verdict + warnings
         if evidence_gate_violations:
-            warnings.append(
-                "evidence_gate: " + ", ".join(evidence_gate_violations[:5])
-            )
+            warnings.append("evidence_gate: " + ", ".join(evidence_gate_violations[:5]))
             verdict_text += (
                 "\n\n> ⚠️ 证据门禁: %d 条无工具证据的精确声明已从终裁移除"
                 " (详见对话记录)。" % len(evidence_gate_violations)

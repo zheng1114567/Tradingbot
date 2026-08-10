@@ -625,6 +625,79 @@ def get_index_daily(code: str = "000300", days: int = 5, trade_date: str = "") -
     }
 
 
+def get_etf_holdings(code: str = "", top_n: int = 10) -> dict[str, Any]:
+    """ETF 前十大持仓 (天天基金 fundf10 — 免费, 东财 push2 被 DPI 屏蔽但 fundf10 域可用).
+
+    2026-08-10 (e2e 8.10): Event/Analysis 反复报"ETF 成分股权重缺失" — 此前
+    东财唯一源被屏蔽。实测 fundf10.eastmoney.com/FundArchivesDatas 可用。
+    返回: {"ok", "code", "report_date", "holdings": [{code, name, weight_pct}]}
+    """
+    import re as _re
+
+    code_key = str(code or "").strip()
+    if not code_key:
+        return {"ok": False, "code": "", "holdings": [], "error": "code 必填"}
+    m6 = _re.search(r"(\d{6})", code_key)
+    digits = m6.group(1) if m6 else ""
+    if not digits:
+        return {"ok": False, "code": code_key, "holdings": [], "error": "code 格式错误"}
+    try:
+        import requests
+
+        resp = requests.get(
+            "https://fundf10.eastmoney.com/FundArchivesDatas.aspx",
+            params={"type": "jjcc", "code": digits, "topline": max(5, min(int(top_n or 10), 20))},
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Referer": "https://fundf10.eastmoney.com/",
+            },
+            timeout=8,
+        )
+        resp.raise_for_status()
+        text = resp.text
+    except Exception as exc:  # noqa: BLE001 - 持仓拉取失败
+        return {"ok": False, "code": code_key, "holdings": [], "error": str(exc)[:80]}
+    m_date = _re.search(r"截止至：<font class='px12'>([^<]+)</font>", text)
+    report_date = m_date.group(1).strip() if m_date else ""
+    rows = _re.findall(
+        r"<td><a href='//quote\.eastmoney\.com/[^']*'>(\d{5,6})</a></td>"
+        r"<td class='tol'><a[^>]*>([^<]+)</a></td>.*?<td class='tor'>([\d.]+)%",
+        text,
+        _re.S,
+    )
+    holdings: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for h_code, h_name, h_pct in rows:
+        if h_code in seen:
+            continue
+        seen.add(h_code)
+        try:
+            pct = float(h_pct)
+        except (TypeError, ValueError):
+            continue
+        holdings.append(
+            {"code": h_code, "name": h_name.strip(), "weight_pct": pct}
+        )
+    if not holdings:
+        return {
+            "ok": False,
+            "code": code_key,
+            "holdings": [],
+            "error": f"{code_key} 无持仓数据 (非 ETF 或未披露)",
+        }
+    return {
+        "ok": True,
+        "code": code_key,
+        "report_date": report_date,
+        "holdings": holdings,
+        "summary": (
+            f"{code_key} 前十大持仓 (报告期 {report_date or '未知'}): "
+            + "; ".join(f"{h['name']} {h['weight_pct']}%" for h in holdings[:5])
+            + (" …" if len(holdings) > 5 else "")
+        ),
+    }
+
+
 def get_daily_bars(
     code: str = "",
     days: int = 60,

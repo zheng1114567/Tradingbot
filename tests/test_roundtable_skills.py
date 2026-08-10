@@ -534,7 +534,9 @@ def test_skills_output_contract_has_must_collect() -> None:
         assert "必采清单" in skill.output_contract, f"{key} 缺必采清单"
         assert "[数据缺失: xxx]" in skill.output_contract, f"{key} 缺缺失标注"
         # 每个 agent 至少 4 个必采数据点
-        lines = [line for line in skill.output_contract.splitlines() if line.startswith("- ")]
+        lines = [
+            line for line in skill.output_contract.splitlines() if line.startswith("- ")
+        ]
         assert len(lines) >= 4, f"{key} 必采数据点 < 4: {lines}"
 
 

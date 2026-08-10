@@ -64,8 +64,10 @@ from ..llm.client import (
     set_thread_api_key,
     set_thread_llm_overrides,
 )
+
 # 审计 P1-1 (2026-08-10): 先路由再数据准备 — 复用引擎的拒答保护 (量化关键词)
 from ..roundtable.roundtable_engine import _is_out_of_scope_protected  # noqa: E402
+
 # 审计 Task 9 (2026-08-10): 事件契约层拆分 — KPI 网格 / 统计累加 / metadata 构造
 from .event_contracts import (  # noqa: E402
     _accumulate_run_stats,
@@ -1031,7 +1033,6 @@ def _reclassify_open_with_llm(
         # LLM gave a company name it couldn't map to a ticker — keep open
         return intent
     return intent
-
 
 
 def _resolve_query_trade_date(question: str, picker: str | None) -> str:
@@ -3138,7 +3139,6 @@ def _run_market_hotspot_roundtable(
     }
 
 
-
 # ═══════════════════════════════════════════════════════════════
 #  功能 2 — 单只 ETF 评估 (数据 + 确定性风控/技术面 + 历史回测 → LLM 综合)
 # ═══════════════════════════════════════════════════════════════
@@ -3980,7 +3980,8 @@ def _is_scan_cache_cold(trade_date: str) -> bool:
         from ..config import config
 
         path = (
-            Path(str(config.get("results_dir"))) / "local_cache"
+            Path(str(config.get("results_dir")))
+            / "local_cache"
             / f"short_term_signals_{trade_date}.json"
         )
         try:
@@ -4018,9 +4019,7 @@ def _ensure_bg_cache_build(trade_date: str) -> None:
             with _BG_CACHE_BUILD_LOCK:
                 _BG_CACHE_BUILD_DONE[trade_date] = True
 
-    threading.Thread(
-        target=_worker, daemon=True, name=f"bg-cache-{trade_date}"
-    ).start()
+    threading.Thread(target=_worker, daemon=True, name=f"bg-cache-{trade_date}").start()
 
 
 def confirm_data_prep(token: str) -> bool:

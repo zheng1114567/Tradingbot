@@ -75,29 +75,132 @@ OUT_OF_SCOPE_REPLY = "本助手只负责回应量化相关的知识，暂不回�
 # 注意: 不要放"怎么样/如何/分析"等泛化词 (会把"今天天气怎么样"误保护)。
 _QUANT_KEYWORDS = (
     # 板块 / 资金 / 价格 动作
-    "板块", "轮动", "行业", "ETF", "行情", "涨幅", "跌幅", "热点",
-    "资金", "流入", "流出", "涨停", "跌停", "北向", "主力", "估值",
-    "动量", "拥挤", "观察池", "值得买", "值得关注", "介入", "走势",
-    "K线", "技术面", "趋势", "支撑", "压力位", "买入", "卖出", "仓位",
-    "大盘", "指数", "市场", "股票", "股价", "基本面", "财报", "业绩",
-    "利率", "降息", "加息", "政策", "监管", "龙头", "细分", "景气",
-    "A股", "a股", "股市", "牛市", "熊市", "反弹", "回调", "放量", "缩量",
+    "板块",
+    "轮动",
+    "行业",
+    "ETF",
+    "行情",
+    "涨幅",
+    "跌幅",
+    "热点",
+    "资金",
+    "流入",
+    "流出",
+    "涨停",
+    "跌停",
+    "北向",
+    "主力",
+    "估值",
+    "动量",
+    "拥挤",
+    "观察池",
+    "值得买",
+    "值得关注",
+    "介入",
+    "走势",
+    "K线",
+    "技术面",
+    "趋势",
+    "支撑",
+    "压力位",
+    "买入",
+    "卖出",
+    "仓位",
+    "大盘",
+    "指数",
+    "市场",
+    "股票",
+    "股价",
+    "基本面",
+    "财报",
+    "业绩",
+    "利率",
+    "降息",
+    "加息",
+    "政策",
+    "监管",
+    "龙头",
+    "细分",
+    "景气",
+    "A股",
+    "a股",
+    "股市",
+    "牛市",
+    "熊市",
+    "反弹",
+    "回调",
+    "放量",
+    "缩量",
     # ADR-0036: 补充缺失量化术语 (圆桌 / 报告术语 + 宏观变量)
     # 2026-08-10: 移除泛词 推荐/观察/拒 — 命中"推荐一本小说/帮我观察天气/拒绝回答"
     # 等闲聊, 破坏 q9 拒答语义 (test_out_of_scope_protection_keeps_quant_questions)。
-    "圆桌", "研报", "估值", "评分", "因子",
-    "拥挤度", "换手", "净流入", "主力净", "龙虎榜", "游资", "复盘",
-    "宏观", "汇率", "人民币", "美元", "PMI", "CPI", "GDP",
-    "商品", "期货", "黄金", "原油", "美元指数",
+    "圆桌",
+    "研报",
+    "估值",
+    "评分",
+    "因子",
+    "拥挤度",
+    "换手",
+    "净流入",
+    "主力净",
+    "龙虎榜",
+    "游资",
+    "复盘",
+    "宏观",
+    "汇率",
+    "人民币",
+    "美元",
+    "PMI",
+    "CPI",
+    "GDP",
+    "商品",
+    "期货",
+    "黄金",
+    "原油",
+    "美元指数",
     # 量化基金 / 套利 / 衍生品
-    "量化", "套利", "对冲", "夏普", "最大回撤", "回撤", "胜率",
-    "超额", "Alpha", "alpha", "Beta", "beta",
+    "量化",
+    "套利",
+    "对冲",
+    "夏普",
+    "最大回撤",
+    "回撤",
+    "胜率",
+    "超额",
+    "Alpha",
+    "alpha",
+    "Beta",
+    "beta",
     # 行业细分 (覆盖典型申万一级)
-    "半导体", "新能源", "医药", "消费", "银行", "地产", "军工",
-    "汽车", "光伏", "锂电", "储能", "白酒", "保险", "券商", "钢铁",
-    "煤炭", "化工", "有色", "传媒", "游戏", "教育", "通信",
+    "半导体",
+    "新能源",
+    "医药",
+    "消费",
+    "银行",
+    "地产",
+    "军工",
+    "汽车",
+    "光伏",
+    "锂电",
+    "储能",
+    "白酒",
+    "保险",
+    "券商",
+    "钢铁",
+    "煤炭",
+    "化工",
+    "有色",
+    "传媒",
+    "游戏",
+    "教育",
+    "通信",
     # 英文
-    "stock", "equity", "etf", "fund", "index", "market",
+    "stock",
+    "equity",
+    "etf",
+    "fund",
+    "index",
+    "market",
 )
 
 
@@ -122,9 +225,7 @@ def _ensure_risk_present(decision: dict[str, Any]) -> dict[str, Any]:
     风控团模式)。纯信息模式 (info_only) 允许减员 — Moderator 关推荐通道。
     out_of_scope 保持 workers=[] (拒答路径不补)。
     """
-    workers = [
-        w for w in (decision.get("workers") or []) if w in _RT_WORKER_KEYS
-    ]
+    workers = [w for w in (decision.get("workers") or []) if w in _RT_WORKER_KEYS]
     scope = str(decision.get("intent") or "").lower()
     mode = str(decision.get("mode") or "full_analysis").lower()
     if scope == "out_of_scope":
@@ -250,13 +351,13 @@ def _strip_think_blocks(text: str) -> str:
     LLMClient 只剥开头块 — 解析前统一剥离, 防泄漏进 JSON/报告。
     """
     text = text or ""
-    text = re.sub(
-        r"<think(?:ing)?>.*?</think(?:ing)?>", "", text, flags=re.S
-    )
+    text = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>", "", text, flags=re.S)
     return re.sub(r"</?think(?:ing)?>", "", text)
 
 
-def _strip_highrisk_claims_only(text: str, *, evidence_sources: str) -> tuple[str, list[str]]:
+def _strip_highrisk_claims_only(
+    text: str, *, evidence_sources: str
+) -> tuple[str, list[str]]:
     """只剥离高危声明 (PDF/页码/sha256/hash/回测胜率), 不动孤儿数字.
 
     2026-08-10 (e2e 发现): 推荐理由的数字常是 pool 注入的改述 (如"29.99亿"
@@ -310,7 +411,6 @@ def _strip_unevidenced_claims_from_dict(
                     _rec["reason"] = _clean
                     violations.extend(_v)
     return payload, violations
-
 
 
 # ── LangGraph state (ADR-0023/0025) ────────────────────────────────────
@@ -1453,16 +1553,12 @@ class BaseRoundtableEngine(ABC):
                     "violations": _violations,
                 }
             )
-            writer(
-                ("evidence_gate", {"agent": agent_name, "violations": _violations})
-            )
+            writer(("evidence_gate", {"agent": agent_name, "violations": _violations}))
         # 2026-08-10 (e2e 修复): 无论结构化/降级路径, 确保 raw_msgs 最后一条
         # Auditor TextMessage 是**规范终裁 JSON** — _parse_output 的
         # _extract_auditor_payload 从原始消息提取, free-text 降级时提取偶发失败
         # (实测 moderator_json_missing: 结构化 JSON 完整生成但 raw_msgs 是散文)。
-        _clean_final = {
-            k: v for k, v in _final_clean.items() if not k.startswith("_")
-        }
+        _clean_final = {k: v for k, v in _final_clean.items() if not k.startswith("_")}
         _final_json_text = json.dumps(_clean_final, ensure_ascii=False)
         _replaced = False
         for _rec in reversed(raw_msgs):

@@ -175,7 +175,9 @@ def test_supervisor_decision_and_parallel_workers():
     decision = next(p for k, p in events if k == "supervisor_decision")
     assert set(decision["workers"]) == {"market", "event", "analysis", "risk"}
     # 10 次 speak = 4 r1 + 1 提问 + 4 r2 + 1 终裁
-    assert kinds.count("speak") == 11, kinds.count("speak")  # 4w×2 + 提问 + 终裁长报告 + 结构化JSON
+    assert kinds.count("speak") == 11, kinds.count(
+        "speak"
+    )  # 4w×2 + 提问 + 终裁长报告 + 结构化JSON
     # round1 并行: 每个 worker 的 speaking 应出现在其 speak 之前; 且首个
     # speak 前应有 ≥2 个 worker 的 speaking (证明 fan-out 并行而非串行)。
     # 注意: LangGraph 并行分支的事件顺序不保证全局交错, 只保证 per-worker 顺序。
@@ -198,11 +200,14 @@ def test_supervisor_decision_and_parallel_workers():
     assert len(speaking_before) >= 1, f"round1 未并行启动: {speaking_before}"
     # 4 个 worker 都有 speaking (完整 fan-out)
     all_speaking = {
-        p.get("agent")
-        for i, (k, p) in enumerate(events)
-        if k == "speaking"
+        p.get("agent") for i, (k, p) in enumerate(events) if k == "speaking"
     }
-    assert {"Market_Agent", "Event_Agent", "Analysis_Agent", "Risk_Agent"} <= all_speaking
+    assert {
+        "Market_Agent",
+        "Event_Agent",
+        "Analysis_Agent",
+        "Risk_Agent",
+    } <= all_speaking
     # token / thought 流存在
     assert "token" in kinds and "thought" in kinds
     # result 完成
@@ -355,7 +360,6 @@ def test_think_then_act_tool_round_executes_and_reinjects(monkeypatch):
     """ADR-0027: worker 输出工具请求 JSON → 白名单执行 → 结果回注 → 二次分析."""
     import json as _json
     from unittest.mock import patch as _patch
-
 
     verdict = _json.dumps(
         {
@@ -661,9 +665,7 @@ def test_info_only_forces_no_recommendation():
         trade_date="2026-08-08",
         top_sectors=[],
         gainers=[],
-        etf_pool=[
-            {"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}
-        ],
+        etf_pool=[{"code": "512480.SH", "name": "半导体ETF", "sector": "半导体"}],
     )
     assert result.final_decision == "WATCH", result.final_decision
     assert result.etf_recommendations == [], result.etf_recommendations
@@ -702,7 +704,10 @@ def test_moderator_invalid_final_json_raises_roundtable_error():
 
             def gen():
                 if "最终裁定" in user:
-                    yield ("text", "## 裁定\n最终决策: WATCH\n压力: neutral\n理由: 观望")
+                    yield (
+                        "text",
+                        "## 裁定\n最终决策: WATCH\n压力: neutral\n理由: 观望",
+                    )
                     return {
                         "content": "## 裁定\n最终决策: WATCH\n压力: neutral",
                         "thought": "",
@@ -751,12 +756,22 @@ def test_is_fresh_news_rejects_future_publication():
     """
     from advanced_trading_agent.roundtable.market_hotspot import _is_fresh_news
 
-    assert _is_fresh_news({"title": "x", "time": "2026-08-07 09:30"}, "2026-08-07") is True
-    assert _is_fresh_news({"title": "x", "time": "2026-08-06 22:00"}, "2026-08-07") is True
+    assert (
+        _is_fresh_news({"title": "x", "time": "2026-08-07 09:30"}, "2026-08-07") is True
+    )
+    assert (
+        _is_fresh_news({"title": "x", "time": "2026-08-06 22:00"}, "2026-08-07") is True
+    )
     # 未来新闻 (8/10 发布) 不得注入 8/7 分析
-    assert _is_fresh_news({"title": "x", "time": "2026-08-10 00:30"}, "2026-08-07") is False
+    assert (
+        _is_fresh_news({"title": "x", "time": "2026-08-10 00:30"}, "2026-08-07")
+        is False
+    )
     # 太旧 (8/1) 也不注入
-    assert _is_fresh_news({"title": "x", "time": "2026-08-01 10:00"}, "2026-08-07") is False
+    assert (
+        _is_fresh_news({"title": "x", "time": "2026-08-01 10:00"}, "2026-08-07")
+        is False
+    )
 
 
 def test_moderator_free_text_prose_with_json_still_parses(monkeypatch):
@@ -787,7 +802,11 @@ def test_moderator_free_text_prose_with_json_still_parses(monkeypatch):
                         "final_decision": "WATCH",
                         "pressure": "neutral",
                         "etf_recommendations": [
-                            {"code": "513090.SH", "name": "证券ETF", "reason": "流动性好"}
+                            {
+                                "code": "513090.SH",
+                                "name": "证券ETF",
+                                "reason": "流动性好",
+                            }
                         ],
                     },
                     ensure_ascii=False,
@@ -966,9 +985,9 @@ def test_worker_tool_calls_recorded_in_result():
         )
     assert result.tool_calls_total >= 1, f"tool_calls_total={result.tool_calls_total}"
     assert result.data_status, "data_status 未进 result"
-    assert any(
-        str(v).lower() == "ok" for v in result.data_status.values()
-    ), result.data_status
+    assert any(str(v).lower() == "ok" for v in result.data_status.values()), (
+        result.data_status
+    )
 
 
 def test_tool_round_empty_text_does_not_emit_empty_speak():
@@ -1104,7 +1123,9 @@ def test_round2_prompt_injects_tool_memory():
         "tool_memory": {
             "risk": [
                 {
-                    "calls": [{"name": "get_etf_spot_detail", "arguments": "513090.SH"}],
+                    "calls": [
+                        {"name": "get_etf_spot_detail", "arguments": "513090.SH"}
+                    ],
                     "results": ["513090.SH 成交 29.99亿 折溢价 +0.34%"],
                 }
             ]
@@ -1186,9 +1207,7 @@ def test_moderator_prompts_only_reference_active_workers():
         "top_sectors": [{"sector": "新能源", "score": 5}],
         "gainers": [],
         "etf_pool": [],
-        "conversation_history": [
-            "问: 证券板块怎么样\n答: 板块圆桌裁定: 证券 WATCH"
-        ],
+        "conversation_history": ["问: 证券板块怎么样\n答: 板块圆桌裁定: 证券 WATCH"],
         "reports": {"analysis": "第一轮报告"},
         "round2": {},
         "moderator_questions": "Analysis: 请说明",

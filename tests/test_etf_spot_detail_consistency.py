@@ -14,6 +14,42 @@ import pytest
 from advanced_trading_agent.tool_nodes.roundtable_tools import get_etf_spot_detail
 
 
+def test_get_etf_holdings_parses_fundf10(monkeypatch):
+    """ETF 前十大持仓解析 (天天基金 fundf10, 2026-08-10 换源).
+
+    东财 push2 被 DPI 屏蔽但 fundf10 域可用; 港股持仓用 5 位代码。
+    """
+    import requests as _req
+
+    fake_html = (
+        "<h4>截至：<font class='px12'>2026-06-30</font></h4>"
+        "<table><tbody>"
+        "<tr><td>1</td><td><a href='//quote.eastmoney.com/unify/r/1.603259'>603259</a></td>"
+        "<td class='tol'><a href='x'>药明康德</a></td><td class='tor'>29.20%</td></tr>"
+        "<tr><td>2</td><td><a href='//quote.eastmoney.com/unify/r/116.01801'>01801</a></td>"
+        "<td class='tol'><a href='x'>信达生物</a></td><td class='tor'>15.80%</td></tr>"
+        "</tbody></table>"
+    )
+
+    class _FakeResp:
+        text = fake_html
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(
+        "advanced_trading_agent.tool_nodes.roundtable_tools.requests.get",
+        lambda *a, **k: _FakeResp(),
+    )
+    r = get_etf_holdings("512010.SH", top_n=10)
+    assert r["ok"] is True
+    assert r["report_date"] == "2026-06-30"
+    codes = [(h["code"], h["name"], h["weight_pct"]) for h in r["holdings"]]
+    assert ("603259", "药明康德", 29.2) in codes
+    assert ("01801", "信达生物", 15.8) in codes  # 港股 5 位代码
+
+
 def test_get_etf_spot_detail_falls_back_to_raw_premium(monkeypatch):
     """顶层 premium_discount=None + raw.基金折价率有值 → 返回 raw 值 (口径统一)。"""
 

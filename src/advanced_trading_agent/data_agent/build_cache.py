@@ -2048,12 +2048,112 @@ def _cache_sector_valuation(cache_dir: Path, trade_date: str) -> None:
     if path.exists():
         logger.debug("Sector valuation already cached for %s", trade_date)
         return
-    # 1) 东财 (免费不限额, 第一源)
+    # 2026-08-10 (用户反馈): 东财 push2 被 DPI 屏蔽 + tushare 无权限 → 样本 0。
+    # 腾讯盘口批量 PE/PB 实测可用 (不封 IP) → 第一源。
+    _cache_sector_valuation_tencent(cache_dir, trade_date)
+    if path.exists():
+        return
+    # 1) 东财 (免费不限额, 第一源 — 被 DPI 屏蔽时腾讯已先行)
     _cache_sector_valuation_eastmoney(cache_dir, trade_date)
     if path.exists():
         return
     # 2) tushare 兜底 (配额充足时)
     _cache_sector_valuation_tushare(cache_dir, trade_date)
+
+
+def _cache_sector_valuation_tencent(cache_dir: Path, trade_date: str) -> None:
+    """腾讯盘口 PE/PB 批量估值 (不封 IP, 替代被 DPI 屏蔽的东财 push2 板块估值).
+
+    2026-08-10 (e2e 观测 + 用户反馈): 东财 push2 被 DPI 屏蔽 + tushare 无权限
+    → sector_valuation 样本 0, 估值分位无统计基础。腾讯 qt.gtimg.cn 实测可
+    用且支持批量 (q=sh600519,sz300750,...), PE(TTM)=字段39, PB=字段46。
+    全市场 5539 只 × 80/请求 ≈ 70 请求 (~25s)。按 industry_map 聚合行业
+    PE/PB 中位数 + 行业间横截面分位。
+    """
+    import statistics as _stat
+
+    import requests as _req
+
+    path = cache_dir / f"sector_valuation_{trade_date}.json"
+    if path.exists():
+        return
+    codes = _full_market_codes(cache_dir)
+    if not codes:
+        return
+    pe_pb: dict[str, tuple[float, float]] = {}
+    for i in range(0, len(codes), 80):
+        batch = codes[i : i + 80]
+        q = ",".join(
+            ("sh" if c.startswith(("60", "68", "51", "50")) else "sz") + c
+            for c in batch
+        )
+        try:
+            r = _req.get(
+                f"https://qt.gtimg.cn/q={q}",
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=8,
+            )
+            r.encoding = "gbk"
+            for line in r.text.strip().split(";"):
+                if "=" not in line or "~" not in line:
+                    continue
+                parts = line.split("~")
+                if len(parts) <= 46:
+                    continue
+                code = str(parts[2]).strip()
+                try:
+                    pe = float(parts[39])
+                    pb = float(parts[46])
+                except (IndexError, ValueError):
+                    continue
+                if pe > 0 and pb > 0:
+                    pe_pb[code] = (pe, pb)
+        except Exception as exc:  # noqa: BLE001 - 单批失败跳过
+            logger.debug("sector valuation tencent batch failed: %s", exc)
+            continue
+    if not pe_pb:
+        logger.debug("sector valuation tencent: no PE/PB fetched for %s", trade_date)
+        return
+    try:
+        industry_map = json.loads(
+            (cache_dir / "industry_map.json").read_text("utf-8")
+        )
+    except Exception:  # noqa: BLE001
+        industry_map = {}
+    # 按行业聚合: PE/PB 中位数 + 行业间分位
+    by_industry: dict[str, tuple[list[float], list[float]]] = {}
+    for ts_code, industry in (industry_map or {}).items():
+        code6 = str(ts_code).split(".")[0]
+        if code6 in pe_pb:
+            by_industry.setdefault(str(industry), ([], []))
+            by_industry[str(industry)][0].append(pe_pb[code6][0])
+            by_industry[str(industry)][1].append(pe_pb[code6][1])
+    out: dict[str, Any] = {}
+    pe_medians: dict[str, float] = {}
+    for industry, (pes, pbs) in by_industry.items():
+        if len(pes) < 2:
+            continue
+        pe_med = round(_stat.median(pes), 2)
+        pb_med = round(_stat.median(pbs), 2)
+        pe_medians[industry] = pe_med
+        out[industry] = {
+            "pe_ttm_median": pe_med,
+            "pb_median": pb_med,
+            "sample_count": len(pes),
+            "source": "tencent_qt",
+        }
+    # 行业间 PE 分位 (0-100)
+    ranked = sorted(pe_medians.values())
+    for industry, entry in out.items():
+        pe_med = entry["pe_ttm_median"]
+        below = sum(1 for v in ranked if v < pe_med)
+        entry["pe_percentile"] = round(below / len(ranked) * 100, 1) if ranked else None
+    if out:
+        atomic_write_text(
+            path,
+            json.dumps({"trade_date": trade_date, "source": "tencent_qt", "industries": out}, ensure_ascii=False, indent=2),
+        )
+        logger.info("Sector valuation (tencent): %d industries for %s", len(out), trade_date)
 
 
 def _cache_sector_valuation_tushare(cache_dir: Path, trade_date: str) -> None:

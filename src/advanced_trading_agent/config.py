@@ -160,8 +160,10 @@ class Config:
             # 而不是耗在 timeout 上. 后续 vendor 恢复后再调回原顺序.
             # 2026-08-08: 东财 push2his kline HTTP 恢复, 新增 get_daily_eastmoney 主源
             # (单请求全量 ~0.3s vs baostock socket 串行 2-6s), 提到 baostock 前面.
+            # 2026-08-10 (用户反馈: 东财 DPI 屏蔽下每次 daily 先撞 eastmoney 刷屏+慢):
+            # mootdx (通达信, 不封 IP, 43ms/只) 提到最前, eastmoney 降为兜底。
             "data_vendors": {
-                "market_data": "local_cache,eastmoney,mootdx,akshare,baostock,tushare",
+                "market_data": "local_cache,mootdx,baostock,eastmoney,akshare,tushare",
                 "fundamental_data": "local_cache,baostock,tushare",
                 # baostock 无 get_news/get_hot_news 实现, 移除避免惰性条目
                 "news_data": "local_cache,eastmoney,akshare,eastmoney_global,sina,cls",

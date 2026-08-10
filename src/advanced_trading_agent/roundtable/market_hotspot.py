@@ -2639,65 +2639,6 @@ class MarketHotspotRoundtable(BaseRoundtableEngine):
             except json.JSONDecodeError:
                 continue
 
-        # ── Strategy 4 (2026-08-08 修复): Markdown 散文提取 ──
-        # LLM 经常输出 Markdown 格式的裁定 (如 **最终决策**: WATCH)
-        # 而非纯 JSON. 从最后一条 Auditor 消息中提取关键字段, 构造兼容 dict.
-        for msg in reversed(raw_messages):
-            source = str(msg.get("source") or "")
-            if source != "Auditor_Agent":
-                continue
-            content = _stringify(msg.get("content", ""))
-            if not content:
-                continue
-            # 尝试从 Markdown 提取 final_decision
-            decision = ""
-            for pat in (
-                r'"final_decision"\s*:\s*"(RECOMMEND|WATCH|REJECT)"',
-                r"[\*\*]*最终决策[\*\*]*\s*[:=]\s*(RECOMMEND|WATCH|REJECT)",
-                r"[\*\*]*final_decision[\*\*]*\s*[:=]\s*(RECOMMEND|WATCH|REJECT)",
-                r"最终决策\s*[:=]\s*(RECOMMEND|WATCH|REJECT)",
-            ):
-                m = re.search(pat, content, re.IGNORECASE)
-                if m:
-                    decision = m.group(1).upper()
-                    break
-            pressure = ""
-            for pat in (
-                r'"pressure"\s*:\s*"(upgrade|neutral|downgrade)"',
-                r"[\*\*]*压力[\*\*]*\s*[:=]\s*(upgrade|neutral|downgrade)",
-                r"[\*\*]*pressure[\*\*]*\s*[:=]\s*(upgrade|neutral|downgrade)",
-                r"压力\s*[:=]\s*(upgrade|neutral|downgrade)",
-            ):
-                m = re.search(pat, content, re.IGNORECASE)
-                if m:
-                    pressure = m.group(1).lower()
-                    break
-            if decision and pressure:
-                # 尝试提取 etf_recommendations (从内嵌 JSON 块或文本)
-                etf_recs: list[dict[str, Any]] = []
-                for snippet in _extract_balanced_json(content):
-                    try:
-                        obj = json.loads(snippet)
-                    except (json.JSONDecodeError, ValueError):
-                        continue
-                    if isinstance(obj, list):
-                        for item in obj:
-                            if isinstance(item, dict) and "code" in item:
-                                etf_recs.append(item)
-                logger.warning(
-                    "[auditor Strategy 4] Markdown prose extraction: "
-                    "decision=%s pressure=%s etf_recs=%d",
-                    decision,
-                    pressure,
-                    len(etf_recs),
-                )
-                return {
-                    "final_decision": decision,
-                    "pressure": pressure,
-                    "etf_recommendations": etf_recs,
-                    "summary": content[:200],
-                    "verdict": content[:500],
-                }
         logger.warning(
             "[auditor] ALL strategies exhausted, no Auditor JSON found. "
             "total msgs=%d, Auditor msgs=%d",

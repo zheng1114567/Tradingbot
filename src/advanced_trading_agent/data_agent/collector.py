@@ -536,6 +536,11 @@ def get_daily_mootdx(
                 df["volume"], errors="coerce"
             )
         records = _with_source(df.to_dict("records"), "mootdx", code)
+        # 2026-08-10 (route_trace): trade_date 是 Timestamp → schema 校验要求
+        # string ("('trade_date',) Input should be a valid string") — mootdx 被跳过
+        # 走 baostock (慢 5s)。统一转 ISO 字符串。
+        for _rec in records:
+            _rec["trade_date"] = str(_rec.get("trade_date") or "")[:10]
         try:
             from .local_cache import save_cached_daily
 

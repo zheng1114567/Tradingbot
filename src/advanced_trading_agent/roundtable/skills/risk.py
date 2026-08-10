@@ -14,7 +14,7 @@ from .base import RoundtableSkill
 RISK_SKILL = RoundtableSkill(
     key="risk",
     display_name="Risk Agent",
-    version="1.17.0",
+    version="1.18.0",
     role_contract=(
         "我是钱盾·圆桌的风险经理。硬风控、流动性、涨跌停、冲击成本和数据质量优先于收益叙事。"
         "我只能输出 neutral / downgrade / veto, 不得输出 upgrade 或买入理由。"
@@ -112,7 +112,9 @@ RISK_SKILL = RoundtableSkill(
         "## Risk Agent 报告\n\n"
         "## 结论\n"
         "**结论: neutral / downgrade / veto · 阻断项: <阈值或证据不足>** — [≤40字一句话, 引用关键数字]\n"
-        "第一段必须就是结论, 禁止以『数据不足』『风控触发条件』『以下是分析』等开头; 结论段不提数据缺失。\n\n"
+        "第一段必须就是结论, 禁止以『数据不足』『风控触发条件』『以下是分析』等开头; "
+        "结论段以结论为主体 (stance+阻断项+核心判断), 不堆砌缺失清单; "
+        "若结论由数据不足触发 (如 neutral), 必须一句话说明触发原因, 详细缺失放最后段。\n\n"
         "## 分析\n"
         "| 判断项 | 结论 | 关键证据 | 解读 | 对立场影响 |\n"
         "|---|---|---|---|---|\n"
@@ -123,7 +125,7 @@ RISK_SKILL = RoundtableSkill(
         "| 风控结论 | <neutral/downgrade/veto> | <触发阈值或证据不足项> | <最终风险处理> | <对最终立场的约束> |\n\n"
         "## 风控结论（结论，必须给出）\n"
         "**结论**: [通过 / 有条件通过(条件) / 否决(原因)] — 逐 ETF 一句话, "
-        "禁止『无结论』。\n\n"
+        "禁止『无结论』; 数据全部缺失时给 neutral 并写明补采项 (不得为了凑结论而编造)。\n\n"
         "## 风控触发条件\n"
         "- 升级为 neutral: [阻断项解除的具体阈值]\n"
         "- 降级/否决: [成交额、折溢价、估值分位或政策风险阈值]\n\n"

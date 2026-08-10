@@ -270,35 +270,39 @@ def test_output_contract_no_tool_json_block_teaching(key: str) -> None:
 
 TOOL_WORKFLOW_EXPECTATIONS = {
     "market": {
+        # 2026-08-10: 结论段措辞修正 (数据不足触发结论必须说明) +0.1
         # 2026-08-10: 结论段显式化 (## 结论 打头) + 小节顺序固定 +0.1
         # 2026-08-10: 数据口径段无冲突时省略 +0.1
         # 2026-08-13: 数据代理口径 + 完整报告契约对齐 +0.1
         # 2026-08-10: 报告强制推荐板块 (仿 TradingAgents) +0.1
-        "version": "1.14.0",
+        "version": "1.15.0",
         "tools": ("get_capital_flow", "get_sector_rotation", "get_sector_rank"),
     },
     "event": {
+        # 2026-08-10: 结论段措辞修正 (数据不足触发结论必须说明) +0.1
         # 2026-08-10: 结论段显式化 + 小节顺序固定 +0.1
         # 2026-08-10: 无事件支撑不得硬圈板块 + 禁止自创规则引用 +0.1
         # 2026-08-13: 反幻觉 (Moderator 追问不得编造数字圆场) +0.1
         # 2026-08-10: 报告强制事件驱动结论 (仿 TradingAgents) +0.1
-        "version": "1.17.0",
+        "version": "1.18.0",
         "tools": ("search_news", "web_search"),
     },
     "analysis": {
+        # 2026-08-10: 结论段措辞修正 (数据不足触发结论必须说明) +0.1
         # 2026-08-10: 结论段显式化 + 拥挤度禁自创区间 +0.1
         # 2026-08-10: 禁止自创规则引用 + 数字自检 +0.1
         # 2026-08-13: 数据不足仍完整输出 +0.1
         # 2026-08-10: 报告强制推荐 ETF (仿 TradingAgents) +0.1
-        "version": "1.15.0",
+        "version": "1.16.0",
         "tools": ("get_daily_bars", "web_search"),
     },
     "risk": {
+        # 2026-08-10: 结论段措辞修正 (数据不足触发结论必须说明) +0.1
         # 2026-08-10: 结论段显式化 + 硬边界禁附条款编号 +0.1
         # 2026-08-10: 硬风控阈值原文 + 数字自检 (禁自创阈值) +0.1
         # 2026-08-13: 只允许 neutral/downgrade/veto (禁止 WATCH 越界) +0.1
         # 2026-08-10: 报告强制风控结论 (仿 TradingAgents) +0.1
-        "version": "1.17.0",
+        "version": "1.18.0",
         "tools": ("get_etf_spot_detail", "web_search"),
     },
 }

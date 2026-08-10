@@ -294,10 +294,10 @@ def test_adapt_final_reply_passes_v8_fields():
     assert final["disclaimer"]
 
 
-def test_adapt_final_reply_passes_full_report():
-    """2026-08-09 (输出格式规范化): final_reply 必须原样透传 Moderator 完整
-    Markdown 报告 (full_report 字段, 保留 # 标题) — 供前端渲染 .full-report
-    长报告; 旧的 summary 仍剥离 # 供摘要条使用。"""
+def test_adapt_final_reply_no_longer_passes_full_report():
+    """2026-08-14 (用户反馈): 完整报告已在前面对话流逐角色展示, final_reply
+    不再透传 full_report (console.py 置空) — 前端只渲染 verdict 总结卡。
+    full_report 字段保留为空字符串 (旧字段兼容), summary 仍剥离 # 供摘要条。"""
     events = [
         {
             "type": "etf_recommendation",
@@ -321,14 +321,13 @@ def test_adapt_final_reply_passes_full_report():
     ]
     out = list(_adapt_frontend_events(events))
     final = next(e for e in out if e["type"] == "final_reply")
-    # full_report 保留 # 标题结构
-    assert final["full_report"].startswith("# 板块圆桌裁定"), final["full_report"][:60]
-    assert "## 4 Agent 立场" in final["full_report"]
-    assert "## 矛盾清单" in final["full_report"]
+    # full_report 不再透传 (前端已移除折叠区, 避免与角色卡重复)
+    assert final["full_report"] == ""
     # summary 仍剥离 # 标题 (摘要条用)
     assert not final["summary"].startswith("#")
-    # 与 reasoning (v8 字段) 不冲突
+    # reasoning (v8 字段) 仍是提取后的短理由, 与 summary 不冲突
     assert "full_report" in final
+    assert "板块圆桌裁定" in final["summary"] or "板块圆桌裁定" in final["reasoning"]
 
 
 # --- 2026-08-08: round 标注修复 (双轮分段) ---

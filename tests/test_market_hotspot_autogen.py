@@ -66,7 +66,11 @@ class _MockLLM:
                 final_decision="RECOMMEND",
                 pressure="upgrade",
                 etf_recommendations=[
-                    {"code": "512480.SH", "name": "国联安半导体ETF", "reason": "半导体动量最强, 资金面确认"}
+                    {
+                        "code": "512480.SH",
+                        "name": "国联安半导体ETF",
+                        "reason": "半导体动量最强, 资金面确认",
+                    }
                 ],
             )
         return "ok"
@@ -151,9 +155,7 @@ def test_worker_specs_inject_scene_forced_tool_workflow():
     )
     for key in ("market", "event", "analysis", "risk"):
         # 2026-08-12: skill tool_workflow 从"场景强制"演进到"强制前置" (event v1.5.0)
-        assert ("场景强制" in specs[key]["sys"]) or (
-            "强制前置" in specs[key]["sys"]
-        ), (
+        assert ("场景强制" in specs[key]["sys"]) or ("强制前置" in specs[key]["sys"]), (
             f"{key} system prompt 应注入 ADR-0027 强制 tool_workflow"
         )
         assert "## 工作范式" in specs[key]["sys"], (
@@ -450,6 +452,37 @@ def test_auditor_markdown_decision_without_json_fails_fast(monkeypatch):
         )
 
     # 终裁节点严格 JSON: 非结构化裁定 → 直接报错, 不降级
+    assert exc_info.value.error_code == "moderator_json_missing"
+
+
+def test_parse_output_auditor_markdown_decision_without_json_raises():
+    """直接解析路径也必须 fail-fast: Auditor 散文裁定不能被当成终裁 JSON。"""
+    rt = MarketHotspotRoundtable(max_turns=8)
+    msgs = [
+        {"type": "TextMessage", "source": "Market_Agent", "content": "M 发言"},
+        {
+            "type": "TextMessage",
+            "source": "Auditor_Agent",
+            "content": "最终决策: WATCH\npressure: neutral\n没有 JSON 结构",
+        },
+    ]
+
+    with pytest.raises(RoundtableRunError) as exc_info:
+        rt._parse_output(
+            msgs,
+            question="市场热点",
+            trade_date="2026-08-05",
+            top_sectors=[],
+            gainers=[],
+            etf_pool=[
+                {
+                    "code": "512480.SH",
+                    "name": "半导体ETF",
+                    "sector": "半导体",
+                    "score": 8.5,
+                }
+            ],
+        )
     assert exc_info.value.error_code == "moderator_json_missing"
 
 

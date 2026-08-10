@@ -38,6 +38,8 @@ def test_prepare_runs_agent_and_returns_report(monkeypatch):
     """prepare() 调 run_react_agent, 返回 (report, tool_trace)."""
     llm = MagicMock()
     agent = DataPrepReactAgent(llm=llm)
+    # 2026-08-10: 真实快检会抢在 mock 前 (数据全→ready) — 禁用快速路径测 LLM 分支
+    monkeypatch.setattr(agent, "_try_fast_ready", lambda td: None)
     fake_report = DataPrepReport(
         status="ready",
         coverage_score=90,

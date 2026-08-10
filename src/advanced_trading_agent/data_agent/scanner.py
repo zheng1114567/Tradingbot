@@ -1194,36 +1194,55 @@ class MarketScanner:
         if route_trace is not None:
             trace = route_trace
 
-        market = self._safe_fetch(
-            "get_daily",
-            trace,
-            stage="shared",
-            code="000001.SH",
-            start_date=trade_date,
-            end_date=trade_date,
-            allow_online_repair=not self._cache_only,
-        )
-        sector_context = self._safe_fetch(
-            "get_sector", trace, stage="shared", top_n=20, trade_date=trade_date
-        )
-        limit_up_summary = self._safe_fetch(
-            "get_limit_up_tiers", trace, stage="shared", trade_date=trade_date
-        )
-        dragon_tiger = self._safe_fetch(
-            "get_dragon_tiger", trace, stage="shared", trade_date=trade_date
-        )
-        market_breadth = self._safe_fetch(
-            "get_market_breadth", trace, stage="shared", trade_date=trade_date
-        )
-        st_status = self._safe_fetch(
-            "get_st_status", trace, stage="shared", trade_date=trade_date
-        )
-        suspended = self._safe_fetch(
-            "get_suspended", trace, stage="shared", trade_date=trade_date
-        )
-        delisting = self._safe_fetch(
-            "get_delisting", trace, stage="shared", trade_date=trade_date
-        )
+        # 2026-08-14 (数据源提速): 8 个 shared 抓取相互独立, 并发执行重叠网络
+        # 等待 (受 vendor_throttle 进程级限流保护, 同 vendor 仍按 min_interval
+        # 串行, 不绕过保护)。结果按原始顺序收集, 语义与串行一致。
+        shared_fetches: dict[str, Any] = {}
+
+        def _fetch(method: str, **kwargs: Any) -> tuple[str, Any]:
+            return method, self._safe_fetch(method, trace, stage="shared", **kwargs)
+
+        tasks: list[tuple[str, dict[str, Any]]] = [
+            (
+                "get_daily",
+                {
+                    "code": "000001.SH",
+                    "start_date": trade_date,
+                    "end_date": trade_date,
+                    "allow_online_repair": not self._cache_only,
+                },
+            ),
+            ("get_sector", {"top_n": 20, "trade_date": trade_date}),
+            ("get_limit_up_tiers", {"trade_date": trade_date}),
+            ("get_dragon_tiger", {"trade_date": trade_date}),
+            ("get_market_breadth", {"trade_date": trade_date}),
+            ("get_st_status", {"trade_date": trade_date}),
+            ("get_suspended", {"trade_date": trade_date}),
+            ("get_delisting", {"trade_date": trade_date}),
+        ]
+        if len(tasks) > 1:
+            with ThreadPoolExecutor(
+                max_workers=min(len(tasks), 8), thread_name_prefix="scan-shared"
+            ) as pool:
+                futures = [
+                    pool.submit(_fetch, method, **kwargs) for method, kwargs in tasks
+                ]
+                for fut in futures:
+                    method, result = fut.result()
+                    shared_fetches[method] = result
+        else:
+            for method, kwargs in tasks:
+                method, result = _fetch(method, **kwargs)
+                shared_fetches[method] = result
+
+        market = shared_fetches.get("get_daily", [])
+        sector_context = shared_fetches.get("get_sector", [])
+        limit_up_summary = shared_fetches.get("get_limit_up_tiers", {})
+        dragon_tiger = shared_fetches.get("get_dragon_tiger", [])
+        market_breadth = shared_fetches.get("get_market_breadth", {})
+        st_status = shared_fetches.get("get_st_status", [])
+        suspended = shared_fetches.get("get_suspended", [])
+        delisting = shared_fetches.get("get_delisting", [])
 
         return {
             "market": market if isinstance(market, list) else [],
@@ -1650,11 +1669,16 @@ class MarketScanner:
             return
 
         # Phase 3 — per-ticker collection
+        # 2026-08-14 (数据源提速): 原串行逐票收集 → 并发收集 (受 vendor_throttle
+        # 进程级限流保护)。事件流保持原始顺序: 先发所有 ticker_start, 并发抓取
+        # 完成后按 candidates 顺序补发 ticker_end — 前端 scan-progress.js 只把
+        # ticker 事件当计数器用, 不依赖交错顺序。
         limit = top_n or self.top_n
         total = min(len(results), limit)
         ticker_trace: list[dict[str, Any]] = []
-        for i, r in enumerate(results[:limit]):
-            t0 = _time.perf_counter()
+        targets = results[:limit]
+
+        for i, r in enumerate(targets):
             yield {
                 "event": "ticker_start",
                 "ticker": r.ticker,
@@ -1664,15 +1688,36 @@ class MarketScanner:
                 "index": i,
                 "total": total,
             }
-            try:
-                ticker_data = self.collect_ticker_data(
-                    r.ticker,
-                    td,
-                    news_keyword,
-                    ticker_trace,
-                    fetch_news_full_text,
-                    allow_live_news=live_news,
-                )
+
+        outcomes: list[tuple[ScanResult, dict[str, Any]]] = []
+        if targets:
+            workers = max(1, min(len(targets), self._collect_workers))
+            with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="scan-stream-ticker"
+            ) as pool:
+                futures = [
+                    pool.submit(
+                        self.collect_ticker_data,
+                        r.ticker,
+                        td,
+                        news_keyword,
+                        ticker_trace,
+                        fetch_news_full_text,
+                        allow_live_news=live_news,
+                    )
+                    for r in targets
+                ]
+                for fut, r in zip(futures, targets):
+                    try:
+                        outcomes.append((r, fut.result()))
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "scan_streaming: ticker %s failed: %s", r.ticker, exc
+                        )
+                        outcomes.append((r, {}))
+
+        for i, (r, ticker_data) in enumerate(outcomes):
+            if ticker_data:
                 yield {
                     "event": "ticker_end",
                     "ticker": r.ticker,
@@ -1681,17 +1726,14 @@ class MarketScanner:
                     "data_keys": sorted(ticker_data.keys()),
                     "daily_count": len(ticker_data.get("daily") or []),
                     "news_count": len(ticker_data.get("news") or []),
-                    "elapsed_ms": round((_time.perf_counter() - t0) * 1000, 2),
                 }
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("scan_streaming: ticker %s failed: %s", r.ticker, exc)
+            else:
                 yield {
                     "event": "ticker_end",
                     "ticker": r.ticker,
                     "name": r.name,
                     "status": "error",
-                    "error": str(exc),
-                    "elapsed_ms": round((_time.perf_counter() - t0) * 1000, 2),
+                    "error": "collection failed",
                 }
 
         yield {

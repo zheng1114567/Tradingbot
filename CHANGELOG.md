@@ -13,6 +13,11 @@
   (news 保持串行, 因已有 lru_cache + 内部并发, 避免过度冲击免费新闻源);
   ④ 扫描 worker 默认 4→8 (env `ATA_SCAN_COLLECT_WORKERS`); ⑤ 新闻 live 路由
   `_retry_max=0` 快速失败 (新闻源重试不会成功, 曾实测拖到 17s+)。
+- **web 扫描路径缓存优先 + 按需抓取提速 (2026-08-14)** — ① `collect_shared_data`
+  8 个共享抓取并发 (原串行); ② `scan_streaming` SSE 逐票收集改并发 (事件流
+  保持原顺序, 前端只作计数不依赖交错); ③ 语义不变: 仍走 `live_fallback`
+  (local_cache 优先, miss 时 vendor_router 在线降级链按需抓取并回填), 不做
+  强制全量预取 — 缓存有限时按需抓取正是预期行为。
 
 ### Added
 - **数据源收敛 (2026-08-10, 东财 DPI 屏蔽全替代)** — ① mootdx 通达信 TCP 通道激活

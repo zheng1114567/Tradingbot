@@ -11,7 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from advanced_trading_agent.tool_nodes.roundtable_tools import get_etf_spot_detail
+from advanced_trading_agent.tool_nodes.roundtable_tools import (
+    get_etf_holdings,
+    get_etf_spot_detail,
+)
 
 
 def test_get_etf_holdings_parses_fundf10(monkeypatch):
